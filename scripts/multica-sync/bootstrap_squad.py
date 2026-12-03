@@ -55,6 +55,19 @@ EXAMPLE_CONFIG = SCRIPT_DIR / "squad-bootstrap.example.json"
 # A list endpoint may answer with a bare array or an envelope; accept both.
 LIST_KEYS = ("squads", "agents", "skills", "runtimes", "members", "items", "data", "results")
 
+DEVELOPMENT_STEMS = (
+    "leader", "product-manager", "architect", "designer", "frontend-developer",
+    "backend-developer", "tester", "devops", "reviewer",
+)
+STARTER_STEMS = {
+    "software-development": DEVELOPMENT_STEMS,
+    "software-development-reviewed": DEVELOPMENT_STEMS + (
+        "product-reviewer", "arch-reviewer", "design-reviewer",
+        "frontend-reviewer", "backend-reviewer", "test-reviewer",
+    ),
+    "bug-fix": ("leader", "frontend-developer", "backend-developer", "tester", "reviewer"),
+}
+
 
 def as_list(data) -> list:
     """Normalise a list endpoint response into a list of dicts."""
@@ -111,6 +124,29 @@ def resolve_config_path(requested: str | None) -> Path:
         print(f"[INFO] {DEFAULT_CONFIG.name} not found; using {EXAMPLE_CONFIG.name}")
         return EXAMPLE_CONFIG
     raise MulticaError(f"Neither {DEFAULT_CONFIG.name} nor {EXAMPLE_CONFIG.name} found")
+
+
+def select_starter(config: dict, starter: str) -> dict:
+    """Select matching workflow and members without changing the source config."""
+    stems = STARTER_STEMS[starter]
+    agents = {spec["stem"]: spec for spec in config["agents"]}
+    missing = set(stems) - agents.keys()
+    if missing:
+        raise MulticaError(f"Starter {starter}: missing agent stems in config: {', '.join(sorted(missing))}")
+    missing_templates = [stem for stem in stems if not (AGENTS_DIR / f"{stem}.md").is_file()]
+    if missing_templates:
+        raise MulticaError(f"Starter {starter}: missing agent templates: {', '.join(missing_templates)}")
+    instructions_file = f"squad/{starter}/squad.md"
+    if not resolve_template_file(instructions_file).is_file():
+        raise MulticaError(f"Starter instructions not found: {instructions_file}")
+    squad = dict(config.get("squad") or {})
+    squad.update(
+        name=f"{squad.get('name') or '软件开发小队'} [{starter}]",
+        description=f"Starter: {starter}",
+        instructions_file=instructions_file,
+        leader="leader",
+    )
+    return {**config, "squad": squad, "agents": [agents[stem] for stem in stems]}
 
 
 def read_instructions(path: Path) -> str:
@@ -452,6 +488,10 @@ def main() -> int:
         help=f"Bootstrap config JSON (default: {DEFAULT_CONFIG.name}; falls back to {EXAMPLE_CONFIG.name})",
     )
     parser.add_argument("--url", help="Multica base URL (or MULTICA_API_URL)")
+    parser.add_argument(
+        "--starter", choices=tuple(STARTER_STEMS),
+        help="Select workflow and members; append [starter] to the squad name (default: use config unchanged)",
+    )
     parser.add_argument("--token", help="API token (or MULTICA_API_TOKEN)")
     parser.add_argument("--runtime", help="Agent runtime_id for created agents (auto-detected)")
     parser.add_argument(
@@ -473,6 +513,8 @@ def main() -> int:
 
     try:
         config = load_config(resolve_config_path(args.config))
+        if args.starter:
+            config = select_starter(config, args.starter)
         workspace = resolve_workspace(args.workspace)
         client = MulticaClient.from_env(args.url)
         if args.token:
@@ -489,6 +531,8 @@ def main() -> int:
             return 1
 
     print(f"Workspace: {workspace}  (dry-run: {args.dry_run})")
+    if args.starter:
+        print(f"Starter: {args.starter}  ({len(config['agents'])} agents)")
 
     templates = load_template_skills()
     print(f"Found {len(templates)} skills in templates/skills")

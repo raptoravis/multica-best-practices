@@ -5,6 +5,8 @@
 
 ## 流程
 
+自动建队：在仓库根目录运行 `.\launch.ps1 -Starter bug-fix`，默认预览 5 人组合；加 `-Mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
+
 ```text
 Bug Issue
   ↓ 确定影响面（前端? 后端?）

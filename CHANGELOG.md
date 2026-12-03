@@ -3,6 +3,27 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.21 - 2026-12-03 · 启动配置本地化 / Keep launch settings local
+
+### Changed / 变更
+
+- `launch.ps1` 的 API Token、服务地址和 workspace 改从环境变量或被 Git 忽略的 `config.local.json` 提供；启动脚本读取本地 `api_token`，已有环境 Token 优先，避免在可共享脚本中硬编码凭据和真实 workspace。/ Supply launch credentials, base URL and workspace through environment variables or the git-ignored local config. The launcher reads local `api_token` with environment-token precedence, keeping credentials and real workspace values out of shared code.
+
+## v0.0.20 - 2026-12-03 · 默认小队指令与名单对齐 / Align default squad instructions and members
+
+### Changed / 变更
+
+- 默认 `squad-bootstrap.example.json` 保留现有 15 人名单，指令改用 `software-development-reviewed/squad.md`，消除普通开发指令搭配专职 Reviewer 名单的错配。同步现有本地配置的指令路径；`launch.ps1` 默认的 9 人普通开发选择不变。/ Keep the example's 15-agent roster and pair it with reviewed instructions, correcting the mismatch. Align the existing local config's instructions as well; preserve the launcher's regular development default of 9 agents.
+- 同步中英文入口说明及现有验证用例，明确 Python 按配置运行与 PowerShell 显式选择 Starter 的区别。/ Update bilingual instructions and existing checks to clarify config-based Python runs and explicit Starter selection in PowerShell.
+
+## v0.0.19 - 2026-12-03 · 启动脚本选择 Starter / Select a Starter from the launcher
+
+### Added / 新增
+
+- `launch.ps1` 新增 `-Starter software-development|software-development-reviewed|bug-fix`，默认普通开发；保留默认 `dry-run` 与显式 `-Mode run`。/ Add Starter selection, defaulting to regular development; preserve preview by default and explicit execution.
+- `bootstrap_squad.py --starter` 同时选择小队指令及成员组合（9 / 15 / 5 人），保留成员的配置与技能绑定；小队名附加 Starter 后缀，避免不同组合互相覆盖，不自动移除旧小队或成员。不传该参数时保持原配置行为。/ Select matching instructions and 9 / 15 / 5 members while preserving their configured settings and skills. Suffix squad names by Starter to separate workflows, without removing old squads or members. Omit the option to keep existing config behavior.
+- 初始化 BMad 7.1.0 项目运行时和配置，规划产物存放在 `_bmad-output/`，个人设置由生成的 ignore 规则排除。/ Initialize the BMad 7.1.0 project runtime and config, with planning output under `_bmad-output/` and generated ignore rules for personal settings.
+
 ## v0.0.18 - 2026-12-03 · 启动脚本恢复工作目录 / Restore launch script working directory
 
 ### Changed / 变更

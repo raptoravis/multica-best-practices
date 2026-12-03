@@ -9,6 +9,35 @@ Optional automation that pushes this repo's templates to your Multica workspace 
 
 ## 一键建队（推荐入口）/ One-shot bootstrap
 
+仓库根目录的 [`launch.ps1`](../../launch.ps1) 支持选择 Starter，默认 `software-development` 和 `dry-run`。/ The root launcher selects a Starter and defaults to `software-development` with `dry-run`.
+
+启动前设置 `MULTICA_API_TOKEN`、`MULTICA_API_URL`、`MULTICA_WORKSPACE`，或创建已被 Git 忽略的 `scripts/multica-sync/config.local.json`。启动脚本可读取其中的 `api_token`，已有环境 Token 优先；Python 直接调用仍使用环境变量认证。/ Set these environment variables before launching, or create the git-ignored local config below. The launcher reads `api_token` with environment-token precedence; direct Python calls still authenticate through environment variables.
+
+```json
+{
+  "api_token": "YOUR_API_TOKEN",
+  "base_url": "https://multica.example.com",
+  "workspace": "<workspace-slug>"
+}
+```
+
+```powershell
+.\launch.ps1                                              # 普通开发预览 / preview regular development
+.\launch.ps1 -Starter software-development-reviewed       # 专职评审开发预览 / preview dedicated review
+.\launch.ps1 -Starter bug-fix                              # Bug 修复预览 / preview bug fixing
+.\launch.ps1 -Starter software-development-reviewed -Mode run  # 实际同步 / synchronize
+```
+
+| Starter | 成员 / Members |
+| --- | --- |
+| `software-development` | 9：常规角色 + 通用 Reviewer / regular roles + general Reviewer |
+| `software-development-reviewed` | 15：上述角色 + 6 位专职 Reviewer / above + 6 dedicated Reviewers |
+| `bug-fix` | 5：Leader / FrontendDev / BackendDev / Tester / Reviewer |
+
+选择 Starter 会同时切换小队指令、成员和对应技能，并使用 `<配置的小队名> [<starter>]` 作为小队名称，避免不同编排互相覆盖。已有 Agent 按名称复用，旧小队及其成员不会自动删除。/ Selecting a Starter switches instructions, members, and their skills together. The squad name becomes `<configured squad name> [<starter>]` to keep workflows separate. Existing agents are reused by name; old squads and members are not removed.
+
+`launch.ps1` 使用示例配置；Python 入口也支持 `--starter`，可与自定义 `--config` 组合，配置须包含该 Starter 所需的成员定义。未传 `--starter` 时保留原配置及小队名称。/ The launcher uses the example config. Python also accepts `--starter` with a custom `--config` containing the required member definitions. Omitting `--starter` preserves the original config and squad name.
+
 `bootstrap_squad.py` 按依赖顺序跑完 5 步，以**名称**为对齐键（已存在则更新、缺失才创建），
 因此不必把任何 UUID 提交进仓库：
 
@@ -18,7 +47,7 @@ Optional automation that pushes this repo's templates to your Multica workspace 
 4. **members** — `POST /api/squads/{id}/members`（`member_type=agent` + `role`）
 5. **bindings** — `POST /api/agents/{id}/skills/add`（ensure，追加）或 `PUT /api/agents/{id}/skills`（replace，精确覆盖）
 
-最快只需两条命令 —— 不传 `--config` 时会自动使用内置的 `squad-bootstrap.example.json`（15 个角色 + 各自挂载的 skills）：
+以下 Python 命令不传 `--starter` 时按配置运行：优先使用本地 `squad-bootstrap.json`，不存在时使用内置的 `squad-bootstrap.example.json`，后者已将 `software-development-reviewed` 指令与 15 人名单及对应技能配套。根目录 `launch.ps1` 默认显式选择 `software-development`，将指令与名单一起切为 9 人组合。/ Without `--starter`, Python uses the local config first, otherwise the bundled example, which pairs the reviewed workflow with 15 agents and their skills. The root launcher explicitly selects regular development by default, switching both instructions and membership to 9 agents.
 
 ```powershell
 cd scripts/multica-sync
@@ -41,6 +70,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 
 ```powershell
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --sync-skills all
+python bootstrap_squad.py --workspace <workspace-slug> --starter bug-fix --dry-run
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --bind-mode replace
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --only tester
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --write-mapping agent-mapping.json
@@ -50,6 +80,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 | --- | --- |
 | `--workspace` | workspace slug 或 UUID（也可用 `MULTICA_WORKSPACE`） |
 | `--config` | 引导配置，默认 `squad-bootstrap.json` |
+| `--starter` | `software-development` / `software-development-reviewed` / `bug-fix`；同时选择指令和成员，不传则保持配置 / select instructions and members; omit to keep config |
 | `--sync-skills` | `needed`（默认，仅配置引用到的）/ `all`（全部模板 skill）/ `none` |
 | `--bind-mode` | `ensure`（默认，追加缺失绑定）/ `replace`（精确覆盖为该列表） |
 | `--runtime` | 创建 agent 用的 runtime_id；不填则自动探测 |

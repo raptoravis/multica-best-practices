@@ -227,6 +227,8 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
+在仓库根目录也可使用 [`launch.ps1`](./launch.ps1)：默认普通开发（9 人）预览；`-Starter software-development-reviewed` 选择专职评审开发（15 人），`-Starter bug-fix` 选择修复小队（5 人），加 `-Mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+
 [`scripts/multica-sync`](./scripts/multica-sync) 把本仓库模板一次性推到你的 workspace：
 **导入 skills → 创建/更新 agents → 创建小队 → 加成员 → 绑定 skills**。
 幂等（可反复跑）、以**名称**对齐（不用填任何 UUID）、仅依赖 Python 3.9+ 标准库。
@@ -241,7 +243,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # 先预览�
 python bootstrap_squad.py --workspace <workspace-slug>             # 一条命令建好整套
 ```
 
-就这两条命令：默认用内置的 `squad-bootstrap.example.json`（15 个角色 + 各自挂载的 skills）。
+未创建本地 `squad-bootstrap.json` 时，以上命令使用内置的 `squad-bootstrap.example.json`：`software-development-reviewed` 指令与 15 个角色及各自挂载的 skills 配套。根目录 `launch.ps1` 则默认通过 `-Starter software-development` 选择匹配的普通开发指令与 9 人组合。
 想改角色或挂载时，复制一份再改：
 
 ```powershell

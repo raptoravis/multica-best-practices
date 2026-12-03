@@ -1,14 +1,22 @@
 param(
     [ValidateSet('dry-run', 'run')]
-    [string]$Mode = 'dry-run'
+    [string]$Mode = 'dry-run',
+
+    [ValidateSet('software-development-reviewed', 'software-development', 'bug-fix')]
+    [string]$Starter = 'software-development'
 )
 
 Push-Location -LiteralPath (Join-Path $PSScriptRoot 'scripts/multica-sync') -ErrorAction Stop
 try {
-    $env:MULTICA_API_TOKEN = "mul_ae946cd151037e8a78c9947e7788f3a29ad2efa0"                           # 你的 API Token
-    $env:MULTICA_API_URL   = "https://api.multica.ai"  # 你的 Multica 地址
-
-    $pythonArgs = @('bootstrap_squad.py', '--workspace', 'dokiworlds', '--config', 'squad-bootstrap.example.json')
+    $localConfigPath = Join-Path (Get-Location) 'config.local.json'
+    if (Test-Path -LiteralPath $localConfigPath) {
+        $localConfig = Get-Content -LiteralPath $localConfigPath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if (-not $env:MULTICA_API_TOKEN -and $localConfig.api_token) {
+            $env:MULTICA_API_TOKEN = $localConfig.api_token
+        }
+    }
+    $pythonArgs = @('bootstrap_squad.py', '--config', 'squad-bootstrap.example.json')
+    $pythonArgs += @('--starter', $Starter.ToLowerInvariant())
     if ($Mode -eq 'dry-run') {
         $pythonArgs += '--dry-run'
     }

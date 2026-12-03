@@ -5,6 +5,8 @@
 
 ## 团队
 
+自动建队：在仓库根目录运行 `.\launch.ps1 -Starter software-development`，默认预览 9 人组合；加 `-Mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
+
 ```text
                 Leader
                   │

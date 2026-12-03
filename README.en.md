@@ -227,6 +227,8 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
+From the repository root, [`launch.ps1`](./launch.ps1) defaults to a regular development preview (9 agents). Use `-Starter software-development-reviewed` for dedicated review (15 agents), or `-Starter bug-fix` for fixes (5 agents); add `-Mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+
 [`scripts/multica-sync`](./scripts/multica-sync) pushes this repo's templates to your workspace in one shot:
 **import skills → create/update agents → create squad → add members → bind skills**.
 It is idempotent (re-runnable), joins everything **by name** (no UUIDs to fill in), and needs only the Python 3.9+ standard library.
@@ -241,7 +243,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # preview fir
 python bootstrap_squad.py --workspace <workspace-slug>             # one command builds everything
 ```
 
-That's it — it uses the bundled `squad-bootstrap.example.json` (15 roles with their skills) by default.
+Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bootstrap.example.json`: `software-development-reviewed` instructions paired with 15 roles and their skills. The root `launch.ps1` instead defaults to `-Starter software-development`, selecting matching regular development instructions and 9 agents.
 To customise roles or mounts, copy it first:
 
 ```powershell

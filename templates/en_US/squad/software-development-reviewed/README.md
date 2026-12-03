@@ -4,6 +4,10 @@ Extends `software-development` by giving **every regular producing role except L
 
 ## When to use
 
+Automatic setup: run `.\launch.ps1 -Starter software-development-reviewed` from the repository root to preview the 15-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+
+The bundled `squad-bootstrap.example.json` also pairs this Starter's instructions with 15 agents; direct Python calls use this combination when no local config is present.
+
 - You need more than "the process completed"—you need artifacts that are themselves professional and defensible.
 - The team holds high professional bar for architecture design, UI, requirements, frontend/backend implementation, and test artifacts.
 - You want professional review opinions **independent of the implementer**, unified and dispatched by the Leader in a fix-and-re-review loop.

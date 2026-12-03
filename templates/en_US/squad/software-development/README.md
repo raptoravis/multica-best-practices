@@ -5,6 +5,8 @@
 
 ## Team
 
+Automatic setup: run `.\launch.ps1 -Starter software-development` from the repository root to preview the 9-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+
 ```text
                 Leader
                   │

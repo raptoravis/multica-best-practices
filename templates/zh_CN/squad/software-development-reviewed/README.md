@@ -4,6 +4,10 @@
 
 ## 什么时候用
 
+自动建队：在仓库根目录运行 `.\launch.ps1 -Starter software-development-reviewed`，默认预览 15 人组合；加 `-Mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
+
+内置 `squad-bootstrap.example.json` 同样配套本 Starter 的指令和 15 人名单；直接调用 Python 入口且未使用本地配置时也会使用这套组合。
+
 - 你需要的不只是「流程走完了」，还要「产物本身专业、经得起推敲」。
 - 团队对架构设计、UI、需求、前端/后端实现、测试产物有较高的专业把关要求。
 - 希望专业评审意见**独立于实现者**，并由 Leader 统一收敛、指派修改、循环复审。
