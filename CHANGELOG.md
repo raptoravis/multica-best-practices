@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.18 - 2026-12-03 · 启动脚本恢复工作目录 / Restore launch script working directory
+
+### Changed / 变更
+
+- `launch.ps1` 按脚本位置定位同步目录，并在执行结束或发生异常后恢复调用时的工作目录。/ Resolve the sync directory relative to the script and restore the caller's working directory on completion or error.
+- `launch.ps1` 新增 `-Mode dry-run|run` 参数，默认预览，指定 `-Mode run` 执行实际同步。/ Add `-Mode dry-run|run`, defaulting to preview; use `-Mode run` for actual synchronization.
+
 ## v0.0.17 - 2026-09-10 · 命名对齐内网 + 删除 gate-setup + 公开 knowledge-base / Rename to internal names, drop gate-setup, publish knowledge-base
 
 ### Changed / 变更
