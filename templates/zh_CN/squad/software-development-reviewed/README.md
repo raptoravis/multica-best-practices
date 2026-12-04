@@ -6,6 +6,8 @@
 
 自动建队：在仓库根目录运行 `.\launch.ps1 -Starter software-development-reviewed`，默认预览 15 人组合；加 `-Mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
+默认小队名：`软件开发评审小队 [software-development-reviewed]`。
+
 内置 `squad-bootstrap.example.json` 同样配套本 Starter 的指令和 15 人名单；直接调用 Python 入口且未使用本地配置时也会使用这套组合。
 
 - 你需要的不只是「流程走完了」，还要「产物本身专业、经得起推敲」。

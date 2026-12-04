@@ -3,6 +3,39 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.25 - 2026-12-04 · 小队名称区分用途 / Distinguish squad names by workflow
+
+### Changed / 变更
+
+- 默认 Starter 小队名分别使用「软件开发小队」「软件开发评审小队」「修复小队」，保留 Starter 后缀与自定义名称。/ Give default Starters distinct display names while retaining Starter suffixes and custom names.
+- 只按当前完整名称创建或复用，不做旧名兼容或迁移。/ Create or reuse by current full names only, without legacy-name matching or migration.
+
+## v0.0.24 - 2026-12-04 · 启动复用 CLI 工作区 / Reuse the CLI workspace when launching
+
+### Changed / 变更
+
+- `launch.ps1` 在建队前读取 CLI 当前工作区并校验 UUID，统一传给 Python 与后续 Codex CLI 调用；普通启动也复用此行为，不再要求重复配置 workspace。无有效默认工作区时提前失败，保留普通启动的 PowerShell 5.1 支持。/ Read and validate the current CLI workspace before bootstrap, then use the same UUID for Python and Codex CLI calls. Apply this to regular launches too, removing duplicate workspace configuration; fail early when no valid workspace is available and preserve PowerShell 5.1 support for regular launches.
+
+## v0.0.23 - 2026-12-04 · 启动入口合并 Codex 参数设置 / Configure Codex arguments from the launcher
+
+### Added / 新增
+
+- `launch.ps1 -agent codex` 在建队成功后使用同一工作区和 API 配置，为 Codex runtime 的 Agent 设置原有执行参数；默认预检查，`-Mode run` 才备份、写入和验证。保留已有参数冲突检测与并发检查；支持 `-CliPath`，Codex 分支要求 PowerShell 7.3+。/ Configure Codex agent arguments after bootstrap using the same workspace and API settings. Default to preflight; run mode backs up, writes and verifies, preserving conflict and concurrency checks. Support explicit CLI paths; require PowerShell 7.3+ for this branch.
+
+### Changed / 变更
+
+- 建队过程中发生技能、Agent、小队、成员或技能绑定 API 错误时返回非零退出码，启动脚本停止后续 Codex 设置；备份写入失败也会中止更新。/ Return a nonzero bootstrap exit code on skill, agent, squad, membership or binding API errors so Codex setup stops; abort updates if backup writing fails.
+
+### Removed / 移除
+
+- 删除已合并的 `set-agent-codex-args.ps1`，不再硬编码工作区与 Agent ID；`multica-login.ps1` 保持仅登录和 slug 切换。/ Remove the standalone Codex argument script and its hardcoded workspace/agent IDs; keep the login script focused on authentication and slug switching.
+
+## v0.0.22 - 2026-12-04 · 登录脚本支持工作区 slug 参数 / Parameterize the login workspace slug
+
+### Added / 新增
+
+- `multica-login.ps1` 增加必填 `-wks-slug` 参数，登录成功后通过 `multica workspace switch` 选择工作区；登录或切换失败时停止后续命令。/ Add the required `-wks-slug` parameter, select the workspace after login, and stop subsequent commands if login or switching fails.
+
 ## v0.0.21 - 2026-12-03 · 启动配置本地化 / Keep launch settings local
 
 ### Changed / 变更

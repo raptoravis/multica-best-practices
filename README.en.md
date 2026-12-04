@@ -229,6 +229,12 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 From the repository root, [`launch.ps1`](./launch.ps1) defaults to a regular development preview (9 agents). Use `-Starter software-development-reviewed` for dedicated review (15 agents), or `-Starter bug-fix` for fixes (5 agents); add `-Mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
 
+For Codex, run `pwsh .\launch.ps1 -agent codex -Mode run` to configure the workspace's Codex agents after successful bootstrap (PowerShell 7.3+ required); omit `-Mode run` for preflight only. The login script continues to handle login and `-wks-slug` workspace switching.
+
+The launcher reuses the CLI workspace selected by the login script and passes its UUID to both bootstrap and Codex argument setup; no duplicate workspace setting is needed in `config.local.json`.
+
+The default names are `软件开发小队 [software-development]`, `软件开发评审小队 [software-development-reviewed]`, and `修复小队 [bug-fix]`. Squads are created or reused by current names only, without legacy-name compatibility.
+
 [`scripts/multica-sync`](./scripts/multica-sync) pushes this repo's templates to your workspace in one shot:
 **import skills → create/update agents → create squad → add members → bind skills**.
 It is idempotent (re-runnable), joins everything **by name** (no UUIDs to fill in), and needs only the Python 3.9+ standard library.

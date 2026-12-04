@@ -7,6 +7,8 @@
 
 Automatic setup: run `.\launch.ps1 -Starter bug-fix` from the repository root to preview the 5-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
+Default squad name: `修复小队 [bug-fix]`.
+
 ```text
 Bug Issue
   ↓ Determine the impact area (frontend? backend?)

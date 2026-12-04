@@ -36,6 +36,12 @@ Squad Instructions 里用 `@Architect` / `@FrontendDev` 等**角色前缀**指�
 
 > 这样「角色前缀」是 Squad 内的逻辑名，「`@角色-项目-成员标识`」是 workspace 内的物理名，二者通过小队配置桥接。
 
+## 自动建队的小队显示名
+
+`launch.ps1` 默认按 Starter 命名为 `软件开发小队 [software-development]`、`软件开发评审小队 [software-development-reviewed]`、`修复小队 [bug-fix]`。自定义配置名称仍保留为 `<配置名> [<starter>]`，Agent 继续按名称跨小队复用。
+
+只按当前完整名称创建或复用，不做旧名兼容。完整参数见[同步说明](../../scripts/multica-sync/README.md)。
+
 ## 为什么
 
 - Multica 里 Agent 名必须唯一；同一角色开多个实例是常态（多服务 / 多领域），所以名字要能区分。

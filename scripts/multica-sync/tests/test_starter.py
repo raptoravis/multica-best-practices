@@ -1,15 +1,76 @@
 import unittest
 import io
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bootstrap_squad as bootstrap
 
 
 class StarterTests(unittest.TestCase):
+    def test_starter_squad_names_are_reused_without_duplicates(self):
+        source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
+        for starter in bootstrap.STARTER_STEMS:
+            with self.subTest(starter=starter), redirect_stdout(io.StringIO()):
+                config = bootstrap.select_starter(source, starter)
+                client = Mock()
+                client.list_squads.return_value = [{"id": "existing-squad", "name": config["squad"]["name"]}]
+                for _ in range(2):
+                    self.assertEqual(bootstrap.ensure_squad(client, "test", config, {"leader": "leader-id"}, False), "existing-squad")
+                client.create_squad.assert_not_called()
+
+    def test_old_names_are_not_reused_or_renamed(self):
+        config = bootstrap.select_starter(bootstrap.load_config(bootstrap.EXAMPLE_CONFIG), "bug-fix")
+        client = Mock()
+        client.list_squads.return_value = [{"id": "old-id", "name": "软件开发小队 [bug-fix]"}]
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(bootstrap.ensure_squad(client, "test", config, {}, True), "dry-run")
+        self.assertIn("修复小队 [bug-fix]: create", output.getvalue())
+        client.update_squad.assert_not_called()
+        client.create_squad.assert_not_called()
+        client.create_squad.return_value = {"id": "new-id"}
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(bootstrap.ensure_squad(client, "test", config, {"leader": "leader-id"}, False), "new-id")
+        self.assertEqual(client.create_squad.call_args.args[1]["name"], "修复小队 [bug-fix]")
+        self.assertTrue(all(call.args[1] != "old-id" for call in client.update_squad.call_args_list))
+
+    def test_custom_squad_names_remain_unchanged(self):
+        config = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
+        config["squad"]["name"] = "My Project"
+        selected = bootstrap.select_starter(config, "bug-fix")
+        self.assertEqual(selected["squad"]["name"], "My Project [bug-fix]")
+
+    def test_partial_sync_failures_return_nonzero(self):
+        methods = ("create_skill", "update_skill", "create_agent", "update_agent_instructions",
+                   "update_squad", "add_squad_member", "list_agent_skills", "add_agent_skills", "set_agent_skills")
+        config = {"agents": [{"stem": "leader", "name": "Leader", "skills": ["test-skill"]}],
+                  "squad": {"name": "test-squad", "instructions_file": "squad/software-development/squad.md"}}
+        template = {"test-skill": {"name": "test-skill", "description": "", "content": "test", "files": []}}
+        for method in methods:
+            argv = ["bootstrap_squad.py", "--config", str(bootstrap.EXAMPLE_CONFIG),
+                    "--workspace", "test-workspace", "--bind-mode", "replace" if method == "set_agent_skills" else "ensure"]
+            with self.subTest(method=method), patch.object(sys, "argv", argv), patch.object(
+                bootstrap, "load_config", return_value=config
+            ), patch.object(bootstrap, "load_template_skills", return_value=template), patch.object(
+                bootstrap.MulticaClient, "from_env"
+            ) as factory, redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                client = factory.return_value
+                client.list_skills.return_value = [{"name": "test-skill", "id": "skill"}] if method == "update_skill" else []
+                client.create_skill.return_value = {"id": "skill"}
+                client.list_agents.return_value = [] if method == "create_agent" else [{"name": "Leader", "id": "agent"}]
+                client.create_agent.return_value = {"id": "agent"}
+                client.list_runtimes.return_value = [{"id": "runtime"}]
+                client.list_squads.return_value = [{"name": "test-squad", "id": "squad"}]
+                client.list_squad_members.return_value = []
+                client.list_agent_skills.return_value = []
+                getattr(client, method).side_effect = bootstrap.MulticaError("simulated failure")
+                self.assertEqual(bootstrap.main(), 1)
+                getattr(client, method).assert_called_once()
+                self.assertIn("simulated failure", errors.getvalue())
+                self.assertNotIn("Done:", output.getvalue())
+
     def test_cli_preview_creates_only_selected_agents_without_writes(self):
         for starter, count in ((None, 15), ("software-development", 9),
                                ("software-development-reviewed", 15), ("bug-fix", 5)):
@@ -46,6 +107,8 @@ class StarterTests(unittest.TestCase):
                 self.assertEqual({a["name"] for a in selected["agents"]}, names)
                 self.assertEqual(selected["squad"]["instructions_file"], f"squad/{starter}/squad.md")
                 self.assertTrue(selected["squad"]["name"].endswith(f"[{starter}]"))
+                labels = {"software-development": "软件开发小队", "software-development-reviewed": "软件开发评审小队", "bug-fix": "修复小队"}
+                self.assertEqual(selected["squad"]["name"], f"{labels[starter]} [{starter}]")
                 self.assertEqual(selected["agents"][0]["skills"], source["agents"][0]["skills"])
         self.assertEqual(len(source["agents"]), 15)
         self.assertEqual(source["squad"]["instructions_file"], "squad/software-development-reviewed/squad.md")

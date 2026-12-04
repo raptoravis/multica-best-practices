@@ -11,13 +11,14 @@ Optional automation that pushes this repo's templates to your Multica workspace 
 
 仓库根目录的 [`launch.ps1`](../../launch.ps1) 支持选择 Starter，默认 `software-development` 和 `dry-run`。/ The root launcher selects a Starter and defaults to `software-development` with `dry-run`.
 
-启动前设置 `MULTICA_API_TOKEN`、`MULTICA_API_URL`、`MULTICA_WORKSPACE`，或创建已被 Git 忽略的 `scripts/multica-sync/config.local.json`。启动脚本可读取其中的 `api_token`，已有环境 Token 优先；Python 直接调用仍使用环境变量认证。/ Set these environment variables before launching, or create the git-ignored local config below. The launcher reads `api_token` with environment-token precedence; direct Python calls still authenticate through environment variables.
+先运行 `.\multica-login.ps1 -wks-slug "your-workspace-slug"` 选择 CLI 默认工作区。`launch.ps1` 启动时通过 `multica workspace get --output json` 读取当前工作区，将同一 UUID 固定用于 Python 建队和 CLI 参数设置，不再从本地 `workspace` 或 `MULTICA_WORKSPACE` 选择目标。CLI 自身的 `MULTICA_WORKSPACE_ID` 环境变量仍按其规则优先于 profile 默认值。未配置有效工作区时会在建队前停止。/ Select the default CLI workspace with the login script first. The launcher reads the current CLI workspace once and passes the same UUID to bootstrap and argument setup, ignoring the old local workspace selector. The CLI's own workspace-ID environment override retains precedence over its profile default. An unavailable or invalid workspace stops the launcher before bootstrap.
+
+API 认证仍通过 `MULTICA_API_TOKEN`、`MULTICA_API_URL`，或已被 Git 忽略的 `scripts/multica-sync/config.local.json` 提供。启动脚本可读取其中的 `api_token`，已有环境 Token 优先；Python 直接调用仍使用环境变量认证。/ Supply API connection settings through these environment variables or the git-ignored config below. The launcher reads `api_token` with environment-token precedence; direct Python calls still authenticate through environment variables.
 
 ```json
 {
   "api_token": "YOUR_API_TOKEN",
-  "base_url": "https://multica.example.com",
-  "workspace": "<workspace-slug>"
+  "base_url": "https://multica.example.com"
 }
 ```
 
@@ -28,13 +29,26 @@ Optional automation that pushes this repo's templates to your Multica workspace 
 .\launch.ps1 -Starter software-development-reviewed -Mode run  # 实际同步 / synchronize
 ```
 
-| Starter | 成员 / Members |
-| --- | --- |
-| `software-development` | 9：常规角色 + 通用 Reviewer / regular roles + general Reviewer |
-| `software-development-reviewed` | 15：上述角色 + 6 位专职 Reviewer / above + 6 dedicated Reviewers |
-| `bug-fix` | 5：Leader / FrontendDev / BackendDev / Tester / Reviewer |
+使用 Codex 时可增加 `-agent codex`（此分支需要 PowerShell 7.3+）：/ For Codex, add `-agent codex` (requires PowerShell 7.3+):
 
-选择 Starter 会同时切换小队指令、成员和对应技能，并使用 `<配置的小队名> [<starter>]` 作为小队名称，避免不同编排互相覆盖。已有 Agent 按名称复用，旧小队及其成员不会自动删除。/ Selecting a Starter switches instructions, members, and their skills together. The squad name becomes `<configured squad name> [<starter>]` to keep workflows separate. Existing agents are reused by name; old squads and members are not removed.
+```powershell
+pwsh .\launch.ps1 -Starter software-development-reviewed -agent codex           # 建队与参数预检查 / preview
+pwsh .\launch.ps1 -Starter software-development-reviewed -agent codex -Mode run # 同步后设置参数 / sync and configure
+```
+
+启动脚本使用相同的 API 地址、Token 和工作区配置，在建队成功后为该工作区中使用 Codex runtime 的 Agent 设置 `-c sandbox_mode="danger-full-access" -c approval_policy="never"`。其他 runtime 不修改；省略 `-agent` 或传其他值时只建队。默认 `dry-run` 只预检查现有 Agent；`-Mode run` 才备份、更新和回读验证，新建 Agent 在此时一起处理。已有不同的非空参数会中止，避免覆盖。/ The launcher uses the same API connection and workspace as bootstrap, then configures only agents bound to Codex runtimes after bootstrap succeeds. Other runtimes remain unchanged; omitting `-agent` or using another value only bootstraps. Dry-run preflights existing agents; run mode backs up, updates and verifies arguments, including newly created agents. Conflicting existing arguments stop the update.
+
+CLI 优先使用 `-CliPath` 或 `MULTICA_CLI_PATH`，否则查找 PATH 与 Desktop 附带的 CLI。备份写入 `scripts/multica-sync/agent-args-backup-*.json`，已被 Git 忽略。/ CLI lookup uses the explicit path or environment setting first, then PATH and the Desktop bundle. Argument backups are git-ignored in the sync directory.
+
+| Starter | 默认小队名 / Default squad name | 成员 / Members |
+| --- | --- | --- |
+| `software-development` | `软件开发小队 [software-development]` | 9：常规角色 + 通用 Reviewer / regular roles + general Reviewer |
+| `software-development-reviewed` | `软件开发评审小队 [software-development-reviewed]` | 15：上述角色 + 6 位专职 Reviewer / above + 6 dedicated Reviewers |
+| `bug-fix` | `修复小队 [bug-fix]` | 5：Leader / FrontendDev / BackendDev / Tester / Reviewer |
+
+选择 Starter 会同时切换小队指令、成员和对应技能。默认配置按上表区分小队用途；自定义的配置名称仍使用 `<配置的小队名> [<starter>]`。已有 Agent 按名称复用，不会因切换 Starter 重复创建。/ Selecting a Starter switches instructions, members and their skills together. Default names distinguish each workflow as above; custom names retain the `<configured squad name> [<starter>]` format. Existing agents are reused by name across Starters.
+
+仅按当前完整名称创建或复用小队；不识别、迁移、重命名或删除旧名称的小队。/ Create or reuse squads by their current full names only; legacy names are not matched, migrated, renamed or deleted.
 
 `launch.ps1` 使用示例配置；Python 入口也支持 `--starter`，可与自定义 `--config` 组合，配置须包含该 Starter 所需的成员定义。未传 `--starter` 时保留原配置及小队名称。/ The launcher uses the example config. Python also accepts `--starter` with a custom `--config` containing the required member definitions. Omitting `--starter` preserves the original config and squad name.
 
@@ -91,6 +105,10 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 > Creating an agent requires a runtime — pass `--runtime` when none is visible.
 
 ## 认证 / Authentication
+
+Multica CLI 登录并选择工作区：在仓库根目录运行 `.\multica-login.ps1 -wks-slug "your-workspace-slug"`。`-wks-slug` 为必填参数；登录成功后解析 slug 并切换默认工作区。/ To sign in to the Multica CLI and select a workspace, run this command from the repository root. `-wks-slug` is required; the workspace is switched by slug after login succeeds.
+
+此脚本配置的是 Multica CLI；本目录的 Python 同步脚本仍按下文的环境变量或启动配置认证。/ This configures the Multica CLI; Python sync scripts authenticate using the environment variables or launcher settings described below.
 
 **方式 A — API Token（推荐）**
 

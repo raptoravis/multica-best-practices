@@ -6,6 +6,8 @@ Extends `software-development` by giving **every regular producing role except L
 
 Automatic setup: run `.\launch.ps1 -Starter software-development-reviewed` from the repository root to preview the 15-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
+Default squad name: `软件开发评审小队 [software-development-reviewed]`.
+
 The bundled `squad-bootstrap.example.json` also pairs this Starter's instructions with 15 agents; direct Python calls use this combination when no local config is present.
 
 - You need more than "the process completed"—you need artifacts that are themselves professional and defensible.

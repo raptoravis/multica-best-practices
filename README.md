@@ -229,6 +229,12 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 在仓库根目录也可使用 [`launch.ps1`](./launch.ps1)：默认普通开发（9 人）预览；`-Starter software-development-reviewed` 选择专职评审开发（15 人），`-Starter bug-fix` 选择修复小队（5 人），加 `-Mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
+使用 Codex 时运行 `pwsh .\launch.ps1 -agent codex -Mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数（需要 PowerShell 7.3+）；省略 `-Mode run` 只预检查。登录脚本仍只负责登录与 `-wks-slug` 工作区切换。
+
+启动脚本自动复用 `multica-login.ps1` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
+
+三个 Starter 的默认小队名分别为 `软件开发小队 [software-development]`、`软件开发评审小队 [software-development-reviewed]`、`修复小队 [bug-fix]`。仅按当前名称创建或复用，不做旧名兼容。
+
 [`scripts/multica-sync`](./scripts/multica-sync) 把本仓库模板一次性推到你的 workspace：
 **导入 skills → 创建/更新 agents → 创建小队 → 加成员 → 绑定 skills**。
 幂等（可反复跑）、以**名称**对齐（不用填任何 UUID）、仅依赖 Python 3.9+ 标准库。

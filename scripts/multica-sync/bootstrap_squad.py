@@ -67,6 +67,11 @@ STARTER_STEMS = {
     ),
     "bug-fix": ("leader", "frontend-developer", "backend-developer", "tester", "reviewer"),
 }
+STARTER_NAMES = {
+    "software-development": "软件开发小队",
+    "software-development-reviewed": "软件开发评审小队",
+    "bug-fix": "修复小队",
+}
 
 
 def as_list(data) -> list:
@@ -140,8 +145,10 @@ def select_starter(config: dict, starter: str) -> dict:
     if not resolve_template_file(instructions_file).is_file():
         raise MulticaError(f"Starter instructions not found: {instructions_file}")
     squad = dict(config.get("squad") or {})
+    base_name = squad.get("name") or "软件开发小队"
+    display_name = STARTER_NAMES[starter] if base_name == "软件开发小队" else base_name
     squad.update(
-        name=f"{squad.get('name') or '软件开发小队'} [{starter}]",
+        name=f"{display_name} [{starter}]",
         description=f"Starter: {starter}",
         instructions_file=instructions_file,
         leader="leader",
@@ -242,7 +249,7 @@ def ensure_skills(
             if skill_id:
                 resolved[name] = skill_id
         except MulticaError as e:
-            print(f"[FAIL] skill {name}: {e}")
+            raise MulticaError(f"skill {name}: {e}") from e
     return resolved
 
 
@@ -272,8 +279,7 @@ def ensure_agents(
         try:
             instructions = read_instructions(template_path)
         except OSError as e:
-            print(f"[FAIL] agent {stem}: {e}")
-            continue
+            raise MulticaError(f"agent {stem}: {e}") from e
 
         desired = [skill_ids[s] for s in spec.get("skills", []) if s in skill_ids]
 
@@ -286,8 +292,7 @@ def ensure_agents(
                     client.update_agent_instructions(workspace, agent_id, instructions)
                     print(f"[UPDATE] agent {name} ({agent_id})")
                 except MulticaError as e:
-                    print(f"[FAIL] agent {name}: {e}")
-                    continue
+                    raise MulticaError(f"agent {name}: {e}") from e
         else:
             body = {
                 "name": name,
@@ -306,15 +311,13 @@ def ensure_agents(
                 agent_id = "dry-run"
             else:
                 if not body["runtime_id"]:
-                    print(f"[FAIL] agent {name}: runtime_id required to create (pass --runtime)")
-                    continue
+                    raise MulticaError(f"agent {name}: runtime_id required to create (pass --runtime)")
                 try:
                     created = client.create_agent(workspace, body) or {}
                     agent_id = created.get("id") or ""
                     print(f"[CREATE] agent {name} ({agent_id or '?'})")
                 except MulticaError as e:
-                    print(f"[FAIL] agent {name}: {e}")
-                    continue
+                    raise MulticaError(f"agent {name}: {e}") from e
         if agent_id:
             resolved[stem] = agent_id
     return resolved
@@ -359,7 +362,7 @@ def ensure_squad(
             client.update_squad(workspace, squad_id, body)
             print(f"[UPDATE] squad {name} ({squad_id})")
         except MulticaError as e:
-            print(f"[FAIL] squad {name}: {e}")
+            raise MulticaError(f"squad {name}: {e}") from e
         return squad_id
 
     if dry_run:
@@ -385,7 +388,7 @@ def ensure_squad(
             client.update_squad(workspace, squad_id, {"instructions": instructions})
             print(f"[UPDATE] squad instructions ({len(instructions)} chars)")
         except MulticaError as e:
-            print(f"[WARN] squad instructions not applied: {e}")
+            raise MulticaError(f"squad instructions not applied: {e}") from e
     return squad_id
 
 
@@ -422,7 +425,7 @@ def ensure_members(
             client.add_squad_member(workspace, squad_id, agent_id, role=role)
             print(f"[ADD] member {stem} -> {agent_id} ({role or 'no role'})")
         except MulticaError as e:
-            print(f"[FAIL] member {stem}: {e}")
+            raise MulticaError(f"member {stem}: {e}") from e
 
 
 def ensure_bindings(
@@ -451,8 +454,7 @@ def ensure_bindings(
         try:
             current = as_list(client.list_agent_skills(workspace, agent_id))
         except MulticaError as e:
-            print(f"[FAIL] bind {stem}: cannot read current skills: {e}")
-            continue
+            raise MulticaError(f"bind {stem}: cannot read current skills: {e}") from e
         current_ids = {s.get("id") for s in current if s.get("id")}
 
         if mode == "replace":
@@ -463,7 +465,7 @@ def ensure_bindings(
                 client.set_agent_skills(workspace, agent_id, desired)
                 print(f"[SET] bind {stem}: {len(desired)} skills (replace)")
             except MulticaError as e:
-                print(f"[FAIL] bind {stem}: {e}")
+                raise MulticaError(f"bind {stem}: {e}") from e
             continue
 
         missing = [sid for sid in desired if sid not in current_ids]
@@ -474,10 +476,10 @@ def ensure_bindings(
             client.add_agent_skills(workspace, agent_id, missing)
             print(f"[BIND] {stem}: +{len(missing)} skills")
         except MulticaError as e:
-            print(f"[FAIL] bind {stem}: {e}")
+            raise MulticaError(f"bind {stem}: {e}") from e
 
 
-def main() -> int:
+def _bootstrap() -> int:
     utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Bootstrap a full Multica squad (skills + agents + squad + members + bindings)"
@@ -596,6 +598,14 @@ def main() -> int:
 
     print(f"\nDone: {len(skill_ids)} skills, {len(agent_ids)} agents, squad={squad_id}")
     return 0
+
+
+def main() -> int:
+    try:
+        return _bootstrap()
+    except (MulticaError, OSError, ValueError) as e:
+        print(f"[FAIL] {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

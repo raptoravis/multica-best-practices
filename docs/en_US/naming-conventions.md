@@ -36,6 +36,12 @@ Squad Instructions refer to members by the **role prefix** (`@Architect` / `@Fro
 
 > Thus the "role prefix" is the logical name inside the Squad, and `@role-project-member-id` is the physical name inside the workspace; the two are bridged by the squad configuration.
 
+## Display names in automatic squad setup
+
+The launcher defaults to `软件开发小队 [software-development]`, `软件开发评审小队 [software-development-reviewed]`, and `修复小队 [bug-fix]`. Custom config names remain `<configured name> [<starter>]`; agents continue to be reused by name across squads.
+
+Create or reuse squads by their current full names only, without legacy-name compatibility. See [sync instructions](../../scripts/multica-sync/README.md).
+
 ## Why
 
 - In Multica, Agent names must be unique; multiple instances of the same role are the norm (multi-service / multi-domain), so names must be distinguishable.

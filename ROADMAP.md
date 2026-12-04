@@ -33,6 +33,9 @@ Software Development Starter
 
 - [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5-agent squads by Starter
 - [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15-agent roster
+- [x] 启动入口通过 `-agent codex` 合并 Codex Agent 参数预检查、备份和验证 / consolidate Codex argument preflight, backup and verification in the launcher
+- [x] 启动入口复用 CLI 默认工作区，建队与参数设置使用同一 UUID / reuse the current CLI workspace consistently across bootstrap and argument setup
+- [x] 按 Starter 区分小队显示名，仅按当前名称创建或复用 / distinguish Starter display names and create or reuse by current names only
 - [x] Starter-first 结构：`templates/` 为唯一入口 / Starter-first structure with `templates/` as the only entry
 - [x] Bug Fix Starter（跳过 Architect 的最小组合示范）/ minimal combo that skips Architect
 - [x] 前后端拆分 + 条件路由（任意角色可缺失，Issue 声明「涉及端」）/ frontend/backend split with conditional routing
