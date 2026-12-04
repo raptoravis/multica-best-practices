@@ -36,6 +36,7 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | 参数 / Parameter | 行为 / Behavior |
 | --- | --- |
 | `--mode` | 默认 `dry-run` 只读；`run` 初始化；`status/start/stop` 仅生命周期；`opt-in` 仅接入指定团队任务 / default read-only preview; setup; lifecycle only; explicit task enrollment |
+| `--output-lang` | `chs` 默认中文，`en` 英文；仅控制当次终端及帮助，不从模板缓存推断，不保存为下次默认值 / default Chinese chs or English en; per-run output/help, independent of template cache |
 | 终端交互 / Terminal input | `run` 只收集账号 / 目标信息与首次建议确认，Token 隐藏输入；已有仓库不重复问项目字段 / run collects account/target settings and one initial recommendation choice; cached repos skip project questions |
 | `--configure-context` | `run` 终端中用编号完善待确认项目事实；默认 false，未知可延后，不执行产品命令 / numbered terminal completion in run; default false, defer unknowns, never execute product commands |
 | `--repo` | 每个仓库重复传一次 `--repo`，省略时复用缓存或终端输入 / repeat once per product path; reuse cache or prompt when omitted |
@@ -45,7 +46,7 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | `--bridge` | 自动建开发与修复两队并配置接口；省略复用已保存选择；`--no-bridge` 明确关闭本次配置中的桥接 / both Squads and interface; reuse saved choice when omitted; explicit false opts out |
 | `--api-url` | 显式 API 地址优先于环境与本地配置；自建无需改 JSON / explicit API URL overrides environment/local config |
 | `--cli-path` / `--python-path` | 覆盖 CLI 路径或 Python 解释器；默认复用当前解释器，不使用旧缓存中的解释器路径 / explicit CLI/interpreter overrides; current interpreter by default, not a cached executable |
-| `--language` | `zh_CN` 默认或 `en_US`，用于本次模板同步与上下文 / template and context language |
+| `--language` | 省略时复用缓存，首次 `zh_CN`；仅用于模板与上下文，终端语言另用 output-lang / reuse cached template/context language, fresh default zh_CN; output language is separate |
 | `--agent codex` | 显式请求原 launcher 的工作区 Codex 参数设置；接口创建前处理；不会自动启用 / explicit workspace-wide Codex argument option, processed before interface provisioning |
 | `--start-daemon` / `--start-bridge` | 仅显式启动；不注册开机任务；`--mode start` 无服务开关时启动已有桥接 / start only on request, no boot registration; start mode defaults to existing bridge |
 | `--issue` | 用已有桥接配置预览 / 接入指定活动任务 / preview or enroll an active task against fixed bridge config |
@@ -53,6 +54,8 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 默认项目初始化为“自动扫描 → 简短建议 → 回车继续”：复用已有声明与可靠证据，建议项目标识和分支约定，未知测试 / 平台事实保留 `PENDING`。每个新仓库只需一次上下文方案确认，不要求用户填写字段清单；已缓存仓库重复运行不问，没有新证据时字节不变。无终端默认采用安全建议并记录待确认项，认证 / 目标参数仍须具备；预览不写入并报告缺项。/ Default project onboarding scans evidence and presents one recommendation choice. Reuse confirmed declarations, suggest identifiers/conventions and keep unknown testing/platform facts PENDING. Cached repeats ask nothing and preserve bytes without new evidence. Headless default runs use safe recommendations; authentication/targets remain required. Preview stays read-only and reports gaps.
 
 需要完善时运行 `python multica-setup.py --mode run --configure-context`。编号问题使用项目用途、是否已有测试、是否由本仓库承担等业务语言；回车 / 不清楚可继续保留待确认，仅自定义项需要具体输入。只有明确选择不适用才写带原因的 `N/A`；缺少测试文件不会自动变为 N/A，未知单测不会被写成占位命令。高级字段帮助、有效输入校验与凭据仅变量名的规则仍保留。/ Use configure-context for numbered business questions. Enter/unknown may defer facts; only custom choices need exact text. Record reasoned N/A only after explicit responsibility choices, never from absent files, and never invent a unit-test command. Advanced help/validation and variable-name-only credential rules remain.
+
+认证以实际只读 API 查询为准：原生 `auth status` 即使凭据过期也可能返回 0，不能把退出码当作有效登录证据。原生 CLI 3 对应认证 / 权限拒绝；入口会显示失败操作、类别及下一步，初始工作区发现阶段可隐藏重输 Token；身份和选择建立后认证失败会停止以重新验证。其他错误分别分类，原始 HTTP、Agent / MCP 记录保持隐藏。新凭据仅在验证和正常 preflight 完成后安全保存；只读 / 无终端 / 取消路径不改原配置，也不重置 CLI profile。/ Validate authentication with a real read-only API query: auth status can exit0 for expired credentials. Native exit3 indicates auth/permission rejection. Initial workspace discovery supports masked replacement; auth failures after identity/selection stop for fresh validation with operation/category/remedy diagnostics; other failure types stay distinct and raw HTTP/Agent/MCP records remain hidden. Persist explicit validated replacements only after preflight; preview/headless/cancel paths preserve settings and CLI profiles.
 
 初始化可完成而执行仍因待确认项目事实 `BLOCKED`；`STATIC_OK` 只描述必要元信息齐全，不代表命令已运行、CI 已接通或角色宿主已通过验证。建议项目标识和分支约定也不证明既有 CI / 部署映射。所有仓库方案在写入前收集，取消、并发修改、冲突及不安全路径继续保留原数据并停止。/ Initialization may finish while pending project facts keep execution BLOCKED. STATIC_OK concerns required metadata only, not executed commands, connected CI or verified hosts. Suggested IDs/conventions are not verified deployment mappings. Gather choices before writes and preserve cancellation/race/conflict/path guards.
 

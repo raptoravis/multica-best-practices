@@ -153,9 +153,12 @@ class CLI:
             raise BridgeError("CLI returned invalid JSON; raw output suppressed.") from None
 
     def check_version(self, workspace):
-        version = self.call(workspace, ["--version"], raw=True)
-        if not re.match(r"multica 0\.14\.0(?:\s|$)", version):
-            raise BridgeError("Only Multica CLI 0.14.0 is supported; check flags before upgrading.")
+        version = self.call(workspace, ['--version'], raw=True)
+        match = re.match(r'^multica\s+v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?(?:\s|$)', version)
+        core = tuple(int(part) for part in match.groups()[:3]) if match else None
+        if core is None or core < (0, 14, 0) or (core == (0, 14, 0) and match.group(4)):
+            raise BridgeError('Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.')
+
 
     def issues(self, workspace):
         offset, found, fingerprints = 0, {}, set()

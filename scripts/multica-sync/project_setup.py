@@ -289,6 +289,44 @@ def context_help_reference():
             + '\n\n'.join(context_guidance(key) for key in CONTEXT_FIELDS))
 
 
+def localized_guidance(key, console, allow_defer=False):
+    label, meaning, examples = CONTEXT_HELP[key]
+    label = label.split(' / ')[0 if console.language == 'chs' else 1]
+    if key == 'layout':
+        meaning = console.text('monorepo=多包或多项目同仓；frontend=前端仓；backend=后端仓；fullstack=单个全栈应用同仓；other=其他结构。',
+                               'monorepo=multiple packages or projects; frontend=frontend only; backend=backend only; fullstack=one app with frontend and backend; other=another layout.')
+    else:
+        meaning = meaning.split(' / ')[0 if console.language == 'chs' else 1]
+    chinese_na = {
+        'service': '本项目不单独部署', 'ui_test_path': 'UI 测试由前端仓库负责',
+        'api_test_path': 'API 测试由后端仓库负责', 'related_repos': '单仓库',
+        'local_draft_path': '草稿保存在团队平台', 'project_id': '无 API 测试平台',
+        'install': '仅标准库', 'lint': '未配置静态检查', 'build': '解释型源码',
+        'e2e': '未配置端到端测试', 'ui_login': '无需 UI 登录',
+        'api_credentials': '无 API 测试平台',
+    }
+    examples = [value for value in examples if not value.startswith('N/A:')]
+    if key in chinese_na:
+        examples.append('N/A: ' + chinese_na[key] if console.language == 'chs' else next(
+            (value[5:] for value in CONTEXT_HELP[key][2] if value.startswith('N/A:') and not any('\u4e00' <= c <= '\u9fff' for c in value)), 'not applicable'))
+        if console.language == 'en':
+            examples[-1] = 'N/A: ' + examples[-1]
+
+    rules = console.text('Enter 暂缓。' if allow_defer else '无默认值；Enter 无效。',
+                         'Enter defers.' if allow_defer else 'No default; Enter is invalid.')
+    rules += ' ' + (console.text('不适用时填写 N/A: 原因；单独 N/A 无效。', 'Use N/A: reason when inapplicable; bare N/A is invalid.')
+                    if key not in ('layout', 'unit_test', 'deploy_branch', 'feature_branch') else
+                    console.text('须填写具体值，不接受 N/A。', 'A concrete value is required; N/A is invalid.'))
+    if key in ('ui_login', 'api_credentials'):
+        rules += ' ' + console.text('仅填大写环境变量名，绝不填凭据值。', 'Uppercase environment variable names only, never actual credential values.')
+    return key + ' — ' + label + '\n  ' + meaning + '\n  ' + rules + '\n' + '\n'.join('  ' + value for value in examples)
+
+
+def localized_help(console):
+    return console.text('高级字段与执行要求\n普通初始化保留未知事实为 PENDING；--configure-context 可稍后补齐。',
+                        'Advanced fields and execution requirements\nOrdinary setup leaves unknown facts as PENDING; use --configure-context to complete them later.') + '\n\n' + '\n\n'.join(localized_guidance(key, console) for key in CONTEXT_FIELDS)
+
+
 def context_slots(text):
     """Known value spans only; never interpret arbitrary Markdown as executable data."""
     result = {key: [] for key in CONTEXT_FIELDS + ('manifest_path',)}
@@ -494,11 +532,12 @@ BRANCH_DEFAULTS = {'deploy_branch': 'release/<ISSUE-KEY>-<slug>',
                    'feature_branch': 'feature/<ISSUE-KEY>-<side>-<slug>'}
 
 
-def onboarding_label(key):
+def onboarding_label(key, console=None):
     labels = {'layout': '仓库用途 / Repo purpose', 'service': '项目标识 / Project identifier',
               'deploy_branch': '部署分支约定 / Deploy branch convention',
               'feature_branch': '功能分支约定 / Feature branch convention'}
-    return labels.get(key, CONTEXT_HELP[key][0])
+    label = labels.get(key, CONTEXT_HELP[key][0])
+    return label.split(' / ')[0 if console.language == 'chs' else 1] if console else label
 
 
 def project_recommendation(root):
@@ -534,26 +573,37 @@ def recommended_completion(plan):
     return adopted
 
 
-def guided_completion(plan, index=1):
+def guided_completion(plan, index=1, console=None):
     """Business choices; unknown never means not applicable or passing tests."""
+    def text(chinese, english):
+        return console.text(chinese, english) if console else (
+            english if '%' in english else chinese + ' / ' + english)
+
+    emit = console.print if console else print
+
+    def prompt(chinese, english, values):
+        if console:
+            return console.prompt(chinese % values, english % values)
+        return input(english % values)
+
     def choose(label, options):
-        print(label)
+        emit(label)
         for number, (description, _) in enumerate(options, 1):
-            print('  %d. %s' % (number, description))
+            emit('  %d. %s' % (number, description))
         while True:
-            answer = input('Repo #%d choice / 选择 [Enter=unknown / 未知, q=cancel / 取消]: ' % index).strip().lower()
+            answer = prompt('仓库 #%d 选择 [Enter=未知, q=取消]: ', 'Repo #%d choice [Enter=unknown, q=cancel]: ', index).strip().lower()
             if answer == 'q':
                 raise KeyboardInterrupt()
             if not answer:
                 return None
             if answer.isdigit() and 1 <= int(answer) <= len(options):
                 return options[int(answer) - 1][1]
-            print('请选择一个编号 / Choose one number.')
+            emit(text('请选择一个编号', 'Choose one number.'))
 
     def custom(key):
-        print(context_guidance(key, allow_defer=True))
+        emit(localized_guidance(key, console, allow_defer=True) if console else context_guidance(key, allow_defer=True))
         while True:
-            answer = input('Repo #%d custom %s [Enter=defer, q=cancel]: ' % (index, key)).strip()
+            answer = prompt('仓库 #%d 自定义 %s [Enter=暂缓, q=取消]: ', 'Repo #%d custom %s [Enter=defer, q=cancel]: ', (index, key)).strip()
             if answer.lower() == 'q':
                 raise KeyboardInterrupt()
             if not answer:
@@ -561,7 +611,7 @@ def guided_completion(plan, index=1):
             try:
                 return validate_context_value(plan['root'], key, answer)
             except SetupError as error:
-                print('无效 / Invalid: ' + str(error))
+                emit(text('无效: ', 'Invalid: ') + (console.error(str(error)) if console else str(error)))
 
     def adopt(key, value):
         if value == 'CUSTOM':
@@ -577,86 +627,95 @@ def guided_completion(plan, index=1):
             if key not in plan['missing']:
                 plan['missing'].append(key)
     if 'layout' in plan['missing']:
-        adopt('layout', choose('这个仓库主要做什么？ / What does this repo contain?', [
-            ('用户界面 / UI', 'frontend'), ('API 或后端服务 / API or backend', 'backend'),
-            ('一个含前后端的应用 / One integrated app', 'fullstack'),
-            ('多个应用或包 / Multiple apps or packages', 'monorepo'),
-            ('其他结构 / Other', 'other'), ('暂不确定 / Unknown', None)]))
+        adopt('layout', choose(text('这个仓库主要做什么？', 'What does this repo contain?'), [
+            (text('用户界面', 'UI'), 'frontend'), (text('API 或后端服务', 'API or backend'), 'backend'),
+            (text('一个含前后端的应用', 'One integrated app'), 'fullstack'),
+            (text('多个应用或包', 'Multiple apps or packages'), 'monorepo'),
+            (text('其他结构', 'Other'), 'other'), (text('暂不确定', 'Unknown'), None)]))
     if 'service' in plan['missing']:
         recommendation = project_recommendation(plan['root'])
-        adopt('service', choose('项目标识建议 / Project identifier proposal: ' + recommendation, [
-            ('采用建议 / Use proposal', recommendation), ('自定义 / Custom', 'CUSTOM'),
-            ('不单独部署 / Not independently deployed', 'N/A: this project is not independently deployed'),
-            ('暂不确定 / Unknown', None)]))
+        adopt('service', choose(text('项目标识建议: ', 'Project identifier proposal: ') + recommendation, [
+            (text('采用建议', 'Use proposal'), recommendation), (text('自定义', 'Custom'), 'CUSTOM'),
+            (text('不单独部署', 'Not independently deployed'), 'N/A: this project is not independently deployed'),
+            (text('暂不确定', 'Unknown'), None)]))
     detected, _ = detect(plan['root'], argparse.Namespace())
-    for key, label in (('ui_test_path', 'UI 自动化测试 / UI automation'),
-                       ('api_test_path', 'API 测试 / API tests')):
+    for key, label in (('ui_test_path', text('UI 自动化测试', 'UI automation')),
+                       ('api_test_path', text('API 测试', 'API tests'))):
         if key not in plan['missing']:
             continue
         options = []
         if detected[key]['status'] != 'PENDING':
-            options.append(('采用检测到的已有目录 / Use detected existing directory', detected[key]['value']))
-        options += [('暂不知道目录 / Directory unknown', None),
-                    ('不由本仓库负责 / Not this repo responsibility',
+            options.append((text('采用检测到的已有目录', 'Use detected existing directory'), detected[key]['value']))
+        options += [(text('暂不知道目录', 'Directory unknown'), None),
+                    (text('不由本仓库负责', 'Not this repo responsibility'),
                      'N/A: ' + ('UI automation' if key == 'ui_test_path' else 'API tests') + ' is outside this repo responsibility'),
-                    ('自定义已有目录 / Custom existing directory', 'CUSTOM')]
+                    (text('自定义已有目录', 'Custom existing directory'), 'CUSTOM')]
         adopt(key, choose(label, options))
     if 'unit_test' in plan['missing']:
         options = []
         if detected['unit_test']['status'] != 'PENDING':
-            options.append(('采用检测命令 / Use detected command', detected['unit_test']['value']))
-        options += [('自定义真实命令 / Custom real command', 'CUSTOM'),
-                    ('暂不知道 / Unknown', None), ('尚未配置 / Not configured yet', None)]
-        adopt('unit_test', choose('单元测试（仅记录，不执行）/ Unit tests (recorded, never executed)', options))
+            options.append((text('采用检测命令', 'Use detected command'), detected['unit_test']['value']))
+        options += [(text('自定义真实命令', 'Custom real command'), 'CUSTOM'),
+                    (text('暂不知道', 'Unknown'), None), (text('尚未配置', 'Not configured yet'), None)]
+        adopt('unit_test', choose(text('单元测试（仅记录，不执行）', 'Unit tests (recorded, never executed)'), options))
     for key in BRANCH_DEFAULTS:
         if key in plan['missing']:
-            adopt(key, choose('分支命名建议 / Branch naming proposal: ' + BRANCH_DEFAULTS[key], [
-                ('采用约定 / Adopt convention', BRANCH_DEFAULTS[key]),
-                ('自定义 / Custom', 'CUSTOM'), ('暂不确定 / Unknown', None)]))
+            adopt(key, choose(text('分支命名建议: ', 'Branch naming proposal: ') + BRANCH_DEFAULTS[key], [
+                (text('采用约定', 'Adopt convention'), BRANCH_DEFAULTS[key]),
+                (text('自定义', 'Custom'), 'CUSTOM'), (text('暂不确定', 'Unknown'), None)]))
     optional = [key for key in plan['missing'] if key in OPTIONAL_CONTEXT]
-    if optional and choose('高级平台与可选信息 / Advanced platform and optional details', [
-            ('稍后补充 / Defer', None), ('逐项自定义 / Custom fields', 'CUSTOM')]) == 'CUSTOM':
+    if optional and choose(text('高级平台与可选信息', 'Advanced platform and optional details'), [
+            (text('稍后补充', 'Defer'), None), (text('逐项自定义', 'Custom fields'), 'CUSTOM')]) == 'CUSTOM':
         for key in optional:
             adopt(key, 'CUSTOM')
     plan['deferred'] = list(plan['missing'])
     return plan
 
 
-def onboard_completion(plan, interactive, index=1, cached=False, configure=False):
+def onboard_completion(plan, interactive, index=1, cached=False, configure=False, console=None):
     """One summary choice for a fresh repo; cached drafts require no input."""
     if configure:
-        return guided_completion(plan, index)
+        return guided_completion(plan, index, console=console)
     if cached:
         return plan
     if interactive and any(key in REQUIRED_CONTEXT for key in plan['missing']):
-        print('Repo #%d 扫描与建议 / Scan and recommendations' % index)
+        if console is None:
+            # Compatible public helper default; the root always supplies its UI locale.
+            from setup_console import Console
+            console = Console('en')
+        console.section('仓库 #%d 扫描与建议' % index, 'Repo #%d scan and recommendations' % index)
         detected = [key for key in plan['values'] if key not in BRANCH_DEFAULTS]
-        print('  已有声明或静态候选 / Declared or detected: '
-              + ('; '.join(onboarding_label(key) for key in detected) or 'none'))
+        console.say('已有声明或静态候选:', 'Declared or detected:')
+        for key in detected:
+            console.item(onboarding_label(key, console), plan['values'][key])
         defaults = dict(BRANCH_DEFAULTS)
         if 'service' in plan['missing'] and replaceable_context(plan, 'service'):
             defaults['service'] = project_recommendation(plan['root'])
         defaults = {key: value for key, value in defaults.items()
                     if (key in plan['missing'] and replaceable_context(plan, key))
                     or (plan['original'] is None and key in BRANCH_DEFAULTS)}
-        print('  默认提案（不证明部署事实）/ Defaults (not deployment evidence): '
-              + ('; '.join(onboarding_label(key) + '=' + value for key, value in defaults.items()) or 'none'))
+        console.say('默认提案（不证明部署事实）:', 'Defaults (not deployment evidence):')
+        for key, value in defaults.items():
+            console.item(onboarding_label(key, console), value)
+        console.say('开工前待确认:', 'Pending before execution:')
         pending = [key for key in plan['missing'] if key in REQUIRED_CONTEXT and key not in defaults]
-        print('  开工前待确认 / Pending before execution: '
-              + ('; '.join(onboarding_label(key) for key in pending) or 'none'))
+        for key in pending:
+            console.print('  - ' + onboarding_label(key, console))
         optional = sum(key in OPTIONAL_CONTEXT for key in plan['missing'])
         if optional:
-            print('  高级可选信息暂缓 / Advanced optional details deferred: %d' % optional)
-        print('  未知事实暂存 PENDING，执行仍 BLOCKED / Unknown facts stay PENDING; execution remains BLOCKED.')
+            console.say('高级可选信息暂缓: %d' % optional, 'Advanced optional details deferred: %d' % optional)
+        console.say('未知事实保留 PENDING；执行仍 BLOCKED。', 'Unknown facts stay PENDING; execution remains BLOCKED.')
+        plan['summary_shown'] = True
         while True:
-            answer = input('Repo #%d recommendations / 推荐 [Enter=continue / 继续, g=guided / 引导, q=cancel / 取消]: ' % index).strip().lower()
+            answer = console.prompt('仓库 #%d 推荐 [Enter=继续, g=引导, q=取消]: ' % index,
+                                    'Repo #%d recommendations [Enter=continue, g=guided, q=cancel]: ' % index).strip().lower()
             if answer == 'q':
                 raise KeyboardInterrupt()
             if answer in ('g', '2'):
-                return guided_completion(plan, index)
+                return guided_completion(plan, index, console=console)
             if answer in ('', '1'):
                 break
-            print('请选择 Enter、g 或 q / Choose Enter, g or q.')
+            console.say('请选择 Enter、g 或 q。', 'Choose Enter, g or q.')
     recommended_completion(plan)
     return plan
 

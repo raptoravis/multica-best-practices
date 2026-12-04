@@ -49,4 +49,6 @@ gh workflow run macos-onboarding.yml --ref main
 python -B scripts/tests/verify_onboarding.py --require-system Darwin --output '/tmp/macos-onboarding.local.json'
 ```
 
-Linux 使用 `--require-system Linux`。如已有 CLI 0.14.0，可传 `--cli-path '<NATIVE_CLI>'`。`--require-system` 会拒绝不匹配的实际系统，不能用 Linux 结果代替 macOS 结果。
+Linux 使用 `--require-system Linux`。如已有 CLI >=0.14.0，可传 `--cli-path '<NATIVE_CLI>'`。`--require-system` 会拒绝不匹配的实际系统，不能用 Linux 结果代替 macOS 结果。
+
+当前生产入口与桥接只检查 `>=0.14.0` 的版本下限，不使用版本白名单。验收下载资产固定校验哈希：默认测试 0.14.0，可用 `--cli-version 0.14.1` 测试另一组已校验资产；这不是生产版本限制。终端输出语言由 `--output-lang chs/en` 独立选择，默认中文。认证用例还覆盖首次 Token 被拒绝后的隐藏重输、取消不写入、无头不提问、已验证地址 / Token 配对保存及稳定重跑；建立身份后不会换账号继续使用旧预检结果。

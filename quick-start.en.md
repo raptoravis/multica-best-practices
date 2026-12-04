@@ -10,15 +10,17 @@ Provide an API Token once, select an execution workspace and product repository,
 
 Only `multica-setup.py` remains at the repository root. Called helpers live in `scripts/multica-sync/` and `scripts/multica-bridge/`, with standalone login at `scripts/multica-login.py`.
 
-With Python 3.9+ and native Multica CLI 0.14.0 (also bundled with Desktop) installed, run at this repository's root. Persisting local credentials and selections also requires Git and this repository's Git metadata to verify ignore rules:
+With Python 3.9+ and native Multica CLI >=0.14.0 (also bundled with Desktop) installed, run at this repository's root. Persisting local credentials and selections also requires Git and this repository's Git metadata to verify ignore rules:
 
 ```sh
-python multica-setup.py --mode run --language en_US
+python multica-setup.py --output-lang en --mode run --language en_US
 ```
 
 The same command works on Windows, macOS and Linux without PowerShell. Use `python3` if that is your interpreter name; child processes reuse the current interpreter by default.
 
-With uv, use `uv run multica-setup.py --mode run`. Run `python multica-setup.py --help` or `uv run multica-setup.py --help` for option meanings, effective defaults, complete commands and interactive-field guidance. Help does not read local credentials or start setup.
+With uv, use `uv run multica-setup.py --output-lang en --mode run`. Run `python multica-setup.py --output-lang en --help` or `uv run multica-setup.py --output-lang en --help` for option meanings, effective defaults, complete commands and interactive-field guidance. Help does not read local credentials or start setup.
+
+Terminal output defaults to Chinese (`--output-lang chs`); select English with `--output-lang en`. Progress is grouped by phase, recommendations/gaps/errors use separate lines, and text wraps to terminal width. This per-invocation display option is independent of `--language zh_CN/en_US` for generated templates/context and its saved selection.
 
 Run mode automatically asks for missing settings in an interactive terminal. Existing settings are reused. Non-terminal sessions, including redirected input and typical CI jobs, do not prompt and report missing authentication/target selections instead; unknown project facts may remain pending.
 
@@ -28,7 +30,7 @@ When initial settings are missing, prompts appear in this order:
 
 1. **Product repository path:** enter the actual product repo, not this template library.
 2. **Project recommendations:** scan existing configuration and test entry points, suggest a project identifier and branch conventions, then press Enter to continue. Unknown project type, testing and platform details remain pending instead of becoming a field-by-field form. A numbered guided path is available for immediate completion.
-3. **API Token:** enter it once with masked input; skipped when an environment or local Token exists.
+3. **API Token:** enter a Multica personal access token with masked input, or validate the environment/local Token. Authentication rejection identifies the step and cause, allowing a valid replacement in terminal run without repeating project choices.
 4. **Execution workspace:** choose by number; select the private execution workspace when bridging.
 5. **Runtime:** choose by number when multiple candidates exist and none was specified.
 6. **Team workspace:** select only with `--bridge` when not already specified; it must differ from the private workspace.
@@ -42,7 +44,7 @@ Press Enter to adopt recommendations and leave unknown facts as `PENDING` while 
 Use the same entry to complete details now or later, when the project facts are known:
 
 ```sh
-uv run multica-setup.py --mode run --configure-context
+uv run multica-setup.py --output-lang en --mode run --configure-context
 ```
 
 Numbered business questions ask whether the repo primarily contains a UI, API or multiple apps, and whether test entry points already exist. Enter / unknown keeps facts pending; only custom choices ask for exact names, paths or commands. A reasoned `N/A` is recorded only after an explicit responsibility choice. Optional platform details stay under an advanced choice, and credentials contain variable names only.
@@ -51,14 +53,14 @@ Repeated runs do not reopen the project confirmation for an initialized repo, ev
 
 Desktop / daemon must provide a model runtime with model authentication completed and visibility in the target workspace. The entry point discovers and selects it, reporting absence; it does not install model tools or authorize model accounts.
 
-Optionally preview with `python multica-setup.py`; preview is not a mandatory first step. It remains read-only, reports missing tools, Token or selections with exit 2, and never launches login, prompts for a Token, writes files or starts services.
+Optionally preview with `python multica-setup.py --output-lang en`; preview is not a mandatory first step. It remains read-only, reports missing tools, Token or selections with exit 2, and never launches login, prompts for a Token, writes files or starts services.
 
-For later configuration updates, use `python multica-setup.py --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Valid existing context and custom notes are preserved. Initialized repos do not repeat questions even with pending fields, and remain byte-identical when no new facts are found. Successful initialization does not establish execution readiness; unverified actual hosts remain `BLOCKED`.
+For later configuration updates, use `python multica-setup.py --output-lang en --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Valid existing context and custom notes are preserved. Initialized repos do not repeat questions even with pending fields, and remain byte-identical when no new facts are found. Successful initialization does not establish execution readiness; unverified actual hosts remain `BLOCKED`.
 
 For team → private bridging, add `--bridge` on the first run. Setup bootstraps both development and fix Squads and provisions the interface using the workspaces and routes already selected:
 
 ```sh
-python multica-setup.py --mode run --bridge --language en_US
+python multica-setup.py --output-lang en --mode run --bridge --language en_US
 ```
 
 No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or per-role skill-isolation verification.
@@ -75,7 +77,7 @@ The entry point fills missing local settings and preserves existing values in th
 
 Terminal run collects and validates each repo's recommendation choice before config writes or Squad synchronization. Unknown context can remain a draft; actual development/test execution still requires necessary facts and stays BLOCKED until they are complete. Concurrent edits, conflicting definitions and unsafe paths still stop without overwriting; cancellation leaves no half-filled context. Unattended default runs apply safe recommendations and record unknowns, but missing authentication or target selectors still fails. Configure-context requires a terminal; previews never prompt.
 
-At the end, read `Completed / 已完成`; use `python multica-setup.py` for a read-only check when needed. Context completion does not execute product commands. Verify actual model authentication, platform connections, host skill isolation and acceptance through the normal project process. Credential fields contain environment variable names only; keep secret values in local or platform secret settings.
+At the end, read `Completed / 已完成`; use `python multica-setup.py --output-lang en` for a read-only check when needed. Context completion does not execute product commands. Verify actual model authentication, platform connections, host skill isolation and acceptance through the normal project process. Credential fields contain environment variable names only; keep secret values in local or platform secret settings.
 
 | Exit code | Meaning and action |
 | --- | --- |
@@ -88,13 +90,13 @@ Keep using the same entry point afterward:
 
 | Daily operation | Command |
 | --- | --- |
-| Sync templates / settings | `python multica-setup.py --mode run` |
-| Add bridging to saved setup | `python multica-setup.py --mode run --bridge` |
-| Inspect bridge | `python multica-setup.py --mode status` |
-| Start bridge | `python multica-setup.py --mode start` |
-| Stop bridge | `python multica-setup.py --mode stop` |
-| Preview task enrollment | `python multica-setup.py --issue '<TEAM-ISSUE-ID>'` |
-| Enroll an existing eligible task | `python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'` |
+| Sync templates / settings | `python multica-setup.py --output-lang en --mode run` |
+| Add bridging to saved setup | `python multica-setup.py --output-lang en --mode run --bridge` |
+| Inspect bridge | `python multica-setup.py --output-lang en --mode status` |
+| Start bridge | `python multica-setup.py --output-lang en --mode start` |
+| Stop bridge | `python multica-setup.py --output-lang en --mode stop` |
+| Preview task enrollment | `python multica-setup.py --output-lang en --issue '<TEAM-ISSUE-ID>'` |
+| Enroll an existing eligible task | `python multica-setup.py --output-lang en --mode opt-in --issue '<TEAM-ISSUE-ID>'` |
 
 ## Common blockers
 
@@ -103,7 +105,8 @@ Keep using the same entry point afterward:
 | Unified preview exits 2 | First-time selections, credentials or tools are missing; prepare the listed items and use run mode in a terminal. Preview never logs in or writes settings |
 | Cached selectors stale, names ambiguous, or config corrupt | No automatic retarget/reset; provide explicit selectors or inspect preserved config/state before retrying |
 | `python` / `multica` unavailable | Install Python 3.9+ before running setup; provide the CLI on PATH or via `--cli-path`. If your macOS / Linux interpreter is named `python3`, use it instead of `python` in the examples |
-| API authentication or URL error | Check `MULTICA_API_TOKEN` / `MULTICA_API_URL` and local API settings; use unified `--api-url` for self-hosting |
+| Workspace query fails with CLI exit 3 | Native CLI 3 means authentication/permission rejection (401/403), not invalid context. Check the API origin, supply a new valid Multica personal access token and verify workspace permission; self-hosting needs the matching --api-url. Initial workspace discovery accepts replacement; failures after identity selection stop for fresh validation. Preview/CI never prompts |
+| Network, address or input error | Errors name the failed operation/category. CLI 2 is network-related, 4 is not found and 5 is validation failure. Follow the API/proxy/target/input remedy |
 | Runtime unavailable or no Codex Agents | Prepare an authenticated runtime visible in the target workspace through Desktop / daemon, then use unified `--runtime` with its exact name or ID; `--agent codex` does not switch runtimes |
 | Change execution workspace | Use unified `--mode run --workspace '<workspace-slug>'`; existing bridge routes are not retargeted automatically, so reconcile old mappings first |
 | `Existing custom args need manual merging` | Preserve current arguments and backups; merge permissions / isolation manually. Bootstrap may already have completed; do not clear arguments to bypass the check |
@@ -114,3 +117,7 @@ Keep using the same entry point afterward:
 For detailed options and standalone helpers, see [sync and project setup](./scripts/multica-sync/README.md) and the [bridge guide](./docs/en_US/workspace-bridge.md).
 
 See [unified-entry validation](./docs/en_US/onboarding-validation.md) for the scope and evidence of cold setup, repeated runs and automated macOS acceptance.
+
+Product context and Squad synchronization are not written before authentication succeeds. An explicitly entered, validated replacement updates the validated API URL/credential pair at normal safe persistence, preserving other settings. Cancellation or another failure does not clear old files. Update an obsolete MULTICA_API_TOKEN exported by the calling shell for future runs: setup does not modify the parent environment or CLI login profile.
+
+The 2/3/4/5 categories above are native CLI codes; the unified entry retains its documented 0/1/2/130 exit semantics.

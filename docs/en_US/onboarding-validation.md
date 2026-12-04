@@ -49,4 +49,6 @@ Maintainers can also run the same program on an existing macOS or Linux host; it
 python -B scripts/tests/verify_onboarding.py --require-system Darwin --output '/tmp/macos-onboarding.local.json'
 ```
 
-Use `--require-system Linux` on Linux. An existing CLI 0.14.0 can be supplied with `--cli-path '<NATIVE_CLI>'`. The system guard rejects mismatched actual hosts; a Linux result cannot serve as macOS evidence.
+Use `--require-system Linux` on Linux. An existing CLI >=0.14.0 can be supplied with `--cli-path '<NATIVE_CLI>'`. The system guard rejects mismatched actual hosts; a Linux result cannot serve as macOS evidence.
+
+Production onboarding and bridge use a numeric >=0.14.0 floor with no version whitelist. Acceptance downloads are checksum-pinned: default `0.14.0` or `--cli-version 0.14.1` selects tested assets, not a production restriction. Use `--output-lang chs/en` for independent per-run output (Chinese by default). Auth cases also cover masked initial-rejection recovery, write-free cancellation, headless failures, validated URL/Token pair persistence and stable repeats; credentials cannot change after identity selection while keeping stale preflight results.

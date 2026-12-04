@@ -7,7 +7,7 @@
 
 ## Team
 
-For first setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --language en_US`. It discovers tools, reuses auth/selections, bootstraps and initializes context; add Bridge for both Squads and the interface. Standalone operations remain below.
+For first setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --output-lang en --language en_US`. It discovers tools, reuses auth/selections, bootstraps and initializes context; add Bridge for both Squads and the interface. Standalone operations remain below.
 
 See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) for automated cold-setup and repeat acceptance scope.
 

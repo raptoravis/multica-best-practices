@@ -1,0 +1,146 @@
+"""Small, presentation-only setup console. No configuration or network access."""
+import shutil
+import sys
+import unicodedata
+import re
+
+
+def display_width(value):
+    return sum(0 if unicodedata.combining(c) else
+               2 if unicodedata.east_asian_width(c) in ('W', 'F') else 1 for c in value)
+
+
+def wrap(value, width):
+    """Wrap even long CJK words and paths, without splitting combining sequences."""
+    result = []
+    for line in str(value).split('\n'):
+        current = ''
+        for word in re.findall(r'[\x21-\x7e]+|[^\x21-\x7e]', line):
+            if display_width(word) > width - 2:
+                units = list(word)
+            else:
+                units = [word]
+            for char in units:
+                if current and display_width(current + char) > width:
+                    result.append(current.rstrip())
+                    current = '  '
+                current += char
+        result.append(current.rstrip())
+    return '\n'.join(result)
+
+
+class Console:
+    def __init__(self, language='chs', width=None):
+        self.language = language
+        self.width = max(24, min(width or shutil.get_terminal_size((88, 24)).columns, 88))
+
+    def text(self, chinese, english):
+        return chinese if self.language == 'chs' else english
+
+    def print(self, value='', file=None):
+        print(wrap(value, self.width), file=file or sys.stdout, flush=True)
+
+    def say(self, chinese, english, file=None):
+        self.print(self.text(chinese, english), file=file)
+
+    def section(self, chinese, english):
+        self.print('\n' + self.text(chinese, english))
+
+    def item(self, label, value):
+        self.print('  ' + label + ':')
+        self.print('    ' + str(value))
+
+    def prompt(self, chinese, english):
+        return input(wrap(self.text(chinese, english), self.width).rstrip() + ' ')
+
+    def error(self, message):
+        """Only trusted fixed exception strings reach this method."""
+        if self.language == 'en':
+            return message
+        return ERRORS.get(message, '设置校验失败；请检查所选项目、配置与权限后重试。')
+
+
+ERRORS = {
+    'Invalid arguments; use --help for supported options.': '参数无效；请使用 --help 查看支持的选项。',
+    'Invalid --output-lang; choose chs or en.': '--output-lang 无效；请选择 chs 或 en。',
+    'Invalid local JSON; existing data was preserved.': '本地 JSON 无效；原有数据已保留。',
+    'Local settings must be a JSON object; existing data was preserved.': '本地设置必须是 JSON 对象；原有数据已保留。',
+    'Invalid API Token; no credential value was displayed.': 'API Token 无效；未显示凭据值。',
+    'API URL must be an http(s) URL without userinfo, query or fragment.': 'API 地址须为不含用户凭据、query 或 fragment 的 http(s) URL。',
+    'Missing requirements; no setup writes started.': '缺少必要信息；尚未开始任何设置写入。',
+    'Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.': '需要 Multica CLI >=0.14.0。请升级 CLI 或通过 --cli-path 指定可执行文件。',
+    'Python 3.9+ is required.': '需要 Python 3.9+。',
+    '--configure-context requires --mode run in a terminal.': '--configure-context 需要在终端中使用 --mode run。',
+    '--configure-context requires --mode run in a terminal; no setup writes started.': '--configure-context 需要在终端中使用 --mode run；未开始写入。',
+    'Lifecycle/opt-in modes reject setup flags; run setup separately.': '生命周期和 opt-in 模式不接受设置参数；请单独运行初始化。',
+    'Status/stop accept only local lifecycle settings.': 'status/stop 仅接受本地生命周期设置。',
+    'Start flags require explicit --mode run or --mode start.': '启动参数需要显式指定 --mode run 或 --mode start。',
+    'StartBridge conflicts with explicit --no-bridge.': '--start-bridge 与 --no-bridge 冲突。',
+    'Issue is required for opt-in and supported only by opt-in/dry-run.': 'opt-in 必须指定 --issue；仅 opt-in/dry-run 支持此参数。',
+    'Task preview accepts Issue and connection options only; omit setup flags.': '任务预览仅接受 Issue 和连接选项；请移除设置参数。',
+    'TeamWorkspace conflicts with explicit --no-bridge.': '--team-workspace 与 --no-bridge 冲突。',
+}
+
+ERRORS.update({
+    'Expected a nonzero full UUID.': '需要非零的完整 UUID。',
+    'Local settings must remain inside the template repository.': '本地设置必须位于模板库内。',
+    'Symlink or junction settings targets are refused.': '本地设置目标不能是符号链接或目录联接。',
+    'Local settings target must be a regular file.': '本地设置目标必须是普通文件。',
+    'Cannot verify Git-ignore protection for local settings.': '无法验证本地设置的 Git 忽略保护。',
+    'Local settings must be Git-ignored and untracked; fix ignore rules first.': '本地设置必须被 Git 忽略且未被跟踪；请先修正忽略规则。',
+    'Local settings changed concurrently; retry without resetting existing data.': '本地设置已被并发修改；请重试，勿重置现有数据。',
+    'Local settings changed concurrently; no replacement was made.': '本地设置已被并发修改；未替换文件。',
+    'Target commands require an explicit workspace UUID.': '目标命令需要显式工作区 UUID。',
+    'Malformed discovery list; raw output suppressed.': '发现列表格式无效；原始输出已隐藏。',
+    'Invalid setup cache schema; existing selections were not reset.': '初始化缓存结构无效；未重置现有选择。',
+    'Invalid cached bridge workspace pair.': '缓存的桥接工作区组合无效。',
+    'Invalid local connection setting; existing data was preserved.': '本地连接设置无效；原有数据已保留。',
+    'Bridge config is missing; existing state was preserved. Run explicit setup first.': '缺少桥接配置；原有状态已保留。请先显式初始化。',
+    'Existing legacy bridge config is preserved; automatic v1 migration is refused.': '旧桥接配置已保留；不自动迁移 v1。',
+    'Invalid local bridge status; no service was started.': '本地桥接状态无效；未启动服务。',
+    'Malformed daemon status; daemon start was refused.': 'daemon 状态格式无效；未启动 daemon。',
+    'Daemon start read-back was not running; outcome remains unverified.': 'daemon 启动后回读未显示运行；结果仍未验证。',
+    'API Token/URL missing; use --mode run in a terminal or connection environment variables.': '缺少 API Token 或 URL；请在终端使用 --mode run，或配置连接环境变量。',
+    'API Token missing; use --mode run in a terminal or MULTICA_API_TOKEN.': '缺少 API Token；请在终端使用 --mode run，或配置 MULTICA_API_TOKEN。',
+    'Workspace identity changed; opt-in stopped.': '工作区身份发生变化；已停止 opt-in。',
+    'Current member differs from configured bridge member.': '当前成员与桥接配置成员不同。',
+    'Initial task lookup identity mismatch; no task write was attempted.': '初始任务查询身份不匹配；未尝试写入任务。',
+    'Bridge routing changed concurrently; opt-in stopped.': '桥接路由被并发修改；已停止 opt-in。',
+    'Task status is terminal, unsupported or changed; status was not reset.': '任务已终结、状态不受支持或已改变；未重置状态。',
+    'Task belongs to another owner; no task was stolen.': '任务属于其他所有者；未接管任务。',
+    'Duplicate opt-in label names; resolve ambiguity manually.': 'opt-in 标签重名；请手动消除歧义。',
+    'Opt-in label belongs to another workspace.': 'opt-in 标签属于其他工作区。',
+    'Label creation read-back failed; task was not assigned.': '标签创建回读失败；未分配任务。',
+    'Task assignment read-back failed; opt-in label was not added.': '任务分配回读失败；未添加 opt-in 标签。',
+    'Opt-in label identity changed; later writes stopped.': 'opt-in 标签身份已改变；已停止后续写入。',
+    'Task opt-in read-back failed; partial changes retained for safe retry.': '任务 opt-in 回读失败；保留部分变更以便安全重试。',
+    'StartBridge requires a saved bridge choice or explicit --bridge.': '--start-bridge 需要已保存的桥接选择或显式 --bridge。',
+    'TeamWorkspace requires --bridge or a saved bridge choice.': '--team-workspace 需要 --bridge 或已保存的桥接选择。',
+    'Repo must be an existing product directory, not this template library.': '仓库必须是已有产品目录，不能是此模板库。',
+    'Product MULTICA.md must be a regular file; no changes were made.': '产品 MULTICA.md 必须是普通文件；未作修改。',
+    'Selected workspace read-back mismatch; no setup writes started.': '所选工作区回读不匹配；未开始设置写入。',
+    'Team workspace read-back mismatch.': '团队工作区回读不匹配。',
+    'Existing bridge route differs; no silent retarget or migration was attempted.': '已有桥接路由不同；未切换目标或迁移。',
+    'Current member differs from the saved bridge member.': '当前成员与已保存的桥接成员不同。',
+    'Duplicate configured Agent names across selected stems; no setup writes started.': '所选角色的 Agent 配置重名；未开始设置写入。',
+    'Bootstrap target workspace mismatch; no setup writes started.': '建队目标工作区不匹配；未开始设置写入。',
+    'Required existing setup entry point is missing.': '缺少必需的初始化入口文件。',
+    'Required interface setup entry point is missing.': '缺少必需的接口设置入口文件。',
+    'Workspace read-back changed after bootstrap; later stages stopped.': '建队后工作区回读已变化；后续阶段已停止。',
+    'Required Starter Squad name is ambiguous; interface preview stopped.': '必需 Starter 小队名称有歧义；已停止接口预览。',
+    'Supply a concrete value without pending or Markdown control markup.': '请填写具体值，不含待定标记或 Markdown 控制标记。',
+    'Layout must be monorepo, frontend, backend, fullstack or other.': '结构须为 monorepo、frontend、backend、fullstack 或 other。',
+    'Use a concrete relative draft directory, or N/A with a reason.': '请填写具体相对草稿目录，或含原因的 N/A。',
+    'An automation path must be an existing directory, or N/A with a reason.': '自动化路径必须是已有目录，或含原因的 N/A。',
+    'A real unit-test command is required for G2; N/A is not sufficient.': 'G2 需要真实单元测试命令；不接受 N/A。',
+    'A concrete branch convention is required.': '需要具体的分支约定。',
+    'Credentials accept uppercase environment variable names only, never values.': '凭据仅接受大写环境变量名，不接受实际值。',
+})
+for _label, _translated in (('Workspace', '执行工作区'), ('Runtime', '运行时'), ('Team workspace', '团队工作区')):
+    ERRORS[_label + ' selector is stale or ambiguous; use an exact name, slug or full UUID.'] = _translated + '选择已失效或有歧义；请使用精确名称、slug 或完整 UUID。'
+    ERRORS[_label + ' requires an exact selector for unattended use; use --mode run in a terminal to choose once.'] = _translated + '在无头运行时需要精确选择；请在终端使用 --mode run 选择一次。'
+    ERRORS[_label + ' has no available records; configure it separately.'] = _translated + '无可用记录；请另行配置。'
+for _kind in ('agent', 'squad'):
+    ERRORS['Duplicate target ' + _kind + ' names; no bootstrap or connection-settings writes started.'] = '目标 ' + _kind + ' 重名；未开始建队或连接设置写入。'
+for _label in ('Python', 'Native Multica CLI'):
+    ERRORS[_label + ' executable not found; supply its explicit path.'] = _label + ' 可执行文件不存在；请显式指定路径。'

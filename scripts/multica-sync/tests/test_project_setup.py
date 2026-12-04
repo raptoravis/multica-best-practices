@@ -13,6 +13,7 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
 SPEC = importlib.util.spec_from_file_location('project_setup', ROOT / 'scripts/multica-sync/project_setup.py')
 setup = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup)
@@ -883,9 +884,9 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
             setup.onboard_completion(plan,True)
         inputs.assert_called_once()
         text=output.getvalue()
-        pending=next(line for line in text.splitlines() if 'Pending before execution:' in line)
+        pending=text.split('Pending before execution:', 1)[1].split('Advanced optional details deferred:', 1)[0]
         for key in ('layout','ui_test_path','api_test_path','unit_test'):
-            self.assertIn(setup.onboarding_label(key),pending)
+            self.assertIn(setup.onboarding_label(key).split(' / ')[-1],pending)
         for key in setup.OPTIONAL_CONTEXT:
             self.assertNotIn(setup.onboarding_label(key),pending)
         self.assertIn('Advanced optional details deferred: %d' % optional,text)

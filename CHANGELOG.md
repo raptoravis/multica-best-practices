@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.51 - 2026-12-04 · 终端显示与认证恢复 / Terminal display and authentication recovery
+
+### Changed / 变更
+
+- 统一入口使用 `--output-lang chs/en` 选择本次终端和帮助语言，默认中文，与模板 `--language zh_CN/en_US` 独立；按阶段及单项展示，限制行宽并处理中文显示宽度，减少重复摘要与中英混排。/ Select per-run terminal/help language with output-lang, defaulting to Chinese independently of template language; use phases, separate items, bounded display width and fewer duplicate summaries.
+- 原生 CLI 失败按操作和类别显示安全原因与下一步，区分认证 / 权限（退出码 3）、网络、目标不存在和输入校验。终端 run 可在只读认证阶段隐藏重输 Token 后继续，验证成功后再安全保存明确替换的凭据，保留其他设置；取消、失败或只读运行不重置文件、登录 profile 或远端身份。原始子进程记录和凭据继续不输出。/ Show safe operation/category/remedy diagnostics for native failures; support masked token replacement during read-only authentication and persist explicit validated replacements at the normal safe stage, preserving cancellation/readonly/profile/identity and secret protections.
+- 统一入口与桥接改为检查 `Multica CLI >=0.14.0` 最低版本，不再锁定发布版或补丁白名单；保留实际身份 / 数据校验。初始工作区发现阶段可恢复认证，选择身份后失败须重新验证；新地址 / Token 成对保存。/ Apply a numeric CLI >=0.14.0 minimum without release/patch whitelists while retaining identity/data validation. Recover initial discovery authentication, require fresh validation after identity selection, and persist new URL/Token pairs together.
+- Windows / Linux 各 135 项初始化测试、164 项桥接测试通过；原生 CLI 0.14.0 与 0.14.1 分别通过首次 / 重跑及三种 Token 来源的拒绝、取消、恢复验收。支持真实多行版本信息，并验证中文窄屏输出、模板 / 输出语言独立和凭据脱敏。/ Pass 135 setup tests on each of Windows/Linux and 164 bridge tests, plus native0.14.0/0.14.1 cold/repeat and three-origin auth rejection/cancel/recovery acceptance. Cover actual multiline version output, narrow CJK formatting, independent languages and credential redaction.
+
 ## v0.0.50 - 2026-12-04 · 忽略本地产物 / Ignore local artifacts
 
 ### Removed / 移除

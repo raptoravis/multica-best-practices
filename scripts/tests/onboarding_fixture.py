@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 PRIVATE, TEAM, OTHER, USER, RUNTIME, RUNTIME2 = [str(uuid.UUID(int=n)) for n in range(101, 107)]
 TOKEN = 'OFFLINE_ONBOARDING_AUDIT_TOKEN'
+REJECTED_TOKEN = 'OFFLINE_ONBOARDING_REJECTED_TOKEN'
 WORKSPACES = [dict(id=PRIVATE, name='Audit private', slug='audit-private'),
               dict(id=TEAM, name='Audit team', slug='audit-team'),
               dict(id=OTHER, name='Audit other', slug='audit-other')]

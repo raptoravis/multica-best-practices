@@ -2,7 +2,7 @@
 
 首次推荐从根目录运行 `python multica-setup.py --mode run --bridge`，一次完成工具发现、共享认证、两区选择、开发/修复建队、产品初始化与接口配置；之后用统一 `--mode status|start|stop`，用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人活动任务。默认不启动服务、不改任务状态、不证明 runtime 监视或技能隔离。见[统一快速上手](../../quick-start.md#推荐统一入口)。以下为独立桥接入口参考。/ Prefer unified onboarding for discovery, shared auth, workspace selection, both Squads, product context and interface setup. Lifecycle and guarded task opt-in share the entry point; services are explicit, task status is preserved and actual runtime verification remains required. See the [English quick start](../../quick-start.en.md#recommended-unified-setup); standalone bridge commands remain below.
 
-推荐流程：团队任务快照 → 个人区固定接口 Agent 父任务 → 开发或修复 Squad 执行子任务 → 显式公开反馈。Python 3.9+，仅标准库；复用已登录的原生 Multica CLI 0.14.0。/ Recommended flow: opted-in team snapshot → fixed private interface parent → development or fix Squad child → explicit public feedback. Python 3.9+, stdlib only; reuse authenticated native Multica CLI 0.14.0.
+推荐流程：团队任务快照 → 个人区固定接口 Agent 父任务 → 开发或修复 Squad 执行子任务 → 显式公开反馈。Python 3.9+，仅标准库；复用已登录的原生 Multica CLI >=0.14.0。/ Recommended flow: opted-in team snapshot → fixed private interface parent → development or fix Squad child → explicit public feedback. Python 3.9+, stdlib only; reuse authenticated native Multica CLI >=0.14.0.
 
 先在个人区建立两个不同的开发/修复 Squad，再从仓库根目录运行：/ Bootstrap two distinct development/fix Squads in the private workspace, then run from the repository root:
 

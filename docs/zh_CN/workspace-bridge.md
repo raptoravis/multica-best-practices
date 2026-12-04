@@ -10,7 +10,7 @@
 
 如需减少手工配置，在本模板库根目录运行 `python multica-setup.py --mode run --bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `--mode status|start|stop`，任务用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../quick-start.md#推荐统一入口)。
 
-需要 Python 3.9+（仅标准库）、已登录的原生 Multica CLI **0.14.0**、两个不同工作区和个人区中预先建立的两个不同 Squad。开发可用普通或专职评审 Starter，修复使用 Bug Fix；setup 不会偷偷创建缺失小队。本地 daemon / Desktop runtime 须在线并监视个人区，具有可用 runtime、仓库权限和环境；桥接器不会启动 daemon。
+需要 Python 3.9+（仅标准库）、已登录的原生 Multica CLI **>=0.14.0**、两个不同工作区和个人区中预先建立的两个不同 Squad。开发可用普通或专职评审 Starter，修复使用 Bug Fix；setup 不会偷偷创建缺失小队。本地 daemon / Desktop runtime 须在线并监视个人区，具有可用 runtime、仓库权限和环境；桥接器不会启动 daemon。
 
 执行前逐角色核验新会话实际启用的技能清单全部符合 `multica-*`，并包含角色必需技能；平台绑定和 setup 参数校验本身不证明宿主隔离。实现角色自查需要 `multica-verification`，示例已绑定；已有 Agent 须回读确认，缺失时保持 BLOCKED，由配置负责人补齐批准技能。动态加载的技能也属于实际清单，宿主技能集变化后重新核验，不能只检查本地目录或沿用旧名单。
 
@@ -107,7 +107,7 @@ BRIDGE_RESULT:
 
 ## 旧版 v1：前提与只读查询
 
-- Python 3.9+，仅标准库；已登录的原生 Multica CLI **0.14.0**。其他版本明确拒绝，升级后先核对官方 flags 和响应结构。
+- Python 3.9+，仅标准库；已登录的原生 Multica CLI **>=0.14.0**。仅拒绝低于最低版本或无法识别的版本；实际请求仍校验身份和响应结构。
 - 两个不同工作区的完整 UUID；当前登录用户须为团队成员，并已在个人区使用本仓库建队，存在可唯一定位且有有效 Leader 的 Squad。常规使用无需手查 Agent / Squad UUID；脚本不接受缩写工作区 ID / slug，不猜默认区。
 - 本地 Multica daemon / Desktop runtime 必须在线、监视个人工作区；个人 Agent 的 runtime、仓库权限和执行环境须正确。有效分配即可触发执行，无需额外 webhook / autopilot。桥接器不会替你启动 daemon。
 

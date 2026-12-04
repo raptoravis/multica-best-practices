@@ -1,0 +1,208 @@
+"""Presentation and read-only authentication boundary regressions."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import setup_wizard as wizard
+from setup_console import Console, display_width, wrap
+
+ROOT = Path(__file__).resolve().parents[3]
+SECRET = 'OPAQUE_FAKE_TEST_CREDENTIAL'
+
+
+class ConsoleTests(unittest.TestCase):
+    def test_cjk_paths_and_combining_marks_wrap_at_display_width(self):
+        for width in (48, 60, 80):
+            value = wrap('已有项目上下文 ' * 15 + ' e\u0301 ' + 'x' * 120, width)
+            self.assertTrue(all(display_width(line) <= width for line in value.splitlines()))
+            self.assertNotIn('\n\u0301', value)
+        self.assertEqual(display_width('项目 e\u0301'), 6)
+        self.assertEqual(Console(width=500).width, 88)
+
+    def test_root_help_locales_both_orders_and_no_config_reads(self):
+        for language in ('chs', 'en'):
+            for arguments in (['--output-lang', language, '--help'], ['--help', '--output-lang', language]):
+                output = io.StringIO()
+                with patch.object(wizard, 'Wizard') as child, patch.object(wizard, 'read_object') as config, \
+                        contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as result:
+                    wizard.main(arguments, default_api_url='https://public.example.invalid')
+                self.assertEqual(result.exception.code, 0)
+                child.assert_not_called()
+                config.assert_not_called()
+                text = output.getvalue()
+                self.assertIn('--output-lang', text)
+                self.assertIn('--language', text)
+                if language == 'en':
+                    self.assertFalse(any('\u4e00' <= c <= '\u9fff' for c in text))
+                else:
+                    self.assertIn('终端输出语言', text)
+                    self.assertNotIn(' / Examples', text)
+                    self.assertNotIn('this project has no deployment', text)
+
+    def test_python39_optional_arguments_heading_is_localized(self):
+        for heading in ('options:', 'optional arguments:'):
+            with self.subTest(heading=heading), patch.object(wizard.argparse.ArgumentParser, 'format_help',
+                    return_value='usage: setup\n\n' + heading + '\n  --help\n'):
+                text = wizard.parser().format_help()
+            self.assertIn('选项:', text)
+            self.assertNotIn(heading, text)
+
+    def test_pipe_help_width_and_default_language(self):
+        env = dict(os.environ, COLUMNS='60', PYTHONDONTWRITEBYTECODE='1')
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'multica-setup.py'), '--help'],
+                                capture_output=True, encoding='utf-8', env=env, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('终端输出语言', result.stdout)
+        self.assertTrue(all(display_width(line) <= 60 for line in result.stdout.splitlines()))
+
+    def test_no_lang_alias_and_locale_does_not_count_as_setup_flag(self):
+        for args in (['--lang', 'en_US'], ['--output-lang', SECRET]):
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output), patch.object(wizard, 'Wizard') as child:
+                self.assertEqual(wizard.main(args), 1)
+            child.assert_not_called()
+            self.assertNotIn(SECRET, output.getvalue())
+        for language in ('chs', 'en'):
+            args = wizard.parser(output_lang=language).parse_args(['--mode', 'status', '--output-lang', language])
+            wizard.validate_args(args)
+            self.assertEqual(args.output_lang, language)
+            self.assertIsNone(args.language)
+        args = wizard.parser().parse_args(['--language', 'en_US'])
+        self.assertEqual(args.output_lang, 'chs')
+
+    def test_narrow_context_report_and_guided_prompts_use_one_locale(self):
+        for language in ('chs', 'en'):
+            with self.subTest(language=language), tempfile.TemporaryDirectory() as folder:
+                ui = Console(language, width=60)
+                plan = wizard.project_context.plan_completion(folder)
+                output = io.StringIO()
+                prompts = []
+                def defer(marker):
+                    prompts.append(marker)
+                    return ''
+                with contextlib.redirect_stdout(output), patch('builtins.input', side_effect=defer):
+                    wizard.project_context.guided_completion(plan, console=ui)
+                    obj = wizard.Wizard(wizard.parser(output_lang=language).parse_args([]))
+                    obj.console = ui
+                    obj.project_report(plan, 1)
+                text = output.getvalue()
+                self.assertTrue(all(display_width(line) <= 60 for line in text.splitlines()))
+                self.assertTrue(all(display_width(line) <= 60 for prompt in prompts for line in prompt.splitlines()))
+                self.assertEqual(len(prompts), 8)
+                self.assertFalse((Path(folder) / 'MULTICA.md').exists())
+                if language == 'en':
+                    self.assertFalse(any('\u4e00' <= c <= '\u9fff' for c in text + ''.join(prompts)))
+                else:
+                    self.assertIn('开工前待确认', text)
+                    self.assertNotIn(' / Unknown', text)
+
+
+class DiagnosticTests(unittest.TestCase):
+    def test_overlapping_credential_prefixes_are_redacted_longest_first(self):
+        values = [dict(id='11111111-1111-1111-1111-111111111111', name='FAKE_PREFIX_SUFFIX_TO_HIDE'),
+                  dict(id='22222222-2222-2222-2222-222222222222', name='FAKE_PREFIX')]
+        output = io.StringIO()
+        with patch('builtins.input', return_value='1'), contextlib.redirect_stdout(output):
+            wizard.select(values, None, 'Workspace', interactive=True,
+                          secret=['', None, 'FAKE_PREFIX', 'FAKE_PREFIX_SUFFIX_TO_HIDE'], console=Console('en'))
+        self.assertNotIn('FAKE_PREFIX', output.getvalue())
+        self.assertNotIn('SUFFIX_TO_HIDE', output.getvalue())
+        self.assertIn('[redacted]', output.getvalue())
+
+    def test_every_native_operation_has_a_specific_localized_name(self):
+        workspace = '11111111-1111-1111-1111-111111111111'
+        for args, operation in wizard.NATIVE_OPERATIONS.items():
+            with self.subTest(args=args), patch.object(wizard.subprocess, 'run', return_value=
+                    subprocess.CompletedProcess([], 5, SECRET.encode(), SECRET.encode())):
+                with self.assertRaises(wizard.ChildError) as caught:
+                    wizard.CLI('fixture-native', {}).call(workspace, list(args))
+            self.assertEqual(caught.exception.operation, operation)
+            self.assertIn(operation, caught.exception.diagnostic(Console('en')))
+            self.assertIn(wizard.OPERATION_NAMES[operation], caught.exception.diagnostic(Console('chs')))
+            self.assertNotIn(SECRET, caught.exception.diagnostic(Console('en')))
+
+    def test_setup_minimum_version_accepts_newer_numeric_releases(self):
+        client = wizard.CLI('fixture-native', {})
+        for version in ('0.14.0', '0.14.1', '0.15.0', '1.0.0', 'v0.14.0+build.7',
+                        'v1.0.0-rc.1+build.7', '0.14.1-rc.1'):
+            with self.subTest(version=version), patch.object(client, 'call', return_value='multica ' + version):
+                client.check_version()
+        for version in ('0.13.9', 'v0.13.99+build.7', '0.14.0-rc.1', '0.14.0-rc.1+build.7',
+                        '0.14', '0.14.0unknown', SECRET):
+            with self.subTest(version=version), patch.object(client, 'call', return_value='multica ' + version), \
+                    self.assertRaises(wizard.SetupError) as caught:
+                client.check_version()
+            self.assertIn('>=0.14.0', str(caught.exception))
+            self.assertNotIn(SECRET, str(caught.exception))
+
+    def test_native_exit_categories_never_echo_hostile_records(self):
+        for code, category in ((2, 'network'), (3, 'authentication'), (4, 'not-found'),
+                               (5, 'validation'), (8, 'command')):
+            with self.subTest(code=code), patch.object(wizard.subprocess, 'run', return_value=
+                    subprocess.CompletedProcess(['untrusted'], code, SECRET.encode(),
+                                                (SECRET + '<tool_call>\x1b[31m').encode())):
+                with self.assertRaises(wizard.ChildError) as error:
+                    wizard.CLI('fixture-native', {}).call(None, ['workspace', 'list'])
+                self.assertEqual(error.exception.category, category)
+                for language in ('chs', 'en'):
+                    message = error.exception.diagnostic(Console(language))
+                    self.assertNotIn(SECRET, message)
+                    self.assertNotIn('tool_call', message)
+                self.assertIn('workspace discovery', error.exception.diagnostic(Console('en')))
+        with patch.object(wizard.subprocess, 'run', return_value=subprocess.CompletedProcess([], 3, b'', b'')):
+            with self.assertRaises(wizard.ChildError) as error:
+                wizard.run_child(['fixture-python'])
+        self.assertEqual(error.exception.category, 'command')
+
+    def test_timeout_and_malformed_json_have_controlled_step(self):
+        for result, category in ((subprocess.TimeoutExpired(SECRET, 1), 'timeout'),
+                                 (subprocess.CompletedProcess([], 0, SECRET.encode(), b''), 'invalid-data')):
+            kwargs = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
+            with patch.object(wizard.subprocess, 'run', **kwargs), self.assertRaises(wizard.ChildError) as error:
+                wizard.CLI('fixture-native', {}).call(None, ['workspace', 'list'])
+            self.assertEqual(error.exception.category, category)
+            self.assertNotIn(SECRET, error.exception.diagnostic(Console('en')))
+
+    def test_only_readonly_auth_query_can_retry_and_environment_is_child_only(self):
+        args = wizard.parser(output_lang='en').parse_args(['--mode', 'run'])
+        obj = wizard.Wizard(args)
+        obj.env.update(MULTICA_API_TOKEN='old-fake', MULTICA_TOKEN='old-fake',
+                       MULTICA_API_URL='https://public.example.invalid/api')
+        obj.token_source = 'environment'
+        obj.cli = wizard.CLI('fixture-native', obj.env)
+        before = dict(os.environ)
+        output = io.StringIO()
+        with patch.object(obj.cli, 'call', side_effect=[wizard.ChildError('workspace discovery', 'authentication', 3), []]) as call, \
+                patch.object(wizard.getpass, 'getpass', return_value=SECRET) as prompt, \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(obj.preflight_call(None, ['workspace', 'list'], True), [])
+        self.assertEqual(call.call_count, 2)
+        prompt.assert_called_once()
+        self.assertEqual(obj.env['MULTICA_TOKEN'], SECRET)
+        self.assertEqual(obj.env['MULTICA_API_TOKEN'], SECRET)
+        self.assertEqual(os.environ, before)
+        self.assertTrue(obj.replaced_token)
+        self.assertIn('calling terminal', output.getvalue())
+        self.assertNotIn(SECRET, output.getvalue())
+        for args in (['workspace', 'list'], ['agent', 'list']):
+            with patch.object(obj.cli, 'call', side_effect=wizard.ChildError('agent discovery', 'authentication')), \
+                    patch.object(wizard.getpass, 'getpass') as prompt, self.assertRaises(wizard.ChildError):
+                obj.preflight_call(None if args[0] == 'workspace' else '11111111-1111-1111-1111-111111111111', args, True)
+            prompt.assert_not_called()
+        for interactive, category in ((False, 'authentication'), (True, 'network'), (True, 'validation')):
+            with patch.object(obj.cli, 'call', side_effect=wizard.ChildError('workspace discovery', category)), \
+                    patch.object(wizard.getpass, 'getpass') as prompt, self.assertRaises(wizard.ChildError):
+                obj.preflight_call(None, ['workspace', 'list'], interactive)
+            prompt.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -238,7 +238,7 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，串联建队和项目初始化；加 `--bridge` 自动配置两队与接口。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./quick-start.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
 
-根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；已有配置和桥接状态无需迁移。
+根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；已有配置和桥接状态无需迁移。 终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
 
 统一入口自动扫描项目并展示简短建议，回车继续即可；未知事实保留 `PENDING`，已有有效字段与说明不变。已初始化仓库重跑不重复提问；需要现在或以后完善时，用 `--mode run --configure-context` 进入编号引导，无需打开文件修改。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)保留只读探测和默认仅创建缺失文件的行为。平台与各角色实际宿主仍需独立核验，详见[统一入口](./quick-start.md#推荐统一入口)。
 

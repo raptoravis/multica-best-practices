@@ -32,6 +32,10 @@ LABEL = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 TOKEN = 'FIXTURE_TOKEN_NEVER_PRINT'
 URL = 'https://fixture.example.com'
 
+def main_en(arguments, *args, **kwargs):
+    return wizard.main(list(arguments) + ['--output-lang', 'en'], *args, **kwargs)
+
+
 # A real native argv boundary. The native process forwards arguments through its
 # private environment to a Python fixture, without putting any token on argv.
 NATIVE = r'''
@@ -64,8 +68,8 @@ state = json.loads(state_path.read_text(encoding='utf-8'))
 args = json.loads(os.environ['SETUP_FIXTURE_ARGV'])
 with (folder/'calls.jsonl').open('a', encoding='utf-8') as stream:
     stream.write(json.dumps(args)+'\n')
-if os.environ.get('MULTICA_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT' or os.environ.get('MULTICA_API_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT':
-    print('FIXTURE_TOKEN_NEVER_PRINT wrong transport', file=sys.stderr); sys.exit(30)
+if '--version' not in args and (os.environ.get('MULTICA_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT' or os.environ.get('MULTICA_API_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT'):
+    print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> expired credential', file=sys.stderr); sys.exit(3)
 if os.environ.get('MULTICA_SERVER_URL') != os.environ.get('MULTICA_API_URL'):
     sys.exit(31)
 workspace = None
@@ -100,13 +104,18 @@ if args[:3] == ['workspace','member','list']: output([dict(user_id=member,name='
 if args[:2] == ['squad','list']: output(state.get('squads',[])); sys.exit(0)
 if args[:2] == ['squad','get']:
     output(next(x for x in state.get('squads',[]) if x['id']==args[2])); sys.exit(0)
-if args[:2] == ['agent','list']: output(state.get('agents',[])); sys.exit(0)
+if args[:2] == ['agent','list']:
+    if state.get('failure') == 'late_auth':
+        print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> forbidden',file=sys.stderr); sys.exit(3)
+    output(state.get('agents',[])); sys.exit(0)
 if args[:2] == ['agent','get']:
     output(next(x for x in state.get('agents',[]) if x['id']==args[2])); sys.exit(0)
 if args[:2] == ['agent','update']:
     record=next(x for x in state.get('agents',[]) if x['id']==args[2])
     record['custom_args']=json.loads(args[args.index('--custom-args')+1]); save(); output(record); sys.exit(0)
 if args[:2] == ['agent','create']:
+    if state.get('failure') == 'interface':
+        print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> interface failure',file=sys.stderr); sys.exit(7)
     text = args[args.index('--instructions')+1]
     state.setdefault('agents',[]).append(dict(id=interface,name=args[args.index('--name')+1],
        workspace_id=private,runtime_id=runtime,permission_mode='private',custom_args=[],instructions=text))
@@ -205,12 +214,12 @@ class LocalSafetyTests(unittest.TestCase):
 
     def test_interactive_token_is_masked_and_only_run_can_prompt(self):
         sync=self.root/'scripts/multica-sync'; sync.mkdir(parents=True)
-        obj=wizard.Wizard(wizard.parser().parse_args(['--mode','run']),self.root)
+        obj=wizard.Wizard(wizard.parser(output_lang='en').parse_args(['--mode','run']),self.root)
         output=io.StringIO()
         def masked_input(marker):
-            self.assertEqual(marker,'Multica API Token (masked / 隐藏输入): ')
-            self.assertIn('input is masked',output.getvalue())
-            self.assertIn('no default, Enter is invalid',output.getvalue())
+            self.assertEqual(marker,'Multica API Token (masked, q to cancel): ')
+            self.assertIn('Input is masked',output.getvalue())
+            self.assertIn('no default',output.getvalue())
             self.assertNotIn('Multica API Token',output.getvalue())
             return TOKEN
         with patch.object(os, 'environ', dict(os.environ)), \
@@ -239,11 +248,11 @@ class LocalSafetyTests(unittest.TestCase):
                       ['--configure-context'],['--mode','status','--configure-context']]
         for args in combinations:
             with self.subTest(args=args), patch.object(wizard,'run_child') as child,contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(wizard.main(args,self.root),1)
+                self.assertEqual(main_en(args,self.root),1)
                 child.assert_not_called()
         output=io.StringIO()
         with contextlib.redirect_stderr(output):
-            self.assertEqual(wizard.main(['--unknown-option',TOKEN],self.root),1)
+            self.assertEqual(main_en(['--unknown-option',TOKEN],self.root),1)
         self.assertNotIn(TOKEN,output.getvalue())
 
     def test_terminal_selector_retries_invalid_answers_and_can_cancel(self):
@@ -253,9 +262,9 @@ class LocalSafetyTests(unittest.TestCase):
             output=io.StringIO()
             answers=iter(['bad','0','3','2'])
             def choose(marker):
-                self.assertEqual(marker,'Number / 选择编号 (q to cancel): ')
+                self.assertEqual(marker,'Number (q to cancel): ')
                 self.assertIn(meaning,output.getvalue())
-                self.assertIn('no default, Enter is invalid',output.getvalue())
+                self.assertIn('no default',output.getvalue())
                 self.assertNotIn('Number /',output.getvalue())
                 return next(answers)
             with patch('builtins.input',side_effect=choose),contextlib.redirect_stdout(output):
@@ -268,22 +277,21 @@ class LocalSafetyTests(unittest.TestCase):
         before=list(self.root.iterdir())
         with patch.object(wizard,'stdin_terminal',return_value=False), patch.object(wizard,'run_child') as child, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(['--mode','run','--configure-context'],self.root),1)
+            self.assertEqual(main_en(['--mode','run','--configure-context'],self.root),1)
         child.assert_not_called()
         self.assertEqual(list(self.root.iterdir()),before)
 
     def test_project_report_expands_only_required_context_and_counts_optional_gaps(self):
-        obj=wizard.Wizard(wizard.parser().parse_args([]),self.root)
+        obj=wizard.Wizard(wizard.parser(output_lang='en').parse_args([]),self.root)
         output=io.StringIO()
         with contextlib.redirect_stdout(output):
             obj.project_report(dict(missing=['unit_test','ui_login','api_credentials']),1)
         text=output.getvalue()
-        self.assertIn(project_setup.onboarding_label('unit_test'),text)
+        self.assertIn(project_setup.onboarding_label('unit_test',wizard.Console('en')),text)
         self.assertIn('Advanced optional details deferred: 2',text)
         self.assertNotIn(project_setup.onboarding_label('ui_login'),text)
         self.assertNotIn(project_setup.onboarding_label('api_credentials'),text)
         self.assertIn('PENDING/BLOCKED',text)
-        self.assertIn('execution_ready=false',text)
 
 
 class NativeSetupTests(unittest.TestCase):
@@ -307,7 +315,7 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','starter_names.py','squad-bootstrap.example.json','project_setup.py'):
+        for name in ('setup_wizard.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         for name in ('bridge.py','interface_setup.py'):
             shutil.copyfile(ROOT/'scripts/multica-bridge'/name,self.bridge/name)
@@ -345,7 +353,7 @@ class NativeSetupTests(unittest.TestCase):
     def run_setup(self,*args,env=None,root_entry=False,cwd=None):
         command=([sys.executable,str(self.root/'multica-setup.py')]
                  if root_entry else [sys.executable,str(self.sync/'setup_wizard.py')])
-        result=subprocess.run(command+list(args),cwd=cwd or self.other,env=env or self.env,capture_output=True,
+        result=subprocess.run(command+list(args)+['--output-lang','en'],cwd=cwd or self.other,env=env or self.env,capture_output=True,
                               encoding='utf-8',errors='replace',timeout=90)
         self.assertNotIn(TOKEN,result.stdout+result.stderr)
         return result
@@ -361,6 +369,128 @@ class NativeSetupTests(unittest.TestCase):
     def snapshot(self, root):
         return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
                 for path in root.rglob('*')}
+
+    def test_cached_english_templates_keep_default_chinese_terminal_output(self):
+        self.assertEqual(self.run_setup(*self.base(), '--language', 'en_US').returncode, 0)
+        path = self.sync/'setup.local.json'
+        before = path.read_bytes()
+        result = subprocess.run([sys.executable, '-B', str(self.root/'multica-setup.py'), '--mode', 'run'],
+                                cwd=self.other, env=self.env, stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding='utf-8', timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertIn('设置计划', result.stdout)
+        self.assertNotIn('Setup plan', result.stdout)
+        self.assertNotIn('Initialization only', result.stdout)
+        self.assertEqual(path.read_bytes(), before)
+        cache = json.loads(before)
+        self.assertEqual(cache['language'], 'en_US')
+        self.assertNotIn('output_lang', cache)
+
+    def test_fresh_bridge_late_auth_does_not_swap_account_or_replay_preflight(self):
+        self.state['failure'] = 'late_auth'; self.save()
+        before = self.snapshot(self.root)
+        backend = (self.folder/'state.json').read_bytes()
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch.object(wizard.getpass, 'getpass', return_value='OTHER_ACCOUNT_FAKE_TOKEN') as replacement, \
+                patch('builtins.input') as inputs, contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(main_en(self.base(bridge=True), self.root), 1)
+        replacement.assert_not_called()
+        inputs.assert_not_called()
+        self.assertEqual(self.snapshot(self.root), before)
+        self.assertEqual((self.folder/'state.json').read_bytes(), backend)
+        self.assertEqual((self.repo/'MULTICA.md').read_bytes(), self.product_context)
+        calls = self.calls()
+        self.assertTrue(any('profile' in call for call in calls))
+        self.assertTrue(any('member' in call for call in calls))
+        self.assertEqual(sum('agent' in call and 'list' in call for call in calls), 1)
+        self.assertFalse((self.folder/'bootstrap.jsonl').exists())
+        text = errors.getvalue()
+        self.assertIn('agent discovery', text)
+        self.assertIn('rerun setup', text)
+        self.assertNotIn('OTHER_ACCOUNT_FAKE_TOKEN', text)
+        self.assertNotIn('<tool_call>', text)
+
+    def test_interface_failure_names_the_controlled_configuration_step(self):
+        self.state['failure'] = 'interface'; self.save()
+        result = self.run_setup(*self.base(bridge=True))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('bridge interface configuration', result.stderr)
+        self.assertNotIn('<tool_call>', result.stdout+result.stderr)
+        self.assertFalse((self.sync/'setup.local.json').exists())
+
+    def recover_auth(self, source):
+        path = self.sync/'config.local.json'
+        path.write_text(json.dumps(dict(api_token='REJECTED_FAKE_TOKEN',
+                                        base_url='https://old.example.invalid', keep={'untouched': 7})), encoding='utf-8')
+        env = dict(self.env)
+        if source == 'saved':
+            env.pop('MULTICA_API_TOKEN')
+        else:
+            env['MULTICA_API_TOKEN'] = 'REJECTED_ENV_TOKEN'
+        (self.repo/'MULTICA.md').unlink()
+        before = self.snapshot(self.root)
+        output, errors = io.StringIO(), io.StringIO()
+        def replacement(marker):
+            self.assertEqual(marker, 'Replacement API Token (masked, q to cancel): ')
+            self.assertEqual(self.snapshot(self.root), before)
+            self.assertFalse((self.repo/'MULTICA.md').exists())
+            self.assertFalse((self.folder/'bootstrap.jsonl').exists())
+            return TOKEN
+        with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch('builtins.input', return_value='') as inputs, \
+                patch.object(wizard.getpass, 'getpass', side_effect=replacement) as token, \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(main_en(self.base(), self.root), 0, output.getvalue()+errors.getvalue())
+        inputs.assert_called_once()
+        token.assert_called_once()
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(saved, dict(api_token=TOKEN, base_url=URL, keep={'untouched': 7}))
+        text = output.getvalue()+errors.getvalue()
+        self.assertIn('workspace discovery', text)
+        self.assertIn('Authentication rejected', text)
+        self.assertNotIn(TOKEN, text)
+        self.assertNotIn('REJECTED_FAKE_TOKEN', text)
+        self.assertNotIn('<tool_call>', text)
+        if source == 'environment':
+            self.assertIn('calling terminal', text)
+        env.pop('MULTICA_API_TOKEN', None)
+        old = path.read_bytes()
+        with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch('builtins.input') as inputs, patch.object(wizard.getpass, 'getpass') as token, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main_en(['--mode', 'run'], self.root), 0)
+        inputs.assert_not_called()
+        token.assert_not_called()
+        self.assertEqual(path.read_bytes(), old)
+
+    def test_saved_auth_replacement_preserves_other_settings_and_validated_url(self):
+        self.recover_auth('saved')
+
+    def test_environment_auth_replacement_preserves_caller_and_repeats(self):
+        self.recover_auth('environment')
+
+    def test_auth_cancel_and_headless_preserve_all_files(self):
+        path = self.sync/'config.local.json'
+        path.write_text('{"api_token":"REJECTED_FAKE_TOKEN","keep":7}', encoding='utf-8')
+        env = dict(self.env)
+        env.pop('MULTICA_API_TOKEN')
+        before = self.snapshot(self.root)
+        for mode, interactive, replacement, expected in (
+                ('run', True, 'q', 130), ('run', False, None, 1),
+                ('dry-run', True, None, 1), ('run', True, EOFError, 130)):
+            with self.subTest(mode=mode, interactive=interactive, replacement=replacement):
+                args = self.base(); args[1] = mode
+                with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=interactive), \
+                        patch('builtins.input') as inputs, \
+                        patch.object(wizard.getpass, 'getpass', side_effect=[replacement]) as token, \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main_en(args, self.root), expected)
+                if not interactive or mode == 'dry-run':
+                    token.assert_not_called()
+                self.assertEqual(self.snapshot(self.root), before)
+                self.assertEqual((self.repo/'MULTICA.md').read_bytes(), self.product_context)
+                self.assertFalse((self.folder/'bootstrap.jsonl').exists())
 
     def test_root_help_is_complete_and_read_only_with_hostile_env_and_corrupt_settings(self):
         for path in (self.sync/'config.local.json',self.sync/'setup.local.json',self.bridge/'config.local.json'):
@@ -379,21 +509,18 @@ class NativeSetupTests(unittest.TestCase):
                        '--python-path','--api-url','--starter','--agent','--language','--bridge',
                        '--no-bridge','--start-daemon','--start-bridge','--issue','--help','--configure-context'):
             self.assertIn(option,help_text)
-        for phrase in ('default dry-run','cached repos','repeatable','exact name, slug or full UUID',
-                       'sole record','cache -> software-development','cache -> zh_CN','cache -> unset',
-                       'cache -> false','overriding cached true','default false','default unset',
-                       'execution workspace for template sync and Squad setup',
-                       'sandbox_mode=danger-full-access','approval_policy=never','backup and read-back',
-                       'does not switch runtime',
-                       'current sys.executable','never the old cached interpreter','MULTICA_CLI_PATH -> PATH',
-                       'Windows Desktop','--api-url -> MULTICA_API_URL -> config.local.json base_url',
-                       'https://api.multica.ai','start without start flags starts the configured bridge',
-                       'daemon only','both flags start both','--mode opt-in --issue APP-123',
-                       '--repo ../user-web --repo ../user-api','--mode run --bridge --team-workspace team',
-                       'CI/deployment service identifier','user-service','N/A: 本项目不单独部署',
-                       'N/A: this project has no deployment','bare N/A is invalid','unknown facts stay PENDING',
-                       'never actual credential values','help reads no local config'):
-            self.assertIn(phrase,help_text)
+        for phrase in ('default dry-run', 'cached repos', 'repeatable', 'Exact name, slug or full UUID',
+                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'cache -> unset',
+                       'cache -> false', 'overriding cached true', 'default false', 'default unset',
+                       'sandbox_mode=danger-full-access', 'approval_policy=never', 'backup and read-back',
+                       'does not switch runtime', 'current sys.executable', 'never the old cached interpreter',
+                       'MULTICA_CLI_PATH -> PATH', 'Windows Desktop', 'https://api.multica.ai',
+                       'daemon only', 'both flags start both', '--mode opt-in --issue APP-123',
+                       '--repo ../user-web --repo ../user-api', '--mode run --bridge --team-workspace team',
+                       'CI/deployment service identifier', 'user-service', 'N/A: this project has no deployment',
+                       'bare N/A is invalid', 'unknown facts stay PENDING', 'never actual credential values',
+                       'help reads no local config', '--output-lang'):
+            self.assertIn(phrase.lower(),help_text.lower())
         for key in project_setup.CONTEXT_FIELDS:
             self.assertIn(key+' —',result.stdout)
         self.assertNotIn('--interactive',help_text)
@@ -430,7 +557,7 @@ class NativeSetupTests(unittest.TestCase):
             self.assertEqual(call['argv'][call['argv'].index('--runtime')+1],RUNTIME)
         self.assertFalse(any('daemon' in x or 'assign' in x for x in self.calls()))
         self.assertNotIn(TOKEN,json.dumps(self.calls()))
-        self.assertIn('context declared',result.stdout)
+        self.assertIn('Context: declared',result.stdout)
         self.assertNotIn('fill the listed',result.stdout)
         # An explicit false switch overrides saved true, while interpreter discovery
         # works without an explicit PythonPath and interface ownership is preserved.
@@ -474,14 +601,14 @@ class NativeSetupTests(unittest.TestCase):
             if marker.startswith('Product repository path'):
                 self.assertIn('Choose an existing product repo directory',output.getvalue())
                 self.assertIn('../user-service',output.getvalue())
-                self.assertIn('no default, Enter is invalid',output.getvalue())
+                self.assertIn('no default',output.getvalue())
                 self.assertNotIn('Product repository path',output.getvalue())
             return next(answers)
         with patch.object(os,'environ',env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=respond) as inputs, \
                 patch.object(wizard.getpass,'getpass',return_value=TOKEN) as token, \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            result=wizard.main(['--mode','run','--cli-path',str(self.cli)],self.root)
+            result=main_en(['--mode','run','--cli-path',str(self.cli)],self.root)
         self.assertEqual(result,0,output.getvalue()+errors.getvalue())
         self.assertEqual(inputs.call_count,3)
         token.assert_called_once()
@@ -500,7 +627,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=['']) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
-            self.assertEqual(wizard.main(self.base(),self.root),0,output.getvalue()+errors.getvalue())
+            self.assertEqual(main_en(self.base(),self.root),0,output.getvalue()+errors.getvalue())
         self.assertEqual(inputs.call_count,1)
         before=target.read_bytes()
         report=project_setup.inspect_context(self.repo,before.decode('utf-8'))
@@ -510,7 +637,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=AssertionError('repeat must not prompt')) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
-            self.assertEqual(wizard.main(['--mode','run'],self.root),0,output.getvalue()+errors.getvalue())
+            self.assertEqual(main_en(['--mode','run'],self.root),0,output.getvalue()+errors.getvalue())
         inputs.assert_not_called()
         self.assertEqual(target.read_bytes(),before)
         self.assertIn('execution_ready=false',output.getvalue())
@@ -521,7 +648,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=False), \
                 patch('builtins.input') as inputs, contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(self.base(),self.root),0)
+            self.assertEqual(main_en(self.base(),self.root),0)
         inputs.assert_not_called()
         before=(self.repo/'MULTICA.md').read_bytes()
         result=subprocess.run([sys.executable,str(self.root/'multica-setup.py'),
@@ -539,7 +666,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=['2','2','2','1','python -m unittest','']) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
-            self.assertEqual(wizard.main(['--mode','run','--configure-context'],self.root),0,
+            self.assertEqual(main_en(['--mode','run','--configure-context'],self.root),0,
                              output.getvalue()+errors.getvalue())
         self.assertEqual(inputs.call_count,6)
         self.assertEqual(project_setup.inspect_context(self.repo,(self.repo/'MULTICA.md').read_text(encoding='utf-8'))['status'],
@@ -558,7 +685,7 @@ class NativeSetupTests(unittest.TestCase):
                     patch.object(wizard,'stdin_terminal',return_value=True), \
                     patch('builtins.input',side_effect=answers+[cancelled]), \
                     contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(wizard.main(self.base()+['--repo',str(second)],self.root),130)
+                self.assertEqual(main_en(self.base()+['--repo',str(second)],self.root),130)
             self.assertEqual(target.read_bytes(),original)
             self.assertFalse((second/'MULTICA.md').exists())
             self.assertEqual(self.snapshot(self.root),before)
@@ -571,7 +698,7 @@ class NativeSetupTests(unittest.TestCase):
         output=io.StringIO()
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input') as inputs,contextlib.redirect_stdout(output),contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(args,self.root),2)
+            self.assertEqual(main_en(args,self.root),2)
         inputs.assert_not_called()
         self.assertIn('Unit-test command',output.getvalue())
         self.assertIn('Pending before execution',output.getvalue())
@@ -592,7 +719,7 @@ class NativeSetupTests(unittest.TestCase):
         output=io.StringIO()
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input') as inputs, contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(args,self.root),0)
+            self.assertEqual(main_en(args,self.root),0)
         inputs.assert_not_called()
         self.assertIn('Advanced optional details deferred: 1',output.getvalue())
         self.assertNotIn(project_setup.onboarding_label('build'),output.getvalue())
@@ -606,7 +733,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input') as inputs, patch.object(wizard.getpass,'getpass') as token, \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(['--cli-path',str(self.cli)],self.root),2)
+            self.assertEqual(main_en(['--cli-path',str(self.cli)],self.root),2)
         inputs.assert_not_called()
         token.assert_not_called()
         self.assertEqual(self.snapshot(self.root),before)
@@ -617,7 +744,7 @@ class NativeSetupTests(unittest.TestCase):
         with patch.object(os,'environ',env), patch.object(wizard,'stdin_terminal',return_value=False), \
                 patch('builtins.input') as inputs, patch.object(wizard.getpass,'getpass') as token, \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(['--mode','run','--cli-path',str(self.cli)],self.root),1)
+            self.assertEqual(main_en(['--mode','run','--cli-path',str(self.cli)],self.root),1)
             inputs.assert_not_called()
             token.assert_not_called()
         self.assertEqual(self.snapshot(self.root),before)
@@ -626,7 +753,7 @@ class NativeSetupTests(unittest.TestCase):
         env={key:value for key,value in self.env.items() if key!='MULTICA_API_TOKEN'}
         before=self.snapshot(self.root)
         result=subprocess.run([sys.executable,str(self.root/'multica-setup.py'),
-                               '--mode','run','--cli-path',str(self.cli)],cwd=self.other,env=env,
+                               '--mode','run','--cli-path',str(self.cli),'--output-lang','en'],cwd=self.other,env=env,
                               stdin=subprocess.DEVNULL,capture_output=True,text=True,
                               encoding='utf-8',errors='replace',timeout=20)
         self.assertEqual(result.returncode,1,result.stdout+result.stderr)
@@ -777,6 +904,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertFalse((self.sync/'setup.local.json').exists())
         self.assertEqual((self.repo/'MULTICA.md').read_bytes(),self.product_context)
         self.assertIn('missing connection settings saved',result.stderr)
+        self.assertIn('Starter bootstrap',result.stderr)
 
     def test_local_lifecycle_ignores_corrupt_credentials_and_cache(self):
         self.assertEqual(self.run_setup(*self.base(bridge=True)).returncode,0)

@@ -793,11 +793,19 @@ class CLITests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["input"], body.encode("utf-8"))
         self.assertNotIn("encoding", run.call_args.kwargs)
 
-    def test_version_is_pinned(self):
+    def test_version_minimum_is_numeric_and_excludes_floor_prereleases(self):
         client = self.client()
-        with patch.object(client, "call", return_value="multica 0.13.0"):
-            with self.assertRaises(bridge.BridgeError):
+        for version in ('0.14.0', '0.14.1', '0.15.0', '1.0.0', 'v0.14.0+build.7',
+                        'v1.0.0-rc.1+build.7', '0.14.1-rc.1'):
+            with self.subTest(version=version), patch.object(client, 'call', return_value='multica ' + version):
                 client.check_version(TEAM)
+        for version in ('0.13.9', 'v0.13.99+build.7', '0.14.0-rc.1', '0.14.0-rc.1+build.7',
+                        '0.14', '0.14.0unknown', 'untrusted-data'):
+            with self.subTest(version=version), patch.object(client, 'call', return_value='multica ' + version):
+                with self.assertRaises(bridge.BridgeError) as caught:
+                    client.check_version(TEAM)
+                self.assertIn('>=0.14.0', str(caught.exception))
+                self.assertNotIn('untrusted-data', str(caught.exception))
 
 
 # A real native subprocess forwards argv/UTF-8 to a fake CLI. Never contacts Multica.

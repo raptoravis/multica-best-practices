@@ -10,7 +10,7 @@
 
 根目录仅保留 `multica-setup.py` 这一入口；被调用的辅助脚本位于 `scripts/multica-sync/`、`scripts/multica-bridge/`，独立登录辅助位于 `scripts/multica-login.py`。
 
-已安装 Python 3.9+ 和原生 Multica CLI 0.14.0（可由 Desktop 附带）后，在本仓库根目录运行；保存本地选择与凭据还需要 Git 可用，并保留本仓库的 Git 元数据以核验忽略规则：
+已安装 Python 3.9+ 和原生 Multica CLI >=0.14.0（可由 Desktop 附带）后，在本仓库根目录运行；保存本地选择与凭据还需要 Git 可用，并保留本仓库的 Git 元数据以核验忽略规则：
 
 ```sh
 python multica-setup.py --mode run
@@ -20,6 +20,13 @@ python multica-setup.py --mode run
 
 使用 uv 时也可运行 `uv run multica-setup.py --mode run`。需要先了解参数时，运行 `python multica-setup.py --help` 或 `uv run multica-setup.py --help`：帮助包含参数含义、缺省行为、完整命令示例和交互字段说明；不会读取本地凭据或启动配置流程。
 
+终端输出默认使用中文（`--output-lang chs`）；英文用 `--output-lang en`。输出按阶段分组，建议、待确认项和错误分行展示，并按终端宽度换行。此选项只影响本次显示，与生成模板 / 上下文所用的 `--language zh_CN/en_US` 独立，也不改变已缓存的模板语言。
+
+```sh
+uv run multica-setup.py --mode run --output-lang en
+uv run multica-setup.py --output-lang en --help
+```
+
 `run` 在交互式终端中会自动询问缺失信息。已有配置直接复用；重定向输入、CI 等非终端环境不自动提问，缺少认证或目标选择时退出并报告，项目未知事实可保留待确认。
 
 这一条命令完成首次设置：复用当前 Python，并从 PATH 查找 CLI（Windows 也查找 Desktop 附带 CLI），收集缺失信息，自动建队、初始化项目并保存选择。按终端提示操作即可。
@@ -28,7 +35,7 @@ python multica-setup.py --mode run
 
 1. **产品仓库路径**：输入实际产品仓库的位置，不能填写本模板库。
 2. **项目建议确认**：自动扫描已有配置和测试入口，给出项目标识及分支约定建议；回车采用建议并继续。不清楚的项目类型、测试安排和平台信息先标为待确认，无需逐项填写内部字段。也可选择编号引导，现在完善。
-3. **API Token**：隐藏输入一次；已有环境变量或本地 Token 时跳过。
+3. **API Token**：隐藏输入 Multica 个人访问 Token；已有环境变量或本地 Token 时直接验证。认证失败会说明步骤与原因，终端中可重输有效 Token 继续，无需重答项目建议。
 4. **执行工作区**：按编号选择；启用桥接时选择个人执行区。
 5. **runtime**：有多个候选且未指定时按编号选择。
 6. **团队工作区**：仅启用 `--bridge` 且未指定时选择，与个人执行区不同。
@@ -103,7 +110,8 @@ python multica-setup.py --mode run --bridge
 | 统一入口预览退出 2 | 表示尚缺首次设置信息或工具；按缺口提示准备后运行 `--mode run`，预览不会自行登录或写配置 |
 | 本地选择失效、名称歧义或配置损坏 | 不会自动换目标或清空数据；用统一入口的明确 selector 修正目标，保留原文件与桥接状态排查 |
 | `python` / `multica` 找不到 | 先安装 Python 3.9+，再运行入口；CLI 可通过 PATH 或 `--cli-path` 指定。macOS / Linux 若命令名为 `python3`，将示例中的 `python` 替换为 `python3` |
-| API 认证或地址错误 | 核对 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 与本地 API 配置；自建环境可通过统一入口的 `--api-url` 指定地址 |
+| 工作区查询失败，CLI 退出码 3 | 原生 CLI 的 3 表示认证 / 权限被拒绝（401 / 403），不表示项目上下文填写失败。核对 API 服务来源，输入新的有效 Multica 个人访问 Token 并确认账号有工作区权限；自建环境用 `--api-url` 指定对应地址。初始工作区发现阶段可当场重输；选择身份后失败会停止并要求重新验证，预览 / CI 不提问 |
+| 网络、地址或输入错误 | 错误指出失败操作和类别。CLI 2 为网络问题，4 为目标不存在，5 为输入校验失败；按对应提示检查 API 地址、代理、目标或参数 |
 | 找不到 runtime，或没有 Codex Agent | 在 Desktop / daemon 准备已授权且目标区可见的 runtime，再用统一入口 `--runtime` 指定准确名称或 ID；`--agent codex` 不切换 runtime |
 | 需要更换执行工作区 | 用统一入口 `--mode run --workspace '<workspace-slug>'` 明确选择；已有桥接路线不自动改派，需先核对原映射 |
 | `Existing custom args need manual merging` | 保留已有参数与备份，人工合并权限 / 隔离设置；建队可能已完成，不要清空参数强行通过 |
@@ -114,3 +122,7 @@ python multica-setup.py --mode run --bridge
 详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/workspace-bridge.md)。
 
 首次配置、重复运行和 macOS 自动验收的范围与证据见[统一入口验证](./docs/zh_CN/onboarding-validation.md)。
+
+认证通过前不会写入产品上下文或同步小队。明确重输并验证成功的新 Token 会在正常安全保存阶段成对更新已验证 API 地址和凭据，保留其他配置；取消或再次失败不清空旧文件。若父终端仍导出了旧 `MULTICA_API_TOKEN`，需更新该环境变量供下次使用；入口不会修改父终端环境或 CLI 登录 profile。
+
+上述 2 / 3 / 4 / 5 是原生 CLI 的退出码；统一入口自身的退出码仍按上表 0 / 1 / 2 / 130 处理。
