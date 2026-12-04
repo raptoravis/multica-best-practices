@@ -859,17 +859,10 @@ print(json.dumps(value, ensure_ascii=False))
 class ProcessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.pwsh = shutil.which("pwsh")
-        compiler = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-        if os.name != "nt" or not cls.pwsh or not compiler.is_file():
-            raise unittest.SkipTest("Native PowerShell integration requires Windows, pwsh and csc")
+        sys.path.insert(0,str(ROOT/'scripts'))
+        from native_cli_fixture import build_proxy
         cls.build = tempfile.TemporaryDirectory(prefix="bridge-native-")
-        cls.native = Path(cls.build.name) / "fake.exe"
-        source = Path(cls.build.name) / "Fake.cs"
-        source.write_text(LAUNCHER, encoding="utf-8")
-        result = subprocess.run([str(compiler), "/nologo", "/out:" + str(cls.native), str(source)], capture_output=True, text=True, errors="replace")
-        if result.returncode:
-            raise AssertionError(result.stdout + result.stderr)
+        cls.native = build_proxy(cls.build.name,LAUNCHER,'BRIDGE_TEST_PYTHON','BRIDGE_TEST_FAKE')
         cls.fake = Path(cls.build.name) / "fake.py"
         cls.fake.write_text(FAKE_PROCESS, encoding="utf-8")
 
@@ -891,21 +884,21 @@ class ProcessTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT)] + list(args) + ["--config", str(self.config)],
                               env=self.env, cwd=str(self.folder), text=True, encoding="utf-8", capture_output=True, timeout=30)
 
-    def ps(self, script, *args, cwd=None, input_text=None):
-        return subprocess.run([self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts/multica-bridge" / script)] + list(args) +
-                              ["-Config", str(self.config), "-PythonPath", sys.executable], env=self.env,
-                              cwd=str(cwd or self.folder), input=input_text, text=True, encoding="utf-8", capture_output=True, timeout=30)
+    def entry(self, mode=None, *args, cwd=None, input_text=None, script=SCRIPT):
+        command=[sys.executable,str(script)] + ([mode] if mode else []) + list(args)
+        return subprocess.run(command + ["--config",str(self.config)], env=self.env,
+                              cwd=str(cwd or self.folder),input=input_text,text=True,encoding="utf-8",capture_output=True,timeout=30)
 
-    def test_interactive_powershell_selects_without_any_uuid_arguments(self):
+    def test_interactive_python_selects_without_any_uuid_arguments(self):
         self.config.unlink()
-        result = self.ps("multica-bridge-setup.ps1", "-Interactive", "-CliPath", str(self.native), input_text="1\n1\n1\n")
+        result = self.entry("setup", "--interactive", "--cli-path", str(self.native), input_text="1\n1\n1\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         saved = bridge.config_load(self.config)
         self.assertEqual((saved["team_workspace_id"], saved["private_workspace_id"], saved["member_id"], saved["squad_id"]),
                          (TEAM, PRIVATE, MEMBER, SQUAD))
         self.assertIn("Team workspace", result.stdout)
         self.assertIn("Target Squad", result.stdout)
-        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertIn([None, ["workspace", "list", "--output", "json"]], calls)
         self.assertFalse(any(x[1][:2] in (["issue", "create"], ["issue", "assign"], ["issue", "status"]) for x in calls))
 
@@ -922,14 +915,14 @@ class ProcessTests(unittest.TestCase):
 
     def test_setup_and_default_preview_from_unrelated_directory(self):
         self.config.unlink()
-        result = self.ps("multica-bridge-setup.ps1", "-TeamWorkspace", TEAM, "-PrivateWorkspace", PRIVATE,
-                         "-Member", "团队成员", "-Agent", "PrivateWorker", "-CliPath", str(self.native))
+        result = self.entry("setup", "--team-workspace", TEAM, "--private-workspace", PRIVATE,
+                         "--member", "团队成员", "--agent", "PrivateWorker", "--cli-path", str(self.native))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(bridge.config_load(self.config)["member_id"], MEMBER)
-        result = self.ps("multica-bridge.ps1")
+        result = self.entry()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((bridge.runtime_path(self.config) / "state.json").exists())
-        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertTrue(all(x[0] in (TEAM, PRIVATE) for x in calls))
         self.assertFalse(any("switch" in x[1] or "config" in x[1] for x in calls))
 
@@ -944,50 +937,49 @@ class ProcessTests(unittest.TestCase):
         bootstrap_dir.mkdir(parents=True)
         shutil.copyfile(SCRIPT, bridge_dir / "bridge.py")
         shutil.copyfile(ROOT / "scripts/multica-sync/starter_names.py", bootstrap_dir / "starter_names.py")
-        shutil.copyfile(ROOT / "scripts/multica-bridge/multica-bridge-setup.ps1", bridge_dir / "multica-bridge-setup.ps1")
         bridge.atomic_json(bootstrap_dir / "squad-bootstrap.example.json",
                            dict(squad={"leader": "leader"}, agents=[dict(stem="leader", name="Leader")]))
-        result = self.ps(str(bridge_dir / "multica-bridge-setup.ps1"), "-TeamWorkspace", TEAM, "-PrivateWorkspace", PRIVATE,
-                         "-CliPath", str(self.native))
+        result = self.entry("setup", "--team-workspace", TEAM, "--private-workspace", PRIVATE,
+                         "--cli-path", str(self.native), script=bridge_dir / "bridge.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         saved = bridge.config_load(self.config)
         self.assertEqual((saved["member_id"], saved["squad_id"], saved["agent_id"]), (MEMBER, SQUAD, AGENT))
-        result = self.ps("multica-bridge.ps1")
+        result = self.entry()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((bridge.runtime_path(self.config) / "state.json").exists())
-        calls = [json.loads(x)[1] for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+        calls = [json.loads(x)[1] for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertIn(["user", "profile", "get", "--output", "json"], calls)
         self.assertIn(["squad", "get", SQUAD, "--output", "json"], calls)
         self.assertFalse(any(x[:2] in (["issue", "create"], ["issue", "assign"], ["issue", "status"])
                              or x[:3] == ["issue", "comment", "add"] for x in calls))
 
     def test_background_start_duplicate_status_stop(self):
-        result = self.ps("multica-bridge.ps1", "-Mode", "start")
+        result = self.entry( "start")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("running", self.run_cli("status").stdout)
         self.assertNotEqual(self.run_cli("start").returncode, 0)
-        result = self.ps("multica-bridge.ps1", "-Mode", "stop")
+        result = self.entry( "stop")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("stopped", self.run_cli("status").stdout)
         self.assertNotIn("DO_NOT_LEAK", (bridge.runtime_path(self.config) / "bridge.log").read_text())
 
     def test_relative_native_cli_setup_cross_directory_and_background_override(self):
         relative_cli = Path("relative-cli.exe")
-        shutil.copyfile(self.native, self.folder / relative_cli)
+        shutil.copy2(self.native, self.folder / relative_cli)
         self.config.unlink()
-        result = self.ps("multica-bridge-setup.ps1", "-TeamWorkspace", TEAM, "-PrivateWorkspace", PRIVATE,
-                         "-Member", MEMBER, "-Agent", AGENT, "-CliPath", str(Path(".") / relative_cli))
+        result = self.entry("setup", "--team-workspace", TEAM, "--private-workspace", PRIVATE,
+                         "--member", MEMBER, "--agent", AGENT, "--cli-path", str(Path(".") / relative_cli))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         saved_cli = bridge.config_load(self.config)["cli_path"]
         self.assertTrue(Path(saved_cli).is_absolute())
         self.assertEqual(Path(saved_cli), (self.folder / relative_cli).resolve())
         # A different caller directory must still use setup's resolved CLI path.
-        result = self.ps("multica-bridge.ps1", "-Mode", "start", cwd=self.build.name)
+        result = self.entry( "start", cwd=self.build.name)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("running", self.run_cli("status").stdout)
         self.assertEqual(self.run_cli("stop").returncode, 0)
         # The override is relative to the caller; the worker changes its own cwd.
-        result = self.ps("multica-bridge.ps1", "-Mode", "start", "-CliPath", str(Path(".") / relative_cli))
+        result = self.entry( "start", "--cli-path", str(Path(".") / relative_cli))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("running", self.run_cli("status").stdout)
         self.assertEqual(self.run_cli("stop").returncode, 0)
@@ -996,13 +988,13 @@ class ProcessTests(unittest.TestCase):
         for failure in ("error", "malformed"):
             with self.subTest(failure=failure):
                 self.env["BRIDGE_TEST_BAD_ISSUES"] = failure
-                result = self.ps("multica-bridge.ps1", "-Mode", "start")
+                result = self.entry( "start")
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("stopped", self.run_cli("status").stdout)
                 runtime = bridge.runtime_path(self.config)
                 self.assertFalse((runtime / "bridge.log").exists())
                 self.assertFalse((runtime / "state.json").exists())
-                calls = [json.loads(x)[1] for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+                calls = [json.loads(x)[1] for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
                 self.assertTrue(any(x[:2] == ["agent", "list"] for x in calls))
                 self.assertTrue(any(x[:2] == ["issue", "list"] for x in calls))
                 self.assertFalse(any(x[:2] in (["issue", "create"], ["issue", "assign"], ["issue", "status"])
@@ -1010,14 +1002,14 @@ class ProcessTests(unittest.TestCase):
 
     def test_invalid_response_missing_config_and_parameter_exit(self):
         self.env["BRIDGE_TEST_BAD"] = "1"
-        result = self.ps("multica-bridge.ps1", "-Mode", "start")
+        result = self.entry( "start")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("DO_NOT_LEAK", result.stdout + result.stderr)
         self.assertIn("stopped", self.run_cli("status").stdout)
         self.config.unlink()
-        self.assertNotEqual(self.ps("multica-bridge.ps1").returncode, 0)
-        self.assertNotEqual(self.ps("multica-bridge-setup.ps1").returncode, 0)
-        self.assertNotEqual(self.ps("multica-bridge.ps1", "-Mode", "invalid").returncode, 0)
+        self.assertNotEqual(self.entry().returncode, 0)
+        self.assertNotEqual(self.entry("setup").returncode, 0)
+        self.assertNotEqual(self.entry( "invalid").returncode, 0)
 
 
 if __name__ == "__main__":

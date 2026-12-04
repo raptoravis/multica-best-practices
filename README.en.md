@@ -56,7 +56,7 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    ```text
    AGENTS.md     ⭐ Agent entry: project conventions & change rules
    quick-start.md / quick-start.en.md  Script setup: login, bootstrap, optional workspace bridge
-   multica-setup.ps1  Unified setup / cached selections / bridge lifecycle / task opt-in
+   multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
    templates/  ⭐ Start here: all copy-ready config
    ├── zh_CN/              Chinese templates (default; copy the whole subdir)
    │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-interface role)
@@ -70,9 +70,9 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    ├── zh_CN/              Chinese methodology
    └── en_US/              English methodology
    scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
-   ├── multica-login.ps1   Standalone CLI login helper
-   ├── multica-sync/       Bootstrap / project PowerShell helpers and Python; see scripts/multica-sync/README.md
-   └── multica-bridge/     Opted-in tasks → private interface agent → development/fix child → public feedback; multica-interface-setup.ps1 / multica-bridge.ps1
+   ├── multica-login.py   Standalone CLI login helper
+   ├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
+   └── multica-bridge/     Python interface setup, bridge lifecycle and public feedback
    ```
 
    ## Full flow at a glance
@@ -235,17 +235,17 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-Start with `.\multica-setup.ps1 -Mode run -Language en_US`: discover tools, supply one Token, select workspace and product paths, then bootstrap and initialize context. Add `-Bridge` to provision both Squads and the interface. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `-Mode status|start|stop` or `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Standalone script operations remain below.
+Start with `python multica-setup.py --mode run --language en_US`: discover tools, supply one Token, select workspace and product paths, then bootstrap and initialize context. Add `--bridge` to provision both Squads and the interface. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
 
-Only `multica-setup.ps1` remains at the repository root. Standalone helpers now live under `scripts/`; advanced commands below use their new paths. Existing configuration and bridge state require no migration.
+Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Existing configuration and bridge state require no migration.
 
-After bootstrap, use [project setup](./scripts/multica-sync/multica-project-setup.ps1) to inspect the product repo and create a missing `MULTICA.md`: preview with `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US`, then add `-Mode run` to create a draft. Existing files are preserved. Platforms and actual execution hosts still need independent verification; see [unified setup](./quick-start.en.md#recommended-unified-setup).
+Unified setup inspects product context, asks for unknown `MULTICA.md` fields in the terminal and saves answers, preserving valid values and custom notes. Complete files need no repeat questions; optional fields can be declared not configured together, without opening an editor. The standalone [project helper](./scripts/multica-sync/project_setup.py) retains read-only inspection and create-only defaults. Platforms and actual execution hosts still need independent verification; see [unified setup](./quick-start.en.md#recommended-unified-setup).
 
-Optional workspace bridge: bootstrap development and fix Squads in the private workspace, then preview with [`scripts/multica-bridge/multica-interface-setup.ps1`](./scripts/multica-bridge/multica-interface-setup.ps1) (default `dry-run`); add `-Mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively, use the current member automatically, and require no routine Agent UUID lookup. Optional selectors are `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`. The fixed interface agent owns the parent mirror, classifies work and assigns one execution child to the development or fix Squad; parent ownership stays fixed. `scripts/multica-bridge/multica-bridge.ps1` previews by default, with once, polling and hidden background modes for opted-in active tasks of the fixed member. Only explicit interface-authored public updates/questions and final summaries return; both the selected child and parent must be `done` before source completion. Preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed-Squad and explicit `-Agent` direct modes without migration. See the [guide and validation limits](./docs/en_US/workspace-bridge.md).
+Optional workspace bridge: bootstrap development and fix Squads in the private workspace, then preview with [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) (default `dry-run`); add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively, use the current member automatically, and require no routine Agent UUID lookup. Optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`. The fixed interface agent owns the parent mirror, classifies work and assigns one execution child to the development or fix Squad; parent ownership stays fixed. `scripts/multica-bridge/bridge.py` previews by default, with once, polling and hidden background modes for opted-in active tasks of the fixed member. Only explicit interface-authored public updates/questions and final summaries return; both the selected child and parent must be `done` before source completion. Preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad and explicit `--agent` direct modes without migration. See the [guide and validation limits](./docs/en_US/workspace-bridge.md).
 
-From the repository root, [`scripts/multica-sync/launch.ps1`](./scripts/multica-sync/launch.ps1) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `-Starter software-development-reviewed` for dedicated review (15 agents), or `-Starter bug-fix` for fixes (5 agents); add `-Mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
 
-For Codex, run `pwsh .\scripts\multica-sync\launch.ps1 -agent codex -Mode run` to configure the workspace's Codex agents after successful bootstrap (PowerShell 7.3+ required); omit `-Mode run` for preflight only. The login script continues to handle login and `-wks-slug` workspace switching.
+For Codex, run `python scripts/multica-sync/launch.py --agent codex --mode run` to configure the workspace's Codex agents after successful bootstrap; omit `--mode run` for preflight only. The login script continues to handle login and `--workspace` workspace switching.
 
 The launcher reuses the CLI workspace selected by the login script and passes its UUID to both bootstrap and Codex argument setup; no duplicate workspace setting is needed in `config.local.json`.
 
@@ -265,10 +265,10 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # preview fir
 python bootstrap_squad.py --workspace <workspace-slug>             # one command builds everything
 ```
 
-Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bootstrap.example.json`: `software-development-reviewed` instructions paired with 15 roles and their skills. The `scripts/multica-sync/launch.ps1` launcher instead defaults to `-Starter software-development`, selecting matching regular development instructions and 9 agents.
+Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bootstrap.example.json`: `software-development-reviewed` instructions paired with 15 roles and their skills. The `scripts/multica-sync/launch.py` launcher instead defaults to `--starter software-development`, selecting matching regular development instructions and 9 agents.
 To customise roles or mounts, copy it first:
 
-```powershell
+```sh
 cp squad-bootstrap.example.json squad-bootstrap.json
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json
 ```

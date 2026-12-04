@@ -11,6 +11,9 @@ if __name__ == '__main__':
     # Read-only entry points must not create application bytecode on first use.
     # Importing this module does not change the importing process's policy.
     sys.dont_write_bytecode = True
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
 
 import argparse
 import getpass
@@ -26,6 +29,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from starter_names import STARTER_STEMS, squad_name
+import project_setup as project_context
 
 ROOT = Path(__file__).resolve().parents[2]
 MODES = ('dry-run', 'run', 'status', 'start', 'stop', 'opt-in')
@@ -66,6 +70,23 @@ def uid(value):
 
 def printable(value):
     return isinstance(value, str) and bool(value.strip()) and all(x.isprintable() for x in value)
+
+
+def stdin_terminal():
+    """Windows NUL reports isatty=True but cannot supply interactive input."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+        mode = wintypes.DWORD()
+        try:
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            return bool(ctypes.windll.kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)))
+        except (OSError, ValueError, AttributeError):
+            return False
+    return True
 
 
 def safe_target(path, root):
@@ -139,7 +160,8 @@ def run_child(command, env=None, accepted=(0,), json_output=False, timeout=120, 
 
 
 def executable(value, label):
-    found = shutil.which(value) if value else None
+    found = (str(Path(value).resolve()) if value and Path(value).is_file() and os.access(value, os.X_OK)
+             else shutil.which(value) if value else None)
     if not found or Path(found).suffix.lower() in ('.cmd', '.bat', '.ps1'):
         raise SetupError(label + ' executable not found; supply its explicit path.')
     return str(Path(found).resolve())
@@ -189,8 +211,8 @@ def select(values, selector, label, interactive=False, secret=None, preview=Fals
         return values[0]
     if not interactive:
         if preview:
-            raise MissingSelection(label + ' selection is missing; use -Mode run in a terminal to choose once.')
-        raise SetupError(label + ' requires an exact selector for unattended use; use -Mode run in a terminal to choose once.')
+            raise MissingSelection(label + ' selection is missing; use --mode run in a terminal to choose once.')
+        raise SetupError(label + ' requires an exact selector for unattended use; use --mode run in a terminal to choose once.')
     if not values:
         raise SetupError(label + ' has no available records; configure it separately.')
     print(label + ':')
@@ -200,13 +222,17 @@ def select(values, selector, label, interactive=False, secret=None, preview=Fals
         name = str(name).replace(secret, '[redacted]') if secret else str(name)
         name = ''.join(x for x in name[:100] if x.isprintable())
         print('  %d. %s (%s)' % (index, name, uid(record['id'])))
-    try:
-        answer = int(input('Number / 选择编号: '))
-        if not 1 <= answer <= len(values):
-            raise ValueError()
-    except ValueError:
-        raise SetupError('Selection cancelled or invalid; no later stages ran.') from None
-    return values[answer - 1]
+    while True:
+        raw = input('Number / 选择编号 (q to cancel): ').strip()
+        if raw.lower() == 'q':
+            raise KeyboardInterrupt()
+        try:
+            answer = int(raw)
+            if 1 <= answer <= len(values):
+                return values[answer - 1]
+        except ValueError:
+            pass
+        print('Enter a number from 1 to %d, or q.' % len(values))
 
 
 def load_bridge_module(root):
@@ -228,6 +254,8 @@ class Wizard:
         self.completed = []
         self.env = os.environ.copy()
         self.env['PYTHONDONTWRITEBYTECODE'] = '1'
+        self.env['PYTHONUTF8'] = '1'
+        self.env['PYTHONIOENCODING'] = 'utf-8'
         self.python = sys.executable
 
     def stage(self, name):
@@ -277,7 +305,11 @@ class Wizard:
         except (ValueError, TypeError):
             raise SetupError('API URL must be an http(s) URL without userinfo, query or fragment.') from None
         if not token and prompt:
-            token = getpass.getpass('Multica API Token (masked / 隐藏输入): ')
+            while True:
+                token = getpass.getpass('Multica API Token (masked / 隐藏输入): ')
+                if token and token.strip() and not any(x in token for x in '\r\n\x00'):
+                    break
+                print('Invalid API Token; enter a nonempty value without control characters.')
         if token and (not isinstance(token, str) or not token.strip() or any(x in token for x in '\r\n\x00')):
             raise SetupError('Invalid API Token; no credential value was displayed.')
         if token and url:
@@ -326,25 +358,14 @@ class Wizard:
                            '--cli-path', self.cli.path], env=self.env, timeout=600)
             self.stage('bridge running')
 
-    def project_report(self, repo, mode, language, index):
-        report = run_child([self.python, self.sync / 'project_setup.py', '--repo', repo, '--mode', mode,
-                            '--language', language, '--output', 'json'], env=self.env, json_output=True,
-                           accepted=(0, 2) if mode == 'check' else (0,))
-        if (not isinstance(report, dict) or not isinstance(report.get('context'), dict)
-                or report.get('overall', {}).get('execution_ready') is not False):
-            raise SetupError('Invalid project readiness report; raw output suppressed.')
-        context = report['context']
-        allowed = {'layout', 'ui_test_path', 'api_test_path', 'unit_test', 'service', 'branches',
-                   'install', 'lint', 'build', 'e2e', 'context', 'related_repos', 'MULTICA.md'}
-        for key, heading in (('issues', 'Required / 必需补齐'), ('optional_pending', 'Optional / 可选确认')):
-            values = context.get(key)
-            if not isinstance(values, list) or any(not isinstance(x, str) for x in values):
-                raise SetupError('Invalid project gap report; raw output suppressed.')
-            fields = sorted({x.split(':', 1)[0] for x in values} & allowed)
+    def project_report(self, plan, index):
+        for keys, heading in ((project_context.REQUIRED_CONTEXT, 'Required / 必需补齐'),
+                              (project_context.OPTIONAL_CONTEXT, 'Optional / 可选确认')):
+            fields = [key for key in plan['missing'] if key in keys]
             if fields:
                 print('Repo #%d %s: %s' % (index, heading, ', '.join(fields)))
-        print('Repo #%d: fill the listed MULTICA.md fields; commands were not executed; execution_ready=false.' % index)
-        return report
+        print('Repo #%d: context %s; commands were not executed; execution_ready=false.' %
+              (index, 'preview' if plan['missing'] else 'declared'))
 
     def lifecycle(self):
         args = self.args
@@ -365,9 +386,9 @@ class Wizard:
             return 0
         _, token, _ = self.connection()
         if not token or not self.env.get('MULTICA_API_URL'):
-            raise SetupError('API Token/URL missing; use -Mode run in a terminal or connection environment variables.')
+            raise SetupError('API Token/URL missing; use --mode run in a terminal or connection environment variables.')
         cached = self.cache()  # start can reuse only executable selections, never bootstrap.
-        self.python = executable(args.python_path or cached.get('python_path') or sys.executable, 'Python')
+        self.python = executable(args.python_path or sys.executable, 'Python')
         self.cli = CLI(native_cli(args.cli_path or cached.get('cli_path')), self.env)
         self.cli.check_version()
         self.services(args.start_daemon, bridge)
@@ -380,9 +401,9 @@ class Wizard:
         _, token, url = self.connection()
         if not token or not url:
             if preview:
-                print('Missing API Token. Use -Mode run in a terminal or MULTICA_API_TOKEN.')
+                print('Missing API Token. Use --mode run in a terminal or MULTICA_API_TOKEN.')
                 return 2
-            raise SetupError('API Token missing; use -Mode run in a terminal or MULTICA_API_TOKEN.')
+            raise SetupError('API Token missing; use --mode run in a terminal or MULTICA_API_TOKEN.')
         self.cli = CLI(native_cli(args.cli_path or cached.get('cli_path') or config.get('cli_path')), self.env)
         c, cli = config, self.cli
         workspace = c['team_workspace_id']
@@ -474,63 +495,78 @@ class Wizard:
     def setup(self):
         args = self.args
         cached = self.cache()
-        interactive = args.mode == 'run' and sys.stdin is not None and sys.stdin.isatty()
+        interactive = args.mode == 'run' and stdin_terminal()
         bridge = args.bridge if args.bridge is not None else cached.get('bridge', False)
         if args.start_bridge and not bridge:
-            raise SetupError('StartBridge requires a saved bridge choice or explicit -Bridge.')
+            raise SetupError('StartBridge requires a saved bridge choice or explicit --bridge.')
         if args.team_workspace and not bridge:
-            raise SetupError('TeamWorkspace requires -Bridge or a saved bridge choice.')
+            raise SetupError('TeamWorkspace requires --bridge or a saved bridge choice.')
         starter = args.starter or cached.get('starter', 'software-development')
         language = args.language or cached.get('language', 'zh_CN')
         agent = args.agent or cached.get('agent')
         repos = args.repo or cached.get('repos', [])
         if not repos and interactive:
-            repos = [input('Product repository path / 产品仓库路径: ').strip()]
+            while True:
+                value = input('Product repository path / 产品仓库路径 (q to cancel): ').strip()
+                if value.lower() == 'q':
+                    raise KeyboardInterrupt()
+                try:
+                    path = project_context.checked_repo(value)
+                    if path != self.root.resolve():
+                        repos = [str(path)]
+                        break
+                except (project_context.SetupError, OSError, ValueError):
+                    pass
+                print('Choose an existing product directory; links and this template library are refused.')
         resolved = []
         for value in repos:
-            path = Path(value).resolve(strict=True)
+            path = project_context.checked_repo(value)
             if not path.is_dir() or path == self.root.resolve():
                 raise SetupError('Repo must be an existing product directory, not this template library.')
             target = path / 'MULTICA.md'
             if target.is_symlink() or (target.exists() and not target.is_file()):
                 raise SetupError('Product MULTICA.md must be a regular file; no changes were made.')
             resolved.append(str(path))
+        resolved = list(dict.fromkeys(resolved))
+        # Every repo is planned before asking, and every answer is validated
+        # before context, connection settings or remote bootstrap can be written.
+        context_plans = [project_context.plan_completion(repo, language) for repo in resolved]
+        for index, plan in enumerate(context_plans, 1):
+            if args.mode == 'run':
+                project_context.collect_completion(plan, interactive, index)
+            self.project_report(plan, index)
         settings, token, url = self.connection(prompt=interactive)
         missing = []
+        for index, plan in enumerate(context_plans, 1):
+            required = [key for key in plan['missing'] if key in project_context.REQUIRED_CONTEXT]
+            if required:
+                missing.append('required MULTICA.md context (Repo #%d: %s)' % (index, ', '.join(required)))
         if not resolved:
-            missing.append('product Repo (-Repo <directory>)')
+            missing.append('product Repo (--repo <directory>)')
         if not token:
-            missing.append('API Token (MULTICA_API_TOKEN or -Mode run in a terminal)')
+            missing.append('API Token (MULTICA_API_TOKEN or --mode run in a terminal)')
         if not url:
-            missing.append('API URL (-ApiUrl or MULTICA_API_URL; PowerShell entry provides Cloud fallback)')
+            missing.append('API URL (--api-url or MULTICA_API_URL; root Python entry provides Cloud fallback)')
         try:
             cli_path = native_cli(args.cli_path or cached.get('cli_path'))
         except SetupError:
             if args.mode != 'dry-run':
                 raise
             cli_path = None
-            missing.append('native CLI 0.14.0 (-CliPath <executable>)')
-        self.python = executable(args.python_path or cached.get('python_path') or sys.executable, 'Python')
+            missing.append('native CLI 0.14.0 (--cli-path <executable>)')
+        self.python = executable(args.python_path or sys.executable, 'Python')
         probe = run_child([self.python, '-c', 'import json,sys; print(json.dumps(dict(version=list(sys.version_info[:2]), executable=sys.executable)))'], json_output=True)
         if (not isinstance(probe, dict) or not isinstance(probe.get('version'), list)
                 or len(probe['version']) != 2 or tuple(probe['version']) < (3, 9)):
             raise SetupError('Python 3.9+ is required.')
         self.python = executable(probe.get('executable'), 'Python')
-        pwsh = shutil.which('pwsh')
-        if pwsh:
-            version = run_child([pwsh, '-NoProfile', '-NonInteractive', '-Command',
-                                 '$PSVersionTable.PSVersion.ToString()']).strip()
-            if not re.match(r'\d+\.\d+', version) or tuple(map(int, version.split('.')[:2])) < (7, 3):
-                pwsh = None
-        if not pwsh:
-            missing.append('PowerShell 7.3+ (pwsh)')
         print('Plan / 计划: validate selections -> bootstrap Starter%s -> initialize product repos%s.' %
               (' + bug-fix' if bridge else '', ' -> provision v2 interface' if bridge else ''))
         print('No automatic services; execution_ready=false; actual host isolation and G0/G4 remain required.')
         if missing:
             for requirement in missing:
                 print('Missing / 缺少: ' + requirement)
-            print('Run guidance / 执行: .\\multica-setup.ps1 -Mode run [-Repo <product-repo>] (in a terminal)')
+            print('Run guidance / 执行: python multica-setup.py --mode run [--repo <product-repo>] (in a terminal)')
             if args.mode == 'dry-run':
                 return 2
             raise SetupError('Missing requirements; no setup writes started.')
@@ -589,29 +625,32 @@ class Wizard:
                     counts[name] += 1
             if any(count > 1 for count in counts.values()):
                 raise SetupError('Duplicate target ' + kind + ' names; no bootstrap or connection-settings writes started.')
-        interface_command = [pwsh, '-NoProfile', '-NonInteractive', '-File', self.root / 'scripts/multica-bridge/multica-interface-setup.ps1',
-                             '-PrivateWorkspace', workspace, '-TeamWorkspace', team,
-                             '-DevelopmentSquad', names[starter], '-FixSquad', names['bug-fix'], '-Runtime', runtime,
-                             '-Language', language, '-PythonPath', self.python, '-CliPath', cli_path] if bridge else []
+        interface_command = [self.python, self.bridge_script, 'interface-setup',
+                             '--private-workspace', workspace, '--team-workspace', team,
+                             '--development-squad', names[starter], '--fix-squad', names['bug-fix'],
+                             '--runtime', runtime, '--language', language, '--cli-path', cli_path] if bridge else []
         if old_config:
             # Validate ownership, custom args and exact route/config identity before
             # bootstrap can update any existing Squad or Agent.
-            run_child(interface_command + ['-Mode', 'dry-run'], env=self.env, timeout=600)
+            run_child(interface_command + ['--setup-mode', 'dry-run'], env=self.env, timeout=600)
         state = dict(version=1, workspace_id=workspace, team_workspace_id=team, runtime_id=runtime,
                      repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, agent=agent,
                      language=language, cli_path=cli_path, python_path=self.python)
-        # Read-only project validation precedes every bootstrap/config mutation.
-        for index, repo in enumerate(state['repos'], 1):
-            self.project_report(repo, 'dry-run', language, index)
         # Validate every persistence boundary before the first remote mutation.
         if args.mode == 'run':
             for target in (self.settings_path, self.cache_path) + ((self.bridge_path,) if bridge else ()):
                 safe_target(target, self.root)
-            for command in ('scripts/multica-sync/launch.ps1', 'scripts/multica-sync/project_setup.py'):
+            for command in ('scripts/multica-sync/launch.py', 'scripts/multica-sync/project_setup.py'):
                 if not (self.root / command).is_file():
                     raise SetupError('Required existing setup entry point is missing.')
-            if bridge and not (self.root / 'scripts/multica-bridge/multica-interface-setup.ps1').is_file():
+            if bridge and not (self.bridge_script).is_file():
                 raise SetupError('Required interface setup entry point is missing.')
+            for plan in context_plans:
+                project_context.render_completion(plan)
+                project_context.validate_completion_revision(plan)
+            for plan in context_plans:
+                project_context.write_completion(plan)
+            self.stage('product context completed/preserved')
             updated = dict(settings)
             updated.setdefault('api_token', token)
             updated.setdefault('base_url', url)
@@ -620,11 +659,10 @@ class Wizard:
                 self.stage('missing connection settings saved (ignored local file)')
         mode = args.mode
         for key in ([starter, 'bug-fix'] if bridge else [starter]):
-            command = [pwsh, '-NoProfile', '-NonInteractive', '-File', self.sync / 'launch.ps1',
-                       '-Mode', mode, '-Starter', key, '-CliPath', cli_path, '-PythonPath', self.python,
-                       '-Runtime', runtime]
+            command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
+                       '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime]
             if agent:
-                command += ['-Agent', agent]
+                command += ['--agent', agent]
             run_child(command, env=self.env, timeout=600)
             # The launcher consumes the workspace env; verify that same selected target afterwards.
             record = self.cli.call(workspace, ['workspace', 'get', workspace])
@@ -632,8 +670,6 @@ class Wizard:
                 raise SetupError('Workspace read-back changed after bootstrap; later stages stopped.')
             self.stage(('preview ' if mode == 'dry-run' else '') + key)
         for index, repo in enumerate(state['repos'], 1):
-            if mode == 'run':
-                self.project_report(repo, mode, language, index)
             self.stage('product context ' + ('preview' if mode == 'dry-run' else 'initialized/preserved'))
         if bridge:
             squads = records(self.cli.call(workspace, ['squad', 'list'])) if mode == 'dry-run' else []
@@ -648,7 +684,7 @@ class Wizard:
             if missing_squads:
                 print('Planned: provision v2 interface after run creates both required Starter Squads. No writes.')
             else:
-                run_child(interface_command + ['-Mode', mode], env=self.env, timeout=600)
+                run_child(interface_command + ['--setup-mode', mode], env=self.env, timeout=600)
                 self.stage('v2 interface ' + ('preview' if mode == 'dry-run' else 'configured'))
         if mode == 'run':
             save_object(self.cache_path, state, self.root, self.cache_bytes)
@@ -685,15 +721,15 @@ def validate_args(args):
     if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge)):
         raise SetupError('Status/stop accept only local lifecycle settings.')
     if args.mode not in ('run', 'start') and (args.start_daemon or args.start_bridge):
-        raise SetupError('Start flags require explicit -Mode run or -Mode start.')
+        raise SetupError('Start flags require explicit --mode run or --mode start.')
     if args.mode == 'run' and args.start_bridge and args.bridge is False:
-        raise SetupError('StartBridge conflicts with explicit -Bridge:$false.')
+        raise SetupError('StartBridge conflicts with explicit --no-bridge.')
     if (args.mode == 'opt-in' and not args.issue) or (args.issue and args.mode not in ('opt-in', 'dry-run')):
         raise SetupError('Issue is required for opt-in and supported only by opt-in/dry-run.')
     if args.mode == 'dry-run' and args.issue and setup_flags:
         raise SetupError('Task preview accepts Issue and connection options only; omit setup flags.')
     if args.team_workspace and args.bridge is False:
-        raise SetupError('TeamWorkspace conflicts with explicit -Bridge:$false.')
+        raise SetupError('TeamWorkspace conflicts with explicit --no-bridge.')
 
 
 def main(argv=None, root=ROOT):
@@ -712,9 +748,9 @@ def main(argv=None, root=ROOT):
         return 130
     except MissingSelection as error:
         print('Missing / 缺少: ' + str(error))
-        print('Run guidance / 执行: .\\multica-setup.ps1 -Mode run [-Repo <product-repo>] (in a terminal)')
+        print('Run guidance / 执行: python multica-setup.py --mode run [--repo <product-repo>] (in a terminal)')
         return 2
-    except SetupError as error:
+    except (SetupError, project_context.SetupError) as error:
         print('setup: ' + str(error), file=sys.stderr)
     except Exception:
         # JSON, platform and CLI data are untrusted; never echo exception payloads.

@@ -1,6 +1,6 @@
 """Independent AC1-6 acceptance tests: real entry points, synthetic local data only.
 
-No implementation import or mocked main: both adapters execute the shipped scripts.
+No implementation import or mocked main: Python executes the shipped script.
 The child-only sitecustomize guard rejects CLI construction, network, further
 processes and writes to config/state; OS lock fixtures use a separate process.
 """
@@ -81,8 +81,6 @@ class StatusFixture:
     endpoint = "python"
 
     def setUp(self):
-        if self.endpoint == "powershell" and not shutil.which("powershell"):
-            self.skipTest("Windows PowerShell executable unavailable")
         self.temporary = tempfile.TemporaryDirectory(prefix="status acceptance ")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
@@ -130,16 +128,9 @@ class StatusFixture:
         return path.read_bytes(), path.stat().st_mtime_ns
 
     def execute(self, mode="status", output="json", extra=()):
-        if self.endpoint == "python":
-            command = [sys.executable, str(SCRIPT), mode, "--config", str(self.config_path)]
-            if output is not None:
-                command += ["--output", output]
-        else:
-            command = [shutil.which("powershell"), "-NoLogo", "-NoProfile", "-NonInteractive",
-                       "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts/multica-bridge/multica-bridge.ps1"),
-                       "-Mode", mode, "-Config", str(self.config_path), "-PythonPath", sys.executable]
-            if output is not None:
-                command += ["-Output", output]
+        command = [sys.executable,str(SCRIPT),mode,"--config",str(self.config_path)]
+        if output is not None:
+            command += ["--output",output]
         command += list(extra)
         before = [self.fingerprint(p) for p in (self.config_path, self.state_path)]
         result = subprocess.run(command, capture_output=True, env=self.env, timeout=20)
@@ -298,8 +289,7 @@ class StatusContract(StatusFixture):
 
     def test_json_rejects_every_other_supported_mode_before_side_effects(self):
         modes = ("dry-run", "once", "run", "start", "stop")
-        if self.endpoint == "python":
-            modes += ("setup", "_worker")
+        modes += ("setup", "_worker")
         for mode in modes:
             with self.subTest(mode=mode):
                 result = self.execute(mode=mode)
@@ -320,16 +310,12 @@ class StatusContract(StatusFixture):
                 self.check_error(self.execute())
 
     def test_explicit_cli_path_is_ignored_for_local_json_status(self):
-        flag = "--cli-path" if self.endpoint == "python" else "-CliPath"
+        flag = "--cli-path"
         self.check_json(self.execute(extra=(flag, str(self.base / "missing cli.exe"))), [0] * 5)
 
 
 class PythonStatusTests(StatusContract, unittest.TestCase):
     endpoint = "python"
-
-
-class PowerShellStatusTests(StatusContract, unittest.TestCase):
-    endpoint = "powershell"
 
 
 class AcceptanceHarnessTests(StatusFixture, unittest.TestCase):
@@ -363,7 +349,7 @@ class AcceptanceHarnessTests(StatusFixture, unittest.TestCase):
                 self.assertEqual(len(examples), 1)
                 fake = subprocess.CompletedProcess([], 0, examples[0].encode(), b"")
                 self.check_json(fake, [0] * 5)
-                for usage in ("status --output json", "-Mode status -Output json", "--output text", "-Output text"):
+                for usage in ("status --output json", "--output text"):
                     self.assertIn(usage, text)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("v0.0.30", changelog)

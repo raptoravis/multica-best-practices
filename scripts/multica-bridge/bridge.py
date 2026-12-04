@@ -103,7 +103,10 @@ def cli_path(explicit=None):
     if not selected and os.name == "nt":
         selected = str(Path(os.environ.get("LOCALAPPDATA", "")) /
                        "Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe")
-    resolved = shutil.which(selected) if selected else None
+    # Explicit relative files belong to the caller's directory on every OS.
+    # PATH remains the discovery mechanism when no local file was selected.
+    resolved = (str(Path(selected).resolve()) if selected and Path(selected).is_file()
+                and os.access(selected, os.X_OK) else shutil.which(selected) if selected else None)
     if not resolved or Path(resolved).suffix.lower() in {".cmd", ".bat", ".ps1"}:
         raise BridgeError("Native Multica CLI not found. Supply --cli-path or MULTICA_CLI_PATH.")
     return str(Path(resolved).resolve())
@@ -955,7 +958,7 @@ def configured_squad_base():
             raise BridgeError("Invalid squad config.")
         return squad_name(name)
     except BridgeError:
-        raise BridgeError("Cannot resolve Squad from squad-bootstrap.json (or its example). Fix the config and bootstrap in the private workspace first, or supply --squad / -Squad explicitly.") from None
+        raise BridgeError("Cannot resolve Squad from squad-bootstrap.json (or its example). Fix the config and bootstrap in the private workspace first, or supply --squad explicitly.") from None
 
 
 def squad_record(record, workspace, expected=None):
@@ -987,7 +990,7 @@ def resolve_squad(cli, workspace, selector=None, starter=None):
             if regular:
                 matches = regular
     if len(matches) != 1:
-        raise BridgeError("Cannot uniquely resolve a repository Squad. Bootstrap in the private workspace first, or choose --starter / -Starter or --squad / -Squad explicitly.")
+        raise BridgeError("Cannot uniquely resolve a repository Squad. Bootstrap in the private workspace first, or choose --starter or --squad explicitly.")
     selected_id = uid(matches[0].get("id"))
     squad = squad_record(cli.call(workspace, ["squad", "get", selected_id]), workspace, selected_id)
     if squad["name"] != matches[0].get("name"):
@@ -1027,9 +1030,9 @@ def setup(args, path):
     missing_workspace = not all((args.team_workspace, args.private_workspace))
     interactive = getattr(args, "interactive", False) or (missing_workspace and sys.stdin.isatty())
     if missing_workspace and not interactive:
-        raise BridgeError("Supply both workspace UUIDs for unattended setup, or run setup in a terminal / use --interactive (-Interactive) to select them.")
+        raise BridgeError("Supply both workspace UUIDs for unattended setup, or run setup in a terminal / use --interactive to select them.")
     if args.agent and (args.squad or args.starter):
-        raise BridgeError("Legacy --agent / -Agent direct mode cannot be combined with --squad / -Squad or --starter / -Starter.")
+        raise BridgeError("Legacy --agent direct mode cannot be combined with --squad or --starter.")
     cli = CLI(args.cli_path)
     if missing_workspace:
         workspaces = cli.call(None, ["workspace", "list"])
@@ -1058,7 +1061,7 @@ def setup(args, path):
         try:
             member_selector = uid(profile.get("id") if isinstance(profile, dict) else None)
         except BridgeError:
-            raise BridgeError("Current user profile has no valid UUID; check login or supply --member / -Member explicitly.") from None
+            raise BridgeError("Current user profile has no valid UUID; check login or supply --member explicitly.") from None
     members = cli.call(team, ["workspace", "member", "list", team])
     member = select_record(members, member_selector, "user_id")
     if interactive and not any((args.agent, args.squad, args.starter)):

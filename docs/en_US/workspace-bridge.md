@@ -2,54 +2,44 @@
 
 English | [中文](../zh_CN/workspace-bridge.md)
 
-Use `scripts/multica-bridge/multica-interface-setup.ps1` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. Only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
+Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. Only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
 
 Preserve Squad G0/G4, independent verification and review. G4 still requires human acceptance or explicit authorization, with `in_review` while waiting. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
 
 ## Recommended v2 setup and operation
 
-For fewer manual steps, run `.\multica-setup.ps1 -Mode run -Bridge -Language en_US` at this template library's root. It shares one Token and validated selections while explicitly composing development/fix bootstrap and interface setup; standalone interface setup below still does not bootstrap Squads. Use unified `-Mode status|start|stop` and `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'`. Opt-in checks current membership and active-task ownership, preserves status and labels last; calls are not transactional. StartDaemon starts a process without proving workspace monitoring, model authentication or actual-host isolation. See the [unified setup guide](../../quick-start.en.md#recommended-unified-setup).
+For fewer manual steps, run `python multica-setup.py --mode run --bridge --language en_US` at this template library's root. It shares one Token and validated selections while explicitly composing development/fix bootstrap and interface setup; standalone interface setup below still does not bootstrap Squads. Use unified `--mode status|start|stop` and `--mode opt-in --issue '<TEAM-ISSUE-ID>'`. Opt-in checks current membership and active-task ownership, preserves status and labels last; calls are not transactional. StartDaemon starts a process without proving workspace monitoring, model authentication or actual-host isolation. See the [unified setup guide](../../quick-start.en.md#recommended-unified-setup).
 
-Require Python 3.9+ (stdlib only), PowerShell 5.1+ or 7, authenticated native Multica CLI **0.14.0**, two distinct workspaces and two existing distinct Squads in the private workspace. Development may use regular or reviewed development; fixes use Bug Fix. Setup does not bootstrap missing Squads. The local daemon / Desktop runtime must watch the private workspace, with a working runtime, repository permissions and environment; the bridge does not start it.
+Require Python 3.9+ (stdlib only), authenticated native Multica CLI **0.14.0**, two distinct workspaces and two existing distinct Squads in the private workspace. Development may use regular or reviewed development; fixes use Bug Fix. Setup does not bootstrap missing Squads. The local daemon / Desktop runtime must watch the private workspace, with a working runtime, repository permissions and environment; the bridge does not start it.
 
 Before execution, verify that every role's actual new-session skill catalog contains only `multica-*` names and includes all required skills. Platform bindings and setup argument validation do not establish host isolation. Implementation self-checks require `multica-verification`, now included in the example bindings; read back existing Agents and keep missing-skill cases BLOCKED until a configuration owner adds the approved skill. Dynamically loaded skills count too: recheck after host catalog changes rather than relying only on local directories or an old list.
 
-```powershell
+```sh
 # Bootstrap development and fix Squads in the private workspace first
-.\scripts\multica-bridge\multica-interface-setup.ps1 -Interactive
-# Default dry-run: read-only discovery, no agent or config writes
-.\scripts\multica-bridge\multica-interface-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>'
-# Create or reuse an owned interface agent and save validated v2 config
-.\scripts\multica-bridge\multica-interface-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>' -Mode run
-.\scripts\multica-bridge\multica-bridge.ps1                          # default dry-run
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode once               # one real cycle
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode run                # foreground polling
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode start              # hidden background, no autostart
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode stop
-```
-
-PowerShell fixed options are case-insensitive: both entry points forward `-Mode` in lowercase, and interface setup maps `-Language` to `zh_CN` or `en_US`. For example, `-Mode DRY-RUN -Language ZH_cn` matches the defaults; `-Mode STATUS -Output JSON -Pretty` retains pretty status output. PowerShell still rejects invalid options, and direct Python CLI usage still requires its prescribed casing.
-
-Equivalent Python setup (default `--setup-mode dry-run`):
-
-```powershell
 python scripts/multica-bridge/bridge.py interface-setup --interactive
-python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' `
-  --private-workspace '<PRIVATE_WORKSPACE_UUID>' --setup-mode run
+# Default dry-run: read-only discovery, no agent or config writes
+python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>'
+# Create or reuse an owned interface agent and save validated v2 config
+python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>' --setup-mode run
+python scripts/multica-bridge/bridge.py                          # default dry-run
+python scripts/multica-bridge/bridge.py once               # one real cycle
+python scripts/multica-bridge/bridge.py run                # foreground polling
+python scripts/multica-bridge/bridge.py start              # hidden background, no autostart
+python scripts/multica-bridge/bridge.py status --output json
+python scripts/multica-bridge/bridge.py stop
 ```
 
-Omitting workspaces in a terminal offers numbered menus; `-Interactive` explicitly enables them. Supply both full workspace UUIDs for unattended setup. Without `-Member`, match the current profile `id` exactly to team `user_id`, never the first member. Use `-DevelopmentSquad` / `-FixSquad` for exact Squad names or UUIDs. Naming shares bootstrap's `starter_names.py`; prefixes and list order do not select targets. Ambiguous development names, archived/cross-workspace targets or invalid Leaders fail; select explicitly.
+Python options are case-sensitive; use the documented lowercase modes and `zh_CN` / `en_US` language values.
 
-`-InterfaceName` chooses the owned interface name; `-InterfaceAgent` selects an existing interface agent. `-Runtime` is optional and otherwise inferred from the development Squad Leader. Normal setup needs no manual Agent UUID lookup. Run reuses only agents whose Instructions contain `MULTICA_BRIDGE_INTERFACE_V1`; unrelated same-name agents, duplicates and arbitrary custom runtime args are not overwritten. The only allowed nonempty form is two `-c` pairs: canonical `skills.config=[{name="<non-multica-skill>",enabled=false},...]`, followed by `skills.bundled.enabled=false`. Rules may only disable non-`multica-*` skills; preserve existing arguments byte for byte. This validation neither proves isolation nor configures it. Use the [optional bilingual role template](../../templates/en_US/agents/bridge-interface.md); it adds no members to Starter rosters, receives no user PAT and needs no cross-workspace CLI access. Concrete route IDs are injected into private parent briefs, never committed in shared prompts.
+Omitting workspaces in a terminal offers numbered menus; `--interactive` explicitly enables them. Supply both full workspace UUIDs for unattended setup. Without `--member`, match the current profile `id` exactly to team `user_id`, never the first member. Use `--development-squad` / `--fix-squad` for exact Squad names or UUIDs. Naming shares bootstrap's `starter_names.py`; prefixes and list order do not select targets. Ambiguous development names, archived/cross-workspace targets or invalid Leaders fail; select explicitly.
 
-Other options: `-Label` (default `private-agent`), `-PollSeconds` (15), `-CliPath`, `-PythonPath`, `-Config`. See the [credential-free v2 example](../../scripts/multica-bridge/config.example.json). Config `version: 2` fixes `agent_id` as the interface agent and stores `squad_id` / `leader_id` in each of `routes.development` and `routes.bug_fix`; the Squads differ and there is no top-level `squad_id`. Save atomically only after lookup/create read-back validation. Existing different routing cannot be replaced: choose a separate `-Config` and reconcile old mappings manually. V1 never migrates automatically and keeps its identity fingerprint.
+`--interface-name` chooses the owned interface name; `--interface-agent` selects an existing interface agent. `--runtime` is optional and otherwise inferred from the development Squad Leader. Normal setup needs no manual Agent UUID lookup. Run reuses only agents whose Instructions contain `MULTICA_BRIDGE_INTERFACE_V1`; unrelated same-name agents, duplicates and arbitrary custom runtime args are not overwritten. The only allowed nonempty form is two `-c` pairs: canonical `skills.config=[{name="<non-multica-skill>",enabled=false},...]`, followed by `skills.bundled.enabled=false`. Rules may only disable non-`multica-*` skills; preserve existing arguments byte for byte. This validation neither proves isolation nor configures it. Use the [optional bilingual role template](../../templates/en_US/agents/bridge-interface.md); it adds no members to Starter rosters, receives no user PAT and needs no cross-workspace CLI access. Concrete route IDs are injected into private parent briefs, never committed in shared prompts.
+
+Other options: `--label` (default `private-agent`), `--poll-seconds` (15), `--cli-path`, `--config`. See the [credential-free v2 example](../../scripts/multica-bridge/config.example.json). Config `version: 2` fixes `agent_id` as the interface agent and stores `squad_id` / `leader_id` in each of `routes.development` and `routes.bug_fix`; the Squads differ and there is no top-level `squad_id`. Save atomically only after lookup/create read-back validation. Existing different routing cannot be replaced: choose a separate `--config` and reconcile old mappings manually. V1 never migrates automatically and keeps its identity fingerprint.
 
 Default config is `scripts/multica-bridge/config.local.json`; state, locks, stop signals and redacted `bridge.log` live in sibling `config.local.runtime/`. Keep local config, real identities, state and logs git-ignored; check `git check-ignore` for custom paths. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI equivalents, otherwise reuse login without storing credentials. Only workspace discovery is unscoped; all later calls pin a workspace UUID and never change the CLI default.
 
-The public `status -Output json` keys and five phases stay unchanged (`running`, `total`, `pending`, `synced`, `phases`). V2 status also constructs no CLI client, accesses no network and exposes no identities or task bodies. Corrupt state fails without resetting data or reporting zero. See legacy operation details below for the JSON shape and stop behavior.
+The public `status --output json` keys and five phases stay unchanged (`running`, `total`, `pending`, `synced`, `phases`). V2 status also constructs no CLI client, accesses no network and exposes no identities or task bodies. Corrupt state fails without resetting data or reporting zero. See legacy operation details below for the JSON shape and stop behavior.
 
 ## V2 triage and parent/child protocol
 
@@ -103,28 +93,28 @@ Provision an owned private interface in two real workspaces, reuse the developme
 | Case | Routing and real deliverable | Verification |
 | --- | --- | --- |
 | Development | Interface chose development from an explicit type hint; added optional pretty JSON output | Distinct BackendDev, Tester, BackendReviewer and Leader executed; 20 independent new tests, 185 passing in the snapshot and 188 in main at integration, including isolation-argument regressions |
-| Fix | Neutral intake label; interface chose bug_fix from a regression in existing behavior; corrected Mode / Language casing across two PowerShell wrappers | BackendDev, independent Tester, fix-Squad Reviewer and Leader executed; 9 independent new tests, with Tester, Leader and main each passing the full 197-test suite |
+| Fix | Neutral intake label; interface chose bug_fix from a regression in existing behavior; corrected Mode / Language casing across two PowerShell wrappers | BackendDev, independent Tester, fix-squad Reviewer and Leader executed; 9 independent new tests, with Tester, Leader and main each passing the full 197-test suite |
 
 Both routes held at `in_review` while the interface publicly requested acceptance. After independent checks and patch integration, the initiator replied with case-specific G4 only on the shared source. The bridge delivered that reply to the interface, which forwarded it to the original child owner. The owner verified and completed the child; the interface checked evidence, published a fresh summary and completed the parent; the background bridge returned the result and closed the source. Final API/state checks found exactly one interface parent, one correctly assigned Squad child and one final return per case, with every member reply delivered and no echoes. Stop each dedicated worker and repeat one cycle: no duplicate creation, execution or final return.
 
 The runs exposed incomplete isolation of dynamically loaded skills and missing required verification bindings on implementation roles. Tasks stayed BLOCKED until questions and configuration corrections traveled through the shared source. Add the existing approved skill, verify actual fix-session catalogs and cover canonical disabling-argument preservation/rejection in setup tests. This does not guarantee isolation after future host catalog changes. Real identities, comments, run traces and acceptance receipts stay in Git-ignored `interface-live.runtime/`, outside shared templates.
 
-Scope is a local CLI feature and fix, not cross-service business, UI/API contract or production-deployment acceptance; those stages were N/A. Setup run casing tests used an offline argv stub, while interface provisioning, task round trips and default configuration saving used the real service. Python 3.9 received syntax checks only; no commit, push, merge or deployment occurred. Save daily v2 defaults using the existing interface/routes, current member and `private-agent` label. Integration workers are stopped; continuous daily operation requires explicit `-Mode start`.
+Scope is a local CLI feature and fix, not cross-service business, UI/API contract or production-deployment acceptance; those stages were N/A. Setup run casing tests used an offline argv stub, while interface provisioning, task round trips and default configuration saving used the real service. Python 3.9 received syntax checks only; no commit, push, merge or deployment occurred. Save daily v2 defaults using the existing interface/routes, current member and `private-agent` label. Integration workers are stopped; continuous daily operation requires explicit `start`.
 
 ## V1 compatibility overview
 
-Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` keeps its parameters and read-only remote setup behavior. A version 1 config with `squad_id` assigns the fixed Squad and accepts its fixed Leader's final result; without it, the fixed agent owns the mirror. Explicit `-Agent` is incompatible with `-Squad` / `-Starter`. V1 remains final-only, without v2 progress/reply transport, and keeps legacy state fingerprints without automatic migration. All operation details and live evidence below describe v1.
+Legacy `scripts/multica-bridge/bridge.py setup` keeps its parameters and read-only remote setup behavior. A version 1 config with `squad_id` assigns the fixed Squad and accepts its fixed Leader's final result; without it, the fixed agent owns the mirror. Explicit `--agent` is incompatible with `--squad` / `--starter`. V1 remains final-only, without v2 progress/reply transport, and keeps legacy state fingerprints without automatic migration. All operation details and live evidence below describe v1.
 
 ## Legacy v1: Prerequisites and read-only discovery
 
-- Python 3.9+, standard library only; PowerShell 5.1+ or 7; authenticated native Multica CLI **0.14.0**. Other versions are rejected; verify official flags and response structures before upgrading.
+- Python 3.9+, standard library only; authenticated native Multica CLI **0.14.0**. Other versions are rejected; verify official flags and response structures before upgrading.
 - Two distinct full workspace UUIDs. The logged-in user must belong to the team, and the private workspace must already have a uniquely resolvable Squad bootstrapped from this repository with a valid Leader. Normal setup needs no manual Agent / Squad UUID lookup. Workspace slugs / shortened IDs are not accepted; no default workspace is guessed.
 - The local Multica daemon / Desktop runtime must be online and watching the personal workspace, with a working agent runtime, repository permissions and environment. A valid assignment can trigger execution without extra webhooks / autopilot. The bridge does not start the daemon.
 
 Sign in using the existing workflow (skip if already authenticated). Existing login and squad bootstrap behavior stays unchanged:
 
-```powershell
-.\scripts\multica-login.ps1 -wks-slug 'your-team-workspace-slug'
+```sh
+python scripts/multica-login.py --workspace 'your-team-workspace-slug'
 multica workspace list --output json
 multica --workspace-id '<TEAM_WORKSPACE_UUID>' workspace get '<TEAM_WORKSPACE_UUID>' --output json
 multica --workspace-id '<TEAM_WORKSPACE_UUID>' user profile get --output json
@@ -136,60 +126,45 @@ multica --workspace-id '<PRIVATE_WORKSPACE_UUID>' agent list --output json
 
 These are optional read-only diagnostic commands; normal setup only requires discovering the two workspace UUIDs. Every bridge CLI call explicitly supplies a workspace UUID; setup and execution never switch or change the CLI default workspace. Human assignees use `user_id`, not the membership row's `id`. Explicit member/Squad selectors accept exact names or UUIDs; ambiguous names fail.
 
-Without `-Member`, setup matches the valid `id` from `user profile get` exactly against team members' `user_id`, without falling back to names or the first member. Default Squad names come from `scripts/multica-sync/squad-bootstrap.json`, falling back to the shipped `squad-bootstrap.example.json` only when the local file is absent; naming uses the same function as bootstrap. Prefer regular development's `DevSquad [software-development]`. If absent, select only when exactly one active Squad matches this repository's names, including the plain configured name without a Starter. Other ambiguity requires `-Starter software-development-reviewed` / `-Starter bug-fix` or `-Squad 'exact name'`. Custom `squad.name` follows the same bootstrap name and Starter suffix rules. Explicit `-Squad` takes precedence over automatic name/Starter selection. Setup lists and then gets the Squad to validate it; the result author comes from its `leader_id`, never from guessing a squad by Leader name.
+Without `--member`, setup matches the valid `id` from `user profile get` exactly against team members' `user_id`, without falling back to names or the first member. Default Squad names come from `scripts/multica-sync/squad-bootstrap.json`, falling back to the shipped `squad-bootstrap.example.json` only when the local file is absent; naming uses the same function as bootstrap. Prefer regular development's `DevSquad [software-development]`. If absent, select only when exactly one active Squad matches this repository's names, including the plain configured name without a Starter. Other ambiguity requires `--starter software-development-reviewed` / `--starter bug-fix` or `--squad 'exact name'`. Custom `squad.name` follows the same bootstrap name and Starter suffix rules. Explicit `--squad` takes precedence over automatic name/Starter selection. Setup lists and then gets the Squad to validate it; the result author comes from its `leader_id`, never from guessing a squad by Leader name.
 
 Invalid local config never falls back to the example, and targets are never guessed from prefixes or list order. Missing, duplicate, archived or cross-workspace Squads and invalid Leaders fail without creating or replacing config. Bootstrap in the private workspace first, or select explicitly.
 
 ## Legacy v1: Configure, preview and run
 
-Run `./scripts/multica-bridge/multica-bridge-setup.ps1` in a PowerShell terminal. It calls `workspace list --output json` and offers numbered choices for the team workspace, personal workspace (excluding the selected team), and active Squad in that workspace. No UUID copying or Member input is required. Targets come from `squad list`; `agent list` is queried internally to validate the Squad Leader, rather than assigning whole tasks directly to an agent. Enter `q` or Ctrl+C to cancel without saving config; invalid numbers prompt again. Menus show names, slugs and IDs, never credentials or full records.
+Run `python scripts/multica-bridge/bridge.py setup` in a terminal. It calls `workspace list --output json` and offers numbered choices for the team workspace, personal workspace (excluding the selected team), and active Squad in that workspace. No UUID copying or Member input is required. Targets come from `squad list`; `agent list` is queried internally to validate the Squad Leader, rather than assigning whole tasks directly to an agent. Enter `q` or Ctrl+C to cancel without saving config; invalid numbers prompt again. Menus show names, slugs and IDs, never credentials or full records.
 
-```powershell
-.\scripts\multica-bridge\multica-bridge-setup.ps1 -Interactive
+```sh
+python scripts/multica-bridge/bridge.py setup --interactive
 ```
 
-Omitting workspace parameters in a terminal opens menus automatically. `-Interactive` forces menus and also allows numbered input from stdin. Supplying both workspace parameters without interactive mode preserves unattended automatic Squad selection; missing workspaces without a terminal fail immediately. Explicit `-Squad` / `-Starter` skips the target menu. Setup only reads remote data, never switches the default workspace or starts tasks.
+Omitting workspace parameters in a terminal opens menus automatically. `--interactive` forces menus and also allows numbered input from stdin. Supplying both workspace parameters without interactive mode preserves unattended automatic Squad selection; missing workspaces without a terminal fail immediately. Explicit `--squad` / `--starter` skips the target menu. Setup only reads remote data, never switches the default workspace or starts tasks.
 
-Run these from the repository root, or invoke the scripts by absolute path from any directory. Default config paths are anchored to the script repository; an explicit relative `-Config` resolves against the caller's directory.
+Run these from the repository root, or invoke the scripts by absolute path from any directory. Default config paths are anchored to the script repository; an explicit relative `--config` resolves against the caller's directory.
 
-```powershell
-.\scripts\multica-bridge\multica-bridge-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>'
-.\scripts\multica-bridge\multica-bridge.ps1                    # default dry-run: no remote or state writes
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode once         # one real cycle: creates and assigns work
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode run          # foreground polling; Ctrl+C stops
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode start        # hidden background process; no boot task
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json  # local machine-readable counts
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json -Pretty  # two-space indentation for troubleshooting
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode stop         # file signal; waits for current task processing
+```sh
+python scripts/multica-bridge/bridge.py setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>'
+python scripts/multica-bridge/bridge.py                    # default dry-run: no remote or state writes
+python scripts/multica-bridge/bridge.py once         # one real cycle: creates and assigns work
+python scripts/multica-bridge/bridge.py run          # foreground polling; Ctrl+C stops
+python scripts/multica-bridge/bridge.py start        # hidden background process; no boot task
+python scripts/multica-bridge/bridge.py status
+python scripts/multica-bridge/bridge.py status --output json  # local machine-readable counts
+python scripts/multica-bridge/bridge.py status --output json --pretty  # two-space indentation for troubleshooting
+python scripts/multica-bridge/bridge.py stop         # file signal; waits for current task processing
 ```
 
-Setup's `-Member`, `-Squad` (exact name or UUID) and `-Starter` are optional; only omitted values are resolved automatically, and exact member emails remain supported. Legacy `-Agent` explicitly selects direct-agent compatibility mode and cannot be combined with `-Squad` / `-Starter`; v1 whole-task compatibility uses a fixed Squad; prefer v2 interface mode for new config. Setup also accepts `-Label` (default `private-agent`), `-PollSeconds` (default 15), `-CliPath`, `-PythonPath` and `-Config`; the execution entry accepts the last three plus `-Mode` and `-Output text|json`. Missing workspace parameters produce query instructions and a nonzero exit. CLI discovery checks explicit path / `MULTICA_CLI_PATH`, PATH, then the Desktop bundle. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI `MULTICA_TOKEN` / `MULTICA_SERVER_URL`; otherwise the existing CLI login config is reused. The bridge neither reads the squad bootstrap's local token config nor stores credentials.
+Setup's `--member`, `--squad` (exact name or UUID) and `--starter` are optional; only omitted values are resolved automatically, and exact member emails remain supported. Legacy `--agent` explicitly selects direct-agent compatibility mode and cannot be combined with `--squad` / `--starter`; v1 whole-task compatibility uses a fixed Squad; prefer v2 interface mode for new config. Setup also accepts `--label` (default `private-agent`), `--poll-seconds` (default 15), `--cli-path` and `--config`; execution accepts `--cli-path`, `--config`, a positional mode and `--output text|json`. Missing workspace parameters produce query instructions and a nonzero exit. CLI discovery checks explicit path / `MULTICA_CLI_PATH`, PATH, then the Desktop bundle. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI `MULTICA_TOKEN` / `MULTICA_SERVER_URL`; otherwise the existing CLI login config is reused. The bridge neither reads the squad bootstrap's local token config nor stores credentials.
 
 The default config is `scripts/multica-bridge/config.local.json` (see the credential-free [v1 example](../../scripts/multica-bridge/config.legacy.example.json)). State, locks, stop signals and `bridge.log` live in the sibling `config.local.runtime/`, all git-ignored. For custom paths use `*.local.json` / `*.runtime/` outside the repo, or verify `git check-ignore` first. Never commit real identities, config, state or logs. Existing routing cannot be replaced with different members, Squads, result authors, modes, workspaces or labels: stop the old config, reconcile old mappings manually, then use a separate config path.
 
 Config remains version 1: default setup saves concrete `member_id` / `squad_id` / `agent_id`. Here `agent_id` is the Squad's fixed `leader_id` for result authorship, not the task assignment target. Old configs without `squad_id` retain direct-agent mode and unchanged state fingerprints; Squad-mode fingerprints add `squad_id`. Polling never reselects targets. Each cycle and remote write validates the fixed Squad and Leader; a changed Leader, archived Squad or workspace mismatch holds writes for manual reconfiguration.
 
-Equivalent Python commands (the script itself may be invoked by absolute path):
-
-```powershell
-python scripts/multica-bridge/bridge.py --help
-python scripts/multica-bridge/bridge.py dry-run
-python scripts/multica-bridge/bridge.py once
-python scripts/multica-bridge/bridge.py run
-python scripts/multica-bridge/bridge.py start
-python scripts/multica-bridge/bridge.py status
-python scripts/multica-bridge/bridge.py status --output json
-python scripts/multica-bridge/bridge.py status --output json --pretty
-python scripts/multica-bridge/bridge.py stop
-```
-
 ### Local status JSON
 
-By default (or with explicit `-Output text` / `--output text`), `status` still prints only `running` or `stopped`. PowerShell's `-Output json` and Python's `--output json` support only `status`; other modes with JSON fail with a nonzero exit code and an error only on stderr, without executing that mode.
+By default (or with explicit `--output text`), `status` still prints only `running` or `stopped`. `--output json` support only `status`; other modes with JSON fail with a nonzero exit code and an error only on stderr, without executing that mode.
 
-Default JSON retains its original single-line format. For troubleshooting, add Python's `--pretty` or PowerShell's `-Pretty` to print multiline JSON with two-space indentation; keys, types and counts remain identical. Pretty output requires `status` with JSON output; default/explicit text or any other mode with pretty fails with a nonzero exit and an error only on stderr, before reading config or running/syncing. This option works with both v1 and v2 configs and preserves the local read-only and redaction guarantees below.
+Default JSON retains its original single-line format. For troubleshooting, add `--pretty` to print multiline JSON with two-space indentation; keys, types and counts remain identical. Pretty output requires `status` with JSON output; default/explicit text or any other mode with pretty fails with a nonzero exit and an error only on stderr, before reading config or running/syncing. This option works with both v1 and v2 configs and preserves the local read-only and redaction guarantees below.
 
 With valid config, no state and no running process, stdout contains only one JSON object:
 
@@ -229,14 +204,14 @@ Only initial title/description snapshots are copied; later updates, comments and
 ## Legacy v1: Common failures and validation status
 
 - Missing config / invalid UUID, ambiguous member names, or membership `id` mistaken for `user_id`: repeat read-only discovery and configure full UUIDs.
-- Current user not in the team, invalid profile `id`, missing/duplicate/archived/cross-workspace Squad, invalid Leader or broken bootstrap config: setup fails without replacing config. Fix login or bootstrap, or select with `-Member` / `-Squad` / `-Starter`.
+- Current user not in the team, invalid profile `id`, missing/duplicate/archived/cross-workspace Squad, invalid Leader or broken bootstrap config: setup fails without replacing config. Fix login or bootstrap, or select with `--member` / `--squad` / `--starter`.
 - Existing direct-agent config or a changed Squad Leader: routing never migrates silently. Stop, reconcile old mappings manually and run setup with a separate config path.
 - Authentication, permission or CLI response errors: inspect `multica auth status` and read-only workspace commands. Logs exclude raw CLI output, task bodies and credentials.
 - Mirror not executing: confirm the daemon watches the personal workspace and the runtime/repository permissions work; the bridge does not repair access.
 - Mirror done but source still open: check result author/format, known private identifiers and source ownership/label/status. Do not substitute the last internal comment.
 - Corrupt state or duplicate origin markers: `stop`, back up local data and reconcile remote mirrors manually. Do not delete state to force creation.
 
-Offline command: `python -m unittest discover -s scripts/multica-bridge/tests -v`. It covers simulated round trips, pagination, recovery, privacy and native Windows PowerShell/background entry points; non-Windows environments skip native entry tests. A real isolated dual-workspace smoke test passed on 2026-12-04: a source assigned to the current member was mirrored once and assigned to a Squad; its online Leader performed a read-only task and posted the public summary. The source remained open during `in_review`; after independent integration-observer acceptance marked the test mirror `done`, the background worker returned one comment and completed the source. Repeating a cycle left one mirror, one run and one team comment; the dedicated worker was stopped. The Leader used and removed a temporary UTF-8 comment file in its isolated task directory, with no business-code edits, commits or deployment operations. Multi-member collaboration and full software delivery remain outside this smoke test; see [ROADMAP](../../ROADMAP.md). Real identities and raw evidence stay in git-ignored local records. Refer to the [official guide](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md) and local `--help` for CLI / daemon behavior.
+Offline command: `python -m unittest discover -s scripts/multica-bridge/tests -v`. It covers simulated round trips, pagination, recovery, privacy and Python and background entry points. A real isolated dual-workspace smoke test passed on 2026-12-04: a source assigned to the current member was mirrored once and assigned to a Squad; its online Leader performed a read-only task and posted the public summary. The source remained open during `in_review`; after independent integration-observer acceptance marked the test mirror `done`, the background worker returned one comment and completed the source. Repeating a cycle left one mirror, one run and one team comment; the dedicated worker was stopped. The Leader used and removed a temporary UTF-8 comment file in its isolated task directory, with no business-code edits, commits or deployment operations. Multi-member collaboration and full software delivery remain outside this smoke test; see [ROADMAP](../../ROADMAP.md). Real identities and raw evidence stay in git-ignored local records. Refer to the [official guide](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md) and local `--help` for CLI / daemon behavior.
 
 ## Legacy v1: Real small-feature development round trip (2026-12-04)
 

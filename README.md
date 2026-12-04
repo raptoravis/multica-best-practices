@@ -56,7 +56,7 @@
 ```text
 AGENTS.md     ⭐ Agent 入口：项目约定与改动规范
 quick-start.md / quick-start.en.md  脚本分步配置：登录、建队、可选跨区桥接
-multica-setup.ps1  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
+multica-setup.py  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
 │   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface 接口角色）
@@ -70,9 +70,9 @@ docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 
 ├── zh_CN/              中文方法论
 └── en_US/              英文方法论
 scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建小队 / 建智能体 / 导入并绑定 skills）
-├── multica-login.ps1   独立 CLI 登录辅助
-├── multica-sync/       建队 / 项目初始化 PowerShell 辅助与 Python；详见 scripts/multica-sync/README.md
-└── multica-bridge/     指定团队任务 → 个人区接口 Agent → 开发/修复子任务 → 显式公开回传；multica-interface-setup.ps1 / multica-bridge.ps1
+├── multica-login.py   独立 CLI 登录辅助
+├── multica-sync/       Python 建队 / 项目初始化辅助；详见 scripts/multica-sync/README.md
+└── multica-bridge/     Python 接口配置、桥接生命周期与公开回传
 ```
 
 ## 完整流程一览
@@ -235,19 +235,19 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
-首次推荐运行 `.\multica-setup.ps1 -Mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，串联建队和项目初始化；加 `-Bridge` 自动配置两队与接口。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `-Mode run` 只读预览，缺前置条件时退出 2。日常用统一 `-Mode status|start|stop`，或 `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./quick-start.md#推荐统一入口)。以下保留各脚本的独立操作方式。
+首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，串联建队和项目初始化；加 `--bridge` 自动配置两队与接口。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./quick-start.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
 
-根目录只保留 `multica-setup.ps1`；独立辅助脚本已移入 `scripts/`，下方高级命令使用其新路径。已有配置和桥接状态无需迁移。
+根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；已有配置和桥接状态无需迁移。
 
-建队后，用 [项目初始化脚本](./scripts/multica-sync/multica-project-setup.ps1) 自动探测产品仓库并创建缺失的 `MULTICA.md`：先运行 `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>'` 预览，加 `-Mode run` 新建草稿；已有文件完整保留。平台与各角色实际宿主仍需独立核验，详见[统一入口](./quick-start.md#推荐统一入口)。
+统一入口会自动探测产品上下文，在终端询问 `MULTICA.md` 中尚不能确定的字段并保存答案；已有有效字段与自定义说明保留，完整填写后重复运行不再提问。可选项可统一声明本次不配置，无需打开文件补写。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)保留只读探测和默认仅创建缺失文件的行为。平台与各角色实际宿主仍需独立核验，详见[统一入口](./quick-start.md#推荐统一入口)。
 
-可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/multica-interface-setup.ps1`](./scripts/multica-bridge/multica-interface-setup.ps1) 预览（默认 `dry-run`），加 `-Mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/multica-bridge.ps1` 默认预览，支持单次、持续与隐藏后台，仅接固定成员带配置标签的活动任务。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/multica-bridge-setup.ps1` 仍提供 v1 固定 Squad / 显式 `-Agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
+可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) 预览（默认 `dry-run`），加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/bridge.py` 默认预览，支持单次、持续与隐藏后台，仅接固定成员带配置标签的活动任务。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 仍提供 v1 固定 Squad / 显式 `--agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
 
-在仓库根目录也可使用 [`scripts/multica-sync/launch.ps1`](./scripts/multica-sync/launch.ps1)：默认并推荐普通开发（`software-development`，9 人）预览；`-Starter software-development-reviewed` 选择专职评审开发（15 人），`-Starter bug-fix` 选择修复小队（5 人），加 `-Mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
-使用 Codex 时运行 `pwsh .\scripts\multica-sync\launch.ps1 -agent codex -Mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数（需要 PowerShell 7.3+）；省略 `-Mode run` 只预检查。登录脚本仍只负责登录与 `-wks-slug` 工作区切换。
+使用 Codex 时运行 `python scripts/multica-sync/launch.py --agent codex --mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数；省略 `--mode run` 只预检查。登录脚本仍只负责登录与 `--workspace` 工作区切换。
 
-启动脚本自动复用 `scripts/multica-login.ps1` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
+启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
 
 三个 Starter 的默认小队名分别为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`。仅按当前名称创建或复用，不做旧名兼容。
 
@@ -265,10 +265,10 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # 先预览�
 python bootstrap_squad.py --workspace <workspace-slug>             # 一条命令建好整套
 ```
 
-未创建本地 `squad-bootstrap.json` 时，以上命令使用内置的 `squad-bootstrap.example.json`：`software-development-reviewed` 指令与 15 个角色及各自挂载的 skills 配套。`scripts/multica-sync/launch.ps1` 则默认通过 `-Starter software-development` 选择匹配的普通开发指令与 9 人组合。
+未创建本地 `squad-bootstrap.json` 时，以上命令使用内置的 `squad-bootstrap.example.json`：`software-development-reviewed` 指令与 15 个角色及各自挂载的 skills 配套。`scripts/multica-sync/launch.py` 则默认通过 `--starter software-development` 选择匹配的普通开发指令与 9 人组合。
 想改角色或挂载时，复制一份再改：
 
-```powershell
+```sh
 cp squad-bootstrap.example.json squad-bootstrap.json
 python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json
 ```

@@ -31,9 +31,13 @@ Software Development Starter
 
 ## 近期 / Near term
 
+- [x] 统一入口与建队、登录辅助迁为跨平台 Python，直接复用项目与桥接 Python CLI；无需 PowerShell，保持首次交互补齐、缓存重跑与配置/状态兼容，同步双语文档和跨平台离线测试 / migrate unified onboarding and bootstrap/login helpers to Python, reuse project/bridge CLIs without PowerShell, preserve terminal completion, cached repeats and config/state compatibility, with bilingual docs and portable offline tests
+
+- [x] 统一入口交互补齐 `MULTICA.md` 未知字段并保存，已知事实与用户说明保留，可选项集中声明不适用，完整上下文重复运行零提问；预览与无人值守缺项保持无写入 / complete unknown project facts through terminal prompts, preserve declared context and notes, group optional N/A choices and reuse complete files without questions; keep preview and incomplete unattended paths write-free
+
 - [x] 快速上手仅说明当前统一入口用法，移除旧步骤对照与旧分步参考，详细辅助脚本说明通过专门文档链接访问 / keep quick starts focused on current unified usage, removing legacy comparisons and step references in favor of detailed guide links
 
-- [x] 根目录只保留统一 PowerShell 入口 `multica-setup.ps1`，其余辅助脚本进入 `scripts/`，同步调用链、测试夹具和双语高级参考；保持本地配置与桥接状态路径 / keep one root PowerShell entry point, relocate helpers under scripts and align invocations, fixtures and bilingual references without moving config/state
+- [x] 根目录只保留统一 Python 入口 `multica-setup.py`，其余辅助脚本进入 `scripts/`，同步调用链、测试夹具和双语高级参考；保持本地配置与桥接状态路径 / keep one root Python entry point, relocate helpers under scripts and align invocations, fixtures and bilingual references without moving config/state
 
 - [x] 快速上手逐步自动化：统一入口发现工具、复用认证与目标选择、串联双队和产品初始化、接口配置、桥接启停与本人任务接入；默认只读，不把进程在线视为模型授权/工作区监视/宿主隔离通过 / unified onboarding, cached auth/selection, Squad and repo setup, interface, lifecycle and explicit task enrollment; read-only by default, with execution capabilities still unverified
 
@@ -48,13 +52,13 @@ Software Development Starter
 - [x] 旧版 v1 桥接配置交互选择两区与 Squad，内置只读列表查询，无需复制 UUID；保留参数方式 / legacy v1 interactive bridge workspace and Squad selection with built-in read-only discovery and unattended parameters
 
 - [x] 独立跨工作区桥接入口：只读配置、预览、单次/持续/后台、显式公开摘要回传与离线恢复测试 / separate workspace bridge with read-only setup, preview, once/polling/background, explicit public results and offline recovery tests
-- [x] 旧版 v1 桥接 setup 只需两区 UUID：识别当前成员与本仓库 Squad，实际指派 Squad，由平台路由 Leader 并注入小队指令；共享建队命名，支持 `-Starter` / `-Squad` / `-Member`，旧 `-Agent` 兼容，固定 ID 且不静默改派。保留 G0/G4、`in_review`，仅父 Issue done + Leader 公开摘要后回传 / legacy v1 bridge setup needs only two workspace UUIDs, resolves the current member and repository Squad, assigns that Squad for platform Leader routing with Squad Instructions, shares bootstrap naming and supports optional selectors plus legacy direct mode; fixed routing and normal gates remain, with return only after parent done and the Leader's public summary
+- [x] 旧版 v1 桥接 setup 只需两区 UUID：识别当前成员与本仓库 Squad，实际指派 Squad，由平台路由 Leader 并注入小队指令；共享建队命名，支持 `--starter` / `--squad` / `--member`，旧 `--agent` 兼容，固定 ID 且不静默改派。保留 G0/G4、`in_review`，仅父 Issue done + Leader 公开摘要后回传 / legacy v1 bridge setup needs only two workspace UUIDs, resolves the current member and repository Squad, assigns that Squad for platform Leader routing with Squad Instructions, shares bootstrap naming and supports optional selectors plus legacy direct mode; fixed routing and normal gates remain, with return only after parent done and the Leader's public summary
 - [x] 旧版 v1 跨工作区桥接真实隔离冒烟：在线 Squad Leader 接单与只读执行、in_review 门禁、独立核验后自动回传、重复单轮去重；发现并修复 Windows 换行问题 / legacy v1 real isolated bridge smoke test with live Squad Leader execution, review hold, independent acceptance, automatic return and repeat-cycle deduplication; Windows newline issue found and fixed (see docs/zh_CN/workspace-bridge.md / docs/en_US/workspace-bridge.md)
 - [x] 旧版 v1 跨工作区真实小功能开发联调：Leader、实现者、独立 Tester、独立 Reviewer 实际协作，交付 status JSON、32项新增测试及评审证据；按范围裁剪设计/部署阶段，发起方独立核验集成后由 Leader 完成并自动回传 / legacy v1 real small-feature round trip with distinct coordination, implementation, test and review runs, status JSON, 32 new tests, scoped gates, independent integration acceptance and automatic completion return
 - [ ] 真实业务需求交付试点：跨端接口、CI/CD部署和人类业务验收；本地CLI小功能按范围将这些阶段标为N/A / business-delivery pilot with cross-service contracts, CI/CD deployment and human business acceptance; those stages were N/A for the local CLI feature
-- [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5-agent squads by Starter
-- [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15-agent roster
-- [x] 启动入口通过 `-agent codex` 合并 Codex Agent 参数预检查、备份和验证 / consolidate Codex argument preflight, backup and verification in the launcher
+- [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5--agent squads by Starter
+- [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15--agent roster
+- [x] 启动入口通过 `--agent codex` 合并 Codex Agent 参数预检查、备份和验证 / consolidate Codex argument preflight, backup and verification in the launcher
 - [x] 启动入口复用 CLI 默认工作区，建队与参数设置使用同一 UUID / reuse the current CLI workspace consistently across bootstrap and argument setup
 - [x] 按 Starter 使用英文小队名 `DevSquad` / `DevReviewSquad` / `BugfixSquad`，保留 Starter 后缀，仅按当前名称创建或复用 / use English Starter display names with Starter suffixes and create or reuse by current names only
 - [x] Starter-first 结构：`templates/` 为唯一入口 / Starter-first structure with `templates/` as the only entry

@@ -1,3 +1,6 @@
+import contextlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -6,9 +9,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from native_cli_fixture import build_proxy
+
+spec = importlib.util.spec_from_file_location('multica_launch_tests', ROOT / 'scripts/multica-sync/launch.py')
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+
 WORKSPACE = "11111111-1111-1111-1111-111111111111"
 WANTED = ['-c', 'sandbox_mode="danger-full-access"', '-c', 'approval_policy="never"']
 
@@ -28,7 +39,7 @@ class FakeMultica {
   static Dictionary<string,object> Record(string id, string runtime, object args) {
     return new Dictionary<string,object> { {"id",id}, {"name",id == "a" ? "设计师" : "BackendDev"},
       {"workspace_id","11111111-1111-1111-1111-111111111111"}, {"runtime_id",runtime},
-      {"custom_args",args}, {"instructions", ((string)state["mode"] == "interface" || (string)state["mode"] == "interface_only") && id == "a" ? "MULTICA_BRIDGE_INTERFACE_V1" : "regular"},
+      {"custom_args",args}, {"instructions", ((string)state["mode"] == "interface" || (string)state["mode"] == "interface_only" || ((string)state["mode"] == "interface_race" && state.ContainsKey("reads_a") && Convert.ToInt32(state["reads_a"]) >= 2)) && id == "a" ? "MULTICA_BRIDGE_INTERFACE_V1" : "regular"},
       {"mcp_config",new { token = "DO_NOT_LEAK_RECORD" }} };
   }
   static int Main(string[] argv) {
@@ -85,19 +96,48 @@ class FakeMultica {
 '''
 
 
+POSIX_FAKE = r'''
+import json, os, sys
+from pathlib import Path
+folder=Path(os.environ['MULTICA_LOGIN_FIXTURE'])
+state=json.loads((folder/'state.json').read_text(encoding='utf-8')); mode=state['mode']; args=sys.argv[1:]
+if os.environ.get('MULTICA_TOKEN')!='FIXTURE_TOKEN' or os.environ.get('MULTICA_SERVER_URL')!='https://fixture.example.com': sys.exit(10)
+with (folder/'calls.jsonl').open('a',encoding='utf-8') as f: f.write(json.dumps(args)+'\n')
+if args[:1]==['--workspace-id']:
+    if args[1]!='11111111-1111-1111-1111-111111111111': sys.exit(9)
+    args=args[2:]
+def output(value): print(json.dumps(value,ensure_ascii=False))
+def record(agent_id):
+    return dict(id=agent_id,name='设计师' if agent_id=='a' else 'BackendDev',workspace_id='11111111-1111-1111-1111-111111111111',runtime_id='other-runtime' if mode=='runtime_changed' and state.get('reads_'+agent_id)==2 else 'codex-runtime',custom_args=state[agent_id],instructions='MULTICA_BRIDGE_INTERFACE_V1' if (mode in ('interface','interface_only') or mode=='interface_race' and state.get('reads_a',0)>=2) and agent_id=='a' else 'regular',mcp_config=dict(token='DO_NOT_LEAK_RECORD'))
+if args[0] in ('config','login','auth') or args[:2]==['workspace','switch']:
+    stage='switch' if args[0]=='workspace' else args[0]
+    sys.exit(7 if mode==stage+'_failed' else 0)
+if args[0]=='workspace':
+    if mode=='no_workspace': sys.exit(7)
+    output(dict(id='invalid' if mode=='invalid_workspace' else '11111111-1111-1111-1111-111111111111',slug='test-workspace')); sys.exit(0)
+if not (folder/'bootstrap.json').exists(): sys.exit(11)
+if args[0]=='runtime': output([dict(id='codex-runtime',provider='codex'),dict(id='other-runtime',provider='claude')]); sys.exit(0)
+if args[1]=='list':
+    ids=[] if mode=='empty' else ['a'] if mode in ('single','interface_only') else ['a','b','c']
+    output([dict(id=i,runtime_id='other-runtime' if i=='c' else 'codex-runtime') for i in ids]); sys.exit(0)
+i=args[2]
+if args[1]=='update':
+    if mode=='update_failed': sys.exit(7)
+    if mode!='bad_readback': state[i]=json.loads(args[args.index('--custom-args')+1])
+else:
+    state['reads_'+i]=state.get('reads_'+i,0)+1
+    if mode=='invalid_json': print('{"secret":"DO_NOT_LEAK_RECORD",'); sys.exit(0)
+    if mode=='concurrent' and i=='a' and state['reads_a']==2: state[i]=['--unrelated']
+(folder/'state.json').write_text(json.dumps(state),encoding='utf-8'); output(record(i))
+'''
+
+
 class LaunchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.pwsh = shutil.which("pwsh")
-        csc = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-        if os.name != "nt" or not cls.pwsh or not csc.is_file():
-            raise unittest.SkipTest("Native launch tests require Windows, pwsh and .NET Framework csc")
         cls.build = tempfile.TemporaryDirectory(prefix="multica-fake-cli-")
-        source = Path(cls.build.name) / "Fake.cs"
-        source.write_text(FAKE_CLI, encoding="utf-8")
-        cls.cli = Path(cls.build.name) / "multica.exe"
-        subprocess.run([str(csc), "/nologo", "/codepage:65001", "/r:System.Web.Extensions.dll",
-                        "/out:" + str(cls.cli), str(source)], check=True, capture_output=True)
+        cls.cli = build_proxy(cls.build.name,FAKE_CLI,'LAUNCH_FIXTURE_PYTHON','LAUNCH_FIXTURE_SCRIPT',
+                              references=('System.Web.Extensions.dll',))
 
     @classmethod
     def tearDownClass(cls):
@@ -110,34 +150,34 @@ class LaunchTests(unittest.TestCase):
         self.state_path = self.folder / "state.json"
         self.sync_dir = self.folder / "repo/scripts/multica-sync"
         self.sync_dir.mkdir(parents=True)
-        shutil.copyfile(ROOT / "scripts/multica-sync/launch.ps1", self.sync_dir / "launch.ps1")
+        shutil.copyfile(ROOT / "scripts/multica-sync/launch.py", self.sync_dir / "launch.py")
         (self.sync_dir / "config.local.json").write_text(json.dumps({
             "base_url": "https://fixture.example.com", "api_token": "FIXTURE_TOKEN"
         }), encoding="utf-8")
         (self.sync_dir / "bootstrap_squad.py").write_text('''import json, os, pathlib, sys
 folder = pathlib.Path(os.environ["MULTICA_LOGIN_FIXTURE"])
 (folder / "bootstrap.json").write_text(json.dumps({"argv": sys.argv[1:], "cwd": str(pathlib.Path.cwd()), "python": sys.executable}))
+print("Skill: planned sync; Agent: planned update; Squad: planned binding")
+print("[WARN] fixture warning", file=sys.stderr)
+print("[SKIP] fixture optional asset")
 sys.exit(7 if json.loads((folder / "state.json").read_text())["mode"] == "bootstrap_failed" else 0)
 ''', encoding="utf-8")
-        (self.folder / "invoke.ps1").write_text('''param([string]$Mode = 'run', [string]$Agent, [string]$CliPath, [string]$PythonPath, [string]$Runtime)
-$before = (Get-Location).Path
-$launchParams = @{ Mode = $Mode; CliPath = $CliPath }
-if ($PSBoundParameters.ContainsKey('Agent')) { $launchParams.Agent = $Agent }
-if ($PSBoundParameters.ContainsKey('PythonPath')) { $launchParams.PythonPath = $PythonPath }
-if ($PSBoundParameters.ContainsKey('Runtime')) { $launchParams.Runtime = $Runtime }
-if ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'state.json') -Raw | ConvertFrom-Json).mode -eq 'backup_failed') {
-    function global:Set-Content {
-        [CmdletBinding()]
-        param([Parameter(ValueFromPipeline)]$Value, [string]$LiteralPath, [string]$Encoding)
-        process { Write-Error 'Simulated backup write failure' }
-    }
-}
-try { & (Join-Path $PSScriptRoot 'repo/scripts/multica-sync/launch.ps1') @launchParams }
-finally {
-    if ((Get-Location).Path -ne $before) { throw 'Caller working directory not restored' }
-    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'restored.txt'), 'yes')
-}
-''', encoding="utf-8")
+        (self.folder / "fake.py").write_text(POSIX_FAKE,encoding="utf-8")
+        (self.folder / "invoke.py").write_text('''import json, os, pathlib, runpy, sys
+folder=pathlib.Path(os.environ["MULTICA_LOGIN_FIXTURE"])
+before=pathlib.Path.cwd()
+original=pathlib.Path.open
+if json.loads((folder/"state.json").read_text())["mode"] == "backup_failed":
+    def guarded(self,*args,**kwargs):
+        if self.name.startswith("agent-args-backup-"): raise OSError("fixture failure")
+        return original(self,*args,**kwargs)
+    pathlib.Path.open=guarded
+sys.argv=[str(folder/"repo/scripts/multica-sync/launch.py")]+sys.argv[1:]
+try: runpy.run_path(sys.argv[0],run_name="__main__")
+finally:
+    assert pathlib.Path.cwd()==before
+    (folder/"restored.txt").write_text("yes")
+''',encoding="utf-8")
 
     def run_launch(self, mode="ok", agent="codex", shell=None, reset=True, launch_mode="run", extra_env=None,
                    python_path=None, runtime=None):
@@ -148,18 +188,18 @@ finally {
             if mode == "conflict":
                 state["b"] = ["--custom"]
             self.state_path.write_text(json.dumps(state), encoding="utf-8")
-        command = [shell or self.pwsh, "-NoProfile", "-NonInteractive", "-File",
-                   str(self.folder / "invoke.ps1"), "-Mode", launch_mode, "-CliPath", str(self.cli)]
+        command = [sys.executable,str(self.folder / "invoke.py"),"--mode",launch_mode,"--cli-path",str(self.cli)]
         if agent is not None:
-            command += ["-agent", agent]
+            command += ["--agent", agent]
         if python_path:
-            command += ['-PythonPath', python_path]
+            command += ['--python-path', python_path]
         if runtime:
-            command += ['-Runtime', runtime]
+            command += ['--runtime', runtime]
         env = {k: v for k, v in os.environ.items() if k not in {
             "MULTICA_API_TOKEN", "MULTICA_API_URL", "MULTICA_WORKSPACE"
         }}
-        env.update(MULTICA_LOGIN_FIXTURE=str(self.folder), MULTICA_TOKEN="WRONG_PARENT_TOKEN",
+        env.update(LAUNCH_FIXTURE_PYTHON=sys.executable, LAUNCH_FIXTURE_SCRIPT=str(self.folder/"fake.py"),
+                   MULTICA_LOGIN_FIXTURE=str(self.folder), MULTICA_TOKEN="WRONG_PARENT_TOKEN",
                    MULTICA_SERVER_URL="https://wrong.example.com")
         env.update(extra_env or {})
         result = subprocess.run(command, cwd=self.folder, env=env, capture_output=True, text=True,
@@ -169,7 +209,7 @@ finally {
 
     def calls(self):
         path = self.folder / "calls.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def updates(self):
         return [call for call in self.calls() if "update" in call]
@@ -228,6 +268,9 @@ finally {
     def test_dry_run_only_preflights_and_never_changes_arguments(self):
         result = self.run_launch(launch_mode="dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Skill: planned sync; Agent: planned update; Squad: planned binding", result.stdout)
+        self.assertIn("[SKIP] fixture optional asset", result.stdout)
+        self.assertIn("[WARN] fixture warning", result.stderr)
         self.assertFalse(self.updates())
         self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
         self.assertIn("--dry-run", json.loads((self.folder / "bootstrap.json").read_text())["argv"])
@@ -254,7 +297,7 @@ finally {
 
     def test_errors_stop_before_updates_and_do_not_dump_records(self):
         for mode in ("bootstrap_failed", "invalid_workspace", "no_workspace",
-                     "invalid_json", "conflict", "concurrent", "runtime_changed", "backup_failed"):
+                     "invalid_json", "conflict", "concurrent", "runtime_changed", "backup_failed", "interface_race"):
             with self.subTest(mode=mode):
                 (self.folder / "calls.jsonl").unlink(missing_ok=True)
                 result = self.run_launch(mode)
@@ -273,13 +316,81 @@ finally {
                 self.assertEqual(len(self.updates()), 1)
                 self.assertEqual(self.updates()[0][4], "a")
 
-    def test_windows_powershell_plain_launch_and_codex_version_guard(self):
-        shell = shutil.which("powershell")
-        if not shell:
-            self.skipTest("Windows PowerShell not available")
-        result = self.run_launch(agent=None, shell=shell)
+    def test_plain_python_entry_needs_no_shell(self):
+        result = self.run_launch(agent=None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        (self.folder / "calls.jsonl").unlink(missing_ok=True)
-        result = self.run_launch(shell=shell)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.calls())
+        self.assertTrue((self.folder / "bootstrap.json").exists())
+
+
+class ChildOutputTests(unittest.TestCase):
+    def test_successful_text_preserves_both_streams_and_redacts_all_known_credentials(self):
+        env = dict(MULTICA_API_TOKEN='TOKEN', MULTICA_TOKEN='TOKEN-cli',
+                   MULTICA_COOKIE='COOKIE-中文', MULTICA_CSRF='CSRF-value')
+        text = ' '.join(env.values()).encode('utf-8')
+        output, errors = io.StringIO(), io.StringIO()
+        result = subprocess.CompletedProcess([], 0, b'Skill Agent Squad ' + text + b'\n', b'[WARN] [SKIP] ' + text + b'\n')
+        with patch.object(launcher.subprocess, 'run', return_value=result), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            launcher.child(['fixture'], env)
+        self.assertEqual(output.getvalue(), 'Skill Agent Squad ' + ' '.join(['[redacted]'] * 4) + '\n')
+        self.assertEqual(errors.getvalue(), '[WARN] [SKIP] ' + ' '.join(['[redacted]'] * 4) + '\n')
+
+    def test_failed_and_structured_children_never_display_raw_output(self):
+        secret = 'DO_NOT_PRINT_RAW_CHILD'
+        for status, structured, payload, succeeds in (
+                (7, False, secret, False), (7, True, secret, False),
+                (0, True, '{"secret":"' + secret + '"}', True), (0, True, secret, False)):
+            with self.subTest(status=status, structured=structured, succeeds=succeeds):
+                result = subprocess.CompletedProcess([], status, payload.encode(), secret.encode())
+                output, errors = io.StringIO(), io.StringIO()
+                with patch.object(launcher.subprocess, 'run', return_value=result), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    if succeeds:
+                        self.assertEqual(launcher.child(['fixture'], {}, structured), {'secret': secret})
+                    else:
+                        with self.assertRaises(launcher.LaunchError) as raised:
+                            launcher.child(['fixture'], {}, structured)
+                        self.assertNotIn(secret, str(raised.exception))
+                self.assertEqual(output.getvalue() + errors.getvalue(), '')
+
+
+class LoginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        LaunchTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        LaunchTests.setUp(self)
+        shutil.copyfile(ROOT/'scripts/multica-login.py',self.sync_dir.parent/'multica-login.py')
+
+    def execute(self,mode='ok',workspace='workspace with 空格'):
+        self.state_path.write_text(json.dumps(dict(mode=mode)),encoding='utf-8')
+        (self.folder/'calls.jsonl').unlink(missing_ok=True)
+        env=dict(os.environ,MULTICA_LOGIN_FIXTURE=str(self.folder),MULTICA_TOKEN='FIXTURE_TOKEN',
+                 MULTICA_SERVER_URL='https://fixture.example.com',LAUNCH_FIXTURE_PYTHON=sys.executable,
+                 LAUNCH_FIXTURE_SCRIPT=str(self.folder/'fake.py'))
+        return subprocess.run([sys.executable,str(self.sync_dir.parent/'multica-login.py'),
+                               '--workspace',workspace,'--cli-path',str(self.cli)],env=env,cwd=self.folder,
+                              capture_output=True,text=True,encoding='utf-8',timeout=30)
+
+    def test_login_cloud_switch_and_status_preserve_argv(self):
+        result=self.execute()
+        self.assertEqual(result.returncode,0,result.stderr)
+        calls=LaunchTests.calls(self)
+        self.assertEqual(calls,[['config','set','server_url','https://api.multica.ai'],
+                                ['config','set','app_url','https://multica.ai'],['login'],
+                                ['workspace','switch','workspace with 空格'],['auth','status']])
+
+    def test_each_failure_stops_later_steps_and_blank_workspace_never_calls_cli(self):
+        for stage,count in (('config',1),('login',3),('switch',4),('auth',5)):
+            with self.subTest(stage=stage):
+                result=self.execute(stage+'_failed')
+                self.assertEqual(result.returncode,1,result.stderr)
+                self.assertEqual(len(LaunchTests.calls(self)),count)
+        result=self.execute(workspace=' ')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(LaunchTests.calls(self),[])

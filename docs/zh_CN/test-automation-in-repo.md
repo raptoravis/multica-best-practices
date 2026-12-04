@@ -2,9 +2,9 @@
 
 > T1/T2 用例正文在 **Confluence**；可执行自动化入 **Git**。**路径不猜**——读目标仓库根目录 **`MULTICA.md`**（分仓则读 Issue 矩阵中 **每个相关 repo** 各一份）。
 
-模板：[`templates/zh_CN/MULTICA.md`](../../templates/zh_CN/MULTICA.md)（复制到产品仓库根目录）。
+模板：[`templates/zh_CN/MULTICA.md`](../../templates/zh_CN/MULTICA.md)（统一入口可在产品仓库生成并补齐）。
 
-也可在本模板库根目录运行 `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>'` 预览，加 `-Mode run` 自动创建缺失的上下文草稿；已有文件保持原样。脚本只读探测明确的项目配置与实际存在的路径，未知项保留 `PENDING`，不执行测试命令；草稿中的路径、命令和项目约定仍须按报告补齐确认。生成成功不代表平台或实际角色宿主已核验，未完成时保持 BLOCKED。见[统一入口](../../quick-start.md#推荐统一入口)与[完整参数](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness)。
+在本模板库根目录运行 `python multica-setup.py --mode run`，入口自动识别可靠的项目配置和已有目录，在终端收集未知字段并保存到产品仓库的 `MULTICA.md`；已有有效值与用户说明保留，不执行测试命令。可选项可集中声明不适用，完整填写后重复运行无需再次回答。独立 `python scripts/multica-sync/project_setup.py` 仍可只读探测，并保持默认仅创建缺失文件的行为。上下文补齐不代表平台或实际角色宿主已核验，未完成时保持 BLOCKED。见[统一入口](../../quick-start.md#推荐统一入口)与[完整参数](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness)。
 
 ---
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | **同仓** | 读该 repo 的 MULTICA.md §2 — 须含 UI e2e、API manifest、单测命令 |
 | **前后端分仓** | Issue 矩阵列出 frontend repo + backend repo → **分别 Read MULTICA.md**；UI 路径只在前端仓，manifest/单测以后端仓为准（除非前端仓 MULTICA 写明另有 manifest） |
-| **MULTICA.md 缺失** | **BLOCKED**，请人类/DevOps 按模板补全后再写自动化 |
+| **MULTICA.md 缺失** | **BLOCKED**，由人类/DevOps 运行统一入口，在终端确认项目事实并保存后再写自动化 |
 | **路径与 skill 默认不一致** | **以 MULTICA.md 为准**（skill 里 `tests/e2e/` 仅为推荐默认值） |
 
 ---

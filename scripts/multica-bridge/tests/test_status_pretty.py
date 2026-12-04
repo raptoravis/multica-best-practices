@@ -48,7 +48,7 @@ sys.addaudithook(pretty_audit)
 
     @property
     def pretty(self):
-        return ("--pretty",) if self.endpoint == "python" else ("-Pretty",)
+        return ("--pretty",)
 
     def use_config(self, version):
         self.config = {k: v for k, v in self.config.items() if k not in ("routes", "squad_id")}
@@ -141,8 +141,7 @@ sys.addaudithook(pretty_audit)
 
     def test_invalid_combinations_fail_before_config_or_any_mode(self):
         modes = ["status", "dry-run", "once", "run", "start", "stop"]
-        if self.endpoint == "python":
-            modes += ["setup", "interface-setup", "_worker"]
+        modes += ["setup", "interface-setup", "_worker"]
         self.env["PRETTY_REJECT_CONFIG_READ"] = "1"
         for mode in modes:
             for output in (None, "text", "json"):
@@ -195,7 +194,7 @@ sys.addaudithook(pretty_audit)
                 self.assertFalse(self.runtime.exists())
 
     def test_explicit_fake_cli_path_is_ignored(self):
-        flag = "--cli-path" if self.endpoint == "python" else "-CliPath"
+        flag = "--cli-path"
         result = self.execute(extra=self.pretty + (flag, str(self.base / "must never run.exe")))
         self.check_json(result, [0] * 5)
         self.assertFalse(self.runtime.exists())
@@ -205,8 +204,6 @@ class PythonPrettyTests(PrettyContract, unittest.TestCase):
     endpoint = "python"
 
 
-class PowerShellPrettyTests(PrettyContract, unittest.TestCase):
-    endpoint = "powershell"
 
 
 if __name__ == "__main__":

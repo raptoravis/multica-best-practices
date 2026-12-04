@@ -6,13 +6,13 @@
 
 ## 什么时候用
 
-首次可用[统一入口](../../../../quick-start.md#推荐统一入口) `.\multica-setup.ps1 -Mode run -Starter software-development-reviewed`，自动发现工具、复用认证与选择、建队并初始化产品上下文；可选 `-Bridge` 补齐双队与接口。以下保留独立脚本操作。
+首次可用[统一入口](../../../../quick-start.md#推荐统一入口) `python multica-setup.py --mode run --starter software-development-reviewed`，自动发现工具、复用认证与选择、建队并初始化产品上下文；可选 `--bridge` 补齐双队与接口。以下保留独立脚本操作。
 
-自动建队：在仓库根目录运行 `.\scripts\multica-sync\launch.ps1 -Starter software-development-reviewed`，默认预览 15 人组合；加 `-Mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
+自动建队：在仓库根目录运行 `python scripts/multica-sync/launch.py --starter software-development-reviewed`，默认预览 15 人组合；加 `--mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
-可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/multica-interface-setup.ps1` 预览，加 `-Mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/multica-bridge.ps1` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/multica-bridge-setup.ps1` 保留 v1 固定 Squad / 显式 `-Agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
+可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/bridge.py interface-setup` 预览，加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/bridge.py` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
 
-产品仓库初始化：从本模板库根目录运行 `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>'` 预览，加 `-Mode run` 创建缺失 `MULTICA.md` 草稿；已有文件保留，平台与实际宿主核验仍按流程执行。见[统一入口](../../../../quick-start.md#推荐统一入口)。
+产品上下文由统一入口一并处理：自动识别可靠事实，在终端询问缺失字段并保存到产品仓库的 MULTICA.md；有效声明和用户说明保留，完整填写后不再提问。见[统一入口](../../../../quick-start.md#推荐统一入口)。
 
 默认小队名：`DevReviewSquad [software-development-reviewed]`。
 

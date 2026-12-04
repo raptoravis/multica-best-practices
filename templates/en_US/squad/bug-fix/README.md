@@ -7,13 +7,13 @@
 
 ## Flow
 
-For complete initial setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `.\multica-setup.ps1 -Mode run -Bridge -Language en_US`. It creates development/fix Squads, product context and the interface. To sync only this fix Squad, keep using the standalone command below.
+For complete initial setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --bridge --language en_US`. It creates development/fix Squads, product context and the interface. To sync only this fix Squad, keep using the standalone command below.
 
-Automatic setup: run `.\scripts\multica-sync\launch.ps1 -Starter bug-fix` from the repository root to preview the 5-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+Automatic setup: run `python scripts/multica-sync/launch.py --starter bug-fix` from the repository root to preview the 5--agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/multica-interface-setup.ps1`, and add `-Mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/multica-bridge.ps1` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed-Squad / explicit `-Agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
+Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/bridge.py interface-setup`, and add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/bridge.py` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad / explicit `--agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
 
-Initialize the product repo from this template library's root with `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US`; add `-Mode run` to create a missing `MULTICA.md` draft. Existing files are preserved; platform and actual-host verification remain required. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
+Unified setup also handles product context: detect reliable facts, collect missing fields in the terminal and save MULTICA.md, preserving valid declarations and user notes. Complete context needs no repeat questions. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
 
 Default squad name: `BugfixSquad [bug-fix]`.
 
@@ -61,7 +61,7 @@ A bug's goal is "restore correct behavior," not "introduce a new capability." An
 
 This is exactly the repo's core principle:
 
-> **Best practices aren't a fixed five-Agent flow; they're the smallest Agent combination for each task type.**
+> **Best practices aren't a fixed five-agent flow; they're the smallest Agent combination for each task type.**
 
 ## Setup
 

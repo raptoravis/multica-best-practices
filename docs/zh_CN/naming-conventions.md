@@ -38,7 +38,7 @@ Squad Instructions 里用 `@Architect` / `@FrontendDev` 等**角色前缀**指�
 
 ## 自动建队的小队显示名
 
-`scripts/multica-sync/launch.ps1` 默认按 Starter 命名为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`。自定义配置名称仍保留为 `<配置名> [<starter>]`，Agent 继续按名称跨小队复用。
+`scripts/multica-sync/launch.py` 默认按 Starter 命名为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`。自定义配置名称仍保留为 `<配置名> [<starter>]`，Agent 继续按名称跨小队复用。
 
 只按当前完整名称创建或复用，不做旧名兼容。完整参数见[同步说明](../../scripts/multica-sync/README.md)。
 

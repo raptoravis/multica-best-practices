@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.46 - 2026-12-04 · 跨平台 Python 入口 / Cross-platform Python entry
+
+### Changed / 变更
+
+- 统一入口改为 `python multica-setup.py --mode run`，建队与独立登录辅助迁至 Python；项目初始化与桥接直接调用现有 Python 实现，移除引导调用链中的 PowerShell 依赖。Windows、macOS 和 Linux 使用相同参数，默认复用当前解释器，保留首次终端补齐、缓存重跑、Codex 参数备份与校验以及原有本地配置和桥接状态路径。同步双语快速上手、入口、Starter 和高级参考；可选平台模板中的独立脚本不属于初始化调用链。/ Replace onboarding with a shared Python entry, port bootstrap/login helpers and call existing project/bridge implementations directly. Remove the onboarding PowerShell dependency, reuse the current interpreter and preserve terminal completion, cached repeats, argument safeguards and config/state paths, with bilingual usage updated. Optional platform-template scripts remain separate.
+- Windows 与 Ubuntu（WSL）分别通过 100 项初始化和 164 项桥接测试；使用真实 CLI 与隔离 API 验证普通/桥接首次配置、零输入重跑、文件与身份/绑定保持及预览零写入。修复相对 CLI 路径、Windows NUL 终端判断、必需上下文预览退出码，并保留独立 launcher 的脱敏成功输出。macOS 未实机运行，Python 3.9 仅做语法检查。/ Both Windows and Ubuntu passed 100 setup and 164 bridge tests. Native CLI/isolated API checks covered cold and prompt-free repeat setup, stable files/identities/bindings and write-free preview. Fix relative executable resolution, Windows NUL detection and required-context preview exit codes, while preserving redacted successful launcher output. macOS was not run; Python 3.9 received syntax checks only.
+
+## v0.0.45 - 2026-12-04 · 交互补齐产品上下文 / Interactive project-context completion
+
+### Added / 新增
+
+- 统一入口在首次终端运行中询问 `MULTICA.md` 无法可靠识别的项目事实，校验后自动生成或补齐标准字段；可选项集中选择配置或记录不适用原因。有效已有值和用户说明保留，完整填写后复用文件、不再提问。全部仓库答案先收集后写入，增加并发/路径/内容保护及冷启动、重复运行、取消、无人值守和双语回归；独立辅助默认仍仅创建缺失文件。同步双语入口、上下文模板和方法论，不要求手工编辑上下文，也不替代命令执行、真实宿主隔离或验收。/ Add validated terminal collection and safe completion of unknown standard context fields, grouped optional choices and repeat reuse, with existing-value preservation, write guards and cold/repeat/cancel/unattended/bilingual coverage. Preserve standalone create-only defaults and independent execution gates, with bilingual guidance updated.
+
+## v0.0.44 - 2026-12-04 · 重定向输入边界修复 / Redirected-input boundary fix
+
+### Changed / 变更
+
+- 修复 Windows PowerShell 的输入已重定向、Python 子进程却仍看到控制台的情况：统一入口通过内部标记保留父进程的重定向状态，无人值守缺参时不提问并按配置错误退出，终端运行继续自动交互，不增加公开参数。新增真实 PowerShell 重定向回归；使用临时干净仓库、真实终端与原生 CLI 0.14.0、实际建队代码及本机隔离 API 验证普通开发和桥接首次配置、无输入重跑、身份/绑定/本地文件保持及只读模式。此验证不替代线上账号权限、模型执行和宿主隔离核验。/ Preserve the parent's redirected-input state internally when PowerShell attaches a console to Python, keeping unattended failures prompt-free and terminal run interactive without a new public option. Add a real PowerShell regression and validate cold/repeat regular and bridge setup with clean temporary repos, native CLI and production bootstrap against an isolated loopback API; this does not establish live account, model execution or host-isolation readiness.
+
 ## v0.0.43 - 2026-12-04 · 精简统一入口指南 / Focused unified-entry guide
 
 ### Removed / 移除

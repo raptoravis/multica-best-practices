@@ -48,7 +48,7 @@ def interface_setup(args, path, api=None):
     missing = not all((args.team_workspace, args.private_workspace))
     interactive = args.interactive or (missing and sys.stdin.isatty())
     if missing and not interactive:
-        raise api.BridgeError("Supply both workspace UUIDs, or use --interactive (-Interactive) to select them.")
+        raise api.BridgeError("Supply both workspace UUIDs, or use --interactive to select them.")
     cli = api.CLI(args.cli_path)
     if missing:
         workspaces = cli.call(None, ["workspace", "list"])

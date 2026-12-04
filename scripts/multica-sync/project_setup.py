@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import stat
 import sys
+import tempfile
 
 try:
     import tomllib
@@ -80,7 +81,7 @@ def not_applicable(value):
 def explicit_text(value):
     if not value or not value.strip() or any(ord(c) < 32 for c in value) or '```' in value:
         raise SetupError('Explicit values must be nonempty, single-line text.')
-    if (re.search(r'https?://|[A-Za-z]:[\\/]|(?:^|[\s=\x22\x27])(?:/|\\\\)\S+', value, re.I)
+    if (re.search(r'[A-Za-z][A-Za-z0-9+.-]*://|[A-Za-z]:[\\/]|(?:^|[\s=\x22\x27])(?:/|\\\\)\S+', value, re.I)
             or re.search(r'(?:token|password|passwd|secret|api[_-]?key)\s*=', value, re.I)):
         raise SetupError('Do not record absolute paths, platform URLs or credential assignments.')
     if value.upper().startswith('N/A') and not not_applicable(value):
@@ -186,6 +187,298 @@ def row_value(text, label):
     return match.group(1) if match else None
 
 
+# A field can have multiple representations, but each representation occurs
+# at most once. In particular the unit table and command share one answer.
+CONTEXT_ROWS = {
+    'layout': ('layout',), 'service': ('服务名', 'Service name'),
+    'related_repos': ('关联仓库', 'Related repos'),
+    'ui_test_path': ('UI E2E（Playwright）', 'UI E2E (Playwright)'),
+    'api_test_path': ('API manifest',), 'unit_test': ('单元测试', 'Unit tests'),
+    'local_draft_path': ('本地用例草稿', 'Local case draft'),
+    'project_id': ('默认 projectId', 'Default projectId'),
+    'manifest_path': ('manifest 路径', 'Manifest path'),
+    'deploy_branch': ('deploy branch',), 'feature_branch': ('feature branch',),
+    'ui_login': ('UI 登录', 'UI login'),
+    'api_credentials': ('API 测试平台', 'API test platform'),
+}
+REQUIRED_CONTEXT = ('layout', 'service', 'ui_test_path', 'api_test_path', 'unit_test',
+                    'deploy_branch', 'feature_branch')
+OPTIONAL_CONTEXT = ('related_repos', 'local_draft_path', 'project_id', 'install', 'lint',
+                    'build', 'e2e', 'ui_login', 'api_credentials')
+CONTEXT_FIELDS = REQUIRED_CONTEXT + OPTIONAL_CONTEXT
+
+
+def context_slots(text):
+    """Known value spans only; never interpret arbitrary Markdown as executable data."""
+    result = {key: [] for key in CONTEXT_FIELDS + ('manifest_path',)}
+    for line in re.finditer(r'^[^\r\n]*', text, re.M):
+        cells = list(re.finditer(r'(?<!\\)\|', line.group()))
+        if len(cells) < 3 or line.group()[:cells[0].start()].strip():
+            continue
+        label = line.group()[cells[0].end():cells[1].start()].strip()
+        label = re.sub(r'\*\*([^*]+)\*\*.*', r'\1', label)
+        for key, labels in CONTEXT_ROWS.items():
+            if label in labels:
+                start, end = line.start() + cells[1].end(), line.start() + cells[2].start()
+                result[key].append((start, end, text[start:end].strip(), 'row'))
+    for key in COMMANDS:
+        for match in re.finditer(r'^' + key + r':[ \t]*([^\r\n]*)', text, re.M):
+            result[key].append((match.start(1), match.end(1), match.group(1).strip(), 'command'))
+    for key, slots in result.items():
+        kinds = [slot[3] for slot in slots]
+        if len(kinds) != len(set(kinds)):
+            raise SetupError('Duplicate standard context definitions; no context changes were made.')
+    return result
+
+
+def layout_alternatives(raw):
+    candidate = r'`(?:' + '|'.join(LAYOUTS) + r')`'
+    # Template choices start with a candidate, an optional parenthetical
+    # description, then a pipe. Layout names inside notes are not choices.
+    return bool(re.match(r'\s*' + candidate + r'\s*(?:(?:\([^)]*\)|（[^）]*）)\s*)*'
+                         + r'\\?\|\s*' + candidate, raw))
+
+
+def context_value(raw, key=None):
+    if key == 'layout' and layout_alternatives(raw):
+        return raw.strip()
+    # Template explanations after a single backtick value are not part of it.
+    match = re.fullmatch(r'`([^`]+)`(?:[^`]*|[^`]*`[^`]*`[^`]*)', raw)
+    if match:
+        return match.group(1).replace(r'\|', '|')
+    return raw.strip().strip('`').replace(r'\|', '|')
+
+
+def slot_value(slot, key=None):
+    return slot[2] if slot[3] == 'command' else context_value(slot[2], key)
+
+
+def pending_context(value):
+    value = value.strip().strip('`').strip()
+    return (not value or value in ('-', '...') or '<!--' in value
+            or bool(re.fullmatch(r'(?:PENDING|TODO|TBD)(?:\s*[:：].*)?', value, re.I)))
+
+
+def validate_context_value(root, key, value):
+    value = explicit_text(value.strip())
+    if pending_context(value) or '<!--' in value or '-->' in value or re.search(r'<\s*/?\s*(?:script|iframe)\b', value, re.I):
+        raise SetupError('Supply a concrete value without pending or Markdown control markup.')
+    if key == 'layout' and value not in LAYOUTS:
+        raise SetupError('Layout must be monorepo, frontend, backend, fullstack or other.')
+    if key == 'local_draft_path' and re.search(r'[<>]', value):
+        raise SetupError('Use a concrete relative draft directory, or N/A with a reason.')
+    if key in ('ui_test_path', 'api_test_path', 'local_draft_path') and not not_applicable(value):
+        path = safe_path(root, value)
+        if key != 'local_draft_path' and not path.is_dir():
+            raise SetupError('An automation path must be an existing directory, or N/A with a reason.')
+        value = value.replace('\\', '/').rstrip('/') + '/'
+    if key == 'unit_test' and (value.upper().startswith('N/A') or re.search(
+            r'no test specified|no tests? (?:found|configured)|^\s*(?:true|false|exit\s+\d+)\s*$', value, re.I)):
+        raise SetupError('A real unit-test command is required for G2; N/A is not sufficient.')
+    if key in ('deploy_branch', 'feature_branch') and (value.upper().startswith('N/A') or re.fullmatch(r'<[^>]+>', value)):
+        raise SetupError('A concrete branch convention is required.')
+    if key in ('ui_login', 'api_credentials') and not not_applicable(value):
+        names = re.split(r'[\s,;/]+', value)
+        if not names or any(not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) for name in names):
+            raise SetupError('Credentials accept uppercase environment variable names only, never values.')
+    return value
+
+
+def checked_repo(repo):
+    path = Path(os.path.abspath(repo))
+    # Canonicalize OS ancestor aliases (e.g. macOS /tmp -> /private/tmp).
+    # The selected root itself must still be a real directory; safe_path checks
+    # every descendant before reading or writing product context.
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise SetupError('Product repo links and reparse points are not supported.')
+    if not path.is_dir():
+        raise SetupError('Repo must be an existing directory.')
+    return path.resolve(strict=True)
+
+
+def plan_completion(repo, language='zh_CN'):
+    """Read-only completion plan. Values stay in process, never in a second cache."""
+    root = checked_repo(repo)
+    target = safe_path(root, 'MULTICA.md')
+    existing = read_text(root, 'MULTICA.md')
+    original = target.read_bytes() if existing is not None else None
+    if original is not None:
+        if len(original) > MAX_BYTES:
+            raise SetupError('A scanned configuration must be a regular file under 2 MiB.')
+        text = original.decode('utf-8-sig')
+        detected = None
+    else:
+        detected, _ = detect(root, argparse.Namespace())
+        text = generate(language, detected)
+    slots = context_slots(text)
+    values, missing = {}, []
+    for key in CONTEXT_FIELDS:
+        valid = []
+        for slot in slots[key]:
+            value = slot_value(slot, key)
+            if pending_context(value):
+                continue
+            try:
+                valid.append(validate_context_value(root, key, value))
+            except SetupError:
+                # A link or unsafe path is never silently repaired.
+                if (key.endswith('_path') and not value.upper().startswith('N/A')
+                        and not (key == 'local_draft_path' and re.search(r'[<>]', value))):
+                    safe_path(root, value)
+        if len(set(valid)) > 1:
+            raise SetupError('Conflicting standard context representations; no context changes were made.')
+        if valid:
+            values[key] = valid[0]
+        else:
+            missing.append(key)
+    for slot in slots['manifest_path']:
+        raw = context_value(slot[2])
+        reference = bool(re.match(r'(?:见上表|see\b)', raw, re.I))
+        if not reference and not pending_context(raw):
+            value = validate_context_value(root, 'api_test_path', raw)
+            if 'api_test_path' in values and value != values['api_test_path']:
+                raise SetupError('Conflicting API path representations; no context changes were made.')
+            values['api_test_path'] = value
+            if 'api_test_path' in missing:
+                missing.remove('api_test_path')
+    # Merge every existing representation before config detection can propose a
+    # value. A secondary manifest path is just as authoritative as the main row.
+    if original is not None and missing:
+        detected, _ = detect(root, argparse.Namespace())
+        for key in tuple(missing):
+            if key == 'layout' and any(layout_alternatives(slot[2]) for slot in slots[key]):
+                continue
+            if key in detected and detected[key]['status'] != 'PENDING':
+                values[key] = validate_context_value(root, key, detected[key]['value'])
+                missing.remove(key)
+    return dict(root=root, original=original, text=text, slots=slots, values=values,
+                missing=missing, language=language)
+
+
+def collect_completion(plan, interactive, index=1):
+    """Collect all answers without persistence; prompts contain fixed field metadata."""
+    required = [key for key in plan['missing'] if key in REQUIRED_CONTEXT]
+    optional = [key for key in plan['missing'] if key in OPTIONAL_CONTEXT]
+    if not interactive and required:
+        raise SetupError('Missing required product context; run setup in a terminal before any setup writes.')
+    # Existing unattended declarations may intentionally leave optional facts open.
+    if not interactive:
+        return plan
+
+    def ask(key):
+        while True:
+            hint = (' [monorepo/frontend/backend/fullstack/other]' if key == 'layout' else
+                    ' [environment variable names only / 仅环境变量名]' if key in ('ui_login', 'api_credentials') else
+                    ' [branch convention / 分支命名约定]' if key in ('deploy_branch', 'feature_branch') else
+                    ' [real command, not executed / 真实命令，不执行]' if key == 'unit_test' else
+                    ' [value or N/A: reason / 值或 N/A: 原因]')
+            answer = input('Repo #%d %s%s: ' % (index, key, hint))
+            try:
+                plan['values'][key] = validate_context_value(plan['root'], key, answer)
+                plan['missing'].remove(key)
+                return
+            except SetupError as error:
+                print('Invalid / 无效: ' + str(error))
+
+    for key in required:
+        ask(key)
+    if optional:
+        while True:
+            choice = input('Repo #%d optional context / 可选上下文 (%s): configure / 配置 [y], not configured / 未配置 [n, Enter]: '
+                           % (index, ', '.join(optional))).strip().lower()
+            if choice in ('', 'y', 'yes', 'n', 'no'):
+                break
+            print('Choose y or n / 请输入 y 或 n。')
+        if choice in ('y', 'yes'):
+            for key in optional:
+                ask(key)
+        else:
+            for key in optional:
+                plan['values'][key] = 'N/A: not configured during onboarding'
+                plan['missing'].remove(key)
+    return plan
+
+
+def render_completion(plan):
+    text, edits, additions = plan['text'], [], []
+    for key, value in plan['values'].items():
+        for start, end, raw, kind in plan['slots'][key]:
+            try:
+                existing = validate_context_value(plan['root'], key, raw if kind == 'command' else context_value(raw, key))
+            except SetupError:
+                existing = None
+            if existing is not None:
+                continue
+            replacement = value.replace('|', r'\|') if kind == 'row' else value
+            edits.append((start, end, ' ' + replacement + ' ' if kind == 'row' else replacement))
+        kinds = {slot[3] for slot in plan['slots'][key]}
+        if key in CONTEXT_ROWS and 'row' not in kinds:
+            labels = CONTEXT_ROWS[key]
+            label = labels[0] if plan['language'] == 'zh_CN' else labels[-1]
+            bold = key in ('layout', 'service', 'related_repos', 'ui_test_path', 'api_test_path', 'unit_test', 'local_draft_path')
+            additions.append('| ' + ('**' + label + '**' if bold else label) + ' | ' + value.replace('|', r'\|') + ' |')
+        if key in COMMANDS and 'command' not in kinds:
+            additions.append('```text\n' + key + ': ' + value + '\n```')
+    api = plan['values'].get('api_test_path')
+    if api:
+        for start, end, raw, _ in plan['slots']['manifest_path']:
+            if pending_context(raw):
+                edits.append((start, end, ' ' + api.replace('|', r'\|') + ' '))
+        if not plan['slots']['manifest_path']:
+            label = CONTEXT_ROWS['manifest_path'][0 if plan['language'] == 'zh_CN' else -1]
+            additions.append('| ' + label + ' | ' + api.replace('|', r'\|') + ' |')
+    for start, end, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    newline = '\r\n' if '\r\n' in plan['text'] else '\n'
+    if additions:
+        text += newline + '## Context completion / 上下文补全' + newline + newline + (newline + newline).join(
+            item.replace('\n', newline) for item in additions) + newline
+    original = plan['original']
+    bom = b'\xef\xbb\xbf' if original and original.startswith(b'\xef\xbb\xbf') else b''
+    return bom + text.encode('utf-8')
+
+
+def validate_completion_revision(plan):
+    root = checked_repo(plan['root'])
+    target = safe_path(root, 'MULTICA.md')
+    for key, value in plan['values'].items():
+        validate_context_value(root, key, value)
+    current = target.read_bytes() if target.exists() else None
+    if current != plan['original']:
+        raise SetupError('Product context changed concurrently; no overwrite was attempted.')
+    return target
+
+
+def write_completion(plan):
+    """Atomic file replacement after optimistic revision and link validation."""
+    target = validate_completion_revision(plan)
+    content = render_completion(plan)
+    if content == plan['original']:
+        return False
+    fd, temporary = tempfile.mkstemp(prefix='.multica-context-', dir=str(plan['root']))
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if plan['original'] is not None:
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+        validate_completion_revision(plan)
+        if plan['original'] is None:
+            # Atomic exclusive publication: a concurrent creator always wins.
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                raise SetupError('Product context changed concurrently; no overwrite was attempted.') from None
+        else:
+            os.replace(temporary, target)
+        return True
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def inspect_context(root, text):
     """Only return statuses; never echo existing context or potentially secret text."""
     issues = []
@@ -199,11 +492,11 @@ def inspect_context(root, text):
         matches = re.findall(r'^' + name + r':[ \t]*([^\r\n]*?)[ \t]*\r?$', text, re.M)
         values[name] = matches[0] if len(matches) == 1 else None
     for name, raw in values.items():
-        if not raw or '<!--' in raw or re.search(r'\bPENDING\b|\bTODO\b|\bTBD\b', raw, re.I):
+        value = raw.strip() if raw and name in COMMANDS else context_value(raw or '', name)
+        if pending_context(value):
             destination = optional if name in COMMANDS and name != 'unit_test' else issues
             destination.append(name + ': missing or pending; fill the field when applicable')
             continue
-        value = raw.strip().strip('`')
         if name == 'layout':
             if value not in LAYOUTS:
                 issues.append('layout: select one supported layout')
@@ -220,22 +513,37 @@ def inspect_context(root, text):
     if '<!--' in text:
         optional.append('context: unfilled template comments remain; review applicability')
     for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith('|') and re.search(r'\bPENDING\b|\bTODO\b|\bTBD\b', line, re.I):
+        cells = re.split(r'(?<!\\)\|', line)[1:-1]
+        if line.lstrip().startswith('|') and any(pending_context(context_value(cell.strip())) for cell in cells):
             optional.append('context: pending table field at line ' + str(number) + '; review applicability')
-    service = row_value(text, '服务名') or row_value(text, 'Service name')
-    if not service or re.search(r'PENDING|TODO|TBD|<!--', service, re.I):
+    service = context_value(row_value(text, '服务名') or row_value(text, 'Service name') or '')
+    if pending_context(service):
         issues.append('service: fill the service name or N/A with a reason (for example no deployment)')
-    elif service.strip().strip('`').upper().startswith('N/A') and not not_applicable(service.strip().strip('`')):
+    elif service.upper().startswith('N/A') and not not_applicable(service):
         issues.append('service: N/A requires an explicit reason')
-    related = row_value(text, '关联仓库') or row_value(text, 'Related repos')
-    if not related or re.search(r'PENDING|TODO|TBD|<!--', related, re.I):
+    related = context_value(row_value(text, '关联仓库') or row_value(text, 'Related repos') or '')
+    if pending_context(related):
         optional.append('related_repos: declare linked repos when split; otherwise N/A with a reason')
     for branch in ('deploy branch', 'feature branch'):
         cells = re.findall(r'^\|[ \t]*' + branch + r'[ \t]*\|([^|\r\n]*)\|', text, re.M)
-        value = cells[0].strip().strip('`').strip() if len(cells) == 1 else ''
-        if (not value or value in ('-', '...') or re.search(r'\bPENDING\b|\bTODO\b|\bTBD\b|<!--', value, re.I)
+        value = context_value(cells[0].strip()) if len(cells) == 1 else ''
+        if (pending_context(value)
                 or value.upper().startswith('N/A') or re.fullmatch(r'<[^>]+>', value)):
             issues.append('branches: ' + branch + ' needs a nonempty convention without pending placeholders')
+    # Completion and standalone inspection share the same standard field model.
+    slots = context_slots(text)
+    for key in CONTEXT_FIELDS:
+        valid = []
+        for slot in slots[key]:
+            try:
+                valid.append(validate_context_value(root, key, slot_value(slot, key)))
+            except SetupError:
+                continue
+        destination = issues if key in REQUIRED_CONTEXT else optional
+        if len(set(valid)) > 1:
+            issues.append(key + ': conflicting standard context representations')
+        elif not valid and not any(item.startswith(key + ':') for item in destination):
+            destination.append(key + ': missing or invalid standard context field')
     return {'status': 'BLOCKED' if issues else 'STATIC_OK', 'issues': issues, 'optional_pending': optional,
             'commands_executed': False}
 
@@ -268,10 +576,10 @@ def generate(language, fields):
     # illustrative paths such as tests/api/<ISSUE-KEY>/manifest.json.
     template = template.replace('见上表 `tests/api/`', '见上表 API manifest').replace(
         'see `tests/api/` above', 'see API manifest above')
-    note = ('> 本地静态初始化；所有命令仅为候选，未执行。PENDING 须人工补齐。'
+    note = ('> 本地静态初始化；所有命令仅为候选，未执行。PENDING 可通过统一入口终端补齐。'
             '平台连通性与逐角色实际运行时隔离均 UNVERIFIED；开工 BLOCKED。保留 G0/G4、独立评审和 in_review。'
             if language == 'zh_CN' else
-            '> Local static initialization only; commands are unexecuted candidates. Fill every PENDING field. '
+            '> Local static initialization only; commands are unexecuted candidates. Complete PENDING fields through the unified terminal entry. '
             'Platform connectivity and actual per-role runtime isolation are UNVERIFIED; execution is BLOCKED. '
             'Retain G0/G4, independent review and in_review.')
     sources = '\n'.join('- ' + name + ': ' + fields[name]['source'] for name in fields)
@@ -387,4 +695,7 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
     sys.exit(main())

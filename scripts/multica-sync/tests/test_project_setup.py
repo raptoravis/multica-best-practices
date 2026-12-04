@@ -384,56 +384,384 @@ class ProjectSetupTests(ProjectSetupFixture):
         self.assertEqual(self.call()[0], 1)
 
 
-class PowerShellProjectSetupTests(ProjectSetupFixture):
-    @classmethod
-    def setUpClass(cls):
-        cls.pwsh = shutil.which('pwsh')
-        if not cls.pwsh:
-            raise unittest.SkipTest('pwsh is required for the real wrapper tests')
+class ContextCompletionTests(ProjectSetupFixture):
+    def answer(self, plan, answers):
+        output = io.StringIO()
+        with mock.patch('builtins.input', side_effect=answers) as inputs, contextlib.redirect_stdout(output):
+            setup.collect_completion(plan, True)
+        return inputs, output.getvalue()
 
-    def test_real_wrapper_from_other_cwd_with_unicode_quotes_modes_and_arrays(self):
+    def known(self):
+        self.node(workspaces=['packages/*'])
+        for relative in ('tests/e2e', 'tests/api'):
+            (self.root / relative).mkdir(parents=True, exist_ok=True)
+
+    def finish(self, language='zh_CN'):
+        self.known()
+        plan = setup.plan_completion(self.root, language)
+        self.answer(plan, ['catalog-service', 'n'])
+        setup.write_completion(plan)
+        return plan
+
+    def test_known_node_bilingual_complete_first_run_and_zero_question_repeat(self):
+        for language in ('zh_CN', 'en_US'):
+            with self.subTest(language=language):
+                (self.root / 'MULTICA.md').unlink(missing_ok=True)
+                self.finish(language)
+                target = self.root / 'MULTICA.md'
+                content = target.read_bytes()
+                self.assertEqual(setup.inspect_context(self.root, content.decode())['status'], 'STATIC_OK')
+                self.assertIn(b'N/A: not configured during onboarding', content)
+                self.assertNotIn(b'| PENDING |', content)
+                plan = setup.plan_completion(self.root, language)
+                self.assertEqual(plan['missing'], [])
+                with mock.patch('builtins.input') as inputs:
+                    setup.collect_completion(plan, True)
+                inputs.assert_not_called()
+                self.assertFalse(setup.write_completion(plan))
+                self.assertEqual(target.read_bytes(), content)
+
+    def test_unknown_project_retries_without_echo_or_writes_and_optional_configure(self):
+        plan = setup.plan_completion(self.root)
+        self.assertFalse((self.root / 'MULTICA.md').exists())
+        answers = ['not-a-layout', 'backend', 'https://invalid/' + SECRET, 'N/A: no deployment',
+                   '../outside', 'N/A: no UI', 'N/A: no API', 'N/A: no tests', 'python -m unittest',
+                   'maybe', 'y', 'N/A: single repo', 'docs/cases/', 'N/A: no platform',
+                   'N/A: stdlib only', 'N/A: no linter', 'N/A: interpreted source', 'N/A: no UI',
+                   'password=' + SECRET, 'APP_UI_USERNAME / APP_UI_PASSWORD']
+        inputs, output = self.answer(plan, answers)
+        self.assertEqual(inputs.call_count, len(answers))
+        self.assertNotIn(SECRET, output)
+        self.assertFalse((self.root / 'MULTICA.md').exists())
+        setup.write_completion(plan)
+        self.assertEqual(setup.plan_completion(self.root)['missing'], [])
+        self.assertFalse((self.root / 'docs/cases').exists())
+
+    def test_python_detection_keeps_unit_command_and_collects_business_facts(self):
+        self.write('pytest.ini', '[pytest]\ntestpaths = tests\n')
+        plan = setup.plan_completion(self.root, 'en_US')
+        inputs, _ = self.answer(plan, ['backend', 'N/A: library', 'N/A: no UI', 'N/A: no API', 'n'])
+        self.assertEqual(inputs.call_count, 5)
+        self.assertEqual(plan['values']['unit_test'], 'python -m pytest')
+        setup.write_completion(plan)
+        self.assertEqual(setup.plan_completion(self.root)['missing'], [])
+
+    def test_original_bilingual_templates_collect_unknown_facts_and_enter_skips_optional(self):
+        for language in ('zh_CN', 'en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'
+                shutil.copyfile(ROOT/'templates'/language/'MULTICA.md',target)
+                plan=setup.plan_completion(self.root,language)
+                self.assertIn('local_draft_path',plan['missing'])
+                self.assertIn('layout',plan['missing'])
+                self.answer(plan,['backend','N/A: library','N/A: no UI','N/A: no API','python -m unittest',''])
+                setup.write_completion(plan)
+                self.assertEqual(setup.plan_completion(self.root,language)['missing'],[])
+                self.assertNotIn(b'<!--',target.read_bytes())
+
+    def test_old_partial_draft_preserves_bom_newlines_valid_spans_and_notes(self):
+        self.known()
+        fields, _ = setup.detect(self.root, setup.argparse.Namespace())
+        for language in ('zh_CN', 'en_US'):
+            with self.subTest(language=language):
+                text = setup.generate(language, fields).replace('unit_test: pnpm run test', 'unit_test: PENDING')
+                text += '\n# Owner notes\n' + SECRET + '\nKeep this exact spacing.  \n'
+                original = b'\xef\xbb\xbf' + text.replace('\n', '\r\n').encode()
+                target = self.root / 'MULTICA.md'
+                target.write_bytes(original)
+                plan = setup.plan_completion(self.root, language)
+                self.answer(plan, ['catalog-service', 'n'])
+                self.assertNotIn('unit_test', plan['missing'])
+                result = setup.render_completion(plan)
+                self.assertTrue(result.startswith(b'\xef\xbb\xbf'))
+                self.assertNotIn(b'\n', result.replace(b'\r\n', b''))
+                for line in original.decode('utf-8-sig').splitlines(keepends=True):
+                    if 'PENDING' not in line:
+                        self.assertIn(line.encode(), result)
+                setup.write_completion(plan)
+                self.assertTrue(target.read_bytes().endswith(('# Owner notes\r\n' + SECRET + '\r\nKeep this exact spacing.  \r\n').encode()))
+                self.assertEqual(setup.plan_completion(self.root, language)['missing'], [])
+
+    def test_missing_representations_append_without_touching_existing_content(self):
+        self.finish('en_US')
+        target = self.root / 'MULTICA.md'
+        original = target.read_text(encoding='utf-8')
+        original = setup.re.sub(r'^unit_test:[^\n]*\n', '', original, flags=setup.re.M)
+        target.write_bytes(original.encode())
+        plan = setup.plan_completion(self.root, 'en_US')
+        self.assertEqual(plan['missing'], [])
+        result = setup.render_completion(plan)
+        self.assertTrue(result.startswith(original.encode()))
+        self.assertIn(b'unit_test: pnpm run test', result)
+        setup.write_completion(plan)
+        self.assertEqual(setup.plan_completion(self.root)['missing'], [])
+
+    def test_secondary_existing_api_path_precedes_detected_path_and_explicit_conflicts_stop(self):
+        (self.root/'custom/api').mkdir(parents=True)
+        for language, label in (('zh_CN','manifest 路径'),('en_US','Manifest path')):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'
+                target.unlink(missing_ok=True)
+                self.finish(language)
+                text=target.read_text(encoding='utf-8').replace('| **API manifest** | tests/api/ |',
+                                                              '| **API manifest** | PENDING |')
+                text=setup.re.sub(r'^\| '+label+r' \|[^\r\n]*',
+                                  '| '+label+' | `custom/api/` |',text,flags=setup.re.M)
+                target.write_bytes(text.encode())
+                plan=setup.plan_completion(self.root,language)
+                self.assertNotIn('api_test_path',plan['missing'])
+                self.assertEqual(plan['values']['api_test_path'],'custom/api/')
+                with mock.patch('builtins.input') as inputs:
+                    setup.collect_completion(plan,True)
+                inputs.assert_not_called()
+                setup.write_completion(plan)
+                completed=target.read_bytes()
+                self.assertIn(b'| **API manifest** | custom/api/ |',completed)
+                self.assertIn(('| '+label+' | `custom/api/` |').encode(),completed)
+                self.assertEqual(setup.plan_completion(self.root,language)['missing'],[])
+                conflict=completed.replace(b'| **API manifest** | custom/api/ |',
+                                           b'| **API manifest** | tests/api/ |')
+                target.write_bytes(conflict)
+                with self.assertRaises(setup.SetupError):
+                    setup.plan_completion(self.root,language)
+                self.assertEqual(target.read_bytes(),conflict)
+
+    def test_bilingual_annotated_values_agree_between_completion_and_inspection_without_echo(self):
+        for language in ('zh_CN','en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'
+                target.unlink(missing_ok=True)
+                self.finish(language)
+                text=target.read_text(encoding='utf-8')
+                note=' (server only; '+SECRET+')'
+                text=text.replace('| **layout** | `monorepo` |','| **layout** | `backend`'+note+' |')
+                text=text.replace('| tests/e2e/ |','| `tests/e2e/`'+note+' |')
+                text=text.replace('| tests/api/ |','| `tests/api/`'+note+' |')
+                text=text.replace('| catalog-service |','| `N/A: library without deployment`'+note+' |')
+                text=text.replace('| pnpm run test |','| `pnpm run test`'+note+' |')
+                target.write_bytes(text.encode())
+                plan=setup.plan_completion(self.root,language)
+                self.assertEqual(plan['missing'],[])
+                self.assertEqual(plan['values']['layout'],'backend')
+                report=self.report('--mode','check',code=2)
+                self.assertEqual(report['context']['status'],'STATIC_OK',report['context']['issues'])
+                self.assertNotIn(SECRET,json.dumps(report))
+                with mock.patch('builtins.input') as inputs:
+                    setup.collect_completion(plan,True)
+                inputs.assert_not_called()
+                self.assertFalse(setup.write_completion(plan))
+                self.assertEqual(target.read_bytes(),text.encode())
+
+    def test_bilingual_two_layout_choices_need_explicit_selection_and_preserve_other_bytes(self):
+        alternatives=('`frontend` \\| `backend`',
+                      '`frontend` (UI only) \\| `backend` (API only)',
+                      '`frontend`（前端）\\| `backend`（后端）')
+        for language,choices in ((language,choices) for language in ('zh_CN','en_US') for choices in alternatives):
+            with self.subTest(language=language,choices=choices):
+                target=self.root/'MULTICA.md'
+                target.unlink(missing_ok=True)
+                self.finish(language)
+                text=target.read_text(encoding='utf-8').replace(
+                    '| **layout** | `monorepo` |','| **layout** | '+choices+' |')
+                text+='\n# Owner notes\n'+SECRET+'\nKeep this exact spacing.  \n'
+                original=b'\xef\xbb\xbf'+text.replace('\n','\r\n').encode()
+                target.write_bytes(original)
+                plan=setup.plan_completion(self.root,language)
+                # Even detected monorepo config must not silently choose between
+                # two explicitly unselected layout alternatives.
+                self.assertEqual(plan['missing'],['layout'])
+                self.assertNotIn('layout',plan['values'])
+                report=self.report('--mode','check',code=2)
+                self.assertEqual(report['context']['status'],'BLOCKED')
+                self.assertTrue(any(issue.startswith('layout:') for issue in report['context']['issues']))
+                self.assertNotIn(SECRET,json.dumps(report))
+                inputs,_=self.answer(plan,['backend'])
+                self.assertEqual(inputs.call_count,1)
+                setup.write_completion(plan)
+                self.assertEqual(target.read_bytes(),original.replace(choices.encode(),b'backend'))
+                self.assertEqual(self.report('--mode','check',code=2)['context']['status'],'STATIC_OK')
+                repeat=setup.plan_completion(self.root,language)
+                with mock.patch('builtins.input') as inputs:
+                    setup.collect_completion(repeat,True)
+                inputs.assert_not_called()
+                self.assertFalse(setup.write_completion(repeat))
+
+    def test_bilingual_selected_layout_with_other_layout_in_note_is_preserved_without_questions(self):
+        for language,note in (('zh_CN','（API 位于 `backend` 仓库）'),
+                              ('en_US',' (API lives in the `backend` repo)')):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'
+                target.unlink(missing_ok=True)
+                self.finish(language)
+                text=target.read_text(encoding='utf-8').replace(
+                    '| **layout** | `monorepo` |','| **layout** | `frontend`'+note+' |')
+                text+='\n# Owner notes\n'+SECRET+'\nKeep this exact spacing.  \n'
+                original=b'\xef\xbb\xbf'+text.replace('\n','\r\n').encode()
+                target.write_bytes(original)
+                for _ in range(2):
+                    plan=setup.plan_completion(self.root,language)
+                    self.assertEqual(plan['missing'],[])
+                    self.assertEqual(plan['values']['layout'],'frontend')
+                    report=self.report('--mode','check',code=2)
+                    self.assertEqual(report['context']['status'],'STATIC_OK',report['context']['issues'])
+                    self.assertNotIn(SECRET,json.dumps(report))
+                    with mock.patch('builtins.input') as inputs:
+                        setup.collect_completion(plan,True)
+                    inputs.assert_not_called()
+                    self.assertFalse(setup.write_completion(plan))
+                    self.assertEqual(target.read_bytes(),original)
+
+    def test_reserved_words_in_concrete_values_are_valid_but_placeholder_declarations_are_not(self):
+        for key, values in (('service',('todo-api','pending-worker','tbd-cli')),
+                            ('unit_test',('pytest -k pending','pytest -m TODO','npm run tbd-tests')),
+                            ('related_repos',('todo-api -> pending-web',)),
+                            ('feature_branch',('feature/todo-<slug>',))):
+            for value in values:
+                with self.subTest(key=key,value=value):
+                    self.assertEqual(setup.validate_context_value(self.root,key,value),value)
+                    self.assertFalse(setup.pending_context(value))
+        for value in ('PENDING','TODO','TBD','pending','`TODO`','TODO: fill this field','<!-- fill -->'):
+            for key in ('service','unit_test'):
+                with self.subTest(key=key,value=value),self.assertRaises(setup.SetupError):
+                    setup.validate_context_value(self.root,key,value)
+
+    def test_bilingual_concrete_slug_and_command_complete_inspect_and_repeat_without_questions(self):
+        for language in ('zh_CN','en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'
+                target.unlink(missing_ok=True)
+                self.finish(language)
+                self.node(workspaces=['packages/*'],scripts={})
+                original=target.read_bytes()+('\n# Owner notes\n'+SECRET+'\n').encode()
+                partial=original.replace(b'catalog-service',b'PENDING').replace(b'pnpm run test',b'TODO')
+                target.write_bytes(partial)
+                plan=setup.plan_completion(self.root,language)
+                self.assertEqual(plan['missing'],['service','unit_test'])
+                self.assertEqual(self.report('--mode','check',code=2)['context']['status'],'BLOCKED')
+                inputs,output=self.answer(plan,['todo-api','pytest -k pending'])
+                self.assertEqual(inputs.call_count,2)
+                self.assertNotIn(SECRET,output)
+                setup.write_completion(plan)
+                expected=original.replace(b'catalog-service',b'todo-api').replace(b'pnpm run test',b'pytest -k pending')
+                self.assertEqual(target.read_bytes(),expected)
+                report=self.report('--mode','check',code=2)
+                self.assertEqual(report['context']['status'],'STATIC_OK',report['context']['issues'])
+                self.assertEqual(report['context']['optional_pending'],[])
+                self.assertNotIn(SECRET,json.dumps(report))
+                repeat=setup.plan_completion(self.root,language)
+                self.assertEqual(repeat['missing'],[])
+                with mock.patch('builtins.input') as inputs:
+                    setup.collect_completion(repeat,True)
+                inputs.assert_not_called()
+                self.assertFalse(setup.write_completion(repeat))
+                self.assertEqual(target.read_bytes(),expected)
+
+    def test_duplicate_conflicting_and_unsafe_definitions_stop_safely(self):
+        self.finish()
+        target = self.root / 'MULTICA.md'
+        original = target.read_bytes()
+        for changed in (original + b'\nunit_test: pnpm run test\n',
+                        original.replace(b'unit_test: pnpm run test', b'unit_test: different-runner'),
+                        original.replace(b'tests/e2e/', b'../outside/')):
+            target.write_bytes(changed)
+            with self.assertRaises(setup.SetupError):
+                setup.plan_completion(self.root)
+            self.assertEqual(target.read_bytes(), changed)
+
+    def test_revision_race_and_concurrent_creator_preserve_winner(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                target = self.root / 'MULTICA.md'
+                target.unlink(missing_ok=True)
+                if existing:
+                    self.finish()
+                plan = setup.plan_completion(self.root)
+                winner = b'# concurrent owner\r\n'
+                target.write_bytes(winner)
+                with self.assertRaises(setup.SetupError):
+                    setup.write_completion(plan)
+                self.assertEqual(target.read_bytes(), winner)
+                self.assertEqual(list(self.root.glob('.multica-context-*')), [])
+
+    def test_new_atomic_publication_and_replace_recheck_races(self):
+        self.known()
+        plan = setup.plan_completion(self.root)
+        self.answer(plan, ['catalog-service', 'n'])
+        real_link = setup.os.link
+        target = self.root / 'MULTICA.md'
+        def race(source, destination):
+            target.write_bytes(b'winner')
+            return real_link(source, destination)
+        with mock.patch.object(setup.os, 'link', side_effect=race), self.assertRaises(setup.SetupError):
+            setup.write_completion(plan)
+        self.assertEqual(target.read_bytes(), b'winner')
+        self.assertEqual(list(self.root.glob('.multica-context-*')), [])
+
+        target.unlink()
+        self.finish()
+        target.write_bytes(target.read_bytes().replace(b'catalog-service',b'PENDING'))
+        plan=setup.plan_completion(self.root)
+        self.answer(plan,['replacement-service'])
+        real_chmod=setup.os.chmod
+        def replacement_race(path, mode):
+            target.write_bytes(b'existing winner')
+            return real_chmod(path, mode)
+        with mock.patch.object(setup.os,'chmod',side_effect=replacement_race), self.assertRaises(setup.SetupError):
+            setup.write_completion(plan)
+        self.assertEqual(target.read_bytes(),b'existing winner')
+        self.assertEqual(list(self.root.glob('.multica-context-*')),[])
+
+    def test_nonterminal_required_gap_and_eof_never_persist(self):
+        plan = setup.plan_completion(self.root)
+        with mock.patch('builtins.input') as inputs, self.assertRaises(setup.SetupError):
+            setup.collect_completion(plan, False)
+        inputs.assert_not_called()
+        with mock.patch('builtins.input', side_effect=['backend', EOFError]), self.assertRaises(EOFError):
+            setup.collect_completion(plan, True)
+        self.assertFalse((self.root / 'MULTICA.md').exists())
+
+
+class PythonProjectSetupTests(ProjectSetupFixture):
+    def test_ancestor_alias_is_canonicalized_but_repo_and_descendant_links_are_rejected(self):
+        alias=Path(self.tmp.name)/'ancestor alias'
+        try:
+            alias.symlink_to(self.root.parent,target_is_directory=True)
+        except OSError:
+            if os.name=='nt':
+                return  # Windows may deny symlink creation without developer mode.
+            raise
+        self.assertEqual(setup.checked_repo(alias/self.root.name),self.root.resolve())
+        linked_repo=Path(self.tmp.name)/'linked repo'
+        linked_repo.symlink_to(self.root,target_is_directory=True)
+        with self.assertRaises(setup.SetupError):
+            setup.checked_repo(linked_repo)
+        (self.root/'package.json').symlink_to(Path(self.tmp.name)/'outside.json')
+        with self.assertRaises(setup.SetupError):
+            setup.plan_completion(alias/self.root.name)
+
+    def test_real_entry_from_other_cwd_with_unicode_quotes_modes_and_arrays(self):
         self.node()
-        caller = Path(self.tmp.name) / 'other cwd'
-        caller.mkdir()
-        script = caller / 'invoke.ps1'
-        script.write_text('''param([string]$Entry, [string]$Repo, [string]$Python, [string]$Mode)
-$before = (Get-Location).Path
-$code = 0
-try {
-    & $Entry -Repo $Repo -PythonPath $Python -Mode $Mode -Output json -Language en_US `
-        -Layout backend -UnitTestCommand 'runner "quoted 测试"' -Platforms @('jira', 'figma')
-    $code = $LASTEXITCODE
-} finally {
-    if ((Get-Location).Path -ne $before) { throw 'Caller cwd changed' }
-    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'cwd-ok'), 'yes')
-}
-exit $code
-''', encoding='utf-8')
-        for mode, expected in (('dry-run', 0), ('run', 0), ('run', 0), ('check', 2)):
-            result = subprocess.run([self.pwsh, '-NoProfile', '-NonInteractive', '-File', str(script),
-                                     '-Entry', str(ROOT / 'scripts/multica-sync/multica-project-setup.ps1'), '-Repo', str(self.root),
-                                     '-Python', sys.executable, '-Mode', mode], cwd=caller,
-                                    capture_output=True, text=True, encoding='utf-8', timeout=30)
-            self.assertEqual(result.returncode, expected, result.stderr)
-            report = json.loads(result.stdout)
-            self.assertEqual(report['context']['fields']['unit_test']['value'], 'runner "quoted 测试"')
-            self.assertEqual([p['name'] for p in report['selected_platforms']['selected']], ['jira', 'figma'])
-            self.assertEqual((caller / 'cwd-ok').read_text(), 'yes')
-            if mode == 'dry-run':
-                self.assertFalse((self.root / 'MULTICA.md').exists())
+        caller=Path(self.tmp.name)/'other cwd'; caller.mkdir()
+        before=Path.cwd()
+        for mode,expected in (('dry-run',0),('run',0),('run',0),('check',2)):
+            result=subprocess.run([sys.executable,str(ROOT/'scripts/multica-sync/project_setup.py'),
+                                   '--repo',str(self.root),'--mode',mode,'--output','json','--language','en_US',
+                                   '--layout','backend','--unit-test-command','runner "quoted 测试"',
+                                   '--platform','jira','--platform','figma'],cwd=caller,
+                                  capture_output=True,text=True,encoding='utf-8',timeout=30)
+            self.assertEqual(result.returncode,expected,result.stderr)
+            report=json.loads(result.stdout)
+            self.assertEqual(report['context']['fields']['unit_test']['value'],'runner "quoted 测试"')
+            self.assertEqual([p['name'] for p in report['selected_platforms']['selected']],['jira','figma'])
+            self.assertEqual(Path.cwd(),before)
+            if mode=='dry-run': self.assertFalse((self.root/'MULTICA.md').exists())
 
-    def test_real_wrapper_propagates_input_and_python_errors(self):
-        for extra in (['-Repo', str(self.root / 'missing'), '-PythonPath', sys.executable],
-                      ['-Repo', str(self.root), '-PythonPath', 'missing-python-fixture-executable']):
-            result = subprocess.run([self.pwsh, '-NoProfile', '-NonInteractive', '-File',
-                                     str(ROOT / 'scripts/multica-sync/multica-project-setup.ps1'), *extra],
-                                    capture_output=True, text=True, encoding='utf-8', timeout=30)
-            self.assertEqual(result.returncode, 1, result.stderr)
-        result = subprocess.run([self.pwsh, '-NoProfile', '-NonInteractive', '-File',
-                                 str(ROOT / 'scripts/multica-sync/multica-project-setup.ps1'), '-Repo', str(self.root),
-                                 '-PythonPath', sys.executable, '-Mode', 'check', '-Output', 'json'],
-                                capture_output=True, text=True, encoding='utf-8', timeout=30)
-        self.assertEqual(result.returncode, 2, result.stderr)
+    def test_real_entry_propagates_input_errors_and_blocked_check(self):
+        script=ROOT/'scripts/multica-sync/project_setup.py'
+        for repo,mode,expected in ((self.root/'missing','run',1),(self.root,'check',2)):
+            result=subprocess.run([sys.executable,str(script),'--repo',str(repo),'--mode',mode,'--output','json'],
+                                  capture_output=True,text=True,encoding='utf-8',timeout=30)
+            self.assertEqual(result.returncode,expected,result.stderr)
 
 
 if __name__ == '__main__':

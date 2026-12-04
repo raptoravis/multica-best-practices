@@ -3,9 +3,9 @@
 > T1/T2 case prose lives in **Confluence**; executable automation lives in **Git**.
 > **Never guess paths** — read **`MULTICA.md`** at the root of the target repo (with split repos, read one copy per repo listed in the Issue matrix).
 
-Template: [`templates/en_US/MULTICA.md`](../../templates/en_US/MULTICA.md) (copy it to the root of the product repo).
+Template: [`templates/en_US/MULTICA.md`](../../templates/en_US/MULTICA.md) (unified setup can generate and complete it in the product repo).
 
-Alternatively, run `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US` at this template library's root to preview, then add `-Mode run` to create a missing context draft. Existing files remain unchanged. Inspection reads explicit project configuration and existing paths without executing test commands; unknowns remain `PENDING`. Confirm paths, commands and project conventions from the report. Generation does not verify platforms or actual execution hosts; stay BLOCKED until verified. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
+Run `python multica-setup.py --mode run --language en_US` at this template library's root to inspect reliable configuration and existing directories, collect unknown facts in the terminal and save product context. Valid values and user notes are preserved without executing test commands. Optional items can be declared inapplicable together; complete context needs no repeat questions. The standalone project helper retains read-only inspection and create-only defaults. Completion does not verify platforms or actual execution hosts; stay BLOCKED until verified. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
 
 ---
 
@@ -15,7 +15,7 @@ Alternatively, run `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRO
 | --- | --- |
 | **Single repo** | Read that repo's `MULTICA.md` §2 — it must contain UI e2e, API manifest, and unit-test commands |
 | **Frontend / backend split** | The Issue matrix lists the frontend repo + backend repo → **read `MULTICA.md` in each**; UI paths live only in the frontend repo, manifest / unit tests follow the backend repo (unless the frontend repo's `MULTICA.md` declares its own manifest) |
-| **`MULTICA.md` missing** | **BLOCKED** — ask a human / DevOps to fill it in from the template before writing any automation |
+| **`MULTICA.md` missing** | **BLOCKED** — a human / DevOps runs unified setup, confirms project facts in the terminal and saves them before automation |
 | **Path differs from the skill default** | **`MULTICA.md` wins** (`tests/e2e/` in the skill is only a recommended default) |
 
 ---

@@ -337,30 +337,29 @@ class NativeInterfaceSetupTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_ps(self, *args, input_text=None):
-        return subprocess.run([self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts/multica-bridge/multica-interface-setup.ps1"),
-                               "-Config", str(self.config), "-PythonPath", sys.executable,
-                               "-CliPath", str(self.native)] + list(args), cwd=str(self.folder), env=self.env,
-                              input=input_text, text=True, encoding="utf-8", capture_output=True, timeout=40)
+    def run_setup_cli(self, *args, input_text=None):
+        return subprocess.run([sys.executable,str(ROOT / "scripts/multica-bridge/bridge.py"),"interface-setup",
+                               "--config",str(self.config),"--cli-path",str(self.native)] + list(args),
+                              cwd=str(self.folder),env=self.env,input=input_text,text=True,encoding="utf-8",capture_output=True,timeout=40)
 
-    def test_powershell_default_preview_then_run_and_reuse(self):
-        common = ["-TeamWorkspace", TEAM, "-PrivateWorkspace", PRIVATE,
-                  "-DevelopmentSquad", SQUAD, "-FixSquad", FIX]
-        result = self.run_ps(*common)
+    def test_python_default_preview_then_run_and_reuse(self):
+        common = ["--team-workspace", TEAM, "--private-workspace", PRIVATE,
+                  "--development-squad", SQUAD, "--fix-squad", FIX]
+        result = self.run_setup_cli(*common)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.config.exists())
         self.assertFalse((self.folder / "agents.json").exists())
-        result = self.run_ps(*common, "-Mode", "run")
+        result = self.run_setup_cli(*common, "--setup-mode", "run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(bridge.config_load(self.config)["agent_id"], INTERFACE)
-        result = self.run_ps(*common, "-Mode", "run")
+        result = self.run_setup_cli(*common, "--setup-mode", "run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+        calls = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(sum(x[1][:2] == ["agent", "create"] for x in calls), 1)
         self.assertTrue(all(x[0] in (TEAM, PRIVATE) for x in calls))
 
-    def test_powershell_interactive_without_uuid_parameters_is_read_only(self):
-        result = self.run_ps("-Interactive", input_text="1\n1\n1\n2\n")
+    def test_python_interactive_without_uuid_parameters_is_read_only(self):
+        result = self.run_setup_cli("--interactive", input_text="1\n1\n1\n2\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Development Squad", result.stdout)
         self.assertIn("Fix Squad", result.stdout)
@@ -368,17 +367,17 @@ class NativeInterfaceSetupTests(unittest.TestCase):
         self.assertFalse((self.folder / "agents.json").exists())
 
     def test_native_v2_worker_start_status_stop_and_offline_json(self):
-        result = self.run_ps("-TeamWorkspace", TEAM, "-PrivateWorkspace", PRIVATE,
-                             "-DevelopmentSquad", SQUAD, "-FixSquad", FIX, "-Mode", "run")
+        result = self.run_setup_cli("--team-workspace", TEAM, "--private-workspace", PRIVATE,
+                             "--development-squad", SQUAD, "--fix-squad", FIX, "--setup-mode", "run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         config = bridge.config_load(self.config)
         config["poll_seconds"] = 3600
         bridge.atomic_json(self.config, config)
         def operation(mode, output=None):
-            command = [self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts/multica-bridge/multica-bridge.ps1"),
-                       "-Config", str(self.config), "-PythonPath", sys.executable, "-Mode", mode]
+            command = [sys.executable,str(ROOT / "scripts/multica-bridge/bridge.py"),mode,
+                       "--config",str(self.config)]
             if output:
-                command += ["-Output", output]
+                command += ["--output",output]
             return subprocess.run(command, cwd=str(self.folder), env=self.env, text=True,
                                   encoding="utf-8", capture_output=True, timeout=40)
         try:
@@ -386,7 +385,7 @@ class NativeInterfaceSetupTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                rows = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text().splitlines()]
+                rows = [json.loads(x) for x in (self.folder / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
                 if sum(x[1][:2] == ["issue", "list"] for x in rows) >= 4:
                     break
                 time.sleep(0.05)

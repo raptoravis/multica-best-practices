@@ -2,54 +2,44 @@
 
 [English](../en_US/workspace-bridge.md) | 中文
 
-推荐用 `scripts/multica-bridge/multica-interface-setup.ps1` 配置 v2：固定接口 Agent 持有个人区父镜像，先分诊，再把唯一执行子任务交给开发或修复 Squad。桥接器只搬运、校验和恢复，不替 Agent 判断任务类型。仅接**指定团队成员、指定标签、todo / in_progress** 的源任务，先保存父镜像映射再指派接口 Agent；父任务始终不改派给 Squad。
+推荐用 `scripts/multica-bridge/bridge.py interface-setup` 配置 v2：固定接口 Agent 持有个人区父镜像，先分诊，再把唯一执行子任务交给开发或修复 Squad。桥接器只搬运、校验和恢复，不替 Agent 判断任务类型。仅接**指定团队成员、指定标签、todo / in_progress** 的源任务，先保存父镜像映射再指派接口 Agent；父任务始终不改派给 Squad。
 
 保留小队 G0/G4、独立验证与评审；G4 仍需人类验收或明确授权，等待时保持 `in_review`。子任务执行结束、接口运行结束和生产者自述均不代表验收完成。桥接器本身不证明独立验证、评审或人类验收通过。
 
 ## v2 推荐配置与运行
 
-如需减少手工配置，在本模板库根目录运行 `.\multica-setup.ps1 -Mode run -Bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `-Mode status|start|stop`，任务用 `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../quick-start.md#推荐统一入口)。
+如需减少手工配置，在本模板库根目录运行 `python multica-setup.py --mode run --bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `--mode status|start|stop`，任务用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../quick-start.md#推荐统一入口)。
 
-需要 Python 3.9+（仅标准库）、PowerShell 5.1+ 或 7、已登录的原生 Multica CLI **0.14.0**、两个不同工作区和个人区中预先建立的两个不同 Squad。开发可用普通或专职评审 Starter，修复使用 Bug Fix；setup 不会偷偷创建缺失小队。本地 daemon / Desktop runtime 须在线并监视个人区，具有可用 runtime、仓库权限和环境；桥接器不会启动 daemon。
+需要 Python 3.9+（仅标准库）、已登录的原生 Multica CLI **0.14.0**、两个不同工作区和个人区中预先建立的两个不同 Squad。开发可用普通或专职评审 Starter，修复使用 Bug Fix；setup 不会偷偷创建缺失小队。本地 daemon / Desktop runtime 须在线并监视个人区，具有可用 runtime、仓库权限和环境；桥接器不会启动 daemon。
 
 执行前逐角色核验新会话实际启用的技能清单全部符合 `multica-*`，并包含角色必需技能；平台绑定和 setup 参数校验本身不证明宿主隔离。实现角色自查需要 `multica-verification`，示例已绑定；已有 Agent 须回读确认，缺失时保持 BLOCKED，由配置负责人补齐批准技能。动态加载的技能也属于实际清单，宿主技能集变化后重新核验，不能只检查本地目录或沿用旧名单。
 
-```powershell
+```sh
 # 在个人区分别建好开发与修复 Squad 后，预览配置
-.\scripts\multica-bridge\multica-interface-setup.ps1 -Interactive
-# 默认 dry-run：只读发现，不创建 Agent、不写配置
-.\scripts\multica-bridge\multica-interface-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>'
-# 实际创建或复用接口 Agent，并保存经过校验的 v2 配置
-.\scripts\multica-bridge\multica-interface-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>' -Mode run
-.\scripts\multica-bridge\multica-bridge.ps1                          # 默认 dry-run
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode once               # 一轮真实处理
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode run                # 前台持续运行
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode start              # 隐藏后台，无开机注册
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode stop
-```
-
-PowerShell 的固定选项不区分大小写：两个入口的 `-Mode` 均按小写传给 Python；接口配置入口的 `-Language` 映射为 `zh_CN` 或 `en_US`。例如 `-Mode DRY-RUN -Language ZH_cn` 等同默认选项；`-Mode STATUS -Output JSON -Pretty` 保留格式化状态输出。无效选项仍由 PowerShell 拒绝，直接使用 Python CLI 时仍须采用其规定大小写。
-
-Python 同等配置入口（默认 `--setup-mode dry-run`）：
-
-```powershell
 python scripts/multica-bridge/bridge.py interface-setup --interactive
-python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' `
-  --private-workspace '<PRIVATE_WORKSPACE_UUID>' --setup-mode run
+# 默认 dry-run：只读发现，不创建 Agent、不写配置
+python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>'
+# 实际创建或复用接口 Agent，并保存经过校验的 v2 配置
+python scripts/multica-bridge/bridge.py interface-setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>' --setup-mode run
+python scripts/multica-bridge/bridge.py                          # 默认 dry-run
+python scripts/multica-bridge/bridge.py once               # 一轮真实处理
+python scripts/multica-bridge/bridge.py run                # 前台持续运行
+python scripts/multica-bridge/bridge.py start              # 隐藏后台，无开机注册
+python scripts/multica-bridge/bridge.py status --output json
+python scripts/multica-bridge/bridge.py stop
 ```
 
-省略工作区参数的终端运行会提供编号菜单，`-Interactive` 显式开启交互；指定两区 UUID 可无人值守。省略 `-Member` 时使用当前用户 profile 的 `id` 精确匹配团队 `user_id`，不猜首个成员。可分别用 `-DevelopmentSquad` / `-FixSquad` 选择准确 Squad 名或完整 UUID；名称沿用建队的 `starter_names.py`，不按前缀或列表顺序猜。开发普通名称有歧义、目标归档/跨区或 Leader 无效时失败，请明确选择。
+Python 参数区分大小写；使用文档所示小写模式和 `zh_CN` / `en_US` 语言值。
 
-`-InterfaceName` 指定受管接口名称；`-InterfaceAgent` 可选择已有接口 Agent；`-Runtime` 可显式选 runtime，省略时从开发 Squad Leader 推断。正常 setup 不需要手查 Agent UUID。run 仅复用 Instructions 含 `MULTICA_BRIDGE_INTERFACE_V1` 的受管 Agent；同名无标记 Agent、重名或任意自定义 runtime args 不会被覆盖。唯一允许的非空参数形式是两组 `-c`：第一组为规范的 `skills.config=[{name="<non-multica-skill>",enabled=false},...]`，第二组为 `skills.bundled.enabled=false`；只接受禁用非 `multica-*` 技能的规则，逐字保留已有参数。该检查不证明技能已经隔离，也不替用户配置隔离。接口使用[可选双语角色模板](../../templates/zh_CN/agents/bridge-interface.md)，不加入任何 Starter 默认名单，不持有用户 PAT，也无需跨区 CLI 权限。具体路线 ID 只注入私有父任务 brief，不写入共享模板。
+省略工作区参数的终端运行会提供编号菜单，`--interactive` 显式开启交互；指定两区 UUID 可无人值守。省略 `--member` 时使用当前用户 profile 的 `id` 精确匹配团队 `user_id`，不猜首个成员。可分别用 `--development-squad` / `--fix-squad` 选择准确 Squad 名或完整 UUID；名称沿用建队的 `starter_names.py`，不按前缀或列表顺序猜。开发普通名称有歧义、目标归档/跨区或 Leader 无效时失败，请明确选择。
 
-其余参数：`-Label`（默认 `private-agent`）、`-PollSeconds`（默认 15）、`-CliPath`、`-PythonPath`、`-Config`。默认配置见[无凭据 v2 样例](../../scripts/multica-bridge/config.example.json)。`version: 2` 的 `agent_id` 固定为接口 Agent，`routes.development` / `routes.bug_fix` 各含 `squad_id`、`leader_id`，两 Squad 不同，顶层没有 `squad_id`。保存前完成查找和创建回读校验；已有不同路由配置不能覆盖，请使用独立 `-Config` 并人工处理旧映射。v1 不会自动升级，原身份指纹不变。
+`--interface-name` 指定受管接口名称；`--interface-agent` 可选择已有接口 Agent；`--runtime` 可显式选 runtime，省略时从开发 Squad Leader 推断。正常 setup 不需要手查 Agent UUID。run 仅复用 Instructions 含 `MULTICA_BRIDGE_INTERFACE_V1` 的受管 Agent；同名无标记 Agent、重名或任意自定义 runtime args 不会被覆盖。唯一允许的非空参数形式是两组 `-c`：第一组为规范的 `skills.config=[{name="<non-multica-skill>",enabled=false},...]`，第二组为 `skills.bundled.enabled=false`；只接受禁用非 `multica-*` 技能的规则，逐字保留已有参数。该检查不证明技能已经隔离，也不替用户配置隔离。接口使用[可选双语角色模板](../../templates/zh_CN/agents/bridge-interface.md)，不加入任何 Starter 默认名单，不持有用户 PAT，也无需跨区 CLI 权限。具体路线 ID 只注入私有父任务 brief，不写入共享模板。
+
+其余参数：`--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`。默认配置见[无凭据 v2 样例](../../scripts/multica-bridge/config.example.json)。`version: 2` 的 `agent_id` 固定为接口 Agent，`routes.development` / `routes.bug_fix` 各含 `squad_id`、`leader_id`，两 Squad 不同，顶层没有 `squad_id`。保存前完成查找和创建回读校验；已有不同路由配置不能覆盖，请使用独立 `--config` 并人工处理旧映射。v1 不会自动升级，原身份指纹不变。
 
 默认配置为 `scripts/multica-bridge/config.local.json`；状态、锁、停止信号和脱敏 `bridge.log` 在相邻 `config.local.runtime/`。本地配置、真实身份、状态及日志均须 Git 忽略；自定义路径先检查 `git check-ignore`。环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 映射到 CLI 对应变量，否则复用已有登录，不保存凭据。只有工作区发现不指定 UUID，后续所有调用固定工作区，不修改 CLI 默认区。
 
-`status -Output json` 的公共键与五阶段计数不变（`running`、`total`、`pending`、`synced`、`phases`）；v2 同样不创建 CLI 客户端、不联网、不输出身份或正文。损坏状态报错并保留原数据，不重置为零。五阶段形状及停止行为见下方兼容操作说明。
+`status --output json` 的公共键与五阶段计数不变（`running`、`total`、`pending`、`synced`、`phases`）；v2 同样不创建 CLI 客户端、不联网、不输出身份或正文。损坏状态报错并保留原数据，不重置为零。五阶段形状及停止行为见下方兼容操作说明。
 
 ## v2 分诊与父子任务协议
 
@@ -109,22 +99,22 @@ BRIDGE_RESULT:
 
 联调实际暴露了动态技能目录隔离不完整、实现角色缺少必需验证绑定的配置问题。任务保持 BLOCKED，问题及修复事实经共享区往返后才恢复；已补齐现有批准技能、核验修复会话实际清单，并增加 setup 对规范禁用技能参数的保留与拒绝回归。该记录不保证未来宿主目录变化后仍满足隔离。真实身份、评论、运行轨迹及验收证据保存在 Git 忽略的 `interface-live.runtime/`，不进入共享模板。
 
-验证范围是本地 CLI 功能和缺陷，不代表跨端业务、UI/API 契约或生产部署验收；相关阶段按范围 N/A。参数兼容修复中的 setup run 用例只验证离线 argv 转发；接口创建、任务往返和日常默认配置保存则使用真实服务。Python 3.9 仅做语法检查；没有 commit、push、merge 或部署。日常默认 v2 配置已复用既有接口及路线保存，标签为 `private-agent`，默认成员为当前用户；联调后台已停，日常持续运行须显式 `-Mode start`。
+验证范围是本地 CLI 功能和缺陷，不代表跨端业务、UI/API 契约或生产部署验收；相关阶段按范围 N/A。参数兼容修复中的 setup run 用例只验证离线 argv 转发；接口创建、任务往返和日常默认配置保存则使用真实服务。Python 3.9 仅做语法检查；没有 commit、push、merge 或部署。日常默认 v2 配置已复用既有接口及路线保存，标签为 `private-agent`，默认成员为当前用户；联调后台已停，日常持续运行须显式 `start`。
 
 ## v1 兼容模式概览
 
-旧 `scripts/multica-bridge/multica-bridge-setup.ps1` 的参数和远端只读配置行为保持：有 `squad_id` 的 version 1 配置固定指派 Squad，由固定 Leader 发最终摘要；无 `squad_id` 的 v1 配置固定指派 Agent。显式 `-Agent` 与 `-Squad` / `-Starter` 互斥；这些模式仍只回传最终结果，不转发 v2 进度或成员回复。旧配置和 state fingerprint 不变，不静默迁移。以下操作细节和既有真实证据均属于 v1。
+旧 `scripts/multica-bridge/bridge.py setup` 的参数和远端只读配置行为保持：有 `squad_id` 的 version 1 配置固定指派 Squad，由固定 Leader 发最终摘要；无 `squad_id` 的 v1 配置固定指派 Agent。显式 `--agent` 与 `--squad` / `--starter` 互斥；这些模式仍只回传最终结果，不转发 v2 进度或成员回复。旧配置和 state fingerprint 不变，不静默迁移。以下操作细节和既有真实证据均属于 v1。
 
 ## 旧版 v1：前提与只读查询
 
-- Python 3.9+，仅标准库；PowerShell 5.1+ 或 7；已登录的原生 Multica CLI **0.14.0**。其他版本明确拒绝，升级后先核对官方 flags 和响应结构。
+- Python 3.9+，仅标准库；已登录的原生 Multica CLI **0.14.0**。其他版本明确拒绝，升级后先核对官方 flags 和响应结构。
 - 两个不同工作区的完整 UUID；当前登录用户须为团队成员，并已在个人区使用本仓库建队，存在可唯一定位且有有效 Leader 的 Squad。常规使用无需手查 Agent / Squad UUID；脚本不接受缩写工作区 ID / slug，不猜默认区。
 - 本地 Multica daemon / Desktop runtime 必须在线、监视个人工作区；个人 Agent 的 runtime、仓库权限和执行环境须正确。有效分配即可触发执行，无需额外 webhook / autopilot。桥接器不会替你启动 daemon。
 
 先按现有方式登录（已有会话可跳过）；原登录和建队脚本保持原行为：
 
-```powershell
-.\scripts\multica-login.ps1 -wks-slug 'your-team-workspace-slug'
+```sh
+python scripts/multica-login.py --workspace 'your-team-workspace-slug'
 multica workspace list --output json
 multica --workspace-id '<TEAM_WORKSPACE_UUID>' workspace get '<TEAM_WORKSPACE_UUID>' --output json
 multica --workspace-id '<TEAM_WORKSPACE_UUID>' user profile get --output json
@@ -136,60 +126,45 @@ multica --workspace-id '<PRIVATE_WORKSPACE_UUID>' agent list --output json
 
 以上是可选只读诊断命令，常规 setup 只需要查询两区 UUID。桥接器的每次 CLI 调用都显式传入工作区 UUID，配置与运行都不会 `workspace switch` 或更改 CLI 默认区。人类 assignee ID 使用 `user_id`，不是成员关系行的 `id`。显式成员/Squad 选择支持准确名称或 UUID；名称歧义会失败。
 
-省略 `-Member` 时，setup 用 `user profile get` 的有效 `id` 精确匹配团队成员 `user_id`，不按姓名或首个成员降级。默认目标来自 `scripts/multica-sync/squad-bootstrap.json`，不存在才用随附 `squad-bootstrap.example.json`；Squad 名称与建队共用命名函数。优先普通开发的 `DevSquad [software-development]`；不存在时，仅有一个匹配本仓库名称（含无 Starter 的原始配置名）的有效 Squad 才可回退选择。其余歧义用 `-Starter software-development-reviewed` / `-Starter bug-fix` 或 `-Squad '准确名称'` 明确。自定义 `squad.name` 同样按建队规则保留名称及 Starter 后缀。显式 `-Squad` 优先于自动名称/Starter 选择。Squad list 后还会 get 校验，结果作者从其 `leader_id` 解析，不按 Leader 名称反推小队。
+省略 `--member` 时，setup 用 `user profile get` 的有效 `id` 精确匹配团队成员 `user_id`，不按姓名或首个成员降级。默认目标来自 `scripts/multica-sync/squad-bootstrap.json`，不存在才用随附 `squad-bootstrap.example.json`；Squad 名称与建队共用命名函数。优先普通开发的 `DevSquad [software-development]`；不存在时，仅有一个匹配本仓库名称（含无 Starter 的原始配置名）的有效 Squad 才可回退选择。其余歧义用 `--starter software-development-reviewed` / `--starter bug-fix` 或 `--squad '准确名称'` 明确。自定义 `squad.name` 同样按建队规则保留名称及 Starter 后缀。显式 `--squad` 优先于自动名称/Starter 选择。Squad list 后还会 get 校验，结果作者从其 `leader_id` 解析，不按 Leader 名称反推小队。
 
 本地配置损坏不会回退示例，也不会按前缀或列表顺序猜目标。Squad 缺失、重名、归档、跨区或 Leader 无效时返回非零、不生成或覆盖配置；先在个人区完成建队或使用显式选择。
 
 ## 旧版 v1：配置、预览与运行
 
-直接在 PowerShell 终端运行 `./scripts/multica-bridge/multica-bridge-setup.ps1`，脚本自动执行 `workspace list --output json`，依次按编号选择团队区、个人区（排除已选团队区）和个人区中的有效 Squad。无需复制 UUID，也无需填写 Member。目标列表采用 `squad list`；`agent list` 由脚本内部查询，以校验该 Squad 的 Leader，不将完整任务直接派给单个 Agent。输入 `q` 或 Ctrl+C 取消，不保存配置；错误编号会要求重选。菜单仅展示名称、slug 和 ID，不展示凭据或完整对象。
+直接在终端运行 `python scripts/multica-bridge/bridge.py setup`，脚本自动执行 `workspace list --output json`，依次按编号选择团队区、个人区（排除已选团队区）和个人区中的有效 Squad。无需复制 UUID，也无需填写 Member。目标列表采用 `squad list`；`agent list` 由脚本内部查询，以校验该 Squad 的 Leader，不将完整任务直接派给单个 Agent。输入 `q` 或 Ctrl+C 取消，不保存配置；错误编号会要求重选。菜单仅展示名称、slug 和 ID，不展示凭据或完整对象。
 
-```powershell
-.\scripts\multica-bridge\multica-bridge-setup.ps1 -Interactive
+```sh
+python scripts/multica-bridge/bridge.py setup --interactive
 ```
 
-终端中省略工作区参数会自动进入菜单；`-Interactive` 可显式开启，也支持以标准输入提供编号。两区参数均已提供且未开启交互时，保留自动选择 Squad 的无人值守行为；无终端又缺工作区参数会直接失败。显式 `-Squad` / `-Starter` 优先，不再弹出目标菜单。配置过程只读查询远端，不切换默认区、不启动任务。
+终端中省略工作区参数会自动进入菜单；`--interactive` 可显式开启，也支持以标准输入提供编号。两区参数均已提供且未开启交互时，保留自动选择 Squad 的无人值守行为；无终端又缺工作区参数会直接失败。显式 `--squad` / `--starter` 优先，不再弹出目标菜单。配置过程只读查询远端，不切换默认区、不启动任务。
 
-在仓库根目录运行以下命令；也可从任意目录使用脚本的绝对路径。配置默认定位在脚本仓库内，显式 `-Config` 相对路径则相对于调用目录。
+在仓库根目录运行以下命令；也可从任意目录使用脚本的绝对路径。配置默认定位在脚本仓库内，显式 `--config` 相对路径则相对于调用目录。
 
-```powershell
-.\scripts\multica-bridge\multica-bridge-setup.ps1 -TeamWorkspace '<TEAM_WORKSPACE_UUID>' `
-  -PrivateWorkspace '<PRIVATE_WORKSPACE_UUID>'
-.\scripts\multica-bridge\multica-bridge.ps1                    # 默认 dry-run：不写远端或状态
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode once         # 实际执行一轮，会创建并分配任务
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode run          # 前台持续轮询，Ctrl+C 停止
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode start        # 隐藏后台启动，不注册开机任务
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json  # 本地机器可读统计
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode status -Output json -Pretty  # 两空格缩进，便于排查
-.\scripts\multica-bridge\multica-bridge.ps1 -Mode stop         # 文件信号请求停止，等待当前任务处理结束
+```sh
+python scripts/multica-bridge/bridge.py setup --team-workspace '<TEAM_WORKSPACE_UUID>' --private-workspace '<PRIVATE_WORKSPACE_UUID>'
+python scripts/multica-bridge/bridge.py                    # 默认 dry-run：不写远端或状态
+python scripts/multica-bridge/bridge.py once         # 实际执行一轮，会创建并分配任务
+python scripts/multica-bridge/bridge.py run          # 前台持续轮询，Ctrl+C 停止
+python scripts/multica-bridge/bridge.py start        # 隐藏后台启动，不注册开机任务
+python scripts/multica-bridge/bridge.py status
+python scripts/multica-bridge/bridge.py status --output json  # 本地机器可读统计
+python scripts/multica-bridge/bridge.py status --output json --pretty  # 两空格缩进，便于排查
+python scripts/multica-bridge/bridge.py stop         # 文件信号请求停止，等待当前任务处理结束
 ```
 
-setup 的 `-Member`、`-Squad`（准确名或 UUID）和 `-Starter` 均可选，只自动解析省略项；成员也可用准确邮箱。旧 `-Agent` 保留为显式单 Agent 兼容模式，与 `-Squad` / `-Starter` 互斥；v1 的整任务入口为固定 Squad 模式；新配置推荐前述 v2 接口模式。也支持 `-Label`（默认 `private-agent`）、`-PollSeconds`（默认 15）、`-CliPath`、`-PythonPath`、`-Config`；运行入口支持后三项、`-Mode` 和 `-Output text|json`。缺工作区参数时打印查询方式并返回非零。CLI 查找顺序是显式路径 / `MULTICA_CLI_PATH`、PATH、Desktop 附带原生 CLI。API 环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 兼容映射为 CLI 的 `MULTICA_TOKEN` / `MULTICA_SERVER_URL`；否则复用 CLI 登录配置。桥接器不读取建队脚本的本地 Token 配置，也不保存凭据。
+setup 的 `--member`、`--squad`（准确名或 UUID）和 `--starter` 均可选，只自动解析省略项；成员也可用准确邮箱。旧 `--agent` 保留为显式单 Agent 兼容模式，与 `--squad` / `--starter` 互斥；v1 的整任务入口为固定 Squad 模式；新配置推荐前述 v2 接口模式。也支持 `--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`；运行入口支持 `--cli-path`、`--config`、位置参数模式和 `--output text|json`。缺工作区参数时打印查询方式并返回非零。CLI 查找顺序是显式路径 / `MULTICA_CLI_PATH`、PATH、Desktop 附带原生 CLI。API 环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 兼容映射为 CLI 的 `MULTICA_TOKEN` / `MULTICA_SERVER_URL`；否则复用 CLI 登录配置。桥接器不读取建队脚本的本地 Token 配置，也不保存凭据。
 
 默认配置为 [`scripts/multica-bridge/config.local.json`](../../scripts/multica-bridge/config.legacy.example.json)（链接展示无凭据的 v1 样例）。状态、锁、停止信号与 `bridge.log` 在同目录的 `config.local.runtime/`，均被 Git 忽略。自定义配置使用 `*.local.json`、状态目录使用 `*.runtime/`；放到仓库外或确认 `git check-ignore` 生效后使用。不要提交真实身份、配置、状态、日志。已有配置不能直接换成员、Squad、结果作者、模式、工作区或标签；先停旧配置、人工处理旧映射，再使用独立配置路径。
 
 配置仍为 version 1：默认保存具体 `member_id` / `squad_id` / `agent_id`，其中 `agent_id` 是 Squad 的固定 `leader_id`，只用于结果作者校验，不是任务指派目标。无 `squad_id` 的旧配置仍按单 Agent 模式运行，原 state fingerprint 不变；Squad 模式 fingerprint 增加 `squad_id`。轮询不重新选择目标；每轮及远端写入前校验固定 Squad 与 Leader，后续改 Leader、归档或跨区会暂停写入，需人工重配。
 
-Python 入口等价，可从任意目录运行：
-
-```powershell
-python scripts/multica-bridge/bridge.py --help
-python scripts/multica-bridge/bridge.py dry-run
-python scripts/multica-bridge/bridge.py once
-python scripts/multica-bridge/bridge.py run
-python scripts/multica-bridge/bridge.py start
-python scripts/multica-bridge/bridge.py status
-python scripts/multica-bridge/bridge.py status --output json
-python scripts/multica-bridge/bridge.py status --output json --pretty
-python scripts/multica-bridge/bridge.py stop
-```
-
 ### 本地状态 JSON
 
-`status` 默认（或显式 `-Output text` / `--output text`）仍只输出 `running` 或 `stopped`。PowerShell 的 `-Output json` 与 Python 的 `--output json` 仅支持 `status`；其他模式使用 JSON 返回非零退出码，错误只写 stderr，不执行该模式。
+`status` 默认（或显式 `--output text`）仍只输出 `running` 或 `stopped`。`--output json` 仅支持 `status`；其他模式使用 JSON 返回非零退出码，错误只写 stderr，不执行该模式。
 
-默认 JSON 保持原单行格式。排查时可在 Python 中加 `--pretty`，或在 PowerShell 中加 `-Pretty`，以两空格缩进输出多行 JSON；键、类型、计数与不加该参数时完全一致。pretty 仅支持 `status` 且输出为 JSON；默认/显式 text 或其他模式带 pretty 均非零失败，错误只写 stderr，在读取配置或执行运行/同步操作前拒绝。该选项同样适用于 v1/v2 配置，保持下述本地只读及脱敏约束。
+默认 JSON 保持原单行格式。排查时可加 `--pretty`，以两空格缩进输出多行 JSON；键、类型、计数与不加该参数时完全一致。pretty 仅支持 `status` 且输出为 JSON；默认/显式 text 或其他模式带 pretty 均非零失败，错误只写 stderr，在读取配置或执行运行/同步操作前拒绝。该选项同样适用于 v1/v2 配置，保持下述本地只读及脱敏约束。
 
 配置有效且没有 state、没有运行中的进程时，stdout 只含一个 JSON 对象：
 
@@ -229,14 +204,14 @@ BRIDGE_RESULT:
 ## 旧版 v1：常见失败与验证状态
 
 - 无有效配置 / UUID、成员重名、membership `id` 误当 `user_id`：重新执行只读查询，用完整 UUID 配置。
-- 当前用户不在团队、profile 无有效 `id`、Squad 缺失/重名/归档/跨区、Leader 无效或建队配置损坏：setup 非零且不覆盖配置；修复登录或建队，必要时用 `-Member` / `-Squad` / `-Starter` 明确选择。
+- 当前用户不在团队、profile 无有效 `id`、Squad 缺失/重名/归档/跨区、Leader 无效或建队配置损坏：setup 非零且不覆盖配置；修复登录或建队，必要时用 `--member` / `--squad` / `--starter` 明确选择。
 - 已有配置曾直接指派 Agent，或运行时 Squad Leader 变化：不会静默迁移；停止后人工核对旧映射，使用独立配置重新 setup。
 - 认证、权限或 CLI 响应错误：检查 `multica auth status` 和各工作区只读命令。日志不打印原始 CLI 输出、正文或凭据。
 - 镜像未执行：确认 daemon 在线且监视个人区、Agent runtime 和仓库权限有效；桥接器不会自动修复权限。
 - 镜像 done 但源未完成：检查公开摘要作者/格式、已知私有标识和源成员/标签/状态，不能用最后一条内部评论代替。
 - 损坏状态或重复来源标记：先 `stop`、备份本地数据，人工核对远端镜像；不要删除状态来强制重新创建。
 
-离线测试命令：`python -m unittest discover -s scripts/multica-bridge/tests -v`。覆盖模拟闭环、分页、恢复、隐私和 Windows PowerShell / 后台入口；非 Windows 环境跳过原生入口用例。2026-12-04 已完成真实双工作区隔离冒烟：团队源任务创建并指派给当前成员，桥接恢复唯一镜像并实际指派 Squad，在线 Leader 完成只读执行和公开摘要；`in_review` 期间源任务未被关闭，独立联调观察者核验后将测试镜像置为 `done`，后台自动回传一条摘要并关闭源任务。重复单轮仍为一条镜像、一次执行和一条团队评论；专用后台已停止。Leader 使用隔离任务目录中的临时 UTF-8 文件发布评论，随后删除，没有业务代码、提交或部署操作。该测试未覆盖多成员分工与完整软件交付，后续范围见 [ROADMAP](../../ROADMAP.md)。真实名称、ID 和原始证据只保留在 Git 忽略的本地记录，不写入共享文档。CLI / daemon 行为以 [官方指南](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md) 和本机 `--help` 为准。
+离线测试命令：`python -m unittest discover -s scripts/multica-bridge/tests -v`。覆盖模拟闭环、分页、恢复、隐私和 Python / 后台入口。2026-12-04 已完成真实双工作区隔离冒烟：团队源任务创建并指派给当前成员，桥接恢复唯一镜像并实际指派 Squad，在线 Leader 完成只读执行和公开摘要；`in_review` 期间源任务未被关闭，独立联调观察者核验后将测试镜像置为 `done`，后台自动回传一条摘要并关闭源任务。重复单轮仍为一条镜像、一次执行和一条团队评论；专用后台已停止。Leader 使用隔离任务目录中的临时 UTF-8 文件发布评论，随后删除，没有业务代码、提交或部署操作。该测试未覆盖多成员分工与完整软件交付，后续范围见 [ROADMAP](../../ROADMAP.md)。真实名称、ID 和原始证据只保留在 Git 忽略的本地记录，不写入共享文档。CLI / daemon 行为以 [官方指南](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md) 和本机 `--help` 为准。
 
 ## 旧版 v1：真实小功能开发联调（2026-12-04）
 
