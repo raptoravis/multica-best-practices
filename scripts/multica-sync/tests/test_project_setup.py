@@ -730,12 +730,35 @@ class PythonProjectSetupTests(ProjectSetupFixture):
             if os.name=='nt':
                 return  # Windows may deny symlink creation without developer mode.
             raise
-        self.assertEqual(setup.checked_repo(alias/self.root.name),self.root.resolve())
+        aliased_root=alias/self.root.name
+        self.assertEqual(setup.checked_repo(aliased_root),self.root.resolve())
+        self.node(workspaces=['packages/*'])
+        for name in ('tests/e2e','tests/api'):
+            (self.root/name).mkdir(parents=True)
+        self.assertEqual(setup.safe_path(aliased_root,'package.json'),(self.root/'package.json').resolve())
+        fields,_=setup.detect(aliased_root,setup.argparse.Namespace())
+        self.assertEqual(fields['layout']['value'],'monorepo')
+        plan=setup.plan_completion(aliased_root)
+        with mock.patch('builtins.input',side_effect=['catalog-service','n']):
+            setup.collect_completion(plan,True)
+        self.assertTrue(setup.write_completion(plan))
+        content=(self.root/'MULTICA.md').read_bytes()
+        self.assertEqual(setup.inspect_context(aliased_root,content.decode())['status'],'STATIC_OK')
+        repeat=setup.plan_completion(aliased_root)
+        self.assertEqual(repeat['missing'],[])
+        self.assertFalse(setup.write_completion(repeat))
+        self.assertEqual((self.root/'MULTICA.md').read_bytes(),content)
+        with self.assertRaises(setup.SetupError):
+            setup.safe_path(aliased_root,'../outside.json')
         linked_repo=Path(self.tmp.name)/'linked repo'
         linked_repo.symlink_to(self.root,target_is_directory=True)
         with self.assertRaises(setup.SetupError):
             setup.checked_repo(linked_repo)
+        with self.assertRaises(setup.SetupError):
+            setup.safe_path(linked_repo,'package.json')
+        (self.root/'package.json').unlink()
         (self.root/'package.json').symlink_to(Path(self.tmp.name)/'outside.json')
+        (self.root/'MULTICA.md').unlink()
         with self.assertRaises(setup.SetupError):
             setup.plan_completion(alias/self.root.name)
 

@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 
 - 增加可手动触发的 macOS GitHub Actions 验证任务及 POSIX 终端验收程序；下载并校验官方 CLI 0.14.0，在临时仓库与隔离 API 中验证普通和桥接首次设置、无输入重跑、本地文件与身份/绑定保持、预览零写入。macOS 结果在任务实际完成后记录；不使用真实账号或启动模型。/ Add a manually dispatched macOS workflow and POSIX terminal acceptance harness with checksum-verified native CLI 0.14.0, fresh temporary repos and an isolated API. Cover regular/bridge cold setup, prompt-free repeats, stable files/identities/bindings and write-free previews. Record macOS results only after execution; no live account or model runs are used.
 
+### Changed / 变更
+
+- macOS 实测发现部分上下文辅助调用将 `/var` 别名与 `/private/var` 的规范路径误判为越界；扫描前统一规范化仓库根目录，继续拒绝仓库自身或子路径的符号链接 / reparse point 及 `..`，增加别名路径下探测、补齐、检查和重复运行的回归。/ Actual macOS testing exposed false containment failures when helpers compared `/var` aliases with canonical `/private/var` paths. Canonicalize the repository root before scanning, retaining root/descendant link and traversal rejection, with detection/completion/inspection/repeat coverage through ancestor aliases.
+
 ## v0.0.46 - 2026-12-04 · 跨平台 Python 入口 / Cross-platform Python entry
 
 ### Changed / 变更

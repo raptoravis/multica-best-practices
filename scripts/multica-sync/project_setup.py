@@ -37,6 +37,9 @@ def safe_path(root, relative):
     if (not relative or ':' in relative or Path(relative).is_absolute() or PureWindowsPath(relative).drive
             or '..' in re.split(r'[/\\]', relative)):
         raise SetupError('Expected a relative path contained in the product repo.')
+    # Compare canonical paths when OS ancestors are aliases (/var on macOS).
+    # Root and descendant links remain subject to their existing checks.
+    root = checked_repo(root)
     current = root
     for part in re.split(r'[/\\]', relative):
         if not part or part == '.':
