@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""POSIX acceptance: real terminal + native CLI, isolated loopback API only."""
+import argparse
+import errno
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.request import Request, urlopen
+
+from onboarding_fixture import Fixture, TOKEN
+
+ROOT = Path(__file__).resolve().parents[2]
+RELEASE = 'https://github.com/multica-ai/multica/releases/download/v0.14.0/'
+ARCHIVES = {
+    ('Darwin', 'arm64'): ('darwin-arm64', '68afa5caf2830d9c88c6e8c4b38d6b44356d7cb16c911af2a7e9f589dd3ff87a'),
+    ('Darwin', 'x86_64'): ('darwin-amd64', '524493d3c5323c91b2004f7b4c21314cf946c7a49026a2415d9f77dba229adac'),
+    ('Linux', 'x86_64'): ('linux-amd64', '837440568d0b50220ef60647a8415546893ce6d75e0faede6d3a9be5aee36170'),
+    ('Linux', 'aarch64'): ('linux-arm64', '1fd098d4841195771daad0c7867184163f7e8ca4b2471c4358c6aba9ff7b0516'),
+}
+PROMPTS = (b'Product repository path', b'optional context', b'Token (masked', b'Number /', b'[value or N/A:')
+
+
+def download_cli(folder):
+    target, digest = ARCHIVES[(platform.system(), platform.machine())]
+    request = Request(RELEASE + 'multica-cli-0.14.0-' + target + '.tar.gz', headers={'User-Agent': 'onboarding-acceptance'})
+    with urlopen(request, timeout=60) as response:
+        data = response.read(64 * 1024 * 1024 + 1)
+    if len(data) > 64 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+        raise RuntimeError('Official CLI archive checksum/size mismatch.')
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+        candidates = [x for x in archive.getmembers() if x.isfile() and Path(x.name).name == 'multica']
+        if len(candidates) != 1 or candidates[0].size > 64 * 1024 * 1024:
+            raise RuntimeError('Expected one native CLI in the official archive.')
+        with archive.extractfile(candidates[0]) as source:
+            binary = source.read()
+    cli = folder / 'native-multica'
+    cli.write_bytes(binary)
+    cli.chmod(0o700)
+    return cli
+
+
+def terminal(command, env, cwd, answers, expected=0):
+    import pty
+    master, slave = pty.openpty()
+    process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
+                               env=env, cwd=cwd, start_new_session=True)
+    os.close(slave)
+    transcript = bytearray()
+    cursor = 0
+    pending = list(answers)
+    deadline = time.monotonic() + 120
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError as error:
+                    if error.errno == errno.EIO:
+                        break
+                    raise
+                if not chunk:
+                    break
+                transcript.extend(chunk)
+                if len(transcript) > 2 * 1024 * 1024:
+                    raise RuntimeError('Unexpectedly large terminal output.')
+                if not answers and any(x in transcript for x in PROMPTS):
+                    raise RuntimeError('Repeat/preview unexpectedly requested input.')
+                while pending:
+                    marker, answer = pending[0]
+                    index = transcript.find(marker, cursor)
+                    if index < 0:
+                        break
+                    cursor = index + len(marker)
+                    os.write(master, (answer + '\n').encode('utf-8'))
+                    pending.pop(0)
+            elif process.poll() is not None:
+                break
+        else:
+            raise RuntimeError('Onboarding terminal timed out.')
+        status = process.wait(timeout=10)
+        text = transcript.decode('utf-8', 'replace')
+        if status != expected or pending:
+            raise RuntimeError('Unexpected terminal exit/prompts: %d; %s' %
+                               (status, text[-4000:].replace(TOKEN, '[redacted]')))
+        if TOKEN in text:
+            raise RuntimeError('Masked fixture token appeared in terminal output.')
+        return text
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+        os.close(master)
+
+
+def prepare(folder):
+    root, product, caller = (folder / name for name in ('模板 repo', '产品 repo', '调用目录'))
+    for path in (root, product, caller):
+        path.mkdir(parents=True)
+    files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
+    for name in filter(None, files):
+        source = ROOT / name
+        if source.is_file():
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    subprocess.run(['git', 'init', '-q', str(root)], check=True, capture_output=True)
+    (product / 'package.json').write_text(json.dumps(dict(name='audit-product', packageManager='pnpm@9.0.0',
+        workspaces=['packages/*'], scripts={'test:unit': 'echo PRODUCT_COMMAND_MUST_NOT_RUN',
+                                          'build': 'echo PRODUCT_COMMAND_MUST_NOT_RUN'})), encoding='utf-8')
+    for path in ('tests/e2e', 'tests/api'):
+        (product / path).mkdir(parents=True)
+    return root, product, caller
+
+
+def hashes(root, product):
+    paths = {'product/MULTICA.md': product / 'MULTICA.md'}
+    for name in ('scripts/multica-sync/config.local.json', 'scripts/multica-sync/setup.local.json',
+                 'scripts/multica-bridge/config.local.json'):
+        if (root / name).exists():
+            paths[name] = root / name
+    return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
+
+
+def verify_case(folder, cli, bridge):
+    root, product, caller = prepare(folder)
+    with Fixture() as fixture:
+        proxy = folder / 'native CLI proxy'
+        proxy.write_text('#!' + sys.executable + '\nimport os,subprocess,sys\n'
+                         'sys.exit(subprocess.call([os.environ["ONBOARDING_CLI"],"--profile","onboarding-audit",'
+                         '"--server-url",os.environ["ONBOARDING_URL"]]+sys.argv[1:],stdin=subprocess.DEVNULL))\n', encoding='utf-8')
+        proxy.chmod(0o700)
+        home = folder / 'isolated home'
+        home.mkdir()
+        env = {key: value for key, value in os.environ.items() if not key.startswith('MULTICA_')}
+        env.update(ONBOARDING_CLI=str(cli), ONBOARDING_URL=fixture.url,
+                   MULTICA_CLI_PATH=str(proxy), MULTICA_API_URL=fixture.url,
+                   HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+                   HTTP_PROXY=fixture.url, HTTPS_PROXY=fixture.url, ALL_PROXY=fixture.url,
+                   http_proxy=fixture.url, https_proxy=fixture.url, all_proxy=fixture.url,
+                   NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost',
+                   PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONDONTWRITEBYTECODE='1')
+        entry = [sys.executable, '-B', str(root / 'multica-setup.py')]
+        terminal(entry, env, caller, [], expected=2)
+        if fixture.requests or any(root.rglob('*.local.json')) or (product / 'MULTICA.md').exists():
+            raise RuntimeError('Cold preview wrote files or accessed the API.')
+        answers = [(b'Product repository path', str(product)), (b'Repo #1 service', 'catalog-service'),
+                   (b'optional context', ''), (b'Multica API Token', TOKEN),
+                   (b'Number /', '1'), (b'Number /', '1')]
+        if bridge:
+            answers.append((b'Number /', '1'))
+        terminal(entry + ['--mode', 'run'] + (['--bridge'] if bridge else []), env, caller, answers)
+        before_files, before_remote = hashes(root, product), fixture.snapshot()
+        sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
+        import project_setup
+        context = project_setup.inspect_context(product.resolve(), (product / 'MULTICA.md').read_text(encoding='utf-8'))
+        if context['status'] != 'STATIC_OK' or context['optional_pending']:
+            raise RuntimeError('First run left context gaps.')
+        if len(before_files) != (4 if bridge else 3):
+            raise RuntimeError('First run did not save the expected configuration files.')
+        env.pop('MULTICA_API_URL')
+        env.pop('MULTICA_CLI_PATH')
+        terminal(entry + ['--mode', 'run'], env, caller, [])
+        if before_files != hashes(root, product) or before_remote != fixture.snapshot():
+            raise RuntimeError('Repeat changed config/context, identities or bindings.')
+        writes = fixture.counts()['writes']
+        terminal(entry, env, caller, [])
+        if fixture.counts()['writes'] != writes or before_files != hashes(root, product):
+            raise RuntimeError('Preview changed files or wrote to the API.')
+        counts = fixture.counts()
+        if counts['agents'] != (10 if bridge else 9) or counts['squads'] != (2 if bridge else 1):
+            raise RuntimeError('Expected cold-run agents and squads were not provisioned.')
+        if any(not x['authorized'] or x.get('unsupported') for x in fixture.requests):
+            raise RuntimeError('Unexpected native CLI API requests.')
+        return dict(mode='bridge' if bridge else 'regular', first_run='passed', repeat='passed',
+                    repeat_prompts=0, context='STATIC_OK', optional_gaps=0, file_hashes=before_files,
+                    identities_and_bindings_unchanged=True, preview_write_delta=0, counts=counts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cli-path', type=Path)
+    parser.add_argument('--require-system', choices=('Darwin', 'Linux'))
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if platform.system() not in ('Darwin', 'Linux') or (args.require_system and platform.system() != args.require_system):
+        parser.error('This check must run on the requested real POSIX system.')
+    report = dict(system=platform.system(), release=platform.release(), architecture=platform.machine(),
+                  python=platform.python_version(), revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT).decode().strip())
+    with tempfile.TemporaryDirectory(prefix='multica-onboarding-') as temporary:
+        folder = Path(temporary)
+        cli = args.cli_path.resolve(strict=True) if args.cli_path else download_cli(folder)
+        report['cli_version'] = subprocess.check_output([str(cli), '--version'], timeout=20).decode().strip()
+        if '0.14.0' not in report['cli_version']:
+            raise RuntimeError('Acceptance check requires native CLI 0.14.0.')
+        report['cases'] = [verify_case(folder / name, cli, bridge) for name, bridge in (('regular', False), ('bridge', True))]
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    main()

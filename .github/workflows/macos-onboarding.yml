@@ -1,0 +1,36 @@
+name: macOS onboarding acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Verify actual macOS host
+        run: |
+          sw_vers
+          uname -m
+          python -c "import platform; assert platform.system() == 'Darwin'; print(platform.python_version())"
+      - name: Setup regression suite
+        run: python -B -m unittest discover -s scripts/multica-sync/tests -v
+      - name: Bridge regression suite
+        run: python -B -m unittest discover -s scripts/multica-bridge/tests -v
+      - name: Native CLI cold setup and prompt-free repeat
+        run: python -B scripts/tests/verify_onboarding.py --require-system Darwin --output "$RUNNER_TEMP/macos-onboarding.json"
+      - name: Upload sanitized acceptance evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-onboarding-evidence
+          path: ${{ runner.temp }}/macos-onboarding.json
+          if-no-files-found: error
