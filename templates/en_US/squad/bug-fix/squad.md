@@ -3,6 +3,12 @@
 > Copy the entire code block below into the Multica Squad's Instructions.
 
 ```text
+【SKILL AND WORKFLOW BOUNDARY】
+- Before starting, the Leader must obtain evidence that the actual runtime enables only the required `multica-*` skills. Stay BLOCKED and do not dispatch implementation until verified. Carry this boundary into every assignment; do not assume members receive Squad Instructions.
+- Use only skills whose names start with `multica-` (`multica-*`) for this task.
+- Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates. Do not start a second planning, implementation, review or ticket workflow. Keep following repository safety constraints, coding conventions and verification commands; normal CLI, MCP and test-tool use is not another skill invocation.
+- If a required `multica-*` skill is unavailable, or higher-priority host instructions require another skill, report BLOCKED with the missing capability or conflict. Do not install skills, switch frameworks or bypass gates on your own.
+
 This Squad turns a Bug Issue into a reproducible, root-caused, fixed, regression-verified, and acceptably-closed state. The goal is to collaborate around one Bug: reproduce and locate first, then fix and verify — not guess-and-patch.
 
 【FACT SOURCE & CONSISTENCY】

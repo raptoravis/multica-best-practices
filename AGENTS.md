@@ -11,7 +11,7 @@ templates/           Everything copy-paste-ready (split by language)
 ├── zh_CN/           Chinese templates (default)
 │   ├── MULTICA.md   Repo-context template: copy to the root of each product repo
 │   │                (layout, test-automation paths, build/verify commands, branch conventions)
-│   ├── agents/      Shared Agent Instructions (9 core + 6 optional *-reviewer for the reviewed Starter)
+│   ├── agents/      Shared Agent Instructions (9 core + 6 optional *-reviewer + optional bridge-interface)
 │   ├── skills/      Shared Skills (unified multica- prefix; see four-layer model)
 │   │   ├── multica-artifact-*/  Orchestration skills landing content to team platforms (platform decoupled from roles)
 │   │   └── multica-platform-*/  Platform-layer shells (Confluence/JIRA/Jenkins/Apifox/Figma) — only place holding company-specific URLs/credentials
@@ -26,17 +26,23 @@ docs/                Methodology (split by language: zh_CN/ + en_US/)
 ├── platform-collaboration.md      Platform capability is written exactly once
 ├── test-automation-in-repo.md     Automation assets land in the product repo; paths come from MULTICA.md
 └── multi-repo-and-issue-links.md  Multi-repo matrix routing + mandatory upstream reads
-scripts/             Optional automation: push templates to a Multica workspace (Python 3.9+, stdlib only)
-└── multica-sync/    Idempotent sync: import skills -> create/update agents -> create squad -> add members -> bind skills
+multica-setup.ps1            Unified onboarding, cached selectors, lifecycle and explicit task opt-in
+scripts/             Optional automation (Python 3.9+, stdlib only)
+├── multica-login.ps1  Standalone CLI login helper
+├── multica-sync/    Sync/project PowerShell helpers and Python: import skills -> agents -> squad -> members -> bindings
+└── multica-bridge/  Bridge PowerShell helpers and Python: opt-in snapshots -> interface -> child -> public feedback
 SECURITY.md          Security check before sharing templates
 ```
 
 ## Core conventions
 
+- **Single root script**: keep only `multica-setup.ps1` at the repository root. Standalone helpers live under `scripts/`; resolve sibling implementations and local config from the helper's script directory, and keep caller-relative arguments relative to the caller.
 - **Skill naming**: `multica-` prefix + lowercase hyphenated; the `name` field in `SKILL.md` matches the directory name.
 - **Skills mount by name**: documents reference `multica-xxx` (in backticks), never a repo path.
+- **Squad workflow isolation**: Squad tasks may use only skills whose names start with `multica-` (`multica-*`). Keep the boundary inside every copyable Agent and Squad block because Squad Instructions reach only the Leader. Strict deployment also requires verified host skill isolation for every execution role; template or platform-binding updates alone do not establish isolation. Missing required skills or higher-priority host conflicts mean BLOCKED, never automatic framework setup. See `docs/en_US/role-skills-architecture.md#workflow-isolation`.
 - **Agent naming**: `role + project + member-id` (e.g. `BackendDev-user-service-u1024`).
 - **Automation is config-driven and secret-free**: `scripts/multica-sync/` holds optional sync scripts (Python 3.9+, stdlib only). They never contain a host, token, workspace or ID — those come from env vars or the git-ignored `config.local.json`; the join key is always the *name* (agent name, skill name, squad name), so no UUID is ever committed.
+- **Workspace bridge is separate**: `scripts/multica-bridge/` reuses authenticated native CLI 0.14.0. Recommended `scripts/multica-bridge/multica-interface-setup.ps1` defaults to read-only `dry-run`; `-Mode run` creates/reuses only an owned `MULTICA_BRIDGE_INTERFACE_V1` agent and atomically saves v2 config after validation. Discover workspaces/current team member and separate development/fix Squads using shared `starter_names.py`; optional exact selectors require no routine Agent UUID lookup. Infer runtime from the development Leader when omitted; do not bootstrap missing Squads or overwrite unrelated agents/custom runtime args. V2 fixes `agent_id` as interface owner plus two distinct Squad/Leader routes, with no top-level `squad_id`. Persist the mirror before assigning that agent; the parent never moves to a Squad. The interface recovers/creates one same-workspace execution child, then records `bridge_route`, `bridge_child_id` and private `bridge_route_reason`; the bridge validates parent/child ownership and fixed routes, never silently retargets. Return only explicit interface-authored `BRIDGE_UPDATE:` JSON or `BRIDGE_RESULT:` text; forward only configured member replies, with durable event IDs/idempotency and echo prevention. Source completion additionally requires the selected child and parent both `done`; retain G0/G4, independent review and `in_review`. Validate interface and both Squad/Leader identities each cycle and before relevant writes. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed Squad and explicit `-Agent` direct modes, including unchanged legacy fingerprints; no automatic migration. Config/state/logs and real identities remain git-ignored. Producer completion is not independent verification. See `docs/en_US/workspace-bridge.md`.
 - **Directory semantics**: inside each language tree, `agents/` = roles, `skills/` = practices, `squad/` = squad combinations, and `docs/` = methodology. CI hard-gate templates live in the `multica-artifact-cicd-sync` skill; artifact landing to team platforms lives in the six `multica-artifact-*` skills (see `artifact-conventions.md` — platforms are decoupled from role prompts, swappable per company); there is no standalone `gates/` directory.
 - **Four-layer skill model**: **content** (`multica-pm-requirement-spec`, `multica-technical-design`, `multica-backend-impl`, `multica-frontend-impl`, `multica-test-t1-design` / `-t2-coverage` / `-t3-*`) defines what "good" means; **orchestration** (`multica-artifact-*`, `multica-test-orchestration`) lands artifacts and returns stable links; **platform** (`multica-platform-*`) is the only layer touching external systems; **review** (`multica-review-*`, plus `multica-verification` for gatekeeping) is executed by non-producers. Company-specific URLs/credentials live **only** in `multica-platform-*` shells. Public repo ships content + orchestration + platform shells; a team fills the shells' `config.yaml` / `scripts/` without touching roles. See `docs/zh_CN/role-skills-architecture.md`.
 - **`MULTICA.md` per product repo**: automation paths differ per project, so the product repo (one copy per repo when frontend/backend are split) carries a root `MULTICA.md` declaring layout, test paths, build/verify commands, and branch conventions. Tester/FrontendDev/BackendDev read it instead of guessing; a missing file is BLOCKED. See `docs/zh_CN/test-automation-in-repo.md`.

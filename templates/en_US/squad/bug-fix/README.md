@@ -1,13 +1,21 @@
 # Bug Fix Starter
 
+> **Workflow isolation**: use only skills whose names start with `multica-` (`multica-*`). Update both Squad and all member Instructions and disable other skills in the actual runtime. Template restrictions do not establish runtime isolation; stay BLOCKED until verified. See the [isolation checks](../../../../docs/en_US/role-skills-architecture.md#workflow-isolation).
+
 > The minimal squad combination: **bug fixes don't go through the Architect.**
 > Reuses the Agents under [`../../agents/`](../../agents/) (Leader / FrontendDev / BackendDev / Tester / Reviewer); only the orchestration changes.
 
 ## Flow
 
-Automatic setup: run `.\launch.ps1 -Starter bug-fix` from the repository root to preview the 5-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+For complete initial setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `.\multica-setup.ps1 -Mode run -Bridge -Language en_US`. It creates development/fix Squads, product context and the interface. To sync only this fix Squad, keep using the standalone command below.
 
-Default squad name: `修复小队 [bug-fix]`.
+Automatic setup: run `.\scripts\multica-sync\launch.ps1 -Starter bug-fix` from the repository root to preview the 5-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+
+Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/multica-interface-setup.ps1`, and add `-Mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/multica-bridge.ps1` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed-Squad / explicit `-Agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
+
+Initialize the product repo from this template library's root with `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US`; add `-Mode run` to create a missing `MULTICA.md` draft. Existing files are preserved; platform and actual-host verification remain required. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
+
+Default squad name: `BugfixSquad [bug-fix]`.
 
 ```text
 Bug Issue

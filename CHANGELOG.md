@@ -3,6 +3,146 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.43 - 2026-12-04 · 精简统一入口指南 / Focused unified-entry guide
+
+### Removed / 移除
+
+- 删除中英文快速上手中的原步骤对照表、旧分步说明及相关比较措辞，只保留当前统一入口、交互提示、配置结果、日常命令和排障；独立辅助脚本细节链接到已有专门文档，并同步引用入口、Starter、方法论文档与 ROADMAP，避免失效锚点。/ Remove original-step comparisons, standalone step walkthroughs and related historical wording from both quick starts. Retain current usage, prompts, results, daily commands and troubleshooting; link to existing detailed guides and update incoming references to prevent broken anchors.
+
+## v0.0.42 - 2026-12-04 · 自动终端交互 / Automatic terminal prompts
+
+### Changed / 变更
+
+- 统一入口删除 `-Interactive` / `--interactive` 参数，`-Mode run` 在终端中自动询问缺失信息并复用已有配置；非终端运行缺少信息时退出，预览始终不提问。同步中英文推荐命令、提示与参数说明，增加终端、无人值守、预览及已移除参数拒绝的回归。旧独立桥接辅助的参数保持原行为。/ Remove the unified entry's interaction switch and prompt automatically for missing run settings in a terminal. Preserve unattended failure, prompt-free previews and existing-value reuse, with bilingual guidance and regressions. Standalone bridge helper behavior is unchanged.
+
+## v0.0.41 - 2026-12-04 · 根目录单入口 / Single root entry point
+
+### Changed / 变更
+
+- 根目录仅保留 `multica-setup.ps1`：`launch.ps1` 与项目初始化辅助移至 `scripts/multica-sync/`；接口配置、旧版配置与桥接启停辅助移至 `scripts/multica-bridge/`；独立 CLI 登录移至 `scripts/multica-login.ps1`。同步脚本定位、测试夹具、双语 README / 快速上手 / Starter / 方法论及 ROADMAP；旧独立命令须改用子目录路径，统一入口命令不变。配置、凭据、桥接状态与身份指纹不迁移。/ Keep only the unified PowerShell entry at root; move sync/project helpers, bridge helpers and standalone login under scripts, updating invocations, fixtures and bilingual references. Standalone commands use new paths; unified commands, local configuration, credentials, bridge state and identity fingerprints remain unchanged.
+
+## v0.0.40 - 2026-12-04 · 统一入口快速上手说明 / Unified-entry quick-start guidance
+
+### Changed / 变更
+
+- 同步中英文快速上手，以一条首次交互命令为主流程，补齐实际提示顺序、本地配置位置、执行结果与退出码、补开桥接和任务接入预览；常见问题优先通过统一入口处理，旧分步明确为折叠的高级参考。/ Align both quick starts around one initial interactive command, document actual prompt order, local files, results and exit codes, later bridge setup and task previews; prioritize unified-entry troubleshooting and retain standalone steps as collapsed advanced reference.
+
+## v0.0.39 - 2026-12-04 · 接口双路线真实验收 / Real interface dual-route acceptance
+
+### Added / 新增
+
+- 开发与修复两条 v2 真实链路通过：接口固定持有父任务并分诊到正确小队，分别交付 pretty JSON 与参数大小写修复；不同身份完成实现、独立测试/评审与 Leader 复跑，发起方从共享源任务回复本场景 G4，再由接口汇总、自动回传并关闭源任务。两次均核验唯一父子任务及最终回传、全部成员回复送达且无回声、重复单轮不重派发及专用后台停止。主仓桥接套件 197 项通过；真实身份与运行证据仅存 Git 忽略目录，同步双语指南、脚本说明和 ROADMAP。范围限本地 CLI，UI/API/部署 N/A，Python 3.9 仅语法检查。/ Validate both real v2 routes through correct Squad execution, distinct implementation/test/review roles, Leader reruns, source-side acceptance and interface aggregation/automatic return. Confirm unique parents/children/final returns, complete reply delivery without echoes, repeat deduplication and worker stop; pass 197 bridge tests in main and keep private evidence ignored. Update bilingual guidance; local CLI scope, UI/API/deployment N/A and Python 3.9 syntax only.
+
+### Changed / 变更
+
+- setup 逐字保留受管接口已有的规范禁用技能参数，拒绝任意其他自定义参数、启用规则或禁用 multica-* 的规则；增加兼容/拒绝回归。对齐实现角色必需的 multica-verification 示例绑定，并保留已有绑定；联调先处理技能隔离与缺失绑定阻塞，再恢复原任务。隔离仍须检查实际会话清单，不由参数形状推断。离线测试改用环境映射替换，避免 Windows 环境变量恢复移除空 Git 配置值而污染后续子进程。/ Preserve canonical disabling-only interface arguments verbatim and reject arbitrary args, enabling rules or disabling multica-*; add regressions. Bind required implementation verification in examples without replacing existing bindings; resolve observed isolation/binding blocks before resuming the same tasks. Verify actual session catalogs independently. Replace the test environment mapping rather than round-tripping native Windows variables, preserving empty Git config values for subsequent children.
+
+## v0.0.38 - 2026-12-04 · PowerShell 固定选项大小写兼容 / PowerShell option casing compatibility
+
+### Changed / 变更
+
+- 两个 PowerShell 包装入口将已接受的 Mode 规范为小写，接口配置入口将 Language 映射为 `zh_CN`/`en_US`，修复大小写已通过 PowerShell 校验却被 Python 拒绝的问题；保留无效选项拒绝、Pretty 和 Python 直接 CLI 的大小写策略，同步双语指南。/ Normalize accepted Mode values to lowercase in both PowerShell wrappers and map interface Language to `zh_CN`/`en_US`, fixing Python rejection after PowerShell validation; preserve invalid-option rejection, Pretty and direct Python CLI casing, with bilingual guidance.
+
+## v0.0.37 - 2026-12-04 · 统一快速上手自动化 / Unified onboarding automation
+
+### Added / 新增
+
+- 新增 `multica-setup.ps1` 与 `setup_wizard.py`，只读预览、自动发现 Python / CLI、隐藏输入并复用单一 API Token、缓存和校验工作区 / runtime / 产品路径，串联现有建队、项目上下文和可选双队接口配置。提供明确的 daemon / bridge 启停与任务接入，保留文件、身份、状态、G0/G4 及独立核验边界。同步双语快速上手的推荐入口与逐步自动化清单、README、Starter、脚本和桥接指南、ROADMAP，加入离线与真实 PowerShell 入口测试。/ Add read-only-by-default unified onboarding with executable discovery, masked shared authentication, validated cached selectors, existing setup composition, explicit service controls and guarded task opt-in; preserve data and gates, with bilingual guidance and offline/native-entry tests.
+
+### Changed / 变更
+
+- `launch.ps1` 增加可选 `PythonPath` 与 `Runtime` 透传，Codex 参数预检查跳过受管接口标记的 Agent，避免重复配置破坏接口参数；保留默认 Starter 和其余自定义参数保护，不写空备份。/ Add optional launcher PythonPath and Runtime forwarding; skip marked interfaces during Codex argument setup so repeat onboarding preserves interface args, with unchanged Starter defaults, other custom-argument guards and no empty backups.
+
+- 统一入口规范 PowerShell 已接受的 Mode / Starter / Agent / Language 大小写后传给 Python，保留目标名称与路径大小写；预览不产生应用字节码，并在写入前拒绝配置别名及远端目标重名。/ Normalize accepted fixed PowerShell options before Python forwarding, preserving selector/path casing; keep previews free of application bytecode and reject configured aliases or duplicate remote targets before writes.
+
+- 默认小队名统一为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`；同步建队与桥接共用命名、示例配置、双语文档和测试。保留自定义名称与 Starter 后缀，已有小队不自动改名。/ Use English default Squad names across shared bootstrap/bridge naming, example config, bilingual docs and tests. Preserve custom names and Starter suffixes without automatically renaming existing Squads.
+
+## v0.0.36 - 2026-12-04 · 项目初始化与开工检查 / Project setup and readiness
+
+### Added / 新增
+
+- 新增 `multica-project-setup.ps1` 与标准库 Python 入口：默认只读探测项目配置、建议构建 / 测试命令和已有测试路径；run 仅新建缺失的双语 `MULTICA.md` 草稿，保留已有内容，未知项显式待补。显式平台选择只做适配与变量存在性检查，不读取真实凭据、不执行仓库代码或联网；实际宿主隔离与连通性保持待核验，check 用非零退出码报告 BLOCKED。增加离线行为及 PowerShell 入口测试，同步双语快速上手、README、Starter、方法论、脚本说明及 ROADMAP。/ Add a PowerShell entry point and stdlib Python implementation for read-only project inspection, command/path suggestions and create-only context drafts. Preserve existing files and unknown fields; inspect explicitly selected platform adapters and variable presence without reading secrets, executing project code or networking. Keep host isolation/connectivity unverified and report blocked checks through exit codes, with offline behavior and wrapper tests plus bilingual guidance.
+
+## v0.0.35 - 2026-12-04 · 统一默认推荐 Starter / Align the default recommended Starter
+
+### Changed / 变更
+
+- 明确 `software-development` 同时为默认值和推荐 Starter；同步中英文 README、快速上手的命令、Issue 模板链接及桥接小队选择，专职评审版改为按需显式选择。`launch.ps1` 已使用此默认值，无需修改运行逻辑。/ Make `software-development` both the default and recommended Starter; align bilingual README and quick-start commands, Issue links and bridge Squad selection. Dedicated review remains an explicit option; the launcher already uses this default, so runtime logic is unchanged.
+
+## v0.0.34 - 2026-12-04 · 脚本快速上手 / Script quick start
+
+### Added / 新增
+
+- 新增 `quick-start.md` 与英文镜像 `quick-start.en.md`，按步骤说明环境检查、CLI 登录与工作区选择、一次性 API 配置、Starter 预览与同步、可选 Codex 执行参数、产品仓库准备及 v2 交互配置与后台桥接；说明自动化边界、成功检查、日常启停和常见失败。同步双语 README、同步脚本入口与 ROADMAP。/ Add bilingual step-by-step script setup covering prerequisites, CLI login and workspace selection, one-time API configuration, Starter preview / sync, optional Codex arguments, repository readiness, interactive v2 setup and background bridging, with automation limits, checks, daily operation and troubleshooting; link from both READMEs, sync guidance and ROADMAP.
+
+## v0.0.33 - 2026-12-04 · 可选状态 JSON 格式化 / Optional pretty status JSON
+
+### Added / 新增
+
+- Python `status --output json --pretty` 与 PowerShell `-Mode status -Output json -Pretty` 支持两空格缩进的多行 JSON，保持键、类型、计数、默认单行 JSON、文本状态及 v1/v2 配置兼容。pretty 仅允许 status JSON，无效组合在读取配置或执行模式前向 stderr 报错并非零退出；沿用本地只读、无 CLI/网络及脱敏查询，同步双语指南。/ Add optional two-space multiline JSON through Python and PowerShell, preserving keys, types, counts, default single-line JSON, text status and v1/v2 configs. Reject pretty outside status JSON on stderr with a nonzero exit before reading config or executing the mode; retain local read-only, CLI/network-free, redacted queries and update both guides.
+
+## v0.0.32 - 2026-12-04 · 小队技能边界 / Squad skill boundaries
+
+### Changed / 变更
+
+- 以技能名称的 `multica-` 前缀作为统一准入规则，适用于当前及未来安装的所有技能集；模板、指南与配置示例采用通用表述。/ Use the `multica-` skill-name prefix as the uniform eligibility rule for all current and future skill collections, with generic wording throughout templates, guidance and configuration examples.
+- 三种 Starter、全部共享角色（含专职 Reviewer 与可选接口 Agent）及产品仓库 MULTICA 上下文仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）；缺失技能或更高优先级宿主冲突时 BLOCKED，不自行安装或切换框架。Leader 派发携带同一边界，运行时隔离未核验前不派发实现。/ Limit all three Starters, every shared role and product-repo context to skills whose names start with `multica-`, prevent automatic framework setup, and carry the boundary into assignments with execution held until runtime isolation is verified.
+- 同步中英入口、Starter 与技能架构说明，区分模板约束、平台绑定及宿主技能隔离；明确默认增量绑定、Codex 启动参数与关闭隐式调用均不能证明现有小队已隔离。本次不修改已部署小队或个人全局配置。/ Align bilingual guidance, distinguish instruction boundaries from platform bindings and host isolation, and document that additive bindings, launcher arguments and implicit-only restrictions do not establish isolation. This change does not modify deployed Squads or personal global configuration.
+
+## v0.0.31 - 2026-12-04 · 接口 Agent 分诊桥接 / Interface-agent routing bridge
+
+### Added / 新增
+
+- 推荐 `multica-interface-setup.ps1` 与 Python `interface-setup`：默认只读预览，run 创建或复用受管私有接口 Agent、校验开发/修复两条固定路线后原子保存 v2 配置；提供双语可选接口角色模板，9 / 15 / 5 人 Starter 名单不变。/ Add read-only-by-default interface provisioning, owned private-agent reuse/creation and validated v2 routes, with a bilingual optional interface role and unchanged Starter rosters.
+- 接口 Agent 保持父镜像所有权，按明确类型/标签优先分诊，恢复或创建唯一执行子任务；桥接校验元数据、父子链接、工作区、Squad 与固定 Leader。显式公开进度/问题和指定成员回复采用持久事件、服务端幂等键与防回声处理；最终回传要求有效 done 子任务、done 父任务及接口作者摘要。/ Keep interface parent ownership, triage and recover one execution child, validate fixed routing/links, transport explicit public feedback and member replies durably without echoes, and require completed child plus parent plus interface result for completion.
+
+### Changed / 变更
+
+- 最终回传重试先恢复评论身份，再转入晚到的成员回复并要求更新摘要；保留历史回传 ID 防回声。公开文本过滤包含每次校验取得的私有工作区名称和 slug。/ Recover uncertain final identities before forwarding late replies, require a fresh summary and retain returned history against echoes; filter authoritative private workspace names and slugs on each validation.
+- 同步中英指南、README、全部 Starter、脚本说明、AGENTS 和 ROADMAP；保留 v1 固定 Squad / 直接 Agent 配置及旧指纹，不静默迁移。保留 G0/G4、独立评审和 in_review；旧真实测试明确标为 v1，新模式两条真实路线仍待 ROOT 联调记录，不能以离线检查代替。/ Align bilingual guidance, retain legacy routing/fingerprints without migration and preserve gates; label earlier live evidence as v1, with both new live routes still pending ROOT validation.
+
+## v0.0.30 - 2026-12-04 · 本地状态 JSON / Local status JSON
+
+### Added / 新增
+
+- Python `status --output json` 与 PowerShell `-Mode status -Output json` 返回固定布尔值、总量、待完成量、完成量和五阶段计数；复用 state 校验及单实例锁，不创建 CLI 客户端、不联网、不修改 state，不输出身份、路径或正文。损坏 state / identity 不一致时报错，其他模式拒绝 JSON；保留默认文本与旧配置。同步中英文操作指南。/ Add machine-readable local status counts through Python and PowerShell, reusing state validation and the process lock without constructing CLI clients, network access, state writes or identity/path/body output. Reject corrupt or mismatched state and JSON on other modes; preserve default text and legacy configs, with bilingual guides.
+
+### Changed / 变更
+
+- 真实开发联调通过：团队需求经桥接指派个人区 Squad，由不同身份的实现者、Tester、Reviewer 与 Leader 协作交付；独立测试、评审、Leader复验及主仓集成后125项均通过，G4前不回传，发起方验收后由 Leader 发布最终摘要并完成，后台自动回传。隔离副本改动以最小补丁应用回本仓，保留既有未提交工作。/ Validate a real feature through distinct implementation, test, review and coordination runs, with 125 tests passing through independent checks and main-workspace integration; hold return until independent acceptance, then let the Leader publish the final summary and complete for automatic return. Apply the isolated feature patch without overwriting existing uncommitted work.
+
+## v0.0.29 - 2026-12-04 · 双工作区真实联调与 Windows 换行修复 / Live bridge smoke test and Windows newline fix
+
+### Changed / 变更
+
+- CLI 正文通过 UTF-8 字节传输，避免 Windows 文本模式将 LF 改为 CRLF 或产生重复 CR；来源标记和创建回读兼容旧 CRLF / CRCRLF 镜像，支持原镜像恢复而非重复创建。新增原生 stdin 和恢复回归。/ Send CLI bodies as UTF-8 bytes to preserve newlines on Windows; accept legacy CRLF / doubled-CR descriptions for origin recovery and creation read-back without duplicate mirrors. Add native stdin and recovery regressions.
+- 真实双工作区隔离冒烟通过：团队任务 → 个人区 Squad 的真实 Leader 执行 → in_review 保持 → 独立观察者核验 → 后台自动回传 done。重复单轮未增加镜像、执行或团队评论；专用后台已停止。只验证只读回复任务，不代表完整软件交付流程或多人小队分工已验证；真实身份与证据仅保存在 Git 忽略的本地记录。/ Validate a real isolated round trip through Squad Leader execution, review hold, independent observer acceptance and automatic completion return; repeating a cycle adds no mirrors, runs or team comments, and the dedicated worker is stopped. This reply-only smoke test does not establish full software-delivery or multi-member fan-out coverage; real identities and evidence remain git-ignored locally.
+
+## v0.0.28 - 2026-12-04 · 桥接交互配置 / Interactive bridge setup
+
+### Added / 新增
+
+- 配置脚本内置工作区查询与编号选择：终端无参数运行或传 `-Interactive`，依次选择团队区、个人区及 Squad，默认当前登录成员；支持取消、错误编号重试和参数方式无人值守。仅工作区发现不指定 UUID，其余查询固定已选工作区；CLI 查询隔离菜单 stdin。/ Add numbered workspace and Squad selection when setup runs without workspace arguments in a terminal or with `-Interactive`; use the current member, support cancellation, invalid-input retries and unattended parameters. Only workspace discovery is unscoped; CLI queries cannot consume menu input.
+
+## v0.0.27 - 2026-12-04 · 桥接默认身份识别 / Default bridge identities
+
+### Changed / 变更
+
+- 桥接 setup 只需团队区和个人区 UUID：只读识别当前成员与本仓库 Squad，实际指派 Squad，由平台路由其 Leader 并注入 Squad Instructions；建队与桥接共用命名函数，优先普通开发、唯一匹配可回退，支持可选 `-Member` / `-Squad` / `-Starter`，常规无需手查 Agent/Squad UUID。/ Bridge setup needs only two workspace UUIDs: resolve the current member and repository Squad, assign that Squad for platform Leader routing with Squad Instructions, share bootstrap naming, prefer regular development then a unique fallback, and support optional selectors without routine Agent/Squad UUID lookup.
+- 保存固定 Squad 与 Leader 作者 UUID；轮询只校验、不重新选择，Leader 变化或小队失效暂停写入。保留 G0/G4 与 in_review，仅父 Issue done 且固定 Leader 有公开摘要才回传；成员执行结束不算小队完成。旧显式 `-Agent`、无 squad_id 的 v1 配置及其 state identity 保持兼容。同步中英入口、Squad 闭环/隐私/恢复与原生 PowerShell 测试。/ Persist fixed Squad and Leader-author IDs; validate without reselection and hold writes on changed Leaders or invalid Squads. Preserve normal gates and in_review, returning only after parent done and the fixed Leader's public summary. Retain legacy explicit direct-agent mode, v1 configs without squad_id and unchanged legacy state identities; align bilingual entries and Squad round-trip/privacy/recovery/native PowerShell tests.
+
+## v0.0.26 - 2026-12-04 · 跨工作区自动流转 / Workspace execution bridge
+
+### Added / 新增
+
+- 独立 `multica-bridge-setup.ps1` / `multica-bridge.ps1` 与 Python 3.9+ 标准库桥接器：只读身份配置、默认预览、单次/持续/隐藏后台、状态与安全停止；复用登录且每次调用固定工作区 UUID。/ Add separate PowerShell entry points and a stdlib Python bridge with read-only identity setup, default preview, once/polling/hidden background modes, status and safe stop, reusing login with explicit workspace UUIDs.
+- 仅镜像指定成员、标签和活动状态的团队任务；分阶段持久化、来源标记恢复和幂等评论，仅回传指定 Agent 的显式 `BRIDGE_RESULT:`；完成不等于独立验证。/ Mirror opted-in active member tasks, persist phases, recover origin markers and post idempotent comments; return only the selected agent's explicit public result, without claiming independent verification.
+- 中英操作指南与离线 fake CLI / PowerShell / 进程测试；真实双工作区验证仍待试点。/ Add bilingual guides and offline fake CLI, PowerShell and process tests; real dual-workspace validation remains pending.
+
+### Changed / 变更
+
+- README、Starter、脚本说明、AGENTS 结构和 ROADMAP 同步入口；本地桥接配置、状态与日志被 Git 忽略。/ Link the bridge from READMEs, Starters, script docs, AGENTS and ROADMAP; ignore local bridge config, state and logs.
+
 ## v0.0.25 - 2026-12-04 · 小队名称区分用途 / Distinguish squad names by workflow
 
 ### Changed / 变更

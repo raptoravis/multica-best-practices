@@ -7,6 +7,31 @@ It is the full argument behind the "three-layer model" in [artifact-conventions]
 
 ---
 
+## Workflow isolation
+
+These Squads may use only skills whose names start with `multica-` (`multica-*`). Squad / Agent Instructions control stages, role assignments, task states and gates; skill eligibility is determined by the name prefix. Normal CLI, MCP, compiler and test-tool use, and repository safety constraints, coding conventions and verification commands remain applicable.
+
+**Configure both instruction boundaries and runtime isolation.** Squad Instructions reach only the Leader and cannot replace each member's boundary. Every shared role, including dedicated Reviewers and the optional interface agent, declares the same restriction inside its copyable block; the Leader must carry it into assignments too. An unavailable required `multica-*` skill means BLOCKED, without automatically installing skills or switching frameworks.
+
+Deployment checks for strict mode:
+
+1. Synchronize the Squad **and every member's** Instructions. Keep platform bindings limited to the `multica-*` skills needed for the task. The sync script's default `ensure` mode is additive and does not remove existing other skills; use `--bind-mode replace` for selected agents only after manually checking their intended bindings.
+2. Inspect the actual execution process's user, configuration, skill directories and plugins. Changing Multica bindings does not isolate personal or repository skills discovered by the host. Each Leader, member and optional interface agent needs a dedicated runtime environment with only the required `multica-*` skills enabled. Keep personal everyday environments for work outside the Squad; do not modify global configuration from a Squad task.
+3. Codex can disable other skills individually in the configuration its process actually reads, as in the single-skill example below. Cover the actual skill inventory; `multica-*` denotes the allowed name prefix, not a supported configuration wildcard selector. Setting only `allow_implicit_invocation: false` still permits explicit invocation and does not meet the multica-only requirement. See the [official Codex skill configuration](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills).
+
+```toml
+# One skill only; this is not a complete isolation configuration.
+[[skills.config]]
+name = "example-other-skill"
+enabled = false
+```
+
+4. Start fresh execution sessions after configuration. Check the actual available skills, every role's Instructions and execution records for other frameworks being loaded, initialized or run. Until these checks pass, label runtime isolation as unverified; the Leader stays BLOCKED and does not dispatch implementation. Report conflicts with higher-priority host instructions requiring other skills instead of attempting a bypass.
+
+**Why it works**: both the Leader and members carry the boundary, while the runtime limits available skills. Task matching cannot silently start a second workflow; stages, artifacts and acceptance retain one source of control.
+
+**Common failures**: updating only the Squad; replacing platform bindings but leaving host-level personal skills enabled; disabling only implicit invocation; or treating updated templates as proof that existing Squads are isolated. Repository updates do not automatically change deployed Squads or host configuration.
+
 ## 1. Why layering at all
 
 Without layers, a Squad grows like this:

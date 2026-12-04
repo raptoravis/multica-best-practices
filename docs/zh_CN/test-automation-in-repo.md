@@ -4,6 +4,8 @@
 
 模板：[`templates/zh_CN/MULTICA.md`](../../templates/zh_CN/MULTICA.md)（复制到产品仓库根目录）。
 
+也可在本模板库根目录运行 `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>'` 预览，加 `-Mode run` 自动创建缺失的上下文草稿；已有文件保持原样。脚本只读探测明确的项目配置与实际存在的路径，未知项保留 `PENDING`，不执行测试命令；草稿中的路径、命令和项目约定仍须按报告补齐确认。生成成功不代表平台或实际角色宿主已核验，未完成时保持 BLOCKED。见[统一入口](../../quick-start.md#推荐统一入口)与[完整参数](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness)。
+
 ---
 
 ## 0. 路径解析（强制）

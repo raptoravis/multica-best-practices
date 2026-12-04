@@ -3,6 +3,12 @@
 > Copy the whole block below into Multica Squad Instructions.
 
 ```text
+【SKILL AND WORKFLOW BOUNDARY】
+- Before starting, the Leader must obtain evidence that the actual runtime enables only the required `multica-*` skills. Stay BLOCKED and do not dispatch implementation until verified. Carry this boundary into every assignment; do not assume members receive Squad Instructions.
+- Use only skills whose names start with `multica-` (`multica-*`) for this task.
+- Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates. Do not start a second planning, implementation, review or ticket workflow. Keep following repository safety constraints, coding conventions and verification commands; normal CLI, MCP and test-tool use is not another skill invocation.
+- If a required `multica-*` skill is unavailable, or higher-priority host instructions require another skill, report BLOCKED with the missing capability or conflict. Do not install skills, switch frameworks or bypass gates on your own.
+
 This Squad drives an Issue to a verifiable, shippable deliverable. The goal is collaborative, role-based work around one Issue, producing artifacts with consistent scope and clear boundaries—not fragmented outputs.
 
 This Starter extends software-development by giving every regular producing role (except Leader and DevOps) a **dedicated Reviewer**: architecture / UI design / requirements / frontend / backend / testing each get an independent professional artifact reviewer (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer). These complement the Leader's generic gate (multica-verification skill)—the Leader checks "is the process correct", the dedicated Reviewer checks "is the artifact professional".

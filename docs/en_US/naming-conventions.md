@@ -38,7 +38,7 @@ Squad Instructions refer to members by the **role prefix** (`@Architect` / `@Fro
 
 ## Display names in automatic squad setup
 
-The launcher defaults to `软件开发小队 [software-development]`, `软件开发评审小队 [software-development-reviewed]`, and `修复小队 [bug-fix]`. Custom config names remain `<configured name> [<starter>]`; agents continue to be reused by name across squads.
+The launcher defaults to `DevSquad [software-development]`, `DevReviewSquad [software-development-reviewed]`, and `BugfixSquad [bug-fix]`. Custom config names remain `<configured name> [<starter>]`; agents continue to be reused by name across squads.
 
 Create or reuse squads by their current full names only, without legacy-name compatibility. See [sync instructions](../../scripts/multica-sync/README.md).
 

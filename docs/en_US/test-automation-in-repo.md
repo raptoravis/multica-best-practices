@@ -5,6 +5,8 @@
 
 Template: [`templates/en_US/MULTICA.md`](../../templates/en_US/MULTICA.md) (copy it to the root of the product repo).
 
+Alternatively, run `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US` at this template library's root to preview, then add `-Mode run` to create a missing context draft. Existing files remain unchanged. Inspection reads explicit project configuration and existing paths without executing test commands; unknowns remain `PENDING`. Confirm paths, commands and project conventions from the report. Generation does not verify platforms or actual execution hosts; stay BLOCKED until verified. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
+
 ---
 
 ## 0. Path resolution (mandatory)

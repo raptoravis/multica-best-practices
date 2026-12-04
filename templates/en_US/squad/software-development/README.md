@@ -1,13 +1,21 @@
 # Software Development Starter
 
+> **Workflow isolation**: use only skills whose names start with `multica-` (`multica-*`). Update both Squad and all member Instructions and disable other skills in the actual runtime. Template restrictions do not establish runtime isolation; stay BLOCKED until verified. See the [isolation checks](../../../../docs/en_US/role-skills-architecture.md#workflow-isolation).
+
 > An out-of-the-box Multica squad for regular software feature development.
 > **Copy → Paste → Run**, up and running in 5 minutes.
 
 ## Team
 
-Automatic setup: run `.\launch.ps1 -Starter software-development` from the repository root to preview the 9-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+For first setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `.\multica-setup.ps1 -Mode run -Language en_US`. It discovers tools, reuses auth/selections, bootstraps and initializes context; add Bridge for both Squads and the interface. Standalone operations remain below.
 
-Default squad name: `软件开发小队 [software-development]`.
+Automatic setup: run `.\scripts\multica-sync\launch.ps1 -Starter software-development` from the repository root to preview the 9-agent squad; add `-Mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
+
+Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/multica-interface-setup.ps1`, and add `-Mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/multica-bridge.ps1` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed-Squad / explicit `-Agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
+
+Initialize the product repo from this template library's root with `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US`; add `-Mode run` to create a missing `MULTICA.md` draft. Existing files are preserved; platform and actual-host verification remain required. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
+
+Default squad name: `DevSquad [software-development]`.
 
 ```text
                 Leader

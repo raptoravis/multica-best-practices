@@ -7,9 +7,35 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bootstrap_squad as bootstrap
+from starter_names import squad_name
 
 
 class StarterTests(unittest.TestCase):
+    def test_implementation_roles_bind_required_self_verification(self):
+        source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
+        for starter in bootstrap.STARTER_STEMS:
+            selected = bootstrap.select_starter(source, starter)
+            specs = {x["stem"]: x for x in selected["agents"]}
+            for role in ("frontend-developer", "backend-developer"):
+                with self.subTest(starter=starter, role=role):
+                    self.assertIn("multica-verification", specs[role]["skills"])
+
+    def test_shared_names_preserve_all_plain_starter_and_custom_results(self):
+        source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
+        expected = {"software-development": "DevSquad [software-development]",
+                    "software-development-reviewed": "DevReviewSquad [software-development-reviewed]",
+                    "bug-fix": "BugfixSquad [bug-fix]"}
+        self.assertEqual(squad_name(), "DevSquad")
+        self.assertEqual(squad_name("My Project"), "My Project")
+        for starter, name in expected.items():
+            with self.subTest(starter=starter):
+                self.assertEqual(squad_name(starter=starter), name)
+                self.assertEqual(bootstrap.select_starter(source, starter)["squad"]["name"], name)
+                custom = dict(source, squad=dict(source["squad"], name="My Project"))
+                self.assertEqual(squad_name("My Project", starter), "My Project [%s]" % starter)
+                self.assertEqual(bootstrap.select_starter(custom, starter)["squad"]["name"],
+                                 squad_name("My Project", starter))
+
     def test_starter_squad_names_are_reused_without_duplicates(self):
         source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
         for starter in bootstrap.STARTER_STEMS:
@@ -24,16 +50,16 @@ class StarterTests(unittest.TestCase):
     def test_old_names_are_not_reused_or_renamed(self):
         config = bootstrap.select_starter(bootstrap.load_config(bootstrap.EXAMPLE_CONFIG), "bug-fix")
         client = Mock()
-        client.list_squads.return_value = [{"id": "old-id", "name": "软件开发小队 [bug-fix]"}]
+        client.list_squads.return_value = [{"id": "old-id", "name": "LegacySquad [bug-fix]"}]
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(bootstrap.ensure_squad(client, "test", config, {}, True), "dry-run")
-        self.assertIn("修复小队 [bug-fix]: create", output.getvalue())
+        self.assertIn("BugfixSquad [bug-fix]: create", output.getvalue())
         client.update_squad.assert_not_called()
         client.create_squad.assert_not_called()
         client.create_squad.return_value = {"id": "new-id"}
         with redirect_stdout(io.StringIO()):
             self.assertEqual(bootstrap.ensure_squad(client, "test", config, {"leader": "leader-id"}, False), "new-id")
-        self.assertEqual(client.create_squad.call_args.args[1]["name"], "修复小队 [bug-fix]")
+        self.assertEqual(client.create_squad.call_args.args[1]["name"], "BugfixSquad [bug-fix]")
         self.assertTrue(all(call.args[1] != "old-id" for call in client.update_squad.call_args_list))
 
     def test_custom_squad_names_remain_unchanged(self):
@@ -107,7 +133,7 @@ class StarterTests(unittest.TestCase):
                 self.assertEqual({a["name"] for a in selected["agents"]}, names)
                 self.assertEqual(selected["squad"]["instructions_file"], f"squad/{starter}/squad.md")
                 self.assertTrue(selected["squad"]["name"].endswith(f"[{starter}]"))
-                labels = {"software-development": "软件开发小队", "software-development-reviewed": "软件开发评审小队", "bug-fix": "修复小队"}
+                labels = {"software-development": "DevSquad", "software-development-reviewed": "DevReviewSquad", "bug-fix": "BugfixSquad"}
                 self.assertEqual(selected["squad"]["name"], f"{labels[starter]} [{starter}]")
                 self.assertEqual(selected["agents"][0]["skills"], source["agents"][0]["skills"])
         self.assertEqual(len(source["agents"]), 15)

@@ -1,7 +1,7 @@
 {
   "_comment": "复制为 squad-bootstrap.json 后按需修改。stem = templates/zh_CN/agents/<stem>.md；skills = templates/zh_CN/skills 下 SKILL.md frontmatter 的 name；role 用于小队成员角色（与 squad_mapping.ROLE_TO_STEM 保持一致）；instructions_file 相对 templates/<lang> 解析。",
   "squad": {
-    "name": "软件开发小队",
+    "name": "DevSquad",
     "description": "需求到上线的交付物驱动小队（含通用门禁与专职 Reviewer 专业评审）",
     "instructions_file": "squad/software-development-reviewed/squad.md",
     "leader": "leader"
@@ -44,13 +44,13 @@
       "stem": "frontend-developer",
       "name": "FrontendDev",
       "role": "FrontendDev",
-      "skills": ["multica-frontend-impl", "multica-artifact-frontend"]
+      "skills": ["multica-frontend-impl", "multica-artifact-frontend", "multica-verification"]
     },
     {
       "stem": "backend-developer",
       "name": "BackendDev",
       "role": "BackendDev",
-      "skills": ["multica-backend-impl", "multica-artifact-backend"]
+      "skills": ["multica-backend-impl", "multica-artifact-backend", "multica-verification"]
     },
     {
       "stem": "tester",

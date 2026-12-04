@@ -45,6 +45,7 @@ from multica_client import MulticaClient, MulticaError, load_local_config, utf8_
 from repo_paths import agents_dir, resolve_template_file
 from sync_agents import extract_instructions
 from sync_skills import build_payload, collect_skill_dirs, index_skills_by_name
+from starter_names import DEVELOPMENT_STEMS, STARTER_NAMES, STARTER_STEMS, squad_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = agents_dir()
@@ -54,25 +55,6 @@ EXAMPLE_CONFIG = SCRIPT_DIR / "squad-bootstrap.example.json"
 
 # A list endpoint may answer with a bare array or an envelope; accept both.
 LIST_KEYS = ("squads", "agents", "skills", "runtimes", "members", "items", "data", "results")
-
-DEVELOPMENT_STEMS = (
-    "leader", "product-manager", "architect", "designer", "frontend-developer",
-    "backend-developer", "tester", "devops", "reviewer",
-)
-STARTER_STEMS = {
-    "software-development": DEVELOPMENT_STEMS,
-    "software-development-reviewed": DEVELOPMENT_STEMS + (
-        "product-reviewer", "arch-reviewer", "design-reviewer",
-        "frontend-reviewer", "backend-reviewer", "test-reviewer",
-    ),
-    "bug-fix": ("leader", "frontend-developer", "backend-developer", "tester", "reviewer"),
-}
-STARTER_NAMES = {
-    "software-development": "软件开发小队",
-    "software-development-reviewed": "软件开发评审小队",
-    "bug-fix": "修复小队",
-}
-
 
 def as_list(data) -> list:
     """Normalise a list endpoint response into a list of dicts."""
@@ -145,10 +127,8 @@ def select_starter(config: dict, starter: str) -> dict:
     if not resolve_template_file(instructions_file).is_file():
         raise MulticaError(f"Starter instructions not found: {instructions_file}")
     squad = dict(config.get("squad") or {})
-    base_name = squad.get("name") or "软件开发小队"
-    display_name = STARTER_NAMES[starter] if base_name == "软件开发小队" else base_name
     squad.update(
-        name=f"{display_name} [{starter}]",
+        name=squad_name(squad.get("name"), starter),
         description=f"Starter: {starter}",
         instructions_file=instructions_file,
         leader="leader",
@@ -332,7 +312,7 @@ def ensure_squad(
 ) -> str:
     """Create/update the squad and set its instructions. Returns squad id."""
     squad_cfg = config.get("squad") or {}
-    name = squad_cfg.get("name") or "软件开发小队"
+    name = squad_name(squad_cfg.get("name"))
     description = squad_cfg.get("description", "")
 
     instructions = ""

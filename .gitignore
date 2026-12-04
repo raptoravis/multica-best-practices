@@ -11,3 +11,5 @@ __pycache__/
 *~
 agent-args-backup-*.json
 _bmad-output/
+*.local.json
+*.runtime/

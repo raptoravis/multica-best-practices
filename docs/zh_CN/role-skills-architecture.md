@@ -7,6 +7,31 @@
 
 ---
 
+## 小队流程隔离
+
+本仓库的小队仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）。Squad / Agent Instructions 决定阶段、角色分工、任务状态和门禁；技能是否可用统一按名称前缀判断。正常使用 CLI、MCP、编译器和测试工具，以及遵守产品仓库的安全约束、代码规范与验证命令，不受此技能边界影响。
+
+**提示词约束与运行时隔离必须同时配置。** Squad Instructions 只注入 Leader，不能替代每个成员自己的边界。全部共享角色（含专职 Reviewer、可选接口 Agent）都在可复制代码块中声明同一限制；Leader 派发时也须携带该限制。缺少所需 `multica-*` skill 时报告 BLOCKED，不得自行安装技能或切换框架。
+
+严格模式的部署检查：
+
+1. 同步 Squad **及全部成员** Instructions；平台绑定只保留本任务所需的 `multica-*` skills。同步脚本默认的 `ensure` 是增量绑定，不会清除已有的其他 skills；经人工核对后才能使用 `--bind-mode replace` 替换选定 Agent 的绑定。
+2. 检查实际执行进程使用的用户、配置、技能目录及插件。只修改 Multica 的绑定不能隔离宿主读取的个人或仓库技能；每个 Leader、成员及可选接口 Agent 都须在专用运行环境中只启用所需 `multica-*` skills。保留个人日常环境供小队外使用，不在小队任务中修改全局配置。
+3. Codex 可在其实际读取的配置中逐项禁用其他 skills，例如下面的单技能示例。按实际技能清单列全；`multica-*` 表示允许的名称前缀，不代表配置支持通配符选择器。仅设置 `allow_implicit_invocation: false` 仍允许显式调用，不满足「仅使用 `multica-*`」的要求。参见 [Codex 官方技能配置](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills)。
+
+```toml
+# 仅为一个技能的示例；不是完整隔离配置。
+[[skills.config]]
+name = "example-other-skill"
+enabled = false
+```
+
+4. 配置完成后启动新执行会话，核对实际可用技能清单、全部角色 Instructions 和执行记录，确认没有其他框架的加载、初始化或执行。未完成检查时明确标注「运行时隔离未验证」，Leader 保持 BLOCKED，不派发实现；若宿主更高优先级指令强制另一技能，报告冲突，不尝试绕过。
+
+**为什么有效**：Leader 和成员各自持有边界，运行时再限制可用技能，避免实现者因任务匹配而自动启动另一套流程。阶段、产物与验收继续使用同一来源。
+
+**常见失败**：只改 Squad、不改成员；只替换平台绑定、遗漏宿主全局技能；只关闭隐式调用、仍允许显式进入；把模板已更新当成现有小队已隔离。更新本仓库不会自动修改已部署的小队或宿主配置。
+
 ## 1. 为什么要分层
 
 没有分层时，一个 Squad 会长成这样：

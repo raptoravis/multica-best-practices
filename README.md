@@ -8,8 +8,10 @@
 
 本仓库把「一个需求从 Issue 走到可上线」需要的**角色、流程、门禁、平台对接**做成可直接复制的配置。你不必从零写 Prompt：复制一个 Starter → 在平台壳里填 `.env` → 跑真实任务，再按团队情况裁剪。
 
+**小队流程仅由 `multica-*` 控制**：仅允许使用名称以 `multica-` 开头的 skills。Squad 与所有成员 Instructions 均声明此边界；部署时还须核验实际运行环境只启用所需 `multica-*` skills，未核验前保持 BLOCKED。更新模板不会自动隔离现有小队，详见[小队流程隔离](docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
+
 > **背景**：很多团队在 Multica 上反复重造「需求 → 设计 → 实现 → 测试 → 部署」的轮子，还把 Confluence / Jira / Jenkins / Figma 等平台地址与凭据写死在 Prompt 里——换一家公司或平台就得重写。
-> 本仓库的核心解法：**平台只出现在 `multica-platform-*` 占位壳，角色提示词只说「用哪个 skill」**；Skill 按名字挂载，团队填壳即复用。所有模板都经过真实任务验证，并公开为「Copy. Paste. Run.」。
+> 本仓库的核心解法：**平台只出现在 `multica-platform-*` 占位壳，角色提示词只说「用哪个 skill」**；Skill 按名字挂载，团队填壳即复用。已验证模板持续公开为「Copy. Paste. Run.」。
 
 ![Multica Best Practices 介绍](./display.png)
 
@@ -43,8 +45,8 @@
 
 | Starter | 用途 | 状态 |
 | --- | --- | --- |
-| [Software Development (Reviewed)](./templates/zh_CN/squad/software-development-reviewed) | 推荐主流程：每个常规角色配专属 Reviewer，两层门禁（通用门禁 + 专业产出物评审） | 推荐 |
-| [Software Development](./templates/zh_CN/squad/software-development) | 轻量替代：前后端按范围路由，任意角色可缺失，仅一层通用门禁（无专业评审） | 可选 |
+| [Software Development (Reviewed)](./templates/zh_CN/squad/software-development-reviewed) | 可选评审流程：每个常规角色配专属 Reviewer，两层门禁（通用门禁 + 专业产出物评审） | 可选 |
+| [Software Development](./templates/zh_CN/squad/software-development) | 默认且推荐：前后端按范围路由，任意角色可缺失，仅一层通用门禁（无专业评审） | 推荐 |
 | [Bug Fix](./templates/zh_CN/squad/bug-fix) | 根因 / 修复 / 回归（按影响面路由，跳过 Architect） | 实验性 |
 
 更多 Starter（Technical Research 等）将基于真实任务验证后补充。**不要假装最佳实践已经完成。**
@@ -53,25 +55,29 @@
 
 ```text
 AGENTS.md     ⭐ Agent 入口：项目约定与改动规范
+quick-start.md / quick-start.en.md  脚本分步配置：登录、建队、可选跨区桥接
+multica-setup.ps1  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
-│   ├── agents/           共享 Agent Instructions（15 个角色定义：9 常规 + 6 专属 Reviewer）
+│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface 接口角色）
 │   ├── skills/           共享 Skill（29 个，按角色分组：architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester；四层模型详见 skills/README.md）
 │   └── squad/            小队 Starter
-│       ├── software-development/ 常规开发（squad / issue / README 含工作流）
-│       ├── software-development-reviewed/ 推荐主流程：每角色专属 Reviewer + 两层门禁
+│       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
+│       ├── software-development-reviewed/ 可选评审流程：每角色专属 Reviewer + 两层门禁
 │       └── bug-fix/             最小修复组合（只换编排）
 └── en_US/              英文模板（与 zh_CN/ 结构一致）
 docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 / 裁剪扩展
 ├── zh_CN/              中文方法论
 └── en_US/              英文方法论
 scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建小队 / 建智能体 / 导入并绑定 skills）
-└── multica-sync/       Python 3.9+ 仅标准库，全部幂等；详见 scripts/multica-sync/README.md
+├── multica-login.ps1   独立 CLI 登录辅助
+├── multica-sync/       建队 / 项目初始化 PowerShell 辅助与 Python；详见 scripts/multica-sync/README.md
+└── multica-bridge/     指定团队任务 → 个人区接口 Agent → 开发/修复子任务 → 显式公开回传；multica-interface-setup.ps1 / multica-bridge.ps1
 ```
 
 ## 完整流程一览
 
-一个需求从 Issue 进来到测试通过的全链路（基于 `templates/zh_CN/squad/software-development-reviewed`，即双层门禁主流程；`software-development` 为无专业评审的轻量替代）：
+一个需求从 Issue 进来到测试通过的全链路（基于 `templates/zh_CN/squad/software-development-reviewed`，展示可选的双层门禁；默认且推荐使用 `software-development`）：
 
 ```mermaid
 flowchart TB
@@ -209,6 +215,8 @@ flowchart TB
 
 ## 5 分钟快速开始
 
+希望尽量少手动配置？按[脚本快速上手](./quick-start.md)逐步完成环境检查、登录、一次性 API 配置、自动建队与可选后台桥接；包含可复制命令、成功检查和常见卡点。
+
 ### 前置条件
 
 一个 **Multica 环境**（能创建 Agent / Squad / Skill / Issue）。
@@ -227,13 +235,21 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
-在仓库根目录也可使用 [`launch.ps1`](./launch.ps1)：默认普通开发（9 人）预览；`-Starter software-development-reviewed` 选择专职评审开发（15 人），`-Starter bug-fix` 选择修复小队（5 人），加 `-Mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+首次推荐运行 `.\multica-setup.ps1 -Mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，串联建队和项目初始化；加 `-Bridge` 自动配置两队与接口。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `-Mode run` 只读预览，缺前置条件时退出 2。日常用统一 `-Mode status|start|stop`，或 `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./quick-start.md#推荐统一入口)。以下保留各脚本的独立操作方式。
 
-使用 Codex 时运行 `pwsh .\launch.ps1 -agent codex -Mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数（需要 PowerShell 7.3+）；省略 `-Mode run` 只预检查。登录脚本仍只负责登录与 `-wks-slug` 工作区切换。
+根目录只保留 `multica-setup.ps1`；独立辅助脚本已移入 `scripts/`，下方高级命令使用其新路径。已有配置和桥接状态无需迁移。
 
-启动脚本自动复用 `multica-login.ps1` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
+建队后，用 [项目初始化脚本](./scripts/multica-sync/multica-project-setup.ps1) 自动探测产品仓库并创建缺失的 `MULTICA.md`：先运行 `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>'` 预览，加 `-Mode run` 新建草稿；已有文件完整保留。平台与各角色实际宿主仍需独立核验，详见[统一入口](./quick-start.md#推荐统一入口)。
 
-三个 Starter 的默认小队名分别为 `软件开发小队 [software-development]`、`软件开发评审小队 [software-development-reviewed]`、`修复小队 [bug-fix]`。仅按当前名称创建或复用，不做旧名兼容。
+可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/multica-interface-setup.ps1`](./scripts/multica-bridge/multica-interface-setup.ps1) 预览（默认 `dry-run`），加 `-Mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/multica-bridge.ps1` 默认预览，支持单次、持续与隐藏后台，仅接固定成员带配置标签的活动任务。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/multica-bridge-setup.ps1` 仍提供 v1 固定 Squad / 显式 `-Agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
+
+在仓库根目录也可使用 [`scripts/multica-sync/launch.ps1`](./scripts/multica-sync/launch.ps1)：默认并推荐普通开发（`software-development`，9 人）预览；`-Starter software-development-reviewed` 选择专职评审开发（15 人），`-Starter bug-fix` 选择修复小队（5 人），加 `-Mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+
+使用 Codex 时运行 `pwsh .\scripts\multica-sync\launch.ps1 -agent codex -Mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数（需要 PowerShell 7.3+）；省略 `-Mode run` 只预检查。登录脚本仍只负责登录与 `-wks-slug` 工作区切换。
+
+启动脚本自动复用 `scripts/multica-login.ps1` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
+
+三个 Starter 的默认小队名分别为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`。仅按当前名称创建或复用，不做旧名兼容。
 
 [`scripts/multica-sync`](./scripts/multica-sync) 把本仓库模板一次性推到你的 workspace：
 **导入 skills → 创建/更新 agents → 创建小队 → 加成员 → 绑定 skills**。
@@ -249,7 +265,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # 先预览�
 python bootstrap_squad.py --workspace <workspace-slug>             # 一条命令建好整套
 ```
 
-未创建本地 `squad-bootstrap.json` 时，以上命令使用内置的 `squad-bootstrap.example.json`：`software-development-reviewed` 指令与 15 个角色及各自挂载的 skills 配套。根目录 `launch.ps1` 则默认通过 `-Starter software-development` 选择匹配的普通开发指令与 9 人组合。
+未创建本地 `squad-bootstrap.json` 时，以上命令使用内置的 `squad-bootstrap.example.json`：`software-development-reviewed` 指令与 15 个角色及各自挂载的 skills 配套。`scripts/multica-sync/launch.ps1` 则默认通过 `-Starter software-development` 选择匹配的普通开发指令与 9 人组合。
 想改角色或挂载时，复制一份再改：
 
 ```powershell
@@ -264,12 +280,12 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 
 ### 方式 B — 手工（复制粘贴）
 
-👉 **[`templates/zh_CN/squad/software-development-reviewed`](./templates/zh_CN/squad/software-development-reviewed)**（轻量无专业评审版见 [`software-development`](./templates/zh_CN/squad/software-development)）
+👉 **[`templates/zh_CN/squad/software-development`](./templates/zh_CN/squad/software-development)**（默认且推荐；需要专职评审时选择 [`software-development-reviewed`](./templates/zh_CN/squad/software-development-reviewed)）
 
 你将得到：
 
 - 1 个 Squad Leader（编排 + 门禁）
-- 15 个 Agent：主流程 `software-development-reviewed` 含 6 个专属 `*-reviewer`（ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer）；轻量版 `software-development` 为 9 个（单 `Reviewer`）
+- 9 个 Agent：默认 `software-development` 使用通用 `Reviewer`；可选 `software-development-reviewed` 为 15 个，增加 6 个专属 `*-reviewer`
 - 29 个 Skill（按需复制；其中 multica-verification 是必备门禁 Skill，推荐起步集见下表）
 - 1 个 Issue 模板（含「涉及端」范围声明；来源支持「链接型 / 全量自包含」二选一）
 - 1 个软件开发工作流（任意角色可缺失的条件路由，含 G2.5 CI/CD）
@@ -322,11 +338,11 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 
 #### Step 3 — 创建 Squad
 
-创建 Squad，把 `templates/zh_CN/squad/software-development-reviewed/squad.md` 复制到 Squad Instructions（轻量替代可用 `software-development/squad.md`）。
+创建 Squad，把 `templates/zh_CN/squad/software-development/squad.md` 复制到 Squad Instructions（可选专职评审版使用 `software-development-reviewed/squad.md`）。
 
 ### Step 4 — 创建 Issue
 
-把 `templates/zh_CN/squad/software-development-reviewed/issue.md` 复制到新 Issue：若需求已在 Jira/Tapd，选「外部系统链接」只填链接 + 涉及端即可；否则选「全量自包含」完整填写。
+把 `templates/zh_CN/squad/software-development/issue.md` 复制到新 Issue：若需求已在 Jira/Tapd，选「外部系统链接」只填链接 + 涉及端即可；否则选「全量自包含」完整填写。
 
 ### Step 5 — 分配
 
@@ -383,8 +399,8 @@ CI / PR = 什么必须真的通过？
 
 | 模式 | 门禁层数 | 评审触发 | 适用 |
 | --- | --- | --- | --- |
-| 轻量替代（software-development / bug-fix） | 1 层：Leader 通用门禁（multica-verification skill） | 仅 G1 单点业务评审 | 通用协作、起步期、无强把关要求 |
-| 推荐主流程（software-development-reviewed） | 2 层：通用门禁 + 每角色专属 Reviewer 专业评审 | Leader 在通用门禁 PASS 后派专属 Reviewer | 高专业把关要求、产物须经得起推敲 |
+| 常规开发（software-development，默认且推荐）/ 修复（bug-fix） | 1 层：Leader 通用门禁（multica-verification skill） | 仅 G1 单点业务评审 | 通用协作、起步期、无强把关要求 |
+| 可选评审流程（software-development-reviewed） | 2 层：通用门禁 + 每角色专属 Reviewer 专业评审 | Leader 在通用门禁 PASS 后派专属 Reviewer | 高专业把关要求、产物须经得起推敲 |
 
 **两层门禁怎么走**（加强模式）：产出角色完成产物 → Leader 用 multica-verification 复跑验收/流程（管「对不对」）→ PASS 后派专属 Reviewer 用 multica-review-* 做专业分析（管「专不专业」）→ 评审 PASS 才放行；FAIL 则专属 Reviewer 汇报 Leader、指派作者修改、再复审，最多 3 轮，仍不通过升级人类。两层任一 FAIL 均退回，轮次独立计数但共用「3 次上限」。
 

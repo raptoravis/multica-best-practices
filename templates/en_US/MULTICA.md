@@ -2,6 +2,7 @@
 
 > **Copy this to the root of the product repo** (with split frontend/backend repos, **one copy per repo**).
 > @Tester / @FrontendDev / @BackendDev / Leader: **read this before starting**. Paths come from this file — **never guess them**.
+> **Squad skill boundary**: tasks in this repo may use only skills whose names start with `multica-` (`multica-*`). Every role must carry the same boundary. The deployer must verify host skill isolation in the actual execution environment; stay BLOCKED until verified.
 
 ---
 

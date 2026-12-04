@@ -8,8 +8,10 @@
 
 This repo turns everything a requirement needs to travel from Issue to production — **roles, workflow, gates, platform integration** — into copy-ready config. You don't write prompts from scratch: copy a Starter → fill the platform shells' `.env` → run a real task, then tailor to your team.
 
+**Only `multica-*` controls Squad workflows**: only skills whose names start with `multica-` are allowed. Squad and every member's Instructions declare this boundary. Deployment must also verify that the actual runtime enables only the required `multica-*` skills; stay BLOCKED until verified. Template updates do not isolate existing Squads automatically; see [workflow isolation](docs/en_US/role-skills-architecture.md#workflow-isolation).
+
 > **Background**: many teams keep rebuilding the "requirement → design → implementation → test → deploy" loop on Multica, and hard-code Confluence / Jira / Jenkins / Figma URLs and credentials into prompts — so switching company or platform means rewriting everything.
-> The core idea here: **platforms live only inside `multica-platform-*` shells; role prompts only say "which skill to use"**. Skills mount by name, so a team just fills the shells to reuse. Every template is validated on real tasks and published as "Copy. Paste. Run.".
+> The core idea here: **platforms live only inside `multica-platform-*` shells; role prompts only say "which skill to use"**. Skills mount by name, so a team just fills the shells to reuse. Validated templates are published as "Copy. Paste. Run.".
 
 ![Multica Best Practices intro](./display.png)
 
@@ -43,8 +45,8 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    | Starter | Use | Status |
    | --- | --- | --- |
-   | [Software Development (Reviewed)](./templates/en_US/squad/software-development-reviewed/README.md) | Recommended main flow: dedicated Reviewer per regular role and a two-layer gate (generic gate + professional artifact review) | Recommended |
-   | [Software Development](./templates/en_US/squad/software-development/README.md) | Lightweight alternative: frontend/backend routed by scope; any role can be missing, single-layer generic gate (no professional review) | Optional |
+   | [Software Development (Reviewed)](./templates/en_US/squad/software-development-reviewed/README.md) | Optional reviewed flow: dedicated Reviewer per regular role and a two-layer gate (generic gate + professional artifact review) | Optional |
+   | [Software Development](./templates/en_US/squad/software-development/README.md) | Default and recommended: frontend/backend routed by scope; any role can be missing, single-layer generic gate (no professional review) | Recommended |
    | [Bug Fix](./templates/en_US/squad/bug-fix/README.md) | Root cause / fix / regression (routed by impact, skips Architect) | Experimental |
 
    More starters (Technical Research, etc.) will be added after being validated on real tasks. **Don't pretend best practices are finished.**
@@ -53,25 +55,29 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    ```text
    AGENTS.md     ⭐ Agent entry: project conventions & change rules
+   quick-start.md / quick-start.en.md  Script setup: login, bootstrap, optional workspace bridge
+   multica-setup.ps1  Unified setup / cached selections / bridge lifecycle / task opt-in
    templates/  ⭐ Start here: all copy-ready config
    ├── zh_CN/              Chinese templates (default; copy the whole subdir)
-   │   ├── agents/           Shared Agent Instructions (15 role defs: 9 regular + 6 dedicated Reviewers)
+   │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-interface role)
    │   ├── skills/           Shared Skills (29, grouped by role: architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester; see skills/README.md for the four-layer model)
    │   └── squad/            Squad starters
-   │       ├── software-development/  Regular development (squad / issue / README incl. workflow)
-   │       ├── software-development-reviewed/  Recommended main flow: dedicated Reviewer per role + two-layer gate
+   │       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
+   │       ├── software-development-reviewed/  Optional reviewed flow: dedicated Reviewer per role + two-layer gate
    │       └── bug-fix/              Minimal fix combination (only the orchestration changes)
    └── en_US/              English templates (mirrors zh_CN/)
    docs/          ⭐ Read this first: where instructions go / gates & evidence / common mistakes / adapt & scale
    ├── zh_CN/              Chinese methodology
    └── en_US/              English methodology
    scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
-   └── multica-sync/       Python 3.9+, stdlib only, fully idempotent; see scripts/multica-sync/README.md
+   ├── multica-login.ps1   Standalone CLI login helper
+   ├── multica-sync/       Bootstrap / project PowerShell helpers and Python; see scripts/multica-sync/README.md
+   └── multica-bridge/     Opted-in tasks → private interface agent → development/fix child → public feedback; multica-interface-setup.ps1 / multica-bridge.ps1
    ```
 
    ## Full flow at a glance
 
-The complete chain from a requirement coming in as an Issue to tests passing (based on `templates/en_US/squad/software-development-reviewed`, the two-layer-gate main flow; `software-development` is the lightweight alternative without professional review):
+The complete chain from a requirement coming in as an Issue to tests passing (based on `templates/en_US/squad/software-development-reviewed`, showing the optional two-layer gate; `software-development` is the default and recommended Starter):
 
 ```mermaid
 flowchart TB
@@ -209,6 +215,8 @@ flowchart TB
 
 ## 5-minute quick start
 
+For minimal manual setup, follow the [script quick start](./quick-start.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
+
 ### Prerequisites
 
 A **Multica environment** where you can create Agents / Squads / Skills / Issues.
@@ -227,13 +235,21 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-From the repository root, [`launch.ps1`](./launch.ps1) defaults to a regular development preview (9 agents). Use `-Starter software-development-reviewed` for dedicated review (15 agents), or `-Starter bug-fix` for fixes (5 agents); add `-Mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+Start with `.\multica-setup.ps1 -Mode run -Language en_US`: discover tools, supply one Token, select workspace and product paths, then bootstrap and initialize context. Add `-Bridge` to provision both Squads and the interface. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `-Mode status|start|stop` or `-Mode opt-in -Issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Standalone script operations remain below.
 
-For Codex, run `pwsh .\launch.ps1 -agent codex -Mode run` to configure the workspace's Codex agents after successful bootstrap (PowerShell 7.3+ required); omit `-Mode run` for preflight only. The login script continues to handle login and `-wks-slug` workspace switching.
+Only `multica-setup.ps1` remains at the repository root. Standalone helpers now live under `scripts/`; advanced commands below use their new paths. Existing configuration and bridge state require no migration.
+
+After bootstrap, use [project setup](./scripts/multica-sync/multica-project-setup.ps1) to inspect the product repo and create a missing `MULTICA.md`: preview with `.\scripts\multica-sync\multica-project-setup.ps1 -Repo '<PRODUCT_REPO>' -Language en_US`, then add `-Mode run` to create a draft. Existing files are preserved. Platforms and actual execution hosts still need independent verification; see [unified setup](./quick-start.en.md#recommended-unified-setup).
+
+Optional workspace bridge: bootstrap development and fix Squads in the private workspace, then preview with [`scripts/multica-bridge/multica-interface-setup.ps1`](./scripts/multica-bridge/multica-interface-setup.ps1) (default `dry-run`); add `-Mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively, use the current member automatically, and require no routine Agent UUID lookup. Optional selectors are `-DevelopmentSquad` / `-FixSquad` / `-InterfaceName` / `-InterfaceAgent` / `-Runtime`. The fixed interface agent owns the parent mirror, classifies work and assigns one execution child to the development or fix Squad; parent ownership stays fixed. `scripts/multica-bridge/multica-bridge.ps1` previews by default, with once, polling and hidden background modes for opted-in active tasks of the fixed member. Only explicit interface-authored public updates/questions and final summaries return; both the selected child and parent must be `done` before source completion. Preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/multica-bridge-setup.ps1` retains v1 fixed-Squad and explicit `-Agent` direct modes without migration. See the [guide and validation limits](./docs/en_US/workspace-bridge.md).
+
+From the repository root, [`scripts/multica-sync/launch.ps1`](./scripts/multica-sync/launch.ps1) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `-Starter software-development-reviewed` for dedicated review (15 agents), or `-Starter bug-fix` for fixes (5 agents); add `-Mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+
+For Codex, run `pwsh .\scripts\multica-sync\launch.ps1 -agent codex -Mode run` to configure the workspace's Codex agents after successful bootstrap (PowerShell 7.3+ required); omit `-Mode run` for preflight only. The login script continues to handle login and `-wks-slug` workspace switching.
 
 The launcher reuses the CLI workspace selected by the login script and passes its UUID to both bootstrap and Codex argument setup; no duplicate workspace setting is needed in `config.local.json`.
 
-The default names are `软件开发小队 [software-development]`, `软件开发评审小队 [software-development-reviewed]`, and `修复小队 [bug-fix]`. Squads are created or reused by current names only, without legacy-name compatibility.
+The default names are `DevSquad [software-development]`, `DevReviewSquad [software-development-reviewed]`, and `BugfixSquad [bug-fix]`. Squads are created or reused by current names only, without legacy-name compatibility.
 
 [`scripts/multica-sync`](./scripts/multica-sync) pushes this repo's templates to your workspace in one shot:
 **import skills → create/update agents → create squad → add members → bind skills**.
@@ -249,7 +265,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --dry-run   # preview fir
 python bootstrap_squad.py --workspace <workspace-slug>             # one command builds everything
 ```
 
-Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bootstrap.example.json`: `software-development-reviewed` instructions paired with 15 roles and their skills. The root `launch.ps1` instead defaults to `-Starter software-development`, selecting matching regular development instructions and 9 agents.
+Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bootstrap.example.json`: `software-development-reviewed` instructions paired with 15 roles and their skills. The `scripts/multica-sync/launch.ps1` launcher instead defaults to `-Starter software-development`, selecting matching regular development instructions and 9 agents.
 To customise roles or mounts, copy it first:
 
 ```powershell
@@ -265,15 +281,15 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 
 ### Mode B — Manual (copy-paste)
 
-👉 **[`templates/en_US/squad/software-development-reviewed/README.md`](./templates/en_US/squad/software-development-reviewed/README.md)** (lightweight no-professional-review variant: [`software-development`](./templates/en_US/squad/software-development/README.md))
+👉 **[`templates/en_US/squad/software-development/README.md`](./templates/en_US/squad/software-development/README.md)** (default and recommended; select [`software-development-reviewed`](./templates/en_US/squad/software-development-reviewed/README.md) for dedicated review)
 
 You get:
 
 - 1 Squad Leader (orchestration + gatekeeping)
-- 15 Agents: the main-flow `software-development-reviewed` includes 6 dedicated `*-reviewer` agents (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer); the lightweight `software-development` is 9 Agents (single `Reviewer`)
+- 9 Agents: the default `software-development` uses a general `Reviewer`; optional `software-development-reviewed` has 15 Agents, adding 6 dedicated `*-reviewer` agents
 - 29 Skills (copy as needed; `multica-verification` is the mandatory gatekeeping Skill, minimum set in the table below)
 - 1 Issue template (with the "affected ends" scope declaration; source supports "linked / fully self-contained" — pick one)
-- 1 squad workflow (the `software-development-reviewed` reviewed flow with per-role dedicated reviewers; `software-development` is the lightweight variant where any role can be missing, incl. G2.5 CI/CD)
+- 1 squad workflow (`software-development`, with conditional routing where any role can be missing, including G2.5 CI/CD)
 
 #### Step 1 — Create Agents
 
@@ -315,11 +331,11 @@ In Multica, create the Skills below, copying the code block from the matching `S
 
 #### Step 3 — Create the Squad
 
-Create a Squad and copy `templates/en_US/squad/software-development-reviewed/squad.md` into the Squad Instructions (for the lightweight alternative use `software-development/squad.md`).
+Create a Squad and copy `templates/en_US/squad/software-development/squad.md` into the Squad Instructions (use `software-development-reviewed/squad.md` for optional dedicated review).
 
 ### Step 4 — Create the Issue
 
-Copy `templates/en_US/squad/software-development-reviewed/issue.md` into a new Issue: if requirements already live in Jira/Tapd, pick "External link" and fill only the link + affected ends; otherwise pick "Fully self-contained" and fill everything.
+Copy `templates/en_US/squad/software-development/issue.md` into a new Issue: if requirements already live in Jira/Tapd, pick "External link" and fill only the link + affected ends; otherwise pick "Fully self-contained" and fill everything.
 
 ### Step 5 — Assign
 
@@ -378,8 +394,8 @@ Every Squad workflow in this repo uses the "stage gate + evidence" framework, bu
 
 | Mode | Gate layers | Review trigger | Use |
 | --- | --- | --- | --- |
-| Lightweight alternative (software-development / bug-fix) | 1: Leader generic gate (multica-verification skill) | G1 single-point business review only | general collaboration, early phase, no strong assurance need |
-| Recommended main flow (software-development-reviewed) | 2: generic gate + per-role dedicated Reviewer professional review | Leader dispatches dedicated Reviewer after generic-gate PASS | high professional bar, artifacts must be defensible |
+| Regular development (software-development, default and recommended) / fixes (bug-fix) | 1: Leader generic gate (multica-verification skill) | G1 single-point business review only | general collaboration, early phase, no strong assurance need |
+| Optional reviewed flow (software-development-reviewed) | 2: generic gate + per-role dedicated Reviewer professional review | Leader dispatches dedicated Reviewer after generic-gate PASS | high professional bar, artifacts must be defensible |
 
 **How the two layers run** (strengthened mode): producing role finishes → Leader reruns multica-verification on acceptance/process ("correct?") → after PASS, dispatch the dedicated Reviewer with multica-review-* for professional analysis ("professional?") → release only on review PASS; on FAIL the dedicated Reviewer reports to Leader, who dispatches the author to fix, then re-reviews — max 3 rounds, still FAIL → escalate to human. Either layer FAIL returns; rounds counted independently but share the "3-strike cap".
 

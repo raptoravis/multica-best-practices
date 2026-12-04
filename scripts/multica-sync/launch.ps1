@@ -6,7 +6,9 @@ param(
     [string]$Starter = 'software-development',
 
     [string]$Agent,
-    [string]$CliPath = $env:MULTICA_CLI_PATH
+    [string]$CliPath = $env:MULTICA_CLI_PATH,
+    [string]$PythonPath = 'python',
+    [string]$Runtime
 )
 
 $WorkspaceId = ''
@@ -85,7 +87,7 @@ function Get-AgentArgsJson {
     ConvertTo-Json -InputObject @($values) -Compress
 }
 
-Push-Location -LiteralPath (Join-Path $PSScriptRoot 'scripts/multica-sync') -ErrorAction Stop
+Push-Location -LiteralPath $PSScriptRoot -ErrorAction Stop
 try {
     $localConfig = $null
     $localConfigPath = Join-Path (Get-Location) 'config.local.json'
@@ -116,17 +118,18 @@ try {
     $workspace = Invoke-MulticaJson -CliArgs @('workspace', 'get', '--output', 'json')
     $parsedWorkspaceId = [guid]::Empty
     if (-not [guid]::TryParse([string]$workspace.id, [ref]$parsedWorkspaceId) -or $parsedWorkspaceId -eq [guid]::Empty) {
-        throw 'No valid default workspace returned. Run multica-login.ps1 -wks-slug <slug> first.'
+        throw 'No valid default workspace returned. Run scripts/multica-login.ps1 -wks-slug <slug> first.'
     }
     $WorkspaceId = $parsedWorkspaceId.ToString()
     Write-Host "Workspace: $($workspace.slug) ($WorkspaceId)"
     $pythonArgs = @('bootstrap_squad.py', '--config', 'squad-bootstrap.example.json')
     $pythonArgs += @('--workspace', $WorkspaceId)
     $pythonArgs += @('--starter', $Starter.ToLowerInvariant())
+    if (-not [string]::IsNullOrWhiteSpace($Runtime)) { $pythonArgs += @('--runtime', $Runtime) }
     if ($Mode -eq 'dry-run') {
         $pythonArgs += '--dry-run'
     }
-    python @pythonArgs
+    & $PythonPath @pythonArgs
     if ($LASTEXITCODE -ne 0) { throw "Bootstrap failed (exit code: $LASTEXITCODE)" }
     if ($Agent -ne 'codex') { return }
 
@@ -146,6 +149,11 @@ try {
     $snapshots = @(
         foreach ($agentId in $agentIds) {
             $record = Get-AgentRecord -AgentId $agentId
+            # The separately owned interface keeps its isolation/runtime args.
+            if ($record.instructions -is [string] -and $record.instructions.Contains('MULTICA_BRIDGE_INTERFACE_V1')) {
+                Write-Host 'Preserved owned bridge interface runtime arguments.'
+                continue
+            }
             $currentJson = Get-AgentArgsJson -Record $record
             if ($currentJson -cne '[]' -and $currentJson -cne $wantedJson) {
                 throw "Existing custom args need manual merging: $($record.name). No writes started."
@@ -161,6 +169,10 @@ try {
     )
     if ($Mode -eq 'dry-run') {
         Write-Host "Preflight passed: $($snapshots.Count) Codex agents. Dry-run: no arguments or backups written."
+        return
+    }
+    if ($snapshots.Count -eq 0) {
+        Write-Host 'No eligible Codex agent arguments to change.'
         return
     }
     $backupPath = Join-Path (Get-Location).Path ("agent-args-backup-{0}-{1}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N')))
@@ -183,7 +195,7 @@ try {
         $verified++
         Write-Host "Saved and verified: $($snapshot.name)"
     }
-    Write-Host "Complete: $verified/$($agentIds.Count) Codex agents saved and verified."
+    Write-Host "Complete: $verified/$($snapshots.Count) Codex agents saved and verified."
 } finally {
     Pop-Location
 }
