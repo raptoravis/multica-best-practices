@@ -18,14 +18,16 @@ python multica-setup.py --mode run --language en_US
 
 The same command works on Windows, macOS and Linux without PowerShell. Use `python3` if that is your interpreter name; child processes reuse the current interpreter by default.
 
-Run mode automatically asks for missing settings in an interactive terminal. Existing settings are reused. Non-terminal sessions, including redirected input and typical CI jobs, do not prompt and report missing requirements instead.
+With uv, use `uv run multica-setup.py --mode run`. Run `python multica-setup.py --help` or `uv run multica-setup.py --help` for option meanings, effective defaults, complete commands and interactive-field guidance. Help does not read local credentials or start setup.
+
+Run mode automatically asks for missing settings in an interactive terminal. Existing settings are reused. Non-terminal sessions, including redirected input and typical CI jobs, do not prompt and report missing authentication/target selections instead; unknown project facts may remain pending.
 
 This one command reuses the current Python interpreter and finds the CLI on PATH (also checking the Desktop bundle on Windows), collects missing settings, bootstraps the Squad, initializes product context and saves selections. Follow the terminal prompts.
 
 When initial settings are missing, prompts appear in this order:
 
 1. **Product repository path:** enter the actual product repo, not this template library.
-2. **Project context:** inspect each product repo and ask only for remaining required facts such as layout, service, test paths and unit command. Press Enter to declare missing optional fields not configured as a group, with an explicit N/A reason recorded.
+2. **Project recommendations:** scan existing configuration and test entry points, suggest a project identifier and branch conventions, then press Enter to continue. Unknown project type, testing and platform details remain pending instead of becoming a field-by-field form. A numbered guided path is available for immediate completion.
 3. **API Token:** enter it once with masked input; skipped when an environment or local Token exists.
 4. **Execution workspace:** choose by number; select the private execution workspace when bridging.
 5. **Runtime:** choose by number when multiple candidates exist and none was specified.
@@ -33,11 +35,25 @@ When initial settings are missing, prompts appear in this order:
 
 Existing explicit selections are reused, and a sole available candidate is selected without another prompt. Context answers are written directly to each product repo's `MULTICA.md`; paths, commands and N/A declarations are validated in the terminal, with invalid input retried.
 
+The default flow shows one compact recommendation summary. Existing declarations stay authoritative; reliably detected test entry points are reused. A project identifier can be suggested from the package/repo name, with recommended branch conventions. These are onboarding defaults, not verification of existing CI/deployment mappings or branches.
+
+Press Enter to adopt recommendations and leave unknown facts as `PENDING` while account, environment and Squad initialization continues. Missing directories never imply inapplicability, and absent unit tests do not become invented commands or passing results. Normal onboarding does not require typing layout/service keys, test paths, branch patterns or N/A reasons.
+
+Use the same entry to complete details now or later, when the project facts are known:
+
+```sh
+uv run multica-setup.py --mode run --configure-context
+```
+
+Numbered business questions ask whether the repo primarily contains a UI, API or multiple apps, and whether test entry points already exist. Enter / unknown keeps facts pending; only custom choices ask for exact names, paths or commands. A reasoned `N/A` is recorded only after an explicit responsibility choice. Optional platform details stay under an advanced choice, and credentials contain variable names only.
+
+Repeated runs do not reopen the project confirmation for an initialized repo, even with pending facts. Without new evidence, file bytes remain unchanged; newly detected real test configuration can fill placeholders while valid declarations and notes remain intact. Advanced field meanings and examples remain available through `--help`.
+
 Desktop / daemon must provide a model runtime with model authentication completed and visibility in the target workspace. The entry point discovers and selects it, reporting absence; it does not install model tools or authorize model accounts.
 
 Optionally preview with `python multica-setup.py`; preview is not a mandatory first step. It remains read-only, reports missing tools, Token or selections with exit 2, and never launches login, prompts for a Token, writes files or starts services.
 
-For later configuration updates, use `python multica-setup.py --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Valid existing context and custom notes are preserved while missing or placeholder fields are completed. Once complete, repeat runs ask no context questions and leave file contents unchanged. Successful initialization does not establish execution readiness; unverified actual hosts remain `BLOCKED`.
+For later configuration updates, use `python multica-setup.py --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Valid existing context and custom notes are preserved. Initialized repos do not repeat questions even with pending fields, and remain byte-identical when no new facts are found. Successful initialization does not establish execution readiness; unverified actual hosts remain `BLOCKED`.
 
 For team → private bridging, add `--bridge` on the first run. Setup bootstraps both development and fix Squads and provisions the interface using the workspaces and routes already selected:
 
@@ -57,14 +73,14 @@ The entry point fills missing local settings and preserves existing values in th
 | `scripts/multica-sync/setup.local.json` | Confirmed product paths, workspace, runtime and setup options |
 | `scripts/multica-bridge/config.local.json` | Fixed interface and both routes after bridge setup |
 
-Terminal run collects and validates every repo's answers before configuration writes, context completion or Squad synchronization. Give a reason when a service, path or optional command does not apply; a real unit command is still required. Concurrent edits or conflicting field definitions stop safely, preserving the original. Cancelling input leaves no half-filled context. Unattended runs with missing required context stop before writes; previews never prompt.
+Terminal run collects and validates each repo's recommendation choice before config writes or Squad synchronization. Unknown context can remain a draft; actual development/test execution still requires necessary facts and stays BLOCKED until they are complete. Concurrent edits, conflicting definitions and unsafe paths still stop without overwriting; cancellation leaves no half-filled context. Unattended default runs apply safe recommendations and record unknowns, but missing authentication or target selectors still fails. Configure-context requires a terminal; previews never prompt.
 
 At the end, read `Completed / 已完成`; use `python multica-setup.py` for a read-only check when needed. Context completion does not execute product commands. Verify actual model authentication, platform connections, host skill isolation and acceptance through the normal project process. Credential fields contain environment variable names only; keep secret values in local or platform secret settings.
 
 | Exit code | Meaning and action |
 | --- | --- |
 | `0` | Requested operation succeeded; initialization still requires actual readiness verification |
-| `2` | Read-only preview is missing prerequisites, required context or first-time selections; prepare them and use run mode in a terminal |
+| `2` | Read-only preview found prerequisites, first-time selections or pending project facts; run can initialize first, with execution facts verified later |
 | `1` | Configuration, identity or execution error; inspect completed stages and preserve existing data before retrying |
 | `130` | User cancelled; completed stages are retained |
 

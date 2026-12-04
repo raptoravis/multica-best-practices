@@ -206,15 +206,37 @@ class LocalSafetyTests(unittest.TestCase):
     def test_interactive_token_is_masked_and_only_run_can_prompt(self):
         sync=self.root/'scripts/multica-sync'; sync.mkdir(parents=True)
         obj=wizard.Wizard(wizard.parser().parse_args(['--mode','run']),self.root)
-        with patch.object(os, 'environ', dict(os.environ)), patch.object(wizard.getpass,'getpass',return_value=TOKEN) as prompt:
+        output=io.StringIO()
+        def masked_input(marker):
+            self.assertEqual(marker,'Multica API Token (masked / 隐藏输入): ')
+            self.assertIn('input is masked',output.getvalue())
+            self.assertIn('no default, Enter is invalid',output.getvalue())
+            self.assertNotIn('Multica API Token',output.getvalue())
+            return TOKEN
+        with patch.object(os, 'environ', dict(os.environ)), \
+                patch.object(wizard.getpass,'getpass',side_effect=masked_input) as prompt, \
+                contextlib.redirect_stdout(output):
             obj.env={}
             self.assertEqual(obj.connection(prompt=True)[1],TOKEN)
             prompt.assert_called_once()
+        self.assertNotIn(TOKEN,output.getvalue())
+
+    def test_help_does_not_resolve_effective_defaults_into_parser_values(self):
+        for parser in (wizard.parser(),wizard.parser('https://public.example.com')):
+            args=parser.parse_args([])
+            self.assertEqual(args.mode,'dry-run')
+            for name in ('repo','workspace','runtime','team_workspace','starter','language','agent',
+                         'cli_path','python_path','api_url','default_api_url','bridge','issue'):
+                self.assertIsNone(getattr(args,name),name)
+            self.assertFalse(args.start_daemon)
+            self.assertFalse(args.start_bridge)
+        self.assertNotIn('https://api.multica.ai',wizard.parser().format_help())
 
     def test_invalid_flags_fail_before_any_child(self):
         combinations=[['--start-bridge'],['--mode','run','--no-bridge','--start-bridge'],
                       ['--mode','status','--api-url',URL],['--mode','stop','--workspace',PRIVATE],
-                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive']]
+                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive'],
+                      ['--configure-context'],['--mode','status','--configure-context']]
         for args in combinations:
             with self.subTest(args=args), patch.object(wizard,'run_child') as child,contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(wizard.main(args,self.root),1)
@@ -226,11 +248,42 @@ class LocalSafetyTests(unittest.TestCase):
 
     def test_terminal_selector_retries_invalid_answers_and_can_cancel(self):
         values=[dict(id=PRIVATE,name='first'),dict(id=TEAM,name='second')]
-        with patch('builtins.input',side_effect=['bad','0','3','2']), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(wizard.select(values,None,'Workspace',interactive=True)['id'],TEAM)
+        for label,meaning in (('Workspace','receiving Agents, Skills and Squads'),
+                              ('Runtime','executes Agents'),('Team workspace','bridge task source')):
+            output=io.StringIO()
+            answers=iter(['bad','0','3','2'])
+            def choose(marker):
+                self.assertEqual(marker,'Number / 选择编号 (q to cancel): ')
+                self.assertIn(meaning,output.getvalue())
+                self.assertIn('no default, Enter is invalid',output.getvalue())
+                self.assertNotIn('Number /',output.getvalue())
+                return next(answers)
+            with patch('builtins.input',side_effect=choose),contextlib.redirect_stdout(output):
+                self.assertEqual(wizard.select(values,None,label,interactive=True)['id'],TEAM)
         with patch('builtins.input',return_value='q'), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 wizard.select(values,None,'Workspace',interactive=True)
+
+    def test_configure_context_requires_terminal_before_children_or_writes(self):
+        before=list(self.root.iterdir())
+        with patch.object(wizard,'stdin_terminal',return_value=False), patch.object(wizard,'run_child') as child, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(wizard.main(['--mode','run','--configure-context'],self.root),1)
+        child.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()),before)
+
+    def test_project_report_expands_only_required_context_and_counts_optional_gaps(self):
+        obj=wizard.Wizard(wizard.parser().parse_args([]),self.root)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            obj.project_report(dict(missing=['unit_test','ui_login','api_credentials']),1)
+        text=output.getvalue()
+        self.assertIn(project_setup.onboarding_label('unit_test'),text)
+        self.assertIn('Advanced optional details deferred: 2',text)
+        self.assertNotIn(project_setup.onboarding_label('ui_login'),text)
+        self.assertNotIn(project_setup.onboarding_label('api_credentials'),text)
+        self.assertIn('PENDING/BLOCKED',text)
+        self.assertIn('execution_ready=false',text)
 
 
 class NativeSetupTests(unittest.TestCase):
@@ -309,6 +362,45 @@ class NativeSetupTests(unittest.TestCase):
         return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
                 for path in root.rglob('*')}
 
+    def test_root_help_is_complete_and_read_only_with_hostile_env_and_corrupt_settings(self):
+        for path in (self.sync/'config.local.json',self.sync/'setup.local.json',self.bridge/'config.local.json'):
+            path.write_text('{corrupt '+TOKEN,encoding='utf-8')
+        (self.repo/'package.json').write_text('{corrupt '+TOKEN,encoding='utf-8')
+        env=dict(self.env,MULTICA_API_URL='invalid-'+TOKEN,MULTICA_CLI_PATH=str(self.cli),
+                 MULTICA_WORKSPACE_ID=TOKEN,MULTICA_TEMPLATE_LANG=TOKEN)
+        env.pop('PYTHONDONTWRITEBYTECODE',None)
+        env.pop('PYTHONPYCACHEPREFIX',None)
+        before=self.snapshot(self.folder)
+        result=self.run_setup('--help',env=env,root_entry=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stderr,'')
+        help_text=' '.join(result.stdout.split())
+        for option in ('--mode','--repo','--workspace','--runtime','--team-workspace','--cli-path',
+                       '--python-path','--api-url','--starter','--agent','--language','--bridge',
+                       '--no-bridge','--start-daemon','--start-bridge','--issue','--help','--configure-context'):
+            self.assertIn(option,help_text)
+        for phrase in ('default dry-run','cached repos','repeatable','exact name, slug or full UUID',
+                       'sole record','cache -> software-development','cache -> zh_CN','cache -> unset',
+                       'cache -> false','overriding cached true','default false','default unset',
+                       'execution workspace for template sync and Squad setup',
+                       'sandbox_mode=danger-full-access','approval_policy=never','backup and read-back',
+                       'does not switch runtime',
+                       'current sys.executable','never the old cached interpreter','MULTICA_CLI_PATH -> PATH',
+                       'Windows Desktop','--api-url -> MULTICA_API_URL -> config.local.json base_url',
+                       'https://api.multica.ai','start without start flags starts the configured bridge',
+                       'daemon only','both flags start both','--mode opt-in --issue APP-123',
+                       '--repo ../user-web --repo ../user-api','--mode run --bridge --team-workspace team',
+                       'CI/deployment service identifier','user-service','N/A: 本项目不单独部署',
+                       'N/A: this project has no deployment','bare N/A is invalid','unknown facts stay PENDING',
+                       'never actual credential values','help reads no local config'):
+            self.assertIn(phrase,help_text)
+        for key in project_setup.CONTEXT_FIELDS:
+            self.assertIn(key+' —',result.stdout)
+        self.assertNotIn('--interactive',help_text)
+        self.assertNotIn('--default-api-url',help_text)
+        self.assertEqual(self.calls(),[])
+        self.assertEqual(self.snapshot(self.folder),before)
+
     def test_full_root_python_flow_repeats_across_cwd_and_preserves_product_content(self):
         self.state['provider']='codex'; self.save()
         result=self.run_setup('--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,
@@ -377,13 +469,21 @@ class NativeSetupTests(unittest.TestCase):
     def test_terminal_run_prompts_without_interactive_flag(self):
         env={key:value for key,value in self.env.items() if key!='MULTICA_API_TOKEN'}
         output,errors=io.StringIO(),io.StringIO()
+        answers=iter(['',str(self.repo),'1'])
+        def respond(marker):
+            if marker.startswith('Product repository path'):
+                self.assertIn('Choose an existing product repo directory',output.getvalue())
+                self.assertIn('../user-service',output.getvalue())
+                self.assertIn('no default, Enter is invalid',output.getvalue())
+                self.assertNotIn('Product repository path',output.getvalue())
+            return next(answers)
         with patch.object(os,'environ',env), patch.object(wizard,'stdin_terminal',return_value=True), \
-                patch('builtins.input',side_effect=[str(self.repo),'1']) as inputs, \
+                patch('builtins.input',side_effect=respond) as inputs, \
                 patch.object(wizard.getpass,'getpass',return_value=TOKEN) as token, \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             result=wizard.main(['--mode','run','--cli-path',str(self.cli)],self.root)
         self.assertEqual(result,0,output.getvalue()+errors.getvalue())
-        self.assertEqual(inputs.call_count,2)
+        self.assertEqual(inputs.call_count,3)
         token.assert_called_once()
         self.assertNotIn(TOKEN,output.getvalue()+errors.getvalue())
         cache=json.loads((self.sync/'setup.local.json').read_text(encoding='utf-8'))
@@ -398,14 +498,15 @@ class NativeSetupTests(unittest.TestCase):
         for path in ('tests/e2e','tests/api'): (self.repo/path).mkdir(parents=True)
         output,errors=io.StringIO(),io.StringIO()
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
-                patch('builtins.input',side_effect=['catalog-service','n']) as inputs, \
+                patch('builtins.input',side_effect=['']) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
             self.assertEqual(wizard.main(self.base(),self.root),0,output.getvalue()+errors.getvalue())
-        self.assertEqual(inputs.call_count,2)
+        self.assertEqual(inputs.call_count,1)
         before=target.read_bytes()
         report=project_setup.inspect_context(self.repo,before.decode('utf-8'))
         self.assertEqual(report['status'],'STATIC_OK',report)
-        self.assertIn(b'N/A: not configured during onboarding',before)
+        self.assertNotIn(b'N/A: not configured during onboarding',before)
+        self.assertTrue(report['optional_pending'])
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=AssertionError('repeat must not prompt')) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
@@ -415,23 +516,35 @@ class NativeSetupTests(unittest.TestCase):
         self.assertIn('execution_ready=false',output.getvalue())
         self.assertNotIn('fill the listed',output.getvalue())
 
-    def test_cold_headless_and_root_redirected_context_fail_before_any_writes(self):
+    def test_cold_headless_and_root_redirected_context_initialize_pending_draft(self):
         (self.repo/'MULTICA.md').unlink()
-        before=self.snapshot(self.root)
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=False), \
                 patch('builtins.input') as inputs, contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(wizard.main(self.base(),self.root),1)
+            self.assertEqual(wizard.main(self.base(),self.root),0)
         inputs.assert_not_called()
+        before=(self.repo/'MULTICA.md').read_bytes()
         result=subprocess.run([sys.executable,str(self.root/'multica-setup.py'),
                                '--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,
                                '--cli-path',str(self.cli)],cwd=self.other,env=self.env,stdin=subprocess.DEVNULL,
                               capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=20)
-        self.assertEqual(result.returncode,1,result.stdout+result.stderr)
-        self.assertIn('Missing required product context',result.stderr)
-        self.assertFalse((self.repo/'MULTICA.md').exists())
-        self.assertEqual(self.snapshot(self.root),before)
-        self.assertFalse(self.calls())
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn('PENDING/BLOCKED',result.stdout)
+        self.assertEqual((self.repo/'MULTICA.md').read_bytes(),before)
+        report=project_setup.inspect_context(self.repo,before.decode())
+        self.assertEqual(report['status'],'BLOCKED')
+        self.assertTrue(any(item.startswith('unit_test:') for item in report['issues']))
+        self.assertNotIn(b'N/A:',before)
+        output,errors=io.StringIO(),io.StringIO()
+        with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
+                patch('builtins.input',side_effect=['2','2','2','1','python -m unittest','']) as inputs, \
+                contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
+            self.assertEqual(wizard.main(['--mode','run','--configure-context'],self.root),0,
+                             output.getvalue()+errors.getvalue())
+        self.assertEqual(inputs.call_count,6)
+        self.assertEqual(project_setup.inspect_context(self.repo,(self.repo/'MULTICA.md').read_text(encoding='utf-8'))['status'],
+                         'STATIC_OK')
+        self.assertIn('execution_ready=false',output.getvalue())
 
     def test_multi_repo_cancel_keeps_every_context_and_config_unchanged(self):
         target=self.repo/'MULTICA.md'
@@ -439,8 +552,7 @@ class NativeSetupTests(unittest.TestCase):
         target.write_bytes(original)
         second=self.folder/'second product'; second.mkdir()
         before=self.snapshot(self.root)
-        answers=['backend','N/A: library','N/A: no UI','N/A: no API','python -m unittest',
-                 'release/<ISSUE-KEY>','feature/<ISSUE-KEY>','n']
+        answers=['']
         for cancelled in (EOFError,KeyboardInterrupt):
             with self.subTest(cancelled=cancelled), patch.object(os,'environ',self.env), \
                     patch.object(wizard,'stdin_terminal',return_value=True), \
@@ -461,8 +573,8 @@ class NativeSetupTests(unittest.TestCase):
                 patch('builtins.input') as inputs,contextlib.redirect_stdout(output),contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(wizard.main(args,self.root),2)
         inputs.assert_not_called()
-        self.assertIn('unit_test',output.getvalue())
-        self.assertIn('service',output.getvalue())
+        self.assertIn('Unit-test command',output.getvalue())
+        self.assertIn('Pending before execution',output.getvalue())
         self.assertFalse((self.repo/'MULTICA.md').exists())
         self.assertEqual(self.snapshot(self.root),before)
         self.assertFalse((self.folder/'bootstrap.jsonl').exists())
@@ -482,7 +594,8 @@ class NativeSetupTests(unittest.TestCase):
                 patch('builtins.input') as inputs, contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(wizard.main(args,self.root),0)
         inputs.assert_not_called()
-        self.assertIn('Optional / 可选确认: build',output.getvalue())
+        self.assertIn('Advanced optional details deferred: 1',output.getvalue())
+        self.assertNotIn(project_setup.onboarding_label('build'),output.getvalue())
         self.assertEqual(self.snapshot(self.root),before)
         boots=[json.loads(line) for line in (self.folder/'bootstrap.jsonl').read_text().splitlines()]
         self.assertTrue(all('--dry-run' in call['argv'] for call in boots))

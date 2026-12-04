@@ -19,6 +19,8 @@ Optional automation that pushes this repo's templates to your Multica workspace 
 
 推荐从仓库根目录使用 [`multica-setup.py`](../../multica-setup.py)，把环境发现、认证、目标选择、建队、产品初始化与可选桥接串起来。/ Use the root entry point to combine discovery, authentication, target selection, bootstrap, project context and optional bridging.
 
+运行 `python multica-setup.py --help`（或 `uv run multica-setup.py --help`）可查看每个参数的含义、有效缺省行为、完整命令示例及交互字段参考。缺省值按实际生效方式解释：例如 `--mode` 固定默认 `dry-run`，而 Starter / 语言 / 桥接选择优先复用缓存，首次分别使用 `software-development` / `zh_CN` / 关闭桥接；不会将解析器内部的 `None` 当作用户缺省值。帮助不读取凭据或本地选择。/ Help explains every option, effective defaults, full commands and interactive fields without reading credentials or saved selections. Fixed mode defaults differ from cached Starter/language/bridge fallbacks; internal parser None values are not presented as user defaults.
+
 ```sh
 python multica-setup.py                                      # 只读 / read-only
 python multica-setup.py --mode run                # 首次配置 / first setup
@@ -34,7 +36,8 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | 参数 / Parameter | 行为 / Behavior |
 | --- | --- |
 | `--mode` | 默认 `dry-run` 只读；`run` 初始化；`status/start/stop` 仅生命周期；`opt-in` 仅接入指定团队任务 / default read-only preview; setup; lifecycle only; explicit task enrollment |
-| 终端交互 / Terminal input | `run` 在终端中自动询问缺失信息，Token 隐藏输入；非终端环境与预览不提问，无需交互参数 / run automatically prompts in a terminal; unattended environments and previews never prompt; no interaction switch |
+| 终端交互 / Terminal input | `run` 只收集账号 / 目标信息与首次建议确认，Token 隐藏输入；已有仓库不重复问项目字段 / run collects account/target settings and one initial recommendation choice; cached repos skip project questions |
+| `--configure-context` | `run` 终端中用编号完善待确认项目事实；默认 false，未知可延后，不执行产品命令 / numbered terminal completion in run; default false, defer unknowns, never execute product commands |
 | `--repo` | 每个仓库重复传一次 `--repo`，省略时复用缓存或终端输入 / repeat once per product path; reuse cache or prompt when omitted |
 | `--workspace` / `--team-workspace` | 准确名称、slug 或完整 UUID；只选择一次，后续固定 UUID / exact selectors; validated and pinned IDs thereafter |
 | `--runtime` | 准确名称或 UUID；不唯一时用交互菜单选择，之后复用 / exact runtime selector, numbered choice for ambiguity, cached reuse |
@@ -47,7 +50,11 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | `--start-daemon` / `--start-bridge` | 仅显式启动；不注册开机任务；`--mode start` 无服务开关时启动已有桥接 / start only on request, no boot registration; start mode defaults to existing bridge |
 | `--issue` | 用已有桥接配置预览 / 接入指定活动任务 / preview or enroll an active task against fixed bridge config |
 
-终端 `run` 还会收集每个产品仓库的未知上下文字段：必需项逐项询问，可选项集中选择配置或声明本次不适用，回答校验后直接保存到 `MULTICA.md`。已有有效字段和自定义说明保持，重复运行不再询问完整上下文。先收集所有仓库的答案，再开始写入或建队；无效输入重新询问，取消、并发改动、字段歧义或不安全路径不会强制覆盖。非终端运行缺少必需上下文时在写入前退出，预览只报告缺项。/ Terminal run also collects unknown context facts per product repo, validates required answers and grouped optional choices, and saves them directly. Preserve valid fields and notes; complete context needs no repeat questions. Collect all answers before writes or bootstrap, retry invalid input, and never force through cancellation, races, ambiguous fields or unsafe paths. Incomplete unattended runs stop before writes; previews report gaps only.
+默认项目初始化为“自动扫描 → 简短建议 → 回车继续”：复用已有声明与可靠证据，建议项目标识和分支约定，未知测试 / 平台事实保留 `PENDING`。每个新仓库只需一次上下文方案确认，不要求用户填写字段清单；已缓存仓库重复运行不问，没有新证据时字节不变。无终端默认采用安全建议并记录待确认项，认证 / 目标参数仍须具备；预览不写入并报告缺项。/ Default project onboarding scans evidence and presents one recommendation choice. Reuse confirmed declarations, suggest identifiers/conventions and keep unknown testing/platform facts PENDING. Cached repeats ask nothing and preserve bytes without new evidence. Headless default runs use safe recommendations; authentication/targets remain required. Preview stays read-only and reports gaps.
+
+需要完善时运行 `python multica-setup.py --mode run --configure-context`。编号问题使用项目用途、是否已有测试、是否由本仓库承担等业务语言；回车 / 不清楚可继续保留待确认，仅自定义项需要具体输入。只有明确选择不适用才写带原因的 `N/A`；缺少测试文件不会自动变为 N/A，未知单测不会被写成占位命令。高级字段帮助、有效输入校验与凭据仅变量名的规则仍保留。/ Use configure-context for numbered business questions. Enter/unknown may defer facts; only custom choices need exact text. Record reasoned N/A only after explicit responsibility choices, never from absent files, and never invent a unit-test command. Advanced help/validation and variable-name-only credential rules remain.
+
+初始化可完成而执行仍因待确认项目事实 `BLOCKED`；`STATIC_OK` 只描述必要元信息齐全，不代表命令已运行、CI 已接通或角色宿主已通过验证。建议项目标识和分支约定也不证明既有 CI / 部署映射。所有仓库方案在写入前收集，取消、并发修改、冲突及不安全路径继续保留原数据并停止。/ Initialization may finish while pending project facts keep execution BLOCKED. STATIC_OK concerns required metadata only, not executed commands, connected CI or verified hosts. Suggested IDs/conventions are not verified deployment mappings. Gather choices before writes and preserve cancellation/race/conflict/path guards.
 
 同一个 API Token 通过子进程环境同时提供给 CLI 与 Python，无需重复浏览器登录或把 Token 传入 argv。`run` 检测到终端时自动隐藏输入缺失的 Token，保存前验证本地文件未被跟踪且被 Git 忽略；地址与已有字段保留，环境变量优先。非终端环境缺少配置时退出，不等待输入。API 设置在 `scripts/multica-sync/config.local.json`，非凭据选择在 `scripts/multica-sync/setup.local.json`，均只留本机。损坏配置不自动清空，身份失效不自动换目标，默认不修改调用者环境、PATH 或 CLI 默认区。/ Share one Token through child environments, without repeated browser login or credential argv. Terminal run automatically prompts for a missing Token; unattended runs exit instead of waiting. Verify ignore/tracking before persistence. Keep API settings and nonsecret selections in the two local files; preserve corrupt data and stale identities rather than resetting or retargeting. Caller environment, PATH and CLI default remain unchanged.
 
@@ -83,7 +90,7 @@ python scripts/multica-sync/project_setup.py --repo '<PRODUCT_REPO>' --mode chec
 
 Python 3.11+ 使用内置 `tomllib` 校验 `pyproject.toml` 并读取真实 pytest table；旧 Python 无 TOML 解析器时保留待确认并提示显式单测命令，不根据字符串里的节标题猜测。`pytest.ini` / `setup.cfg` / `tox.ini` 的明确 pytest section 仍支持 Python 3.9+。/ Python 3.11+ validates pyproject.toml with built-in tomllib and reads the actual pytest table. Older Python leaves TOML-only detection pending and requests an explicit unit-test command, while INI pytest configuration remains supported on Python 3.9+.
 
-**自动处理范围 / Automation:** 静态读取根 `package.json` 的 scripts 与包管理器/锁文件、明确 pytest 配置和存在的测试目录。统一入口在终端收集剩余事实，校验后安全生成或仅补齐缺失/占位字段；用户有效声明与其他内容保留，完整文件再次运行字节不变。收集范围包括布局、服务、关联仓库、测试路径与命令、分支约定及可选平台索引/凭据变量名；实际密钥值不写入上下文。独立辅助仍保持只读探测与默认独占创建，显式命令参数也不覆盖已有文件。整个过程不安装依赖、不执行产品命令，不把文件完整视为真实验证通过。/ Inspect package scripts, package-manager/lockfile evidence, explicit pytest config and existing paths. Unified terminal setup collects remaining facts and safely creates or completes only missing/placeholder standard fields, preserving declared values and other content; complete files remain byte-identical on repeats. Cover identity, linked repos, test paths/commands, branch conventions and optional platform indexes / credential variable names, never secret values. Standalone inspection/create-only defaults remain; no dependencies or product commands are executed and complete metadata does not establish readiness.
+**自动处理范围 / Automation:** 静态读取根 package scripts、包管理器、明确 pytest 配置与已有目录；采用建议生成上下文草稿，或按编号引导补齐已确认事实。有效声明和其他内容保留，未知保留 `PENDING`，不会通过创建空目录、伪造命令或自动 N/A 来表示通过。独立辅助继续只读探测 / 默认独占创建，显式参数不覆盖已有文件。/ Inspect explicit package/pytest configuration and directories; apply recommendations for a draft or numbered confirmed completion. Preserve valid declarations/notes and mark unknowns PENDING without empty-directory evidence, invented commands or inferred N/A. Standalone inspection/create-only defaults remain.
 
 **报告与退出码 / Reports and exit codes:** 本地上下文、显式选择的平台和宿主隔离分别报告；上下文区分必需缺口与 `optional_pending` 可选说明，不要求接通所有平台。`dry-run` / `run` 成功返回 0，仅代表预览或初始化成功；`check` 在未通过开工核验时返回 2；输入、读取或写入错误返回 1。实际 runtime 未在本工具中核验，总体保持 `BLOCKED`、`execution_ready=false`；不会把本地文件齐全等同于可开工。/ Context, selected platforms and host isolation are reported separately, with required gaps and optional_pending notes distinguished; not all platforms need configuration. Successful preview / initialization exits 0; check exits 2 when readiness is unverified; invalid input or I/O errors exit 1. Actual runtimes remain unverified, with BLOCKED and execution_ready=false even if local context is complete.
 

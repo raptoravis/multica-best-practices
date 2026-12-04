@@ -5,7 +5,9 @@
 
 Template: [`templates/en_US/MULTICA.md`](../../templates/en_US/MULTICA.md) (unified setup can generate and complete it in the product repo).
 
-Run `python multica-setup.py --mode run --language en_US` at this template library's root to inspect reliable configuration and existing directories, collect unknown facts in the terminal and save product context. Valid values and user notes are preserved without executing test commands. Optional items can be declared inapplicable together; complete context needs no repeat questions. The standalone project helper retains read-only inspection and create-only defaults. Completion does not verify platforms or actual execution hosts; stay BLOCKED until verified. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
+Run `python multica-setup.py --mode run --language en_US` at this library's root to scan existing config/directories and accept one recommendation summary. Known facts are reused; unknown testing facts stay PENDING rather than requiring first-time users to understand internal fields or invent commands. Preserve valid declarations and notes; initialized repos repeat without questions and remain byte-identical without new evidence. Use numbered `--mode run --configure-context` completion later, or let newly added real config be detected. The standalone project helper retains read-only inspection/create-only defaults.
+
+Initialization may produce a pending draft; **actual execution must not treat PENDING as usable configuration**. Missing test paths/commands or necessary project facts keep Tester/Leader BLOCKED until completion and independent verification. Default identifiers and branch conventions also do not verify existing CI/deployment mappings. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
 
 ---
 
@@ -15,7 +17,7 @@ Run `python multica-setup.py --mode run --language en_US` at this template libra
 | --- | --- |
 | **Single repo** | Read that repo's `MULTICA.md` §2 — it must contain UI e2e, API manifest, and unit-test commands |
 | **Frontend / backend split** | The Issue matrix lists the frontend repo + backend repo → **read `MULTICA.md` in each**; UI paths live only in the frontend repo, manifest / unit tests follow the backend repo (unless the frontend repo's `MULTICA.md` declares its own manifest) |
-| **`MULTICA.md` missing** | **BLOCKED** — a human / DevOps runs unified setup, confirms project facts in the terminal and saves them before automation |
+| **`MULTICA.md` missing or necessary facts PENDING** | Execution is **BLOCKED**; initialization may finish first, then numbered `--mode run --configure-context` completes and verifies facts without guessing commands or inferring N/A from missing directories |
 | **Path differs from the skill default** | **`MULTICA.md` wins** (`tests/e2e/` in the skill is only a recommended default) |
 
 ---

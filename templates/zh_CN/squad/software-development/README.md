@@ -15,7 +15,7 @@
 
 可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/bridge.py interface-setup` 预览，加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/bridge.py` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
 
-产品上下文由统一入口一并处理：自动识别可靠事实，在终端询问缺失字段并保存到产品仓库的 MULTICA.md；有效声明和用户说明保留，完整填写后不再提问。见[统一入口](../../../../quick-start.md#推荐统一入口)。
+产品上下文由统一入口自动扫描并给出建议，回车继续即可；未知事实保留 PENDING，有效声明和说明不变，已初始化仓库重跑不重复提问。需要时用 `--mode run --configure-context` 编号完善；执行必需项未确认仍 BLOCKED。见[统一入口](../../../../quick-start.md#推荐统一入口)。
 
 默认小队名：`DevSquad [software-development]`。
 

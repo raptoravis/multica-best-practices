@@ -1,6 +1,7 @@
 # MULTICA — 本仓库 Squad 上下文
 
 > **复制到产品仓库根目录**（前后端分仓时 **各仓一份**）。
+> 统一入口可自动生成草稿：采用建议即可先完成初始化，未知事实保留 `PENDING`；需要时用 `--mode run --configure-context` 编号完善。待确认项不等于不适用，更不代表通过开工核验。
 > @Tester / @FrontendDev / @BackendDev / Leader 开工前 **必读**；路径以本文件为准，**禁止猜测**。
 > **小队技能边界**：本仓库任务仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）。各角色须携带同一边界；部署者须在实际执行环境中核验宿主技能隔离，未验证时保持 BLOCKED。
 
@@ -10,8 +11,8 @@
 
 | 字段 | 填写 |
 | --- | --- |
-| **layout** | `monorepo`（前后端同仓）\| `frontend` \| `backend` \| `fullstack` \| `other` |
-| **服务名**（CI `--service`） | <!-- 如 acme-web；纯库 / 无部署填 N/A --> |
+| **layout** | `monorepo`（多包 / 应用 / 服务同仓）\| `frontend` \| `backend` \| `fullstack` \| `other` |
+| **服务名**（CI `--service`） | <!-- 如 acme-web；纯库 / 无部署填 N/A: 本项目不单独部署 --> |
 | **关联仓库**（分仓时） | <!-- frontend: acme-frontend → backend: acme-api --> |
 
 ---
@@ -88,4 +89,4 @@ e2e:       <!-- cd tests/e2e && pytest . -->
 
 - 自动化路径因项目而异；**Issue 矩阵只说 repo 名，路径以 MULTICA.md 为准**。
 - 分仓时各读各仓，避免 Tester 把 e2e 写进后端仓、或把 manifest 放错位置。
-- 缺这个文件 = **BLOCKED**；初始化时通过统一入口在终端确认未知字段并自动补齐，再开始自动化。
+- 缺这个文件或执行必需事实为 `PENDING` = **BLOCKED**；初始化可先完成，开工前再通过统一入口的编号引导确认并独立核验。

@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.50 - 2026-12-04 · 忽略本地产物 / Ignore local artifacts
+
+### Removed / 移除
+
+- 将 `_bmad-output/` 中已跟踪的文件移出 Git 版本控制，保留本地文件及现有忽略规则。/ Stop tracking files under `_bmad-output/` in Git while preserving local files and the existing ignore rule.
+
+## v0.0.49 - 2026-12-04 · 推荐式项目初始化 / Recommended project onboarding
+
+### Changed / 变更
+
+- 项目上下文默认改为自动扫描、简短建议与一次回车确认，保留已有有效声明，提供项目标识 / 分支约定建议，未知测试与平台事实保留 `PENDING`，不再阻塞账号、环境和小队初始化。已初始化仓库即使仍有待确认项也不反复提问；没有新证据时内容不变。新增 `--configure-context` 编号业务引导，未知可延后，仅自定义项需要具体输入；明确选择不适用后才记录 N/A，不猜测测试命令或把缺少目录当成通过。实际开工仍要求必要事实及独立验证，保留 G0/G4、宿主隔离和 BLOCKED。同步双语普通流程与高级说明。/ Replace the default context quiz with scan, recommendations and one Enter confirmation. Preserve declarations, suggest IDs/conventions and defer unknowns as PENDING without blocking setup. Cached pending repeats stay question-free and stable without new evidence. Add numbered configure-context completion; defer unknowns, ask raw text only for custom choices and record N/A only after explicit responsibility decisions. Actual execution still requires necessary facts and independent gates/host isolation, with bilingual guidance aligned.
+- Windows / Linux 各 117 项初始化测试通过；官方 CLI 与隔离 API 的普通 / 桥接、已知 / 待确认项目四组真实终端首次与重跑通过。待确认草稿仍为 BLOCKED，重复零提问，文件、身份和绑定保持；补充新草稿自定义分支落盘与声明优先回归。/ All 117 setup tests pass on Windows and Linux. Four native-CLI isolated terminal combinations pass cold/repeat acceptance, retaining BLOCKED pending drafts, zero repeat prompts and stable files/identities/bindings, with new-draft custom branch persistence and declaration precedence regressions.
+
+## v0.0.48 - 2026-12-04 · 初始化输入说明 / Setup input guidance
+
+### Changed / 变更
+
+- 统一入口在提问前解释项目字段、产品路径、Token 与工作区 / runtime 选择的用途，并给出合法示例和缺省 / 回车 / N/A 规则；明确服务标识及不部署时必须说明原因。`--help` 补齐全部参数的含义、实际缺省与缓存回退、完整命令示例及交互字段参考，保持只读且不读取凭据；保留原校验、输入顺序及完整配置的零提问重跑。同步中英文快速上手和详细参考。/ Explain setup questions with valid examples and default/Enter/N/A rules, including service identity and reasoned non-deployment declarations. Expand root help with every option's meaning, effective defaults/cache fallbacks, commands and field reference without reading credentials, preserving validation, input order and prompt-free repeats, with bilingual guidance updated.
+- 补齐双语上下文模板的服务名示例，空白产品目录明确重试；Windows / Linux 各 105 项初始化测试通过，官方 CLI 与隔离 API 的真实终端首次 / 重跑验收通过，完整配置仍零提问且文件与身份 / 绑定保持不变。/ Clarify bilingual context-template examples and retry blank product paths. All 105 setup tests pass on Windows and Linux, with native-CLI isolated terminal cold/repeat acceptance preserving prompt-free reuse, bytes, identities and bindings.
+
 ## v0.0.47 - 2026-12-04 · macOS 初始化验收 / macOS onboarding acceptance
 
 ### Added / 新增

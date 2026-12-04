@@ -28,7 +28,8 @@ ARCHIVES = {
     ('Linux', 'x86_64'): ('linux-amd64', '837440568d0b50220ef60647a8415546893ce6d75e0faede6d3a9be5aee36170'),
     ('Linux', 'aarch64'): ('linux-arm64', '1fd098d4841195771daad0c7867184163f7e8ca4b2471c4358c6aba9ff7b0516'),
 }
-PROMPTS = (b'Product repository path', b'optional context', b'Token (masked', b'Number /', b'[value or N/A:')
+PROMPTS = (b'Product repository path', b'recommendations /', b'choice /', b'custom ',
+           b'Token (masked', b'Number /', b'[value or N/A:')
 
 
 def download_cli(folder):
@@ -108,7 +109,7 @@ def terminal(command, env, cwd, answers, expected=0):
         os.close(master)
 
 
-def prepare(folder):
+def prepare(folder, known=True):
     root, product, caller = (folder / name for name in ('模板 repo', '产品 repo', '调用目录'))
     for path in (root, product, caller):
         path.mkdir(parents=True)
@@ -120,11 +121,12 @@ def prepare(folder):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
     subprocess.run(['git', 'init', '-q', str(root)], check=True, capture_output=True)
-    (product / 'package.json').write_text(json.dumps(dict(name='audit-product', packageManager='pnpm@9.0.0',
-        workspaces=['packages/*'], scripts={'test:unit': 'echo PRODUCT_COMMAND_MUST_NOT_RUN',
-                                          'build': 'echo PRODUCT_COMMAND_MUST_NOT_RUN'})), encoding='utf-8')
-    for path in ('tests/e2e', 'tests/api'):
-        (product / path).mkdir(parents=True)
+    if known:
+        (product / 'package.json').write_text(json.dumps(dict(name='audit-product', packageManager='pnpm@9.0.0',
+            workspaces=['packages/*'], scripts={'test:unit': 'echo PRODUCT_COMMAND_MUST_NOT_RUN',
+                                              'build': 'echo PRODUCT_COMMAND_MUST_NOT_RUN'})), encoding='utf-8')
+        for path in ('tests/e2e', 'tests/api'):
+            (product / path).mkdir(parents=True)
     return root, product, caller
 
 
@@ -137,8 +139,8 @@ def hashes(root, product):
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
 
 
-def verify_case(folder, cli, bridge):
-    root, product, caller = prepare(folder)
+def verify_case(folder, cli, bridge, known=True):
+    root, product, caller = prepare(folder, known)
     with Fixture() as fixture:
         proxy = folder / 'native CLI proxy'
         proxy.write_text('#!' + sys.executable + '\nimport os,subprocess,sys\n'
@@ -159,18 +161,23 @@ def verify_case(folder, cli, bridge):
         terminal(entry, env, caller, [], expected=2)
         if fixture.requests or any(root.rglob('*.local.json')) or (product / 'MULTICA.md').exists():
             raise RuntimeError('Cold preview wrote files or accessed the API.')
-        answers = [(b'Product repository path', str(product)), (b'Repo #1 service', 'catalog-service'),
-                   (b'optional context', ''), (b'Multica API Token', TOKEN),
+        answers = [(b'Product repository path', str(product)), (b'recommendations /', ''),
+                   (b'Multica API Token', TOKEN),
                    (b'Number /', '1'), (b'Number /', '1')]
         if bridge:
             answers.append((b'Number /', '1'))
-        terminal(entry + ['--mode', 'run'] + (['--bridge'] if bridge else []), env, caller, answers)
+        first = terminal(entry + ['--mode', 'run'] + (['--bridge'] if bridge else []), env, caller, answers)
+        if 'execution_ready=false' not in first or 'PRODUCT_COMMAND_MUST_NOT_RUN' in first:
+            raise RuntimeError('Initialization claimed execution readiness or executed a product command.')
         before_files, before_remote = hashes(root, product), fixture.snapshot()
         sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
         import project_setup
         context = project_setup.inspect_context(product.resolve(), (product / 'MULTICA.md').read_text(encoding='utf-8'))
-        if context['status'] != 'STATIC_OK' or context['optional_pending']:
-            raise RuntimeError('First run left context gaps.')
+        if context['status'] != ('STATIC_OK' if known else 'BLOCKED'):
+            raise RuntimeError('First run context readiness does not match available facts.')
+        if not known and (not any(item.startswith('unit_test:') for item in context['issues'])
+                          or (product / 'tests').exists()):
+            raise RuntimeError('Unknown testing facts were falsely resolved.')
         if len(before_files) != (4 if bridge else 3):
             raise RuntimeError('First run did not save the expected configuration files.')
         env.pop('MULTICA_API_URL')
@@ -179,7 +186,7 @@ def verify_case(folder, cli, bridge):
         if before_files != hashes(root, product) or before_remote != fixture.snapshot():
             raise RuntimeError('Repeat changed config/context, identities or bindings.')
         writes = fixture.counts()['writes']
-        terminal(entry, env, caller, [])
+        terminal(entry, env, caller, [], expected=0 if known else 2)
         if fixture.counts()['writes'] != writes or before_files != hashes(root, product):
             raise RuntimeError('Preview changed files or wrote to the API.')
         counts = fixture.counts()
@@ -187,8 +194,10 @@ def verify_case(folder, cli, bridge):
             raise RuntimeError('Expected cold-run agents and squads were not provisioned.')
         if any(not x['authorized'] or x.get('unsupported') for x in fixture.requests):
             raise RuntimeError('Unexpected native CLI API requests.')
-        return dict(mode='bridge' if bridge else 'regular', first_run='passed', repeat='passed',
-                    repeat_prompts=0, context='STATIC_OK', optional_gaps=0, file_hashes=before_files,
+        return dict(mode='bridge' if bridge else 'regular', project='known' if known else 'pending',
+                    first_run='passed', repeat='passed', repeat_prompts=0, context=context['status'],
+                    required_gaps=len(context['issues']), optional_gaps=len(context['optional_pending']),
+                    execution_ready=False, file_hashes=before_files,
                     identities_and_bindings_unchanged=True, preview_write_delta=0, counts=counts)
 
 
@@ -208,7 +217,9 @@ def main():
         report['cli_version'] = subprocess.check_output([str(cli), '--version'], timeout=20).decode().strip()
         if '0.14.0' not in report['cli_version']:
             raise RuntimeError('Acceptance check requires native CLI 0.14.0.')
-        report['cases'] = [verify_case(folder / name, cli, bridge) for name, bridge in (('regular', False), ('bridge', True))]
+        report['cases'] = [verify_case(folder / (name + suffix), cli, bridge, known)
+                           for name, bridge in (('regular', False), ('bridge', True))
+                           for suffix, known in (('-known', True), ('-pending', False))]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report, ensure_ascii=False, indent=2))

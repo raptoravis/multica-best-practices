@@ -4,7 +4,9 @@
 
 模板：[`templates/zh_CN/MULTICA.md`](../../templates/zh_CN/MULTICA.md)（统一入口可在产品仓库生成并补齐）。
 
-在本模板库根目录运行 `python multica-setup.py --mode run`，入口自动识别可靠的项目配置和已有目录，在终端收集未知字段并保存到产品仓库的 `MULTICA.md`；已有有效值与用户说明保留，不执行测试命令。可选项可集中声明不适用，完整填写后重复运行无需再次回答。独立 `python scripts/multica-sync/project_setup.py` 仍可只读探测，并保持默认仅创建缺失文件的行为。上下文补齐不代表平台或实际角色宿主已核验，未完成时保持 BLOCKED。见[统一入口](../../quick-start.md#推荐统一入口)与[完整参数](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness)。
+在本模板库根目录运行 `python multica-setup.py --mode run`，入口自动扫描已有配置和目录，以一次建议确认完成项目初始化；已知事实直接复用，未知测试信息保留 `PENDING`，不要求初次使用者填写内部字段或编造测试命令。已有有效值与说明保留；已初始化仓库重复运行不提问，没有新证据时字节不变。需要完善时使用 `--mode run --configure-context` 的编号引导，或让入口识别后来新增的真实配置。独立项目辅助仍只读探测 / 默认仅创建缺失文件。
+
+初始化可以产生待确认草稿，**实际开工不能把 PENDING 当成可用配置**：测试目录、命令或必要项目事实未确认时，Tester / Leader 保持 BLOCKED，补齐并独立验证后再执行。项目标识与分支默认约定也不代表已有 CI / 部署映射验证通过。见[统一入口](../../quick-start.md#推荐统一入口)与[完整参数](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness)。
 
 ---
 
@@ -14,7 +16,7 @@
 | --- | --- |
 | **同仓** | 读该 repo 的 MULTICA.md §2 — 须含 UI e2e、API manifest、单测命令 |
 | **前后端分仓** | Issue 矩阵列出 frontend repo + backend repo → **分别 Read MULTICA.md**；UI 路径只在前端仓，manifest/单测以后端仓为准（除非前端仓 MULTICA 写明另有 manifest） |
-| **MULTICA.md 缺失** | **BLOCKED**，由人类/DevOps 运行统一入口，在终端确认项目事实并保存后再写自动化 |
+| **MULTICA.md 缺失或必要事实为 PENDING** | 执行 **BLOCKED**；可先完成初始化，再用统一入口 `--mode run --configure-context` 编号完善并核实，不能猜命令或把缺目录当不适用 |
 | **路径与 skill 默认不一致** | **以 MULTICA.md 为准**（skill 里 `tests/e2e/` 仅为推荐默认值） |
 
 ---

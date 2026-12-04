@@ -1,6 +1,7 @@
 # MULTICA — Squad context for this repo
 
 > **Copy this to the root of the product repo** (with split frontend/backend repos, **one copy per repo**).
+> Unified setup can generate a draft: accept recommendations to finish initialization and leave unknowns PENDING; use numbered `--mode run --configure-context` completion when needed. Pending does not mean inapplicable or execution-ready.
 > @Tester / @FrontendDev / @BackendDev / Leader: **read this before starting**. Paths come from this file — **never guess them**.
 > **Squad skill boundary**: tasks in this repo may use only skills whose names start with `multica-` (`multica-*`). Every role must carry the same boundary. The deployer must verify host skill isolation in the actual execution environment; stay BLOCKED until verified.
 
@@ -10,8 +11,8 @@
 
 | Field | Fill in |
 | --- | --- |
-| **layout** | `monorepo` (frontend + backend in one repo) \| `frontend` \| `backend` \| `fullstack` \| `other` |
-| **Service name** (CI `--service`) | <!-- e.g. acme-web; N/A for a library or something with no deployment --> |
+| **layout** | `monorepo` (multiple packages/apps/services in one repo) \| `frontend` \| `backend` \| `fullstack` \| `other` |
+| **Service name** (CI `--service`) | <!-- e.g. acme-web; for a library or no deployment use N/A: this project has no deployment --> |
 | **Related repos** (when split) | <!-- frontend: acme-frontend → backend: acme-api --> |
 
 ---
@@ -88,4 +89,4 @@ Automation scripts run in T3 only **after** the feature branch has merged into t
 
 - Automation paths differ per project; **the Issue matrix names repos, `MULTICA.md` owns the paths**.
 - With split repos each side reads its own copy, so the Tester cannot put e2e into the backend repo or misplace the manifest.
-- Missing file = **BLOCKED**: initialize through the unified entry point, confirm unknown facts in the terminal and save them before automation starts.
+- Missing file or necessary execution facts marked PENDING = **BLOCKED**: initialization can finish first; use numbered unified completion and independent verification before execution.

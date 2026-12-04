@@ -17,14 +17,16 @@ The job requires the actual system to be Darwin, then runs both setup and bridge
 The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME / CLI profiles, fictional identities and an ephemeral loopback API. Both regular development and optional bridging are checked:
 
 1. Cold preview exits `2` without prompts, file writes or API calls.
-2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, unknown context, masked Token and workspace / runtime prompts; bridging adds `--bridge`.
-3. Context is `STATIC_OK`, optional placeholders are completed, and expected local configuration and Squads exist.
+2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, adopting project recommendations, masked Token and workspace / runtime prompts; bridging adds `--bridge`.
+3. Known projects have required metadata STATIC_OK; unknown projects may stay PENDING but must remain context-BLOCKED without invented unit commands or inferred N/A. Both initialize the expected local config and Squads; optional gaps are reported honestly.
 4. Remove the API URL and CLI path environment overrides used for first discovery, then run only `--mode run` with no input and reuse all saved settings.
 5. Compare config/context byte digests, remote identities and skill bindings before and after the repeat; verify that a subsequent preview performs zero remote writes.
 
 The masked Token must never appear in terminal output. Temporary API servers and subprocesses close on success or failure, and temporary files are removed. Successful jobs upload `macos-onboarding-evidence`, containing only actual platform, Python / CLI versions, verified revision, counts and file digests. It excludes credentials, real identities and local absolute paths.
 
 ## Evidence and scope
+
+The macOS record below describes the flow at revision `1715013`. New pending-project acceptance for recommendation-based setup must be judged from a run of that implementation.
 
 On 2026-12-04, [this run](https://github.com/raptoravis/multica-best-practices/actions/runs/47343224882) passed on a real GitHub macOS runner at code revision `1715013`. Its `macos-onboarding-evidence` artifact contains the results.
 

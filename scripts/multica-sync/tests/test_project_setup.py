@@ -403,6 +403,75 @@ class ContextCompletionTests(ProjectSetupFixture):
         setup.write_completion(plan)
         return plan
 
+    def test_service_blank_and_bare_na_retry_with_guidance_before_input(self):
+        self.known()
+        plan = setup.plan_completion(self.root)
+        output = io.StringIO()
+        answers = iter(['', 'N/A', 'https://invalid/' + SECRET,
+                        'N/A: 本项目不单独部署', ''])
+        def respond(prompt):
+            guidance = output.getvalue()
+            if ' service' in prompt:
+                self.assertIn('CI/部署服务标识 / CI/deployment service identifier', guidance)
+                self.assertIn('user-service', guidance)
+                self.assertIn('N/A: 本项目不单独部署', guidance)
+                self.assertIn('N/A: this project has no deployment', guidance)
+                self.assertIn('no default; Enter is invalid', guidance)
+                self.assertIn('bare N/A is invalid', guidance)
+                self.assertNotIn('Repo #1 service', guidance)
+            return next(answers)
+        with mock.patch('builtins.input', side_effect=respond) as inputs, contextlib.redirect_stdout(output):
+            setup.collect_completion(plan, True)
+        self.assertEqual(inputs.call_count, 5)
+        self.assertEqual(plan['values']['service'], 'N/A: 本项目不单独部署')
+        self.assertEqual(plan['missing'], [])
+        self.assertNotIn(SECRET, output.getvalue())
+        self.assertEqual(output.getvalue().count('无效 / Invalid:'), 3)
+        self.assertFalse((self.root / 'MULTICA.md').exists())
+
+    def test_all_required_and_selected_optional_fields_are_explained_before_input(self):
+        for path in ('tests/e2e', 'tests/api'):
+            (self.root / path).mkdir(parents=True)
+        plan = dict(root=self.root, missing=list(setup.CONTEXT_FIELDS), values={})
+        output = io.StringIO()
+        expected = list(setup.REQUIRED_CONTEXT) + ['optional'] + list(setup.OPTIONAL_CONTEXT)
+        def respond(prompt):
+            key = expected.pop(0)
+            guidance = output.getvalue()
+            if key == 'optional':
+                self.assertIn('Default n; Enter records not configured', guidance)
+                self.assertNotIn('optional context', guidance)
+                for name in setup.OPTIONAL_CONTEXT:
+                    self.assertIn(setup.CONTEXT_HELP[name][0], guidance)
+                return 'y'
+            self.assertTrue(prompt.startswith('Repo #1 ' + key))
+            self.assertIn(setup.context_guidance(key), guidance)
+            self.assertNotIn('Repo #1 ' + key, guidance)
+            self.assertIn('no default; Enter is invalid', setup.context_guidance(key))
+            return setup.CONTEXT_HELP[key][2][0]
+        with mock.patch('builtins.input', side_effect=respond), contextlib.redirect_stdout(output):
+            setup.collect_completion(plan, True)
+        self.assertEqual(expected, [])
+        self.assertEqual(plan['missing'], [])
+        self.assertEqual(len(plan['values']), 16)
+        self.assertFalse((self.root / 'MULTICA.md').exists())
+        self.assertFalse((self.root / 'docs/test/APP-123').exists())
+
+    def test_public_examples_pass_validation_and_help_reference_covers_every_field(self):
+        for path in ('tests/e2e', 'tests/api'):
+            (self.root / path).mkdir(parents=True)
+        self.assertEqual(set(setup.CONTEXT_HELP), set(setup.CONTEXT_FIELDS))
+        reference = setup.context_help_reference()
+        for key in setup.CONTEXT_FIELDS:
+            self.assertIn(setup.context_guidance(key), reference)
+            for example in setup.CONTEXT_HELP[key][2]:
+                with self.subTest(key=key, example=example):
+                    self.assertTrue(setup.validate_context_value(self.root, key, example))
+        for key in ('layout', 'unit_test', 'deploy_branch', 'feature_branch'):
+            self.assertIn('N/A is invalid', setup.context_guidance(key))
+        for layout in setup.LAYOUTS:
+            self.assertIn(layout + '=', setup.context_guidance('layout'))
+
     def test_known_node_bilingual_complete_first_run_and_zero_question_repeat(self):
         for language in ('zh_CN', 'en_US'):
             with self.subTest(language=language):
@@ -428,7 +497,7 @@ class ContextCompletionTests(ProjectSetupFixture):
                    '../outside', 'N/A: no UI', 'N/A: no API', 'N/A: no tests', 'python -m unittest',
                    'maybe', 'y', 'N/A: single repo', 'docs/cases/', 'N/A: no platform',
                    'N/A: stdlib only', 'N/A: no linter', 'N/A: interpreted source', 'N/A: no UI',
-                   'password=' + SECRET, 'APP_UI_USERNAME / APP_UI_PASSWORD']
+                   'password=' + SECRET, 'APP_UI_USERNAME / APP_UI_PASSWORD', 'API_TEST_TOKEN']
         inputs, output = self.answer(plan, answers)
         self.assertEqual(inputs.call_count, len(answers))
         self.assertNotIn(SECRET, output)
@@ -719,6 +788,213 @@ class ContextCompletionTests(ProjectSetupFixture):
         with mock.patch('builtins.input', side_effect=['backend', EOFError]), self.assertRaises(EOFError):
             setup.collect_completion(plan, True)
         self.assertFalse((self.root / 'MULTICA.md').exists())
+
+
+class RecommendedOnboardingTests(ProjectSetupFixture):
+    def onboard(self, plan, answers=(), **kwargs):
+        output=io.StringIO()
+        with mock.patch('builtins.input',side_effect=list(answers)) as inputs, contextlib.redirect_stdout(output):
+            setup.onboard_completion(plan,True,**kwargs)
+        self.assertNotIn(SECRET,output.getvalue())
+        return inputs
+
+    def test_unknown_bilingual_one_enter_deferred_and_cached_bytes_stable(self):
+        for language in ('zh_CN','en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'; target.unlink(missing_ok=True)
+                plan=setup.plan_completion(self.root,language)
+                self.assertEqual(self.onboard(plan,['']).call_count,1)
+                self.assertTrue(set(plan['missing']) >= {'layout','ui_test_path','api_test_path','unit_test'})
+                self.assertTrue(set(plan['missing']) & set(setup.OPTIONAL_CONTEXT))
+                setup.write_completion(plan)
+                original=target.read_bytes()
+                self.assertNotIn(b'N/A:',original)
+                self.assertNotIn(b'`API_TEST_TOKEN`',original)
+                self.assertNotIn(b'| `tests/api/` |',original)
+                self.assertEqual(setup.inspect_context(self.root,original.decode())['status'],'BLOCKED')
+                repeat=setup.plan_completion(self.root,language)
+                self.onboard(repeat,cached=True).assert_not_called()
+                self.assertFalse(setup.write_completion(repeat))
+                self.assertEqual(target.read_bytes(),original)
+
+    def test_guided_defer_then_resolve_with_business_choices(self):
+        plan=setup.plan_completion(self.root)
+        # Summary -> guidance; defer every unknown and optional detail.
+        self.onboard(plan,['g']+['']*8)
+        setup.write_completion(plan)
+        self.assertEqual(setup.inspect_context(self.root,(self.root/'MULTICA.md').read_text(encoding='utf-8'))['status'],'BLOCKED')
+        repeat=setup.plan_completion(self.root)
+        self.assertIn('deploy_branch',repeat['missing'])
+        self.assertIn('feature_branch',repeat['missing'])
+        self.onboard(repeat,cached=True).assert_not_called()
+        self.assertFalse(setup.write_completion(repeat))
+        # API repo, proposed ID, explicit business N/A, a custom real command,
+        # adopted branch conventions and deferred advanced platform facts.
+        resolved=setup.plan_completion(self.root)
+        self.onboard(resolved,['2','1','2','2','1','python -m unittest','1','1',''],configure=True)
+        setup.write_completion(resolved)
+        report=setup.inspect_context(self.root,(self.root/'MULTICA.md').read_text(encoding='utf-8'))
+        self.assertEqual(report['status'],'STATIC_OK',report)
+        self.assertTrue(report['optional_pending'])
+        self.assertTrue(resolved['values']['ui_test_path'].startswith('N/A:'))
+        self.assertEqual(resolved['values']['unit_test'],'python -m unittest')
+
+    def test_bilingual_fresh_guided_custom_branches_round_trip_and_preserve_existing(self):
+        for language in ('zh_CN','en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'; target.unlink(missing_ok=True)
+                plan=setup.plan_completion(self.root,language)
+                self.onboard(plan,['2','1','2','2','1','python -m unittest',
+                                   '2','deploy/<ISSUE-KEY>','2','work/<slug>',''],configure=True)
+                setup.write_completion(plan)
+                original=target.read_bytes()
+                repeat=setup.plan_completion(self.root,language)
+                self.assertEqual(repeat['values']['deploy_branch'],'deploy/<ISSUE-KEY>')
+                self.assertEqual(repeat['values']['feature_branch'],'work/<slug>')
+                self.assertEqual(setup.inspect_context(self.root,original.decode())['status'],'STATIC_OK')
+                self.onboard(repeat,cached=True).assert_not_called()
+                self.assertFalse(setup.write_completion(repeat))
+                self.assertEqual(target.read_bytes(),original)
+
+    def test_bilingual_recommended_branch_values_match_display_and_saved_values(self):
+        for language in ('zh_CN','en_US'):
+            with self.subTest(language=language):
+                target=self.root/'MULTICA.md'; target.unlink(missing_ok=True)
+                plan=setup.plan_completion(self.root,language)
+                output=io.StringIO()
+                with mock.patch('builtins.input',return_value=''), contextlib.redirect_stdout(output):
+                    setup.onboard_completion(plan,True)
+                setup.write_completion(plan)
+                saved=setup.plan_completion(self.root,language)
+                for key,value in setup.BRANCH_DEFAULTS.items():
+                    self.assertIn(value,output.getvalue())
+                    self.assertEqual(plan['values'][key],value)
+                    self.assertEqual(saved['values'][key],value)
+                original=target.read_bytes()
+                self.onboard(saved,cached=True).assert_not_called()
+                self.assertFalse(setup.write_completion(saved))
+                self.assertEqual(target.read_bytes(),original)
+
+    def test_summary_separates_required_gaps_from_deferred_optional_count(self):
+        plan=setup.plan_completion(self.root)
+        optional=sum(key in setup.OPTIONAL_CONTEXT for key in plan['missing'])
+        output=io.StringIO()
+        with mock.patch('builtins.input',return_value='') as inputs, contextlib.redirect_stdout(output):
+            setup.onboard_completion(plan,True)
+        inputs.assert_called_once()
+        text=output.getvalue()
+        pending=next(line for line in text.splitlines() if 'Pending before execution:' in line)
+        for key in ('layout','ui_test_path','api_test_path','unit_test'):
+            self.assertIn(setup.onboarding_label(key),pending)
+        for key in setup.OPTIONAL_CONTEXT:
+            self.assertNotIn(setup.onboarding_label(key),pending)
+        self.assertIn('Advanced optional details deferred: %d' % optional,text)
+        self.assertEqual(optional,sum(key in setup.OPTIONAL_CONTEXT for key in plan['missing']))
+
+    def test_completed_context_does_not_probe_naming_sources(self):
+        plan=setup.plan_completion(self.root)
+        values=dict(layout='backend',service='confirmed-id',ui_test_path='N/A: no UI',
+                    api_test_path='N/A: no API',unit_test='python -m unittest')
+        for key in plan['missing'][:]:
+            plan['values'][key]=values.get(key,'N/A: explicitly confirmed inapplicable')
+            plan['missing'].remove(key)
+        setup.write_completion(plan)
+        target=self.root/'MULTICA.md'
+        original=target.read_bytes()
+        self.write('package.json','{ malformed '+SECRET)
+        for interactive in (False,True):
+            with self.subTest(interactive=interactive):
+                complete=setup.plan_completion(self.root)
+                self.assertEqual(complete['missing'],[])
+                with mock.patch.object(setup,'project_recommendation',side_effect=AssertionError('unnecessary naming probe')), \
+                        mock.patch('builtins.input') as inputs:
+                    setup.onboard_completion(complete,interactive)
+                inputs.assert_not_called()
+                self.assertFalse(setup.write_completion(complete))
+                self.assertEqual(target.read_bytes(),original)
+        # The interactive summary also needs no naming probe when only another
+        # required fact is pending in the already planned snapshot.
+        complete=setup.plan_completion(self.root)
+        complete['missing'].append('layout')
+        complete['values'].pop('layout')
+        with mock.patch.object(setup,'project_recommendation',side_effect=AssertionError('unnecessary naming probe')), \
+                mock.patch('builtins.input',return_value='') as inputs, contextlib.redirect_stdout(io.StringIO()):
+            setup.onboard_completion(complete,True)
+        inputs.assert_called_once()
+        self.assertIn('layout',complete['missing'])
+        # Required detection remains strict when context still needs evidence.
+        target.write_bytes(original.replace(b'unit_test: python -m unittest',b'unit_test: PENDING').replace(
+            b'| python -m unittest |',b'| PENDING |'))
+        with self.assertRaises(setup.SetupError):
+            setup.plan_completion(self.root)
+
+    def test_reliable_new_evidence_only_fills_pending_and_preserves_declared_facts(self):
+        self.node(name='@team/catalog',packageManager='pnpm@9',workspaces=['apps/*'])
+        plan=setup.plan_completion(self.root)
+        self.onboard(plan,[''])
+        self.assertEqual(plan['values']['service'],'team-catalog')
+        setup.write_completion(plan)
+        target=self.root/'MULTICA.md'
+        original=b'\xef\xbb\xbf'+target.read_bytes().replace(b'\n',b'\r\n')+('\r\n'+SECRET+'\r\n').encode()
+        target.write_bytes(original)
+        (self.root/'tests/api').mkdir(parents=True)
+        repeat=setup.plan_completion(self.root)
+        self.onboard(repeat,cached=True).assert_not_called()
+        self.assertEqual(repeat['values']['api_test_path'],'tests/api/')
+        self.assertEqual(repeat['values']['service'],'team-catalog')
+        setup.write_completion(repeat)
+        changed=target.read_bytes()
+        self.assertTrue(changed.startswith(b'\xef\xbb\xbf'))
+        self.assertTrue(changed.endswith((SECRET+'\r\n').encode()))
+        self.assertNotIn(b'\n',changed.replace(b'\r\n',b''))
+        self.assertIn(b'| **API manifest** | tests/api/ |',changed)
+        self.assertIn(b'| **UI',changed)
+
+    def test_existing_declaration_is_not_replaced_by_recommendation_or_detection(self):
+        self.node(name='@team/new-name',packageManager='npm@10',workspaces=['apps/*'])
+        plan=setup.plan_completion(self.root)
+        self.onboard(plan,[''])
+        setup.write_completion(plan)
+        target=self.root/'MULTICA.md'
+        content=target.read_bytes().replace(b'team-new-name',b'confirmed-id')
+        content=content.replace(b'| **API manifest** | PENDING |',b'| **API manifest** | unavailable/api/ |')
+        target.write_bytes(content)
+        (self.root/'tests/api').mkdir(parents=True)
+        repeat=setup.plan_completion(self.root)
+        self.onboard(repeat,cached=True).assert_not_called()
+        self.assertEqual(repeat['values']['service'],'confirmed-id')
+        self.assertIn('api_test_path',repeat['missing'])
+        self.assertFalse(setup.write_completion(repeat))
+        self.assertEqual(target.read_bytes(),content)
+
+    def test_cancellation_before_write_and_unicode_slug_is_deterministic(self):
+        for answer in ('q',EOFError,KeyboardInterrupt):
+            plan=setup.plan_completion(self.root)
+            with mock.patch('builtins.input',side_effect=[answer]), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises((EOFError,KeyboardInterrupt)):
+                    setup.onboard_completion(plan,True)
+            self.assertFalse((self.root/'MULTICA.md').exists())
+        self.write('package.json',json.dumps({'name':'纯中文'}))
+        proposal=setup.project_recommendation(self.root)
+        self.assertRegex(proposal,r'^project-[0-9a-f]{10}$')
+        self.assertEqual(setup.project_recommendation(self.root),proposal)
+
+    def test_guided_custom_validation_and_not_configured_unit_remains_pending(self):
+        self.assertIn('Enter defers',setup.context_guidance('unit_test',allow_defer=True))
+        self.assertNotIn('Enter is invalid',setup.context_guidance('unit_test',allow_defer=True))
+        (self.root/'automation/ui').mkdir(parents=True)
+        plan=setup.plan_completion(self.root)
+        self.onboard(plan,['invalid','2','2','password='+SECRET,'custom-api',
+                           '3','../outside','automation/ui','2','3','1','1',''],configure=True)
+        self.assertEqual(plan['values']['service'],'custom-api')
+        self.assertEqual(plan['values']['ui_test_path'],'automation/ui/')
+        self.assertTrue(plan['values']['api_test_path'].startswith('N/A:'))
+        self.assertIn('unit_test',plan['missing'])
+        setup.write_completion(plan)
+        text=(self.root/'MULTICA.md').read_text(encoding='utf-8')
+        self.assertIn('unit_test: PENDING',text)
+        self.assertNotIn(SECRET,text)
+        self.assertEqual(setup.inspect_context(self.root,text)['status'],'BLOCKED')
 
 
 class PythonProjectSetupTests(ProjectSetupFixture):

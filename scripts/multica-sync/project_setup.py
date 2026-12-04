@@ -2,6 +2,7 @@
 
 import argparse
 import configparser
+import hashlib
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -210,6 +211,83 @@ OPTIONAL_CONTEXT = ('related_repos', 'local_draft_path', 'project_id', 'install'
                     'build', 'e2e', 'ui_login', 'api_credentials')
 CONTEXT_FIELDS = REQUIRED_CONTEXT + OPTIONAL_CONTEXT
 
+# Fixed public metadata only: shared by terminal guidance and root --help.
+CONTEXT_HELP = {
+    'layout': ('仓库结构 / Repository layout',
+               'monorepo=多包或多项目同仓 / multiple packages or projects; '
+               'frontend=前端仓 / frontend only; backend=后端仓 / backend only; '
+               'fullstack=单个全栈应用同仓 / one app with frontend and backend; '
+               'other=其他结构 / another layout', ('backend',)),
+    'service': ('CI/部署服务标识 / CI/deployment service identifier',
+                '供 CI --service 和部署流程识别本项目 / identifies this project in CI --service and deployment',
+                ('user-service', 'N/A: 本项目不单独部署', 'N/A: this project has no deployment')),
+    'ui_test_path': ('UI E2E 测试目录 / UI E2E test directory',
+                     '仓库内已有的相对目录 / existing directory relative to this repo',
+                     ('tests/e2e/', 'N/A: UI tests live in the frontend repo')),
+    'api_test_path': ('API manifest 测试目录 / API manifest test directory',
+                      '仓库内已有的相对目录 / existing directory relative to this repo',
+                      ('tests/api/', 'N/A: API tests live in the backend repo')),
+    'unit_test': ('单元测试命令 / Unit-test command',
+                  'G2 使用的真实命令；这里只记录，不执行 / real G2 command; recorded, never executed here',
+                  ('python -m unittest', 'npm test')),
+    'deploy_branch': ('部署分支命名约定 / Deploy branch convention',
+                      '与 Issue deploy branch 对齐的命名规则 / naming rule aligned with the Issue deploy branch',
+                      ('release/<ISSUE-KEY>-<slug>',)),
+    'feature_branch': ('功能分支命名约定 / Feature branch convention',
+                       '开发分支的命名规则 / naming rule for development branches',
+                       ('feature/<ISSUE-KEY>-<side>-<slug>',)),
+    'related_repos': ('关联仓库 / Related repos',
+                      '分仓协作的仓库名称；不填 URL 或绝对路径 / names of collaborating repos, no URLs or absolute paths',
+                      ('frontend: user-web -> backend: user-api', 'N/A: single repo')),
+    'local_draft_path': ('本地用例草稿目录 / Local case draft directory',
+                         '具体的仓库内相对目录；可尚未创建 / concrete repo-relative directory; need not exist yet',
+                         ('docs/test/APP-123/', 'N/A: drafts are kept on the team platform')),
+    'project_id': ('API 测试平台项目索引 / API test platform project index',
+                   '平台 projectId 或团队 registry 索引，不填凭据 / platform projectId or team registry index, no credentials',
+                   ('user-service-api', 'N/A: no API test platform')),
+    'install': ('依赖安装命令 / Dependency install command',
+                '本项目的命令候选；这里只记录，不执行 / project command candidate; recorded, never executed here',
+                ('npm ci', 'N/A: standard library only')),
+    'lint': ('静态检查命令 / Lint command',
+             '本项目的命令候选；这里只记录，不执行 / project command candidate; recorded, never executed here',
+             ('npm run lint', 'N/A: no linter configured')),
+    'build': ('构建命令 / Build command',
+              '本项目的命令候选；这里只记录，不执行 / project command candidate; recorded, never executed here',
+              ('npm run build', 'N/A: interpreted source')),
+    'e2e': ('端到端测试命令 / End-to-end test command',
+            '本项目的命令候选；这里只记录，不执行 / project command candidate; recorded, never executed here',
+            ('npm run e2e', 'N/A: no end-to-end tests configured')),
+    'ui_login': ('UI 登录环境变量名 / UI login environment variable names',
+                 '只填大写环境变量名，绝不填真实值 / uppercase variable names only, never actual credential values',
+                 ('APP_UI_USERNAME / APP_UI_PASSWORD', 'N/A: no UI login required')),
+    'api_credentials': ('API 测试平台环境变量名 / API test platform environment variable names',
+                        '只填大写环境变量名，绝不填真实值 / uppercase variable names only, never actual credential values',
+                        ('API_TEST_TOKEN', 'N/A: no API test platform')),
+}
+
+
+def context_guidance(key, allow_defer=False):
+    """Explain a field without consulting config, files, environment or user values."""
+    label, meaning, examples = CONTEXT_HELP[key]
+    rules = ('自定义输入；Enter 暂缓 / custom input; Enter defers. ' if allow_defer else
+             '无默认值；Enter 无效 / no default; Enter is invalid. ')
+    if key == 'layout':
+        rules += '选择上述一个值；不接受 N/A / choose one listed value; N/A is invalid.'
+    elif key in ('unit_test', 'deploy_branch', 'feature_branch'):
+        rules += '不接受 N/A / N/A is invalid.'
+    else:
+        rules += '不适用须写 N/A: 原因；单独 N/A 无效 / use N/A: reason when inapplicable; bare N/A is invalid.'
+    return ('%s — %s\n  %s\n  示例 / Examples: %s\n  %s'
+            % (key, label, meaning, '; '.join(examples), rules))
+
+
+def context_help_reference():
+    return ('高级字段与执行要求 / Advanced fields and execution requirements\n'
+            '执行前必需 / Required before execution: ' + ', '.join(REQUIRED_CONTEXT) + '\n'
+            '普通初始化不要求填写此表；未知信息保留 PENDING / ordinary setup defers unknown facts as PENDING.\n'
+            '--configure-context 提供编号引导；仅自定义选项需要输入原始值 / numbered guidance; only custom choices need raw values.\n\n'
+            + '\n\n'.join(context_guidance(key) for key in CONTEXT_FIELDS))
+
 
 def context_slots(text):
     """Known value spans only; never interpret arbitrary Markdown as executable data."""
@@ -352,7 +430,8 @@ def plan_completion(repo, language='zh_CN'):
         for key in tuple(missing):
             if key == 'layout' and any(layout_alternatives(slot[2]) for slot in slots[key]):
                 continue
-            if key in detected and detected[key]['status'] != 'PENDING':
+            if (key in detected and detected[key]['status'] != 'PENDING'
+                    and replaceable_context(dict(slots=slots), key)):
                 values[key] = validate_context_value(root, key, detected[key]['value'])
                 missing.remove(key)
     return dict(root=root, original=original, text=text, slots=slots, values=values,
@@ -370,6 +449,7 @@ def collect_completion(plan, interactive, index=1):
         return plan
 
     def ask(key):
+        print(context_guidance(key))
         while True:
             hint = (' [monorepo/frontend/backend/fullstack/other]' if key == 'layout' else
                     ' [environment variable names only / 仅环境变量名]' if key in ('ui_login', 'api_credentials') else
@@ -382,11 +462,18 @@ def collect_completion(plan, interactive, index=1):
                 plan['missing'].remove(key)
                 return
             except SetupError as error:
-                print('Invalid / 无效: ' + str(error))
+                print('无效 / Invalid: ' + str(error))
+                print(context_guidance(key))
 
     for key in required:
         ask(key)
     if optional:
+        print('可选信息用于关联仓库、草稿、平台索引、命令与凭据变量名 / '
+              'Optional details cover related repos, drafts, platform indexes, commands and credential variable names.')
+        print('默认 n；Enter 记录未配置；y 逐项填写，字段没有默认值 / '
+              'Default n; Enter records not configured; y asks each field with no field defaults.')
+        for key in optional:
+            print('  %s — %s' % (key, CONTEXT_HELP[key][0]))
         while True:
             choice = input('Repo #%d optional context / 可选上下文 (%s): configure / 配置 [y], not configured / 未配置 [n, Enter]: '
                            % (index, ', '.join(optional))).strip().lower()
@@ -403,15 +490,189 @@ def collect_completion(plan, interactive, index=1):
     return plan
 
 
+BRANCH_DEFAULTS = {'deploy_branch': 'release/<ISSUE-KEY>-<slug>',
+                   'feature_branch': 'feature/<ISSUE-KEY>-<side>-<slug>'}
+
+
+def onboarding_label(key):
+    labels = {'layout': '仓库用途 / Repo purpose', 'service': '项目标识 / Project identifier',
+              'deploy_branch': '部署分支约定 / Deploy branch convention',
+              'feature_branch': '功能分支约定 / Feature branch convention'}
+    return labels.get(key, CONTEXT_HELP[key][0])
+
+
+def project_recommendation(root):
+    """A local naming proposal, never evidence of deployment or platform identity."""
+    raw = read_text(root, 'package.json')
+    package = json.loads(raw) if raw is not None else {}
+    name = package.get('name') if isinstance(package, dict) else None
+    name = name if isinstance(name, str) and name.strip() else root.name
+    slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:64].rstrip('-')
+    return slug or 'project-' + hashlib.sha256(name.encode('utf-8')).hexdigest()[:10]
+
+
+def replaceable_context(plan, key):
+    """Automatic completion fills placeholders, never a concrete declaration."""
+    return not plan['slots'][key] or all(
+        pending_context(slot_value(slot, key)) for slot in plan['slots'][key])
+
+
+def recommended_completion(plan):
+    proposals = dict(BRANCH_DEFAULTS)
+    if 'service' in plan['missing'] and replaceable_context(plan, 'service'):
+        proposals['service'] = project_recommendation(plan['root'])
+    adopted = {}
+    for key, value in proposals.items():
+        if key in plan['missing'] and replaceable_context(plan, key):
+            plan['values'][key] = validate_context_value(plan['root'], key, value)
+            plan['missing'].remove(key)
+            adopted[key] = value
+        elif plan['original'] is None and key in BRANCH_DEFAULTS:
+            plan['values'][key] = validate_context_value(plan['root'], key, value)
+            adopted[key] = value
+    plan['deferred'] = list(plan['missing'])
+    return adopted
+
+
+def guided_completion(plan, index=1):
+    """Business choices; unknown never means not applicable or passing tests."""
+    def choose(label, options):
+        print(label)
+        for number, (description, _) in enumerate(options, 1):
+            print('  %d. %s' % (number, description))
+        while True:
+            answer = input('Repo #%d choice / 选择 [Enter=unknown / 未知, q=cancel / 取消]: ' % index).strip().lower()
+            if answer == 'q':
+                raise KeyboardInterrupt()
+            if not answer:
+                return None
+            if answer.isdigit() and 1 <= int(answer) <= len(options):
+                return options[int(answer) - 1][1]
+            print('请选择一个编号 / Choose one number.')
+
+    def custom(key):
+        print(context_guidance(key, allow_defer=True))
+        while True:
+            answer = input('Repo #%d custom %s [Enter=defer, q=cancel]: ' % (index, key)).strip()
+            if answer.lower() == 'q':
+                raise KeyboardInterrupt()
+            if not answer:
+                return None
+            try:
+                return validate_context_value(plan['root'], key, answer)
+            except SetupError as error:
+                print('无效 / Invalid: ' + str(error))
+
+    def adopt(key, value):
+        if value == 'CUSTOM':
+            value = custom(key)
+        if value is not None:
+            plan['values'][key] = validate_context_value(plan['root'], key, value)
+            plan['missing'].remove(key)
+
+    # Template branch examples are proposals only for a new file.
+    if plan['original'] is None:
+        for key in BRANCH_DEFAULTS:
+            plan['values'].pop(key, None)
+            if key not in plan['missing']:
+                plan['missing'].append(key)
+    if 'layout' in plan['missing']:
+        adopt('layout', choose('这个仓库主要做什么？ / What does this repo contain?', [
+            ('用户界面 / UI', 'frontend'), ('API 或后端服务 / API or backend', 'backend'),
+            ('一个含前后端的应用 / One integrated app', 'fullstack'),
+            ('多个应用或包 / Multiple apps or packages', 'monorepo'),
+            ('其他结构 / Other', 'other'), ('暂不确定 / Unknown', None)]))
+    if 'service' in plan['missing']:
+        recommendation = project_recommendation(plan['root'])
+        adopt('service', choose('项目标识建议 / Project identifier proposal: ' + recommendation, [
+            ('采用建议 / Use proposal', recommendation), ('自定义 / Custom', 'CUSTOM'),
+            ('不单独部署 / Not independently deployed', 'N/A: this project is not independently deployed'),
+            ('暂不确定 / Unknown', None)]))
+    detected, _ = detect(plan['root'], argparse.Namespace())
+    for key, label in (('ui_test_path', 'UI 自动化测试 / UI automation'),
+                       ('api_test_path', 'API 测试 / API tests')):
+        if key not in plan['missing']:
+            continue
+        options = []
+        if detected[key]['status'] != 'PENDING':
+            options.append(('采用检测到的已有目录 / Use detected existing directory', detected[key]['value']))
+        options += [('暂不知道目录 / Directory unknown', None),
+                    ('不由本仓库负责 / Not this repo responsibility',
+                     'N/A: ' + ('UI automation' if key == 'ui_test_path' else 'API tests') + ' is outside this repo responsibility'),
+                    ('自定义已有目录 / Custom existing directory', 'CUSTOM')]
+        adopt(key, choose(label, options))
+    if 'unit_test' in plan['missing']:
+        options = []
+        if detected['unit_test']['status'] != 'PENDING':
+            options.append(('采用检测命令 / Use detected command', detected['unit_test']['value']))
+        options += [('自定义真实命令 / Custom real command', 'CUSTOM'),
+                    ('暂不知道 / Unknown', None), ('尚未配置 / Not configured yet', None)]
+        adopt('unit_test', choose('单元测试（仅记录，不执行）/ Unit tests (recorded, never executed)', options))
+    for key in BRANCH_DEFAULTS:
+        if key in plan['missing']:
+            adopt(key, choose('分支命名建议 / Branch naming proposal: ' + BRANCH_DEFAULTS[key], [
+                ('采用约定 / Adopt convention', BRANCH_DEFAULTS[key]),
+                ('自定义 / Custom', 'CUSTOM'), ('暂不确定 / Unknown', None)]))
+    optional = [key for key in plan['missing'] if key in OPTIONAL_CONTEXT]
+    if optional and choose('高级平台与可选信息 / Advanced platform and optional details', [
+            ('稍后补充 / Defer', None), ('逐项自定义 / Custom fields', 'CUSTOM')]) == 'CUSTOM':
+        for key in optional:
+            adopt(key, 'CUSTOM')
+    plan['deferred'] = list(plan['missing'])
+    return plan
+
+
+def onboard_completion(plan, interactive, index=1, cached=False, configure=False):
+    """One summary choice for a fresh repo; cached drafts require no input."""
+    if configure:
+        return guided_completion(plan, index)
+    if cached:
+        return plan
+    if interactive and any(key in REQUIRED_CONTEXT for key in plan['missing']):
+        print('Repo #%d 扫描与建议 / Scan and recommendations' % index)
+        detected = [key for key in plan['values'] if key not in BRANCH_DEFAULTS]
+        print('  已有声明或静态候选 / Declared or detected: '
+              + ('; '.join(onboarding_label(key) for key in detected) or 'none'))
+        defaults = dict(BRANCH_DEFAULTS)
+        if 'service' in plan['missing'] and replaceable_context(plan, 'service'):
+            defaults['service'] = project_recommendation(plan['root'])
+        defaults = {key: value for key, value in defaults.items()
+                    if (key in plan['missing'] and replaceable_context(plan, key))
+                    or (plan['original'] is None and key in BRANCH_DEFAULTS)}
+        print('  默认提案（不证明部署事实）/ Defaults (not deployment evidence): '
+              + ('; '.join(onboarding_label(key) + '=' + value for key, value in defaults.items()) or 'none'))
+        pending = [key for key in plan['missing'] if key in REQUIRED_CONTEXT and key not in defaults]
+        print('  开工前待确认 / Pending before execution: '
+              + ('; '.join(onboarding_label(key) for key in pending) or 'none'))
+        optional = sum(key in OPTIONAL_CONTEXT for key in plan['missing'])
+        if optional:
+            print('  高级可选信息暂缓 / Advanced optional details deferred: %d' % optional)
+        print('  未知事实暂存 PENDING，执行仍 BLOCKED / Unknown facts stay PENDING; execution remains BLOCKED.')
+        while True:
+            answer = input('Repo #%d recommendations / 推荐 [Enter=continue / 继续, g=guided / 引导, q=cancel / 取消]: ' % index).strip().lower()
+            if answer == 'q':
+                raise KeyboardInterrupt()
+            if answer in ('g', '2'):
+                return guided_completion(plan, index)
+            if answer in ('', '1'):
+                break
+            print('请选择 Enter、g 或 q / Choose Enter, g or q.')
+    recommended_completion(plan)
+    return plan
+
+
 def render_completion(plan):
     text, edits, additions = plan['text'], [], []
-    for key, value in plan['values'].items():
+    rendered = dict(plan['values'])
+    rendered.update((key, 'PENDING') for key in plan.get('deferred', [])
+                    if plan['original'] is None or replaceable_context(plan, key))
+    for key, value in rendered.items():
         for start, end, raw, kind in plan['slots'][key]:
             try:
                 existing = validate_context_value(plan['root'], key, raw if kind == 'command' else context_value(raw, key))
             except SetupError:
                 existing = None
-            if existing is not None:
+            if existing is not None and not (plan['original'] is None and existing != value):
                 continue
             replacement = value.replace('|', r'\|') if kind == 'row' else value
             edits.append((start, end, ' ' + replacement + ' ' if kind == 'row' else replacement))
@@ -572,6 +833,8 @@ def generate(language, fields):
     replace_row('API manifest', value('api_test_path'))
     replace_row('单元测试' if language == 'zh_CN' else 'Unit tests', value('unit_test'))
     replace_row('本地用例草稿' if language == 'zh_CN' else 'Local case draft', 'PENDING')
+    template = re.sub(r'(^\| (?:UI 登录|UI login|API 测试平台|API test platform) \|)[^|\r\n]*',
+                      r'\1 PENDING ', template, flags=re.M)
     for name in COMMANDS:
         template = re.sub(r'^' + name + r':[^\n]*', lambda _: name + ': ' + value(name), template, flags=re.M)
     template = re.sub(r'<!--.*?-->', 'PENDING', template, flags=re.S)

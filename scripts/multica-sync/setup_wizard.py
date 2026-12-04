@@ -215,6 +215,16 @@ def select(values, selector, label, interactive=False, secret=None, preview=Fals
         raise SetupError(label + ' requires an exact selector for unattended use; use --mode run in a terminal to choose once.')
     if not values:
         raise SetupError(label + ' has no available records; configure it separately.')
+    guidance = {
+        'Workspace': '选择执行工作区，用于同步模板和建队；桥接时为个人区 / '
+                     'choose the execution workspace receiving Agents, Skills and Squads; use a private workspace for bridging',
+        'Runtime': '选择执行 Agent 的已有运行时 / choose an existing runtime that executes Agents',
+        'Team workspace': '选择桥接任务来源的团队工作区，须与执行工作区不同 / '
+                          'choose the bridge task source team workspace, different from the execution workspace',
+    }
+    print(guidance.get(label, '选择已有记录 / Choose an existing record') + '。')
+    print('输入下列编号，例如 1；无默认值，Enter 无效；q 取消 / '
+          'Enter a listed number, e.g. 1; no default, Enter is invalid; q cancels.')
     print(label + ':')
     for index, record in enumerate(values, 1):
         # Discovery labels are untrusted, so display only a bounded printable label.
@@ -305,6 +315,10 @@ class Wizard:
         except (ValueError, TypeError):
             raise SetupError('API URL must be an http(s) URL without userinfo, query or fragment.') from None
         if not token and prompt:
+            print('身份凭据用于连接 Multica API；输入真实 Token，输入将隐藏 / '
+                  'Authentication uses your actual API token; input is masked.')
+            print('从 Multica 账户获取 Token；无默认值，Enter 无效；不要输入环境变量名 / '
+                  'Obtain a token from your Multica account; no default, Enter is invalid; do not enter a variable name.')
             while True:
                 token = getpass.getpass('Multica API Token (masked / 隐藏输入): ')
                 if token and token.strip() and not any(x in token for x in '\r\n\x00'):
@@ -359,13 +373,15 @@ class Wizard:
             self.stage('bridge running')
 
     def project_report(self, plan, index):
-        for keys, heading in ((project_context.REQUIRED_CONTEXT, 'Required / 必需补齐'),
-                              (project_context.OPTIONAL_CONTEXT, 'Optional / 可选确认')):
-            fields = [key for key in plan['missing'] if key in keys]
-            if fields:
-                print('Repo #%d %s: %s' % (index, heading, ', '.join(fields)))
+        required = [key for key in plan['missing'] if key in project_context.REQUIRED_CONTEXT]
+        if required:
+            print('Repo #%d 开工前待确认 / Pending before execution: %s' % (index, '; '.join(
+                project_context.onboarding_label(key) for key in required)))
+        optional = sum(key in project_context.OPTIONAL_CONTEXT for key in plan['missing'])
+        if optional:
+            print('Repo #%d 高级可选信息暂缓 / Advanced optional details deferred: %d' % (index, optional))
         print('Repo #%d: context %s; commands were not executed; execution_ready=false.' %
-              (index, 'preview' if plan['missing'] else 'declared'))
+              (index, 'PENDING/BLOCKED' if required else 'declared'))
 
     def lifecycle(self):
         args = self.args
@@ -496,6 +512,8 @@ class Wizard:
         args = self.args
         cached = self.cache()
         interactive = args.mode == 'run' and stdin_terminal()
+        if args.configure_context and not interactive:
+            raise SetupError('--configure-context requires --mode run in a terminal; no setup writes started.')
         bridge = args.bridge if args.bridge is not None else cached.get('bridge', False)
         if args.start_bridge and not bridge:
             raise SetupError('StartBridge requires a saved bridge choice or explicit --bridge.')
@@ -506,10 +524,18 @@ class Wizard:
         agent = args.agent or cached.get('agent')
         repos = args.repo or cached.get('repos', [])
         if not repos and interactive:
+            print('选择要生成或补全 MULTICA.md 的已有产品仓库目录 / '
+                  'Choose an existing product repo directory whose MULTICA.md will be completed.')
+            print('示例 / Examples: ../user-service (Windows: .\\user-service)。'
+                  '相对路径以当前目录为准；无默认值，Enter 无效；q 取消 / '
+                  'Relative paths use the current directory; no default, Enter is invalid; q cancels.')
             while True:
                 value = input('Product repository path / 产品仓库路径 (q to cancel): ').strip()
                 if value.lower() == 'q':
                     raise KeyboardInterrupt()
+                if not value:
+                    print('请填写已有产品仓库目录；无默认值 / Enter an existing product repo directory; no default.')
+                    continue
                 try:
                     path = project_context.checked_repo(value)
                     if path != self.root.resolve():
@@ -532,14 +558,15 @@ class Wizard:
         # before context, connection settings or remote bootstrap can be written.
         context_plans = [project_context.plan_completion(repo, language) for repo in resolved]
         for index, plan in enumerate(context_plans, 1):
-            if args.mode == 'run':
-                project_context.collect_completion(plan, interactive, index)
+            cached_repo = str(plan['root']) in cached.get('repos', []) and plan['original'] is not None
+            project_context.onboard_completion(plan, interactive, index, cached=cached_repo,
+                                               configure=args.configure_context)
             self.project_report(plan, index)
         settings, token, url = self.connection(prompt=interactive)
         missing = []
         for index, plan in enumerate(context_plans, 1):
             required = [key for key in plan['missing'] if key in project_context.REQUIRED_CONTEXT]
-            if required:
+            if required and args.mode == 'dry-run':
                 missing.append('required MULTICA.md context (Repo #%d: %s)' % (index, ', '.join(required)))
         if not resolved:
             missing.append('product Repo (--repo <directory>)')
@@ -650,7 +677,7 @@ class Wizard:
                 project_context.validate_completion_revision(plan)
             for plan in context_plans:
                 project_context.write_completion(plan)
-            self.stage('product context completed/preserved')
+            self.stage('product context initialized/preserved (unknown facts remain PENDING)')
             updated = dict(settings)
             updated.setdefault('api_token', token)
             updated.setdefault('base_url', url)
@@ -694,28 +721,115 @@ class Wizard:
         return 0
 
 
-def parser():
-    result = Parser(description=__doc__)
-    result.add_argument('--mode', choices=MODES, default='dry-run')
-    result.add_argument('--repo', action='append')
-    for name in ('workspace', 'team-workspace', 'runtime', 'cli-path', 'python-path', 'api-url', 'issue'):
-        result.add_argument('--' + name)
+def parser(default_api_url=None):
+    fallback = (default_api_url if default_api_url else
+                '未设置，须显式提供 / unset; must be supplied')
+    examples = '''示例 / Examples (在模板库根目录运行 / run from the template library root):
+  python multica-setup.py --help
+  python multica-setup.py
+  python multica-setup.py --mode run --repo ../user-service
+  python multica-setup.py --mode run --configure-context
+  python multica-setup.py --mode run --repo ../user-web --repo ../user-api --workspace private --runtime codex
+  python multica-setup.py --mode run --bridge --team-workspace team
+  python multica-setup.py --mode status
+  python multica-setup.py --mode start --start-daemon
+  python multica-setup.py --mode start
+  python multica-setup.py --mode stop
+  python multica-setup.py --mode dry-run --issue APP-123
+  python multica-setup.py --mode opt-in --issue APP-123
+
+输入与安全 / Inputs and safety:
+  run 首次扫描仓库后 Enter 接受建议并继续；g 进入编号引导；未知事实保留 PENDING / scan -> Enter accepts recommendations; g opens numbered guidance; unknown facts stay PENDING.
+  已缓存仓库（含 PENDING 草稿）不再提问；--configure-context 可稍后补齐 / cached repos, including pending drafts, ask no context questions; configure later explicitly.
+  dry-run 从不提问；首次预览缺少事实时退出 2 / dry-run never prompts; missing first-time facts exit 2.
+  --help 只显示固定说明，不读本地配置、不发现 CLI、不联网、不写文件 / help reads no local config, discovers no CLI, accesses no network and writes no files.
+  Token: MULTICA_API_TOKEN -> config.local.json api_token -> run 终端隐藏输入 / masked terminal input; 无默认值 / no default.
+  配置和选项不执行产品命令；初始化后仍须独立验证 / product commands are never executed; independent verification remains required.
+  status/stop/start/opt-in 不接受 setup 选项；status/stop 仅操作本地桥接生命周期 / lifecycle and opt-in reject setup options; status/stop are local bridge operations.
+  --issue 仅用于 dry-run/opt-in；任务预览不接受 setup 选项 / issue is only for dry-run/opt-in; task preview rejects setup options.
+'''
+    result = Parser(description='Multica 统一初始化与生命周期管理 / Unified onboarding and lifecycle management.\n'
+                    'Python 3.9+，仅标准库 / standard library only.',
+                    epilog=examples + '\n' + project_context.context_help_reference(),
+                    formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False)
+    result.add_argument('-h', '--help', action='help', help='显示说明并退出 / show this help and exit.')
+    result.add_argument('--mode', choices=MODES, default='dry-run',
+                        help='模式，默认 dry-run / mode, default dry-run: dry-run=只读预览 / read-only preview; '
+                             'run=初始化并缓存选择 / initialize and cache; status=本地桥接状态 / local bridge status; '
+                             'start=启动已有服务 / start configured services; stop=停止桥接 / stop bridge; '
+                             'opt-in=为指定 Issue 显式启用桥接 / explicitly opt an Issue into the bridge.')
+    result.add_argument('--repo', action='append', metavar='DIRECTORY',
+                        help='产品仓库目录，可重复指定 / product repo directory, repeatable. '
+                             '默认：缓存仓库 -> run 终端询问；预览不询问 / default: cached repos -> prompt in terminal run; preview never prompts. '
+                             '相对路径以调用目录为准 / relative to the caller directory.')
+    result.add_argument('--configure-context', action='store_true',
+                        help='通过编号引导补齐未知项目事实；仅 run 终端，默认 false / '
+                             'complete unknown context with numbered guidance; terminal run only, default false. '
+                             'Enter 暂缓；PENDING 不阻止初始化但阻止执行 / Enter defers; PENDING allows initialization but blocks execution.')
+    selectors = {
+        'workspace': '执行工作区（同步模板/建队，桥接时为个人区） / '
+                     'execution workspace for template sync and Squad setup; private workspace when bridging',
+        'runtime': '已有 Agent 运行时 / existing Agent runtime',
+        'team-workspace': '桥接任务来源团队工作区，须与执行工作区不同；仅桥接启用时适用 / '
+                          'bridge source team workspace, distinct from execution workspace; bridge only',
+    }
+    for name, meaning in selectors.items():
+        result.add_argument('--' + name, metavar='SELECTOR',
+                            help=meaning + '。精确名称、slug 或完整 UUID / exact name, slug or full UUID. '
+                                 '默认：缓存 -> 唯一记录自动选择或 run 终端编号选择；无可用记录须另行配置 / '
+                                 'default: cache -> sole record or numbered terminal choice in run; no records requires separate configuration.')
+    result.add_argument('--cli-path', metavar='EXECUTABLE',
+                        help='Multica 原生 CLI 0.14.0 / native CLI 0.14.0. '
+                             '默认查找：显式值 -> 缓存路径 -> MULTICA_CLI_PATH -> PATH -> Windows Desktop 内置位置 / '
+                             'default lookup: explicit -> cached path -> MULTICA_CLI_PATH -> PATH -> Windows Desktop bundled location. '
+                             'opt-in/任务预览还可在缓存后使用桥接配置路径 / opt-in/task preview also tries bridge config after cache. '
+                             '拒绝 .cmd/.bat/.ps1 / .cmd/.bat/.ps1 refused.')
+    result.add_argument('--python-path', metavar='EXECUTABLE',
+                        help='子进程 Python 3.9+ / child Python 3.9+. '
+                             '默认当前 sys.executable，不复用旧缓存解释器 / default current sys.executable, never the old cached interpreter.')
+    result.add_argument('--api-url', metavar='URL',
+                        help='API 地址 / API URL. 默认顺序 / fallback order: --api-url -> MULTICA_API_URL -> '
+                             'config.local.json base_url -> 入口回退 / entry fallback: ' + fallback + '. '
+                             '只接受无凭据、query、fragment 的 http(s) URL / http(s) URL without userinfo, query or fragment.')
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
-    result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'))
-    result.add_argument('--agent', choices=('codex',))
-    result.add_argument('--language', choices=('zh_CN', 'en_US'))
+    result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'),
+                        help='开发小队组合 / development Squad starter. 默认：缓存 -> software-development；'
+                             'reviewed 增加独立 Reviewer / default: cache -> software-development; reviewed adds dedicated Reviewers.')
+    result.add_argument('--agent', choices=('codex',),
+                        help='为所选工作区的 Codex Agents 设置 sandbox_mode=danger-full-access、approval_policy=never，备份并回读；'
+                             '不切换 runtime / configure the selected workspace Codex Agents with sandbox_mode=danger-full-access '
+                             'and approval_policy=never, with backup and read-back; does not switch runtime. '
+                             '默认：缓存 -> 未设置，不启用 / default: cache -> unset (disabled).')
+    result.add_argument('--language', choices=('zh_CN', 'en_US'),
+                        help='模板语言 / template language. 默认：缓存 -> zh_CN / default: cache -> zh_CN.')
     group = result.add_mutually_exclusive_group()
-    group.add_argument('--bridge', dest='bridge', action='store_true')
-    group.add_argument('--no-bridge', dest='bridge', action='store_false')
+    group.add_argument('--bridge', dest='bridge', action='store_true',
+                       help='配置团队到私有工作区的 v2 桥接，同时准备 bug-fix 小队 / '
+                            'configure team-to-private v2 bridge and bug-fix Squad. 默认：缓存 -> false；配置不自动启动 / '
+                            'default: cache -> false; configuration does not start services.')
+    group.add_argument('--no-bridge', dest='bridge', action='store_false',
+                       help='本次显式关闭桥接选择，覆盖缓存 true；不删除已有桥接配置 / '
+                            'explicitly select false, overriding cached true; existing bridge config is retained.')
     result.set_defaults(bridge=None)
-    result.add_argument('--start-daemon', action='store_true')
-    result.add_argument('--start-bridge', action='store_true')
+    result.add_argument('--start-daemon', action='store_true',
+                        help='启动或复用 daemon，默认 false；仅 run/start / start or reuse daemon, default false; run/start only. '
+                             'start 仅带此项时只启动 daemon / start with only this flag starts daemon only.')
+    result.add_argument('--start-bridge', action='store_true',
+                        help='启动或复用已配置桥接，默认 false；仅 run/start / start or reuse configured bridge, default false; run/start only. '
+                             'start 无启动标志时默认启动已配置桥接；两个标志同用启动两者 / '
+                             'start without start flags starts the configured bridge; both flags start both services.')
+    result.add_argument('--issue', metavar='ISSUE',
+                        help='Issue key 或完整 UUID，例如 APP-123；默认未设置 / Issue key or full UUID, e.g. APP-123; default unset. '
+                             'dry-run 只预览；opt-in 写入当前成员分配和 private-agent 标签，不重置状态 / '
+                             'dry-run previews; opt-in assigns the current member and adds private-agent without resetting status.')
     return result
 
 
 def validate_args(args):
     setup_flags = any((args.repo, args.workspace, args.team_workspace, args.runtime, args.starter,
-                       args.agent, args.language, args.bridge is not None))
+                       args.agent, args.language, args.bridge is not None, args.configure_context))
+    if args.configure_context and args.mode != 'run':
+        raise SetupError('--configure-context requires --mode run in a terminal.')
     if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
         raise SetupError('Lifecycle/opt-in modes reject setup flags; run setup separately.')
     if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge)):
@@ -732,10 +846,11 @@ def validate_args(args):
         raise SetupError('TeamWorkspace conflicts with explicit --no-bridge.')
 
 
-def main(argv=None, root=ROOT):
+def main(argv=None, root=ROOT, default_api_url=None):
     wizard = None
     try:
-        args = parser().parse_args(argv)
+        args = parser(default_api_url).parse_args(argv)
+        args.default_api_url = args.default_api_url or default_api_url
         validate_args(args)
         wizard = Wizard(args, root)
         if args.mode in ('status', 'start', 'stop'):
