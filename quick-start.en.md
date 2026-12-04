@@ -96,3 +96,5 @@ Keep using the same entry point afterward:
 | Bridge runs but tasks are not picked up / returned | Check member, label, status, daemon workspace, isolation, and gates; inspect redacted local logs as described in the bridge guide |
 
 For detailed options and standalone helpers, see [sync and project setup](./scripts/multica-sync/README.md) and the [bridge guide](./docs/en_US/workspace-bridge.md).
+
+See [unified-entry validation](./docs/en_US/onboarding-validation.md) for the scope and evidence of cold setup, repeated runs and automated macOS acceptance.

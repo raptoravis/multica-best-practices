@@ -96,3 +96,5 @@ python multica-setup.py --mode run --bridge
 | 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、技能隔离及门禁；按桥接指南检查已脱敏的本地日志 |
 
 详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/workspace-bridge.md)。
+
+首次配置、重复运行和 macOS 自动验收的范围与证据见[统一入口验证](./docs/zh_CN/onboarding-validation.md)。

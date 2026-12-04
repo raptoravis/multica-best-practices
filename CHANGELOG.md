@@ -7,7 +7,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added / 新增
 
-- 增加可手动触发的 macOS GitHub Actions 验证任务及 POSIX 终端验收程序；下载并校验官方 CLI 0.14.0，在临时仓库与隔离 API 中验证普通和桥接首次设置、无输入重跑、本地文件与身份/绑定保持、预览零写入。macOS 结果在任务实际完成后记录；不使用真实账号或启动模型。/ Add a manually dispatched macOS workflow and POSIX terminal acceptance harness with checksum-verified native CLI 0.14.0, fresh temporary repos and an isolated API. Cover regular/bridge cold setup, prompt-free repeats, stable files/identities/bindings and write-free previews. Record macOS results only after execution; no live account or model runs are used.
+- 增加可手动触发的 macOS GitHub Actions 验证任务及 POSIX 终端验收程序；下载并校验官方 CLI 0.14.0，在临时仓库与隔离 API 中验证普通和桥接首次设置、无输入重跑、本地文件与身份/绑定保持、预览零写入；不使用真实账号或启动模型。/ Add a manually dispatched macOS workflow and POSIX terminal acceptance harness with checksum-verified native CLI 0.14.0, fresh temporary repos and an isolated API. Cover regular/bridge cold setup, prompt-free repeats, stable files/identities/bindings and write-free previews without live accounts or model runs.
+- macOS 26.7.2 ARM64、Python 3.13.17 实测通过 100 项初始化与 164 项桥接测试，无跳过；真实终端的普通 / 桥接首次与重复运行均通过，重复零提问且文件字节、身份与绑定保持。保留[任务与脱敏证据](https://github.com/raptoravis/multica-best-practices/actions/runs/47343224882)，补充双语验证说明；Intel Mac 与真实模型执行不在本轮范围内。/ Actual macOS ARM64 testing passed all 100 setup and 164 bridge tests with no skips, plus native-CLI terminal cold/repeat acceptance for both modes. Repeats needed no prompts and preserved bytes, identities and bindings. Retain the linked run/sanitized evidence and bilingual validation docs; Intel Macs and live model execution remain outside this run.
 
 ### Changed / 变更
 

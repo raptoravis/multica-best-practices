@@ -72,7 +72,8 @@ docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 
 scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建小队 / 建智能体 / 导入并绑定 skills）
 ├── multica-login.py   独立 CLI 登录辅助
 ├── multica-sync/       Python 建队 / 项目初始化辅助；详见 scripts/multica-sync/README.md
-└── multica-bridge/     Python 接口配置、桥接生命周期与公开回传
+├── multica-bridge/     Python 接口配置、桥接生命周期与公开回传
+└── tests/              原生 CLI / 真实终端的隔离首次配置与重复运行验收
 ```
 
 ## 完整流程一览

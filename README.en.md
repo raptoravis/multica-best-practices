@@ -72,7 +72,8 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
    ├── multica-login.py   Standalone CLI login helper
    ├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
-   └── multica-bridge/     Python interface setup, bridge lifecycle and public feedback
+   ├── multica-bridge/     Python interface setup, bridge lifecycle and public feedback
+   └── tests/              Isolated native-CLI / real-terminal cold setup and repeat acceptance
    ```
 
    ## Full flow at a glance

@@ -30,7 +30,8 @@ multica-setup.py            Unified onboarding, cached selectors, lifecycle and 
 scripts/             Optional automation (Python 3.9+, stdlib only)
 ├── multica-login.py  Standalone CLI login helper
 ├── multica-sync/    Python sync/project helpers: import skills -> agents -> squad -> members -> bindings
-└── multica-bridge/  Python bridge helpers: opt-in snapshots -> interface -> child -> public feedback
+├── multica-bridge/  Python bridge helpers: opt-in snapshots -> interface -> child -> public feedback
+└── tests/          Native-CLI / real-terminal acceptance with isolated API and sanitized evidence
 SECURITY.md          Security check before sharing templates
 ```
 
