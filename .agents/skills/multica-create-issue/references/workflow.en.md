@@ -32,6 +32,8 @@ Read product documentation, `MULTICA.md`, relevant code/test configuration and c
 
 ## Ask only about gaps affecting the task contract
 
+Read [inference and minimal clarification](intake-inference.en.md) first. The Agent fills the template instead of requiring a user form. With a clear goal but missing detail, dispatch bounded read-only investigation first. Ask one consequential question only for ambiguity changing behavior, scope, route, authorization or acceptance. Record inferences and their evidence without treating them as G0/G4 approval.
+
 Organize established background, goal, scope, non-goals and testable acceptance criteria. For Bugs retain triggers, reproduction, expected/actual behavior and mark unknown root causes for investigation. Derive acceptance from requested behavior without adding unauthorized features, arbitrary performance targets, priorities, dates or technical solutions.
 
 For material ambiguity in product/workspace, Squad route, business boundaries or expected behavior, inspect accessible evidence first, then ask the fewest business-language questions with a recommendation and reason. Do not reconfirm decisions already given. Omit or label unknown optional details. If critical scope/acceptance remains unresolved and the user cannot clarify it, retain a local draft and explain the blocker rather than creating a falsely actionable task.

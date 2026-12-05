@@ -353,6 +353,15 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(len(self.cli.writes()), 5)
 
+    def test_project_recovery_survives_offline_cache_reset(self):
+        path = self.cache / 'project-bindings.local.json'
+        contents = b'{"version":1,"bindings":{"pending":{"creating":true}}}'
+        path.write_bytes(contents)
+        code, output = self.invoke('--cleancache', '--mode', 'run', '--yes')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(path.read_bytes(), contents)
+        self.assertFalse(self.cli.calls)
+
     def test_cache_cleanup_resets_connection_offline_and_preserves_receipts(self):
         self.seed_cache()
         owned = self.journal.path.read_bytes()

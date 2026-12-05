@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.86 - 2026-12-05 · 先推断再澄清 / Infer before clarifying
+
+### Fixed / 修复
+
+- 执行子任务从 blocked 恢复为 in_progress 时，持久化一次恢复通知并唤醒接口，避免父任务继续显示旧阻塞；不自动完成源任务。控制面只读任务可用当前 Issue 的完整版本化附件交付 T1 与独立评审，不强制开通 Confluence / JIRA / XMind；保留业务测试的部署、独立验证与人类门禁。/ Persist one resume notification when a child returns from blocked to in_progress without completing the source. Permit full versioned Issue attachments for explicitly bounded control-plane T1/review without extra external platforms, retaining business-test deployment, independent verification and human gates.
+
+### Changed / 变更
+
+- 宿主建单与接口子任务共用 INTAKE_INFERENCE_V1：先从标题、标签、上下文和已有回复补齐最小目标、范围和验收，区分事实 / 推断 / 待确认项；明确目标可先派发只读调查，只对影响范围、路由、授权或验收的关键歧义问一个问题。补充“测试桥接”“修复登录 500”“增加导出”的有界解释，保留 G0/G4、恢复身份与独立验证。/ Share evidence-based inference across host/interface intake, derive minimal scope/acceptance, distinguish facts/inferences/unknowns, allow bounded read-only investigation and ask one consequential question only. Include short-input examples while retaining human gates, recovery identity and independent verification.
+- 接口专用包同时携带三份 Issue 模板与推断规则附件，更新双语 Agent Instructions、父任务 brief、使用说明与安装 / 复用回归。规则声明与安装回读不等于短标题真实模型推断已验收，继续在 ROADMAP 跟踪。/ Bundle inference rules alongside the three Issue templates; align bilingual Instructions, parent briefs, docs and provisioning/reuse regressions. Declarations and read-back do not establish live short-title inference acceptance; track it in ROADMAP.
+
+## v0.0.85 - 2026-12-05 · 产品 Project 关联 / Product Project binding
+
+### Added / 新增
+
+- setup 创建或精确复用执行区 Project，同时关联仓库 URL 与同机本地目录；支持 `--project`、按顺序配对的 `--repo` / `--repo-url`、多仓单产品、只读预览、身份回读、并发锁与未知写入恢复。/ Provision or exactly reuse an execution Project, attach both repository URLs and verified same-device directories, with --project, ordered --repo/--repo-url pairs, multi-repo products, read-only plans, read-back, locking and uncertain-write recovery.
+
+### Changed / 变更
+
+- v2 镜像显式指定固定 Project，接口 skill 创建 / 恢复子任务时继承并核验父 Project；归属不符阻塞，旧版指纹兼容，空旧映射可显式升级，非空映射不自动迁移。保留用户已有资源与模式，cleanup 不删除 Project / 资源，cleancache 保留 Project 恢复记录。同步中英文文档、接口模板与隔离回归；真实工作区配置及模型接单验收仍待验证。/ Pin v2 mirrors to the execution Project, inherit/verify it for interface children and hold mismatches. Preserve legacy fingerprints and allow explicit empty-map upgrades only. Preserve existing resources/modes and Project recovery through cleanup/reset. Align bilingual docs, interface templates and offline regressions; live provisioning/model acceptance remains pending.
+
+## v0.0.84 - 2026-12-05 · 认证与对话设置分离 / Separate authentication from chat-guided setup
+
+### Added / 新增
+
+- 统一入口增加 `--mode auth`，只隐藏输入、验证并保存 API Token 后退出；`--mode discover` 只读返回脱敏的工作区 / runtime 候选 JSON，`--non-interactive` 禁止设置流程全部终端提问。/ Add auth-only masked Token validation/persistence, read-only sanitized workspace/runtime JSON discovery and a noninteractive setup flag disabling all terminal prompts.
+
+### Changed / 变更
+
+- 中英文 `multica-setup` skill 将工作区、runtime、项目事实与桥接选择留在 coding agent 对话内，由宿主查询候选并传入 selector 执行；补认证只交付 auth 命令，保留直接 CLI 完整设置用法。同步使用指南与离线回归，真实 skill 引导仍待验证。/ Keep workspace/runtime/context/bridge decisions in coding-agent chat, with host discovery and selector-based execution; hand off only auth for missing credentials while retaining direct CLI onboarding. Align guides and offline regressions; live skill guidance remains pending.
+
 ## v0.0.83 - 2026-12-05 · 全部本地配置与恢复数据集中 / Centralize local configuration and recovery
 
 ### Changed / 变更

@@ -61,7 +61,7 @@ class Fake {
 '''
 
 FAKE = r'''
-import json, os, pathlib, sys
+import json, os, pathlib, sys, socket
 folder = pathlib.Path(os.environ['SETUP_FIXTURE'])
 state_path = folder/'state.json'
 state = json.loads(state_path.read_text(encoding='utf-8'))
@@ -95,7 +95,8 @@ if workspace is None:
 if args[:2] == ['workspace', 'get']:
     output(dict(id=workspace,slug='private' if workspace==private else 'team')); sys.exit(0)
 if args[:2] == ['runtime', 'list']:
-    values = [dict(id=runtime,name=state.get('runtime_name','runtime'),workspace_id=private,provider=state.get('provider','claude'))]
+    values = [dict(id=runtime,name=state.get('runtime_name','runtime'),workspace_id=private,provider=state.get('provider','claude'),
+                   daemon_id=runtime, device_info=socket.gethostname()+' runtime', metadata=dict(launched_by='desktop'))]
     if state.get('failure')=='runtime_duplicate': values.append(dict(id=label_id,name='runtime',workspace_id=private))
     output(values); sys.exit(0)
 if args[:3] == ['user','profile','get']:
@@ -108,6 +109,19 @@ if args[:2] == ['agent','list']:
     if state.get('failure') == 'late_auth':
         print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> forbidden',file=sys.stderr); sys.exit(3)
     output(state.get('agents',[])); sys.exit(0)
+if args[:2] == ['project','list']: output(state.get('projects',[])); sys.exit(0)
+if args[:2] == ['project','get']:
+    output(next(x for x in state.get('projects',[]) if x['id']==args[2])); sys.exit(0)
+if args[:2] == ['project','create']:
+    value=dict(id='cccccccc-cccc-cccc-cccc-cccccccccccc',workspace_id=workspace,
+               title=args[args.index('--title')+1],description=args[args.index('--description')+1])
+    state.setdefault('projects',[]).append(value); save(); output(value); sys.exit(0)
+if args[:3] == ['project','resource','list']:
+    output(state.get('project_resources',[])); sys.exit(0)
+if args[:3] == ['project','resource','add']:
+    value=dict(id=label_id,workspace_id=workspace,project_id=args[3],
+               resource_type=args[args.index('--type')+1],resource_ref=json.loads(args[args.index('--ref')+1]))
+    state.setdefault('project_resources',[]).append(value); save(); output(value); sys.exit(0)
 if args[:2] == ['agent','get']:
     output(next(x for x in state.get('agents',[]) if x['id']==args[2])); sys.exit(0)
 if args[:2] == ['agent','update']:
@@ -183,6 +197,15 @@ print('fixture bootstrap complete')
 
 
 class LocalSafetyTests(unittest.TestCase):
+    def test_project_selector_survives_the_printed_recovery_command(self):
+        args = wizard.parser().parse_args(['--project', 'Manual product', '--repo', 'product',
+                                           '--repo-url', 'https://github.com/example/product', '--bridge'])
+        obj = wizard.Wizard(args, self.root)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output): obj.run_hint()
+        self.assertIn("--project 'Manual product'", output.getvalue())
+        self.assertIn('--bridge', output.getvalue())
+        self.assertIn('--repo-url https://github.com/example/product', output.getvalue())
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='multica-setup-local-')
         self.addCleanup(self.tmp.cleanup)
@@ -309,7 +332,11 @@ class LocalSafetyTests(unittest.TestCase):
     def test_invalid_flags_fail_before_any_child(self):
         combinations=[['--start-bridge'],['--mode','run','--no-bridge','--start-bridge'],
                       ['--mode','status','--api-url',URL],['--mode','stop','--workspace',PRIVATE],
-                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive']]
+                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive'],
+                      ['--mode','auth','--repo','x'],['--mode','auth','--workspace','private'],
+                      ['--mode','auth','--start-daemon'],['--mode','discover','--cleanup'],
+                      ['--mode','discover','--runtime','x'],['--mode','discover','--bridge'],
+                      ['--mode','status','--non-interactive'],['--cleancache','--non-interactive']]
         for args in combinations:
             with self.subTest(args=args), patch.object(wizard,'run_child') as child,contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main_en(args,self.root),1)
@@ -372,7 +399,7 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','runtime_preflight.py','agent_args.py'):
+        for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         (self.sync/'multica_client.py').write_text('class MulticaError(Exception): pass\ndef runtime_skills_request_id(value): raise AssertionError("Inventory unavailable in offline fixture")\nclass MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
         for name in ('bridge.py','interface_setup.py','interface_skill.py'):
@@ -386,6 +413,8 @@ class NativeSetupTests(unittest.TestCase):
         child_refs.mkdir(parents=True)
         for suffix in ('zh_CN','en'):
             filename='interface-child.'+suffix+'.md'
+            shutil.copyfile(ROOT/'.agents/skills/multica-create-issue/references'/filename,child_refs/filename)
+            filename='intake-inference.'+suffix+'.md'
             shutil.copyfile(ROOT/'.agents/skills/multica-create-issue/references'/filename,child_refs/filename)
         (self.sync/'bootstrap_squad.py').write_text(BOOTSTRAP,encoding='utf-8')
         self.repo=self.folder/'产品 空格'; self.repo.mkdir()
@@ -412,6 +441,9 @@ class NativeSetupTests(unittest.TestCase):
     def reload(self): self.state=json.loads((self.folder/'state.json').read_text(encoding='utf-8'))
 
     def complete_context(self, repo, language='zh_CN'):
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True, capture_output=True, env=os.environ.copy())
+        subprocess.run(['git', '-C', str(repo), 'remote', 'add', 'origin', 'https://github.com/example/product'],
+                       capture_output=True, env=os.environ.copy())
         plan=project_setup.plan_completion(repo,language)
         values=dict(layout='backend',service='N/A: library without deployment',
                     ui_test_path='N/A: no browser UI',api_test_path='N/A: no API',unit_test='python -m unittest')
@@ -431,6 +463,49 @@ class NativeSetupTests(unittest.TestCase):
     def base(self,bridge=False):
         args=['--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,'--cli-path',str(self.cli)]
         return args+(['--bridge','--team-workspace','team'] if bridge else [])
+
+    def test_project_binding_roundtrip_manual_reuse_and_preview(self):
+        identifier = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+        self.state['projects'] = [dict(id=identifier, workspace_id=PRIVATE, title='Manual product', description='keep')]
+        self.save()
+        args = self.base(bridge=True) + ['--project', 'Manual product', '--repo-url', 'https://github.com/example/product']
+        preview = args[:]; preview[1] = 'dry-run'
+        before = self.snapshot(self.root)
+        result = self.run_setup(*preview)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual(self.snapshot(self.root), before)
+        result = self.run_setup(*args)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(len(self.state['projects']), 1)
+        self.assertEqual(self.state['projects'][0]['description'], 'keep')
+        self.assertEqual(len(self.state['project_resources']), 2)
+        self.assertEqual({x['resource_type'] for x in self.state['project_resources']}, {'github_repo', 'local_directory'})
+        self.assertEqual(json.loads((self.cache/'setup.local.json').read_text(encoding='utf-8'))['repo_urls'], ['https://github.com/example/product'])
+        self.assertEqual(json.loads((self.cache/'setup.local.json').read_text())['project_id'], identifier)
+        self.assertEqual(json.loads((self.cache/'bridge.local.json').read_text())['project_id'], identifier)
+        result = self.run_setup('--mode', 'run')
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(len(self.state['project_resources']), 2)
+
+    def test_running_legacy_bridge_blocks_new_project_before_remote_writes(self):
+        result = self.run_setup(*self.base(bridge=True))
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        config_path = self.cache/'bridge.local.json'
+        config = json.loads(config_path.read_text(encoding='utf-8')); config.pop('project_id')
+        config_path.write_text(json.dumps(config), encoding='utf-8')
+        cache_path = self.cache/'setup.local.json'
+        cached = json.loads(cache_path.read_text(encoding='utf-8')); cached.pop('project_id')
+        cache_path.write_text(json.dumps(cached), encoding='utf-8')
+        self.reload(); self.state['projects'] = []; self.state['project_resources'] = []; self.save()
+        before = (self.folder/'state.json').read_bytes()
+        api = wizard.load_bridge_module(ROOT)
+        with api.Lock(self.cache/'bridge.local.runtime/process.lock'):
+            result = self.run_setup('--mode', 'run')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Stop the bridge', result.stderr)
+        self.assertEqual((self.folder/'state.json').read_bytes(), before)
 
     def test_cached_legacy_agent_preference_never_mutates_custom_args_or_config(self):
         args = ['-c', 'custom_setting=true']
@@ -457,6 +532,9 @@ class NativeSetupTests(unittest.TestCase):
         (self.cache / 'setup.local.json').replace(legacy_selection)
         (self.cache / 'preflight.local.json').replace(legacy_report)
         (self.cache / 'config.local.json').replace(self.sync / 'config.local.json')
+        (self.cache/'project-bindings.local.json').unlink()
+        (self.cache/'project-bindings.runtime/process.lock').unlink()
+        (self.cache/'project-bindings.runtime').rmdir()
         self.cache.rmdir()
         selection_before, report_before = legacy_selection.read_bytes(), legacy_report.read_bytes()
         result = self.run_setup('--mode', 'dry-run')
@@ -525,7 +603,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertFalse((self.folder/'bootstrap.jsonl').exists())
         text = errors.getvalue()
         self.assertIn('agent discovery', text)
-        self.assertIn('rerun setup', text)
+        self.assertIn('run --mode auth', text)
         self.assertNotIn('OTHER_ACCOUNT_FAKE_TOKEN', text)
         self.assertNotIn('<tool_call>', text)
 
@@ -614,6 +692,103 @@ class NativeSetupTests(unittest.TestCase):
                 self.assertEqual(self.snapshot(self.root), before)
                 self.assertEqual((self.repo/'MULTICA.md').read_bytes(), self.product_context)
                 self.assertFalse((self.folder/'bootstrap.jsonl').exists())
+
+    def test_auth_only_masks_token_and_returns_without_target_or_product_setup(self):
+        env = dict(self.env); env.pop('MULTICA_API_TOKEN')
+        (self.cache/'setup.local.json').write_text('{not a target selection}', encoding='utf-8')
+        (self.repo/'MULTICA.md').unlink()
+        before = self.snapshot(self.root)
+        output = io.StringIO()
+        args = ['--mode', 'auth', '--api-url', URL, '--cli-path', str(self.cli)]
+        with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch('builtins.input', side_effect=AssertionError('No menus in auth')), \
+                patch.object(wizard.getpass, 'getpass', return_value=TOKEN) as token, \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(main_en(args, self.root), 0)
+        token.assert_called_once_with('Multica API Token (masked, q to cancel): ')
+        self.assertIn('Return to your coding agent', output.getvalue())
+        self.assertNotIn(TOKEN, output.getvalue())
+        saved = json.loads((self.cache/'config.local.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved, dict(api_token=TOKEN, base_url=URL))
+        after = self.snapshot(self.root); del after['.cache/config.local.json']
+        self.assertEqual(after, before)
+        self.assertFalse((self.repo/'MULTICA.md').exists())
+        self.assertFalse((self.folder/'bootstrap.jsonl').exists())
+        self.assertEqual(self.calls(), [['--version'], ['workspace', 'list', '--output', 'json']])
+        # Headless repeat validates saved authentication without prompts or writes.
+        old = (self.cache/'config.local.json').read_bytes()
+        result = self.run_setup(*args, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.cache/'config.local.json').read_bytes(), old)
+
+    def test_auth_replacement_preserves_settings_and_cancel_or_missing_auth_write_nothing(self):
+        env = dict(self.env); env.pop('MULTICA_API_TOKEN')
+        path = self.cache/'config.local.json'
+        args = ['--mode', 'auth', '--api-url', URL, '--cli-path', str(self.cli)]
+        path.write_text(json.dumps(dict(api_token='REJECTED_FAKE_TOKEN', base_url=URL, keep=7)))
+        before = self.snapshot(self.root)
+        for interactive, replacement, expected in ((False, None, 1), (True, 'q', 130), (True, TOKEN, 0)):
+            with self.subTest(interactive=interactive, replacement=replacement), \
+                    patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=interactive), \
+                    patch('builtins.input', side_effect=AssertionError('No menus in auth')), \
+                    patch.object(wizard.getpass, 'getpass', side_effect=[replacement]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main_en(args, self.root), expected)
+            if expected:
+                self.assertEqual(self.snapshot(self.root), before)
+        self.assertEqual(json.loads(path.read_text()), dict(api_token=TOKEN, base_url=URL, keep=7))
+        path.unlink()
+        before = self.snapshot(self.root)
+        result = self.run_setup(*args, env=env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('--mode auth', result.stderr)
+        self.assertEqual(self.snapshot(self.root), before)
+
+    def test_discover_returns_safe_candidates_without_prompts_caches_or_writes(self):
+        self.state.update(workspace_name=TOKEN+'\x1b unsafe', runtime_name='Codex local', provider='codex')
+        self.save()
+        (self.cache/'setup.local.json').write_text('{invalid unrelated cache}')
+        before = self.snapshot(self.root)
+        args = ['--mode', 'discover', '--cli-path', str(self.cli)]
+        for extra in ([], ['--workspace', 'private']):
+            output = io.StringIO()
+            with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                    patch('builtins.input', side_effect=AssertionError('No menus in discovery')), \
+                    patch.object(wizard.getpass, 'getpass', side_effect=AssertionError('No Token prompt in discovery')), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(main_en(args+extra, self.root), 0)
+            data = json.loads(output.getvalue())
+            self.assertEqual(data['workspaces'][0]['name'], '[redacted] unsafe')
+            self.assertNotIn(TOKEN, output.getvalue())
+            if extra:
+                self.assertEqual(data['workspace_id'], PRIVATE)
+                self.assertEqual(data['runtimes'], [dict(id=RUNTIME, name='Codex local', provider='codex')])
+            else:
+                self.assertNotIn('runtimes', data)
+            self.assertEqual(self.snapshot(self.root), before)
+        result = self.run_setup(*args, '--workspace', 'stale')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.snapshot(self.root), before)
+        self.assertTrue(all(not any(word in call for word in ('create', 'update', 'start', 'assign')) for call in self.calls()))
+
+    def test_noninteractive_run_never_prompts_even_with_tty(self):
+        args = self.base()+['--non-interactive']
+        (self.repo/'MULTICA.md').unlink()
+        with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch('builtins.input', side_effect=AssertionError('No menus')), \
+                patch.object(wizard.getpass, 'getpass', side_effect=AssertionError('No Token prompt')), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main_en(args, self.root), 0)
+        self.assertIn('PENDING', (self.repo/'MULTICA.md').read_text(encoding='utf-8'))
+        # An omitted ambiguous selection must fail before any setup writes.
+        (self.cache/'setup.local.json').unlink()
+        index = args.index('--workspace'); del args[index:index+2]
+        before = self.snapshot(self.root)
+        with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=True), \
+                patch('builtins.input', side_effect=AssertionError('No menus')), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main_en(args, self.root), 1)
+        self.assertEqual(self.snapshot(self.root), before)
 
     def test_root_help_is_complete_and_read_only_with_hostile_env_and_corrupt_settings(self):
         for path in (self.cache/'config.local.json',self.cache/'setup.local.json',self.cache/'bridge.local.json'):
@@ -1090,7 +1265,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertNotIn('execution_ready=false',result.stdout)
         self.assertNotIn('Installation complete',result.stdout)
         self.assertNotIn('Next steps',result.stdout)
-        self.state.pop('failure'); self.save()
+        self.reload(); self.state.pop('failure'); self.save()
         output,errors=io.StringIO(),io.StringIO()
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
                 patch('builtins.input',side_effect=AssertionError('retry must not prompt')) as inputs, \

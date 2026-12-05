@@ -10,6 +10,19 @@
 
 设置完成后直接看[日常使用说明](#设置完成后日常怎么用)：独立模式通常不用终端命令，关联模式按需启动桥接、逐条接入任务，不必每天重新设置。
 
+## 产品 Project 与仓库关联
+
+统一 setup 会在执行工作区创建或复用一个 Multica Project，并关联产品仓库；多个 `--repo` 归入同一产品 Project。`--project` 接受精确名称或 UUID，省略时优先缓存，否则使用首个产品目录名（去掉末尾 `.git`）。同名歧义、归档或失效 ID 会阻塞，不自动创建替代项目。
+
+每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project；接口 skill 用父任务 `project_id` 创建子任务并回读，源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
+
+```sh
+python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
+python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
+```
+
+`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有桥接增加 Project 绑定前先停止桥接；只有没有映射的旧 v2 配置可升级，非空映射或不同绑定需人工核对，不自动移动旧任务。初始化成功不代表实际模型执行通过。
+
 ## 先选工作区模式
 
 | 模式 | 任务在哪创建与执行 | 适用情况 |
@@ -109,6 +122,8 @@ flowchart TB
 
 它会代读项目与测试配置、分析上下文缺口并调用下方统一入口，保留已有声明与缓存；未知事实保留 `PENDING`，Token 仍由本机隐藏输入，G0/G4 仍由人类确认。此 skill 用于宿主引导，不绑定到产品小队；真实接入验证待完成，范围见 [ROADMAP](./ROADMAP.md)。
 
+使用 skill 时，终端仅承担缺失 Token 的隐藏输入：在模板库根目录执行 `python multica-setup.py --mode auth`（或 `uv run multica-setup.py --mode auth`），验证并保存后即退出。工作区、runtime、项目事实及桥接选择均由 Agent 在对话中引导；Agent 用 `--mode discover` 查询候选，再传入 selector 并以 `--mode run --non-interactive` 执行。`discover --workspace '<WORKSPACE_SELECTOR>'` 会核验执行区并返回其 runtime 候选 JSON，不写配置、不采用旧选择缓存。自建 API / CLI 保留相同 `--api-url` / `--cli-path`；Token 不放进参数。
+
 skill 完成初始化后，若尚未关联团队工作区且本次未明确选择，会主动询问“现在关联 / 暂不关联”；确认后才继续配置团队区到个人执行区的桥接，不自动启动服务或接入任务。已有经核验的关联不重复询问。
 
 ## 推荐：统一入口
@@ -132,7 +147,7 @@ uv run multica-setup.py --mode run --output-lang en
 uv run multica-setup.py --output-lang en --help
 ```
 
-`run` 在交互式终端中会自动询问缺失信息。已有配置直接复用；重定向输入、CI 等非终端环境不自动提问，缺少认证或目标选择时退出并报告，项目未知事实可保留待确认。
+直接运行 `run` 在交互式终端中会自动询问缺失信息；使用 skill 时由 Agent 加 `--non-interactive` 禁用全部终端提问。已有配置直接复用；重定向输入、CI 等非终端环境不自动提问，缺少认证或目标选择时退出并报告，项目未知事实可保留待确认。
 
 这一条命令完成首次设置：复用当前 Python，并从 PATH 查找 CLI（Windows 也查找 Desktop 附带 CLI），收集缺失信息，自动建队、初始化项目并保存选择。按终端提示操作即可。
 

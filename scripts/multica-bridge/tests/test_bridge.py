@@ -83,6 +83,8 @@ class FakeCLI:
         if args[:2] == ["issue", "create"]:
             new = issue(MIRROR, PRIVATE, assignee_id=None, assignee_type=None,
                         description=body, labels=[], identifier="PRIVATE-1")
+            if '--project' in args:
+                new['project_id'] = args[args.index('--project') + 1]
             self.records[PRIVATE].append(new)
             if self.fail == "create":
                 self.fail = None

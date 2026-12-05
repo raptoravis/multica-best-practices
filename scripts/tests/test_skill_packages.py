@@ -29,6 +29,23 @@ def package(path):
 
 
 class SkillPackageTests(unittest.TestCase):
+    def test_control_plane_scope_keeps_complete_local_delivery_and_independent_gates(self):
+        for language in ('zh_CN', 'en_US'):
+            for role, name in (('tester', 'multica-test-t1-design'), ('tester', 'multica-test-orchestration'),
+                               ('reviewer', 'multica-review-test')):
+                text = (ROOT/'templates'/language/'skills'/role/name/'SKILL.md').read_text(encoding='utf-8')
+                self.assertIn('CONTROL_PLANE_READONLY_V1', text)
+                self.assertIn('G0/G4', text)
+                self.assertIn('UNOBSERVED', text)
+                self.assertIn('BLOCKED', text)
+                if language == 'zh_CN':
+                    self.assertIn('完整用例 Markdown / JSON', text)
+                    self.assertIn('非产出者仍须独立评审', text)
+                    self.assertIn('其他业务任务继续遵循', text)
+                else:
+                    self.assertIn('complete case Markdown/JSON', text)
+                    self.assertIn('non-producer still independently reviews', text)
+                    self.assertIn('Other business tasks retain', text)
     def test_python_resolves_flat_grouped_and_explicit_roots_and_rejects_ambiguity(self):
         for resolver in PYTHON_RESOLVERS:
             with self.subTest(resolver=str(resolver)), tempfile.TemporaryDirectory() as directory:

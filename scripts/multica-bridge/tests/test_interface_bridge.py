@@ -34,6 +34,8 @@ class InterfaceCLI(FakeCLI):
         self.intake_bindings = [self.intake_skill]
 
     def call(self, workspace, args, body=None, raw=False):
+        if args[:2] == ['project', 'get']:
+            return copy.deepcopy(self.project)
         if args[:2] == ['skill', 'get']:
             self.calls.append((workspace, args, body))
             return copy.deepcopy(self.intake_skill)
@@ -77,10 +79,79 @@ class InterfaceCLI(FakeCLI):
                       assignee_id=V2["routes"][route]["squad_id"], status=status, identifier="PRIVATE-CHILD",
                       description="<!-- multica-interface:v1:%s:execution -->\n\nFull task and acceptance criteria" % MIRROR)
         self.records[PRIVATE].append(child)
+        if parent.get('project_id'):
+            child['project_id'] = parent['project_id']
         return child
 
 
 class InterfaceBridgeTests(unittest.TestCase):
+    def project_worker(self):
+        identifier = str(bridge.uuid.UUID(int=71))
+        self.cli.project = dict(id=identifier, workspace_id=PRIVATE, title='Private product')
+        value = dict(copy.deepcopy(V2), project_id=identifier)
+        return bridge.Bridge(value, self.runtime, self.cli)
+
+    def test_mirror_and_execution_child_share_fixed_project(self):
+        worker = self.project_worker()
+        worker.cycle()
+        parent = self.cli.records[PRIVATE][0]
+        self.assertEqual(parent['project_id'], worker.config['project_id'])
+        self.assertIn('Fixed execution project_id', parent['description'])
+        child = self.cli.dispatch()
+        worker.cycle()
+        self.assertEqual(child['project_id'], parent['project_id'])
+        child['project_id'] = str(bridge.uuid.UUID(int=72))
+        with self.assertRaisesRegex(bridge.BridgeError, 'Project'):
+            worker.cycle()
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_changed_parent_project_blocks_recovery_and_assignment(self):
+        worker = self.project_worker()
+        worker.cycle()
+        self.cli.records[PRIVATE][0]['project_id'] = None
+        with self.assertRaisesRegex(bridge.BridgeError, 'Project'):
+            worker.cycle()
+        self.assertEqual(len(self.cli.records[PRIVATE]), 1)
+
+    def test_bug_fix_child_also_inherits_execution_project(self):
+        worker = self.project_worker()
+        worker.cycle()
+        child = self.cli.dispatch('bug_fix')
+        worker.cycle()
+        self.assertEqual(child['project_id'], worker.config['project_id'])
+        self.assertEqual(child['assignee_id'], worker.config['routes']['bug_fix']['squad_id'])
+
+    def test_archived_or_foreign_execution_project_blocks_creation(self):
+        for change in (dict(archived_at='now'), dict(workspace_id=TEAM)):
+            worker = self.project_worker()
+            self.cli.project.update(change)
+            with self.assertRaisesRegex(bridge.BridgeError, 'Project'):
+                worker.cycle()
+            self.assertEqual(self.cli.records[PRIVATE], [])
+
+    def test_project_change_changes_v2_fingerprint_but_legacy_is_unchanged(self):
+        worker = self.project_worker()
+        self.assertNotEqual(bridge.identity(V2), bridge.identity(worker.config))
+        legacy = dict(CONFIG)
+        expected = hashlib.sha256(json.dumps([legacy[k] for k in
+            ('team_workspace_id', 'private_workspace_id', 'member_id', 'agent_id', 'label')]).encode()).hexdigest()
+        self.assertEqual(bridge.identity(legacy), expected)
+
+    def test_project_config_is_v2_only_and_requires_a_real_id(self):
+        path = Path(self.temp.name) / 'bridge.local.json'
+        for value in (dict(CONFIG, project_id=str(bridge.uuid.UUID(int=71))), dict(V2, project_id='not-an-id')):
+            bridge.atomic_json(path, value)
+            with self.assertRaises(bridge.BridgeError): bridge.config_load(path)
+        worker = self.project_worker()
+        bridge.atomic_json(path, worker.config)
+        self.assertEqual(bridge.config_load(path)['project_id'], worker.config['project_id'])
+
+    def test_fixed_project_identity_cannot_leak_in_public_feedback(self):
+        worker = self.project_worker()
+        worker.cycle()
+        parent = self.cli.records[PRIVATE][0]
+        self.assertFalse(worker.safe_public('Progress ' + worker.config['project_id'], parent, {}))
+
     def test_changed_interface_contract_blocks_dispatch_without_overwriting_arguments(self):
         for change in (dict(instructions='unowned'), dict(permission_mode='workspace'),
                        dict(custom_args=['--preserve']), dict(custom_args='malformed'),
@@ -180,7 +251,9 @@ class InterfaceBridgeTests(unittest.TestCase):
         self.make().cycle()
         text = self.cli.records[PRIVATE][0]["description"]
         self.assertIn("Explicit source task type/labels precede semantic inference", text)
-        self.assertIn("ask if ambiguous", text)
+        self.assertIn('INTAKE_INFERENCE_V1', text)
+        self.assertIn('missing fields alone do not mean BLOCKED', text)
+        self.assertIn("Ask only about consequential ambiguity", text)
         self.assertIn("G0/G4", text)
         self.assertIn("bug_fix", text)
         self.assertNotIn("bridge_route=development", text)
@@ -342,6 +415,18 @@ class InterfaceBridgeTests(unittest.TestCase):
         self.assertEqual(len(self.cli.keys), 4)
         self.assertFalse(self.public_writes())
         self.assertEqual(self.cli.records[TEAM][0]["status"], "todo")
+
+    def test_resumed_child_wakes_interface_once_without_completing_source(self):
+        child = self.initialize(status='blocked')
+        self.make().cycle()
+        original = len(self.entry()['notifications'])
+        child['status'] = 'in_progress'
+        self.make().cycle()
+        self.make().cycle()
+        self.assertEqual(len(self.entry()['notifications']), original + 1)
+        self.assertTrue(any(k.endswith(':in_progress') for k in self.entry()['notifications']))
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertFalse(self.public_writes())
 
     def test_final_response_and_status_loss_recover_without_echo(self):
         self.initialize()

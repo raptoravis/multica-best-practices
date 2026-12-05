@@ -144,11 +144,14 @@ def prepare(folder, known=True):
     root, product, caller = (folder / name for name in ('模板 repo', '产品 repo', '调用目录'))
     for path in (root, product, caller):
         path.mkdir(parents=True)
+    subprocess.run(['git', 'init', '-q', str(product)], check=True, capture_output=True, env=os.environ.copy())
+    subprocess.run(['git', '-C', str(product), 'remote', 'add', 'origin', 'https://github.com/example/audit-product'],
+                   check=True, capture_output=True, env=os.environ.copy())
     files = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
                                     cwd=ROOT).decode('utf-8').split('\0')
     # Source-only checks must include the new helper before it is committed.
     files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py',
-                  'scripts/multica-sync/setup_cleanup.py'])
+                  'scripts/multica-sync/setup_cleanup.py', 'scripts/multica-sync/project_binding.py'])
     for name in sorted(set(filter(None, files))):
         source = ROOT / name
         if source.is_file():
@@ -168,7 +171,7 @@ def prepare(folder, known=True):
 def hashes(root, product):
     paths = {'product/MULTICA.md': product / 'MULTICA.md'}
     for name in ('.cache/config.local.json', '.cache/setup.local.json',
-                 '.cache/bridge.local.json', '.cache/preflight.local.json'):
+                 '.cache/bridge.local.json', '.cache/preflight.local.json', '.cache/project-bindings.local.json'):
         if (root / name).exists():
             paths[name] = root / name
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
@@ -225,7 +228,7 @@ def verify_case(folder, cli, bridge, known=True):
         if not known and (not any(item.startswith('unit_test:') for item in context['issues'])
                           or (product / 'tests').exists()):
             raise RuntimeError('Unknown testing facts were falsely resolved.')
-        if len(before_files) != (5 if bridge else 4):
+        if len(before_files) != (6 if bridge else 5):
             raise RuntimeError('First run did not save the expected configuration files.')
         env.pop('MULTICA_API_URL')
         env.pop('MULTICA_CLI_PATH')

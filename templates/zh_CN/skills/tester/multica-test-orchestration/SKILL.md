@@ -1,7 +1,7 @@
 ---
 name: multica-test-orchestration
 description: Tester T1/T2/T3 编排与门禁：子 skill 路由、Issue 评论拼接材料、BLOCKED 中断名单。整合 acceptance-verifier-squad；@Tester 首选挂载。
-version: 1.0.0
+version: 1.0.1
 metadata:
   orchestrates:
     - multica-test-t1-design
@@ -18,6 +18,20 @@ metadata:
 你对「需求到底实现没有」负责。测试左移，分 **T1 / T2 / T3**。T3 必须等待 DevOps **G2.5 PASS** 后再执行自动化。
 
 > **本 skill 不属于 T1/T2/T3 任一阶段**，是跨阶段编排入口：路由、评论拼接、BLOCKED、T3 合并裁决。整合自 `acceptance-verifier-squad`；方法细节在各 `-t1`/`-t2`/`-t3` 子 skill。
+
+
+## 控制面只读检查的任务内交付
+
+CONTROL_PLANE_READONLY_V1
+
+仅当用户明确限定为桥接 / 派发 / 任务记录等控制面只读检查，排除业务实现、产品自动化、配置修改与部署，且 Leader 已记录范围和适用门禁时，使用此分支；它优先于下文及附件中针对产品测试的外部发布示例。
+
+- 完整用例 Markdown / JSON、步骤与预期、AC 追溯、版本号及真实 CLI --help 依据可作为当前 Issue 附件交付，以任务 / 评论 / 附件的稳定引用定位。不要求为此额外开通 Confluence、JIRA、Apifox 或生成 XMind，不进行未授权的外部发布；完整内容与独立评审不能省略。
+- 只读命令依据可来自当前已安装 CLI 的 --help；不执行产品命令时，不把产品测试路径、产品部署或不存在的产品变更作为本控制面检查的前置。产品上下文存在则读取可访问证据；不能把运行目录缺少文件说成产品没有该文件。
+- 非产出者仍须独立评审用例及检查证据，必要时 Block / Revise；生产者不能批准自己。T1 审核不是实际执行通过。控制面 CLI 检查不冒充产品 T3 自动化、G2.5 PASS、完整宿主隔离验证或业务验收。
+- 只核验当前任务凭据允许读取的记录。权限、可见性或审计覆盖不足的项保持 UNOBSERVED / BLOCKED 并说明限制，不能靠放宽范围或自述判 PASS。G0/G4 与既有派发 / 恢复身份保留，不能提前完成源任务。
+
+其他业务任务继续遵循下文产品测试、团队平台及导入授权规则；此分支不是通用跳门禁开关。
 
 ## Platform 协作
 

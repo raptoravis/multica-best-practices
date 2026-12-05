@@ -69,14 +69,29 @@ python scripts/multica-sync/project_setup.py --repo '<PRODUCT_REPO>' --mode dry-
 用户要求完成设置时，简述将修改各产品仓的 `MULTICA.md`、保存被 Git 忽略的本地设置并同步所选工作区的双队，然后执行；已有授权与可靠事实不重复确认。仅要求分析 / 预览时保持只读，交付缺口与建议。
 
 ```sh
-python multica-setup.py --mode run --repo '<PRODUCT_REPO>'
+python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --workspace '<WORKSPACE_SELECTOR>' --runtime '<RUNTIME_SELECTOR>'
 ```
 
 复用已验证且与本次目标一致的认证、工作区和 runtime；唯一有效候选可自动选择。多个候选只让用户选择有意义的名称，自己映射 selector，不要求用户查 UUID 或编辑 JSON。保留已选 Starter / 语言；新设置默认沿用快速上手的普通开发队与修复队。桥接按用户需求显式选择，不顺带启用后台或接入任务。
 
-终端语言 `--output-lang chs/en` 与模板语言 `--language zh_CN/en_US` 独立，改变显示语言不重置缓存的模板语言。预览退出 `2` 时，优先复用入口给出的恢复命令，保留本次桥接开关、自建 API、语言和显式目标参数，核对 shell 引用，不让用户重新拼参数。
+终端语言 `--output-lang chs/en` 与模板语言 `--language zh_CN/en_US` 独立，改变显示语言不重置缓存的模板语言。预览退出 `2` 时，恢复命令只作为参数保留依据；由你补齐 selector 并加 `--non-interactive` 后执行，保留本次桥接开关、自建 API、语言和显式目标参数，核对 shell 引用，不让用户重新拼参数或到终端选菜单。
 
-**非交互环境**：不要假定 `run` 会弹出问答。先消化非密答案并使用 `--repo` / `--workspace` / `--runtime` 等现有 selector；缺认证时只引导一次本机交互式终端的隐藏 Token 输入或本机秘密配置，完成后继续。复用入口的安全凭据读取，不打印凭据文件 / 环境变量，不把 Token 放进对话、命令参数、报告或 Git 文件。缺模型授权 / runtime 时说明具体待完成动作，不能用 `--agent codex` 替代 runtime 选择或安装。
+**对话引导与认证分离（包括有终端的宿主）**：所有非密选择由你在 coding agent 对话内引导。缺少认证或凭据被拒绝时，只让用户在本机终端执行下面的认证命令；它仅隐藏输入、验证并保存 Token 后退出，不进入产品事实、工作区或 runtime 菜单。按需附加已确认的 `--api-url` / `--cli-path` / `--output-lang`，不要附加 `--repo`、工作区或初始化参数，也不要把完整 `--mode run` 当作输入 Token 的命令交给用户。
+
+```sh
+python multica-setup.py --mode auth
+```
+
+用户完成认证后，由你继续执行只读查询（不打印凭据或原始 CLI 输出）：
+
+```sh
+python multica-setup.py --mode discover
+python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
+```
+
+第一条返回工作区候选 JSON；先复用与本次产品一致且已验证的选择，多个合理候选时在对话中让用户选名称。第二条核验所选执行区并返回 runtime 候选（含 provider），再按同样方式决定 runtime；桥接团队区也从候选中选择，须与执行区不同。查询保留同一 API / CLI 参数；不读取 Token 值、不手工拼接带凭据的原生命令。`discover` 不使用旧选择缓存，以免把其他产品的目标当成本次默认；认证不会保存任何目标选择。
+
+随后由你传入 `--repo` / `--workspace` / `--runtime`（桥接时加 `--bridge --team-workspace`）并使用 `--non-interactive` 执行统一入口，即使工具提供 TTY 也不进入菜单。缺少候选就继续调查或在对话中问必要问题，不能退回让用户运行完整设置。项目事实仍按证据交接流程补齐，未知可保留 `PENDING`。复用入口的安全凭据读取，不打印凭据文件 / 环境变量，不把 Token 放进对话、命令参数、报告或 Git 文件。缺模型授权 / runtime 时说明具体待完成动作，不能用 `--agent codex` 替代 runtime 选择或安装。
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
@@ -85,6 +100,8 @@ python multica-setup.py --mode run --repo '<PRODUCT_REPO>'
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
 ## 交付与开工分开核验
+
+统一 setup 同时在执行工作区创建或复用 Multica Project，并关联产品仓库；它与本地 `MULTICA.md` 初始化是两步。一次 setup 对应一个产品 Project，重复 `--repo` 表示该产品的多仓；用 `--project <精确名称或 UUID>` 复用手工项目，省略时优先缓存，否则取首个产品目录名。同名歧义、归档或失效 ID 停止，不重建替代。每仓同时核验 URL 与实际目录：`--repo` 传目录，`--repo-url` 传无凭据 GitHub URL，重复时按顺序配对；URL 默认缓存 / origin，缺失需补齐，和有效 origin 冲突时阻塞。两种资源同时关联并回读，本地目录需同机 runtime，Git 工作区使用 worktree；保留已有资源与模式。交付需报告实际 Project 与仓库关联。未知创建结果从 `.cache/project-bindings.local.json` 恢复，不盲目重试；cleancache 保留此记录，cleanup 不删除 Project 或仓库资源。镜像固定归入该 Project，子任务继承父 Project。旧桥接新增 Project 前先停桥接；非空旧映射或不同 Project 需显式核对，不自动移动任务。
 
 初始化完成后运行只读入口复查，核对实际选中的仓库 / 工作区 / runtime、双队、绑定和本地预检报告；检查每仓 `MULTICA.md` 的必需字段及未决项。无新证据且上下文已完整时，重复操作应保留文件字节，不重复询问。辅助脚本 `--mode check` 退出 `2` 会保留整体 `BLOCKED`，需读取 `context.status` 与具体缺口，不能把它笼统当作初始化失败；统一入口退出码按 QUICK-START 解释。
 

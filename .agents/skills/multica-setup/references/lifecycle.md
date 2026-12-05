@@ -26,6 +26,10 @@ Run from the template-library root, replace APP-123 with the real task key/UUID 
 
 ## 关联选择的后续动作 / Follow up on the association choice
 
+以下桥接配置步骤仍由宿主在对话中引导：用 `--mode discover` 查询候选，在对话内确定团队区，再给设置命令附加 `--non-interactive` 和已核验的 repo / workspace / runtime / team-workspace selector 后自行执行，不将完整设置菜单交给用户。缺认证只交付 `--mode auth`，保留相同 API / CLI 参数。
+
+The host also guides the bridge configuration below in chat: query candidates with `--mode discover`, resolve the team workspace in chat, then execute setup with `--non-interactive` and validated repo/workspace/runtime/team-workspace selectors. Do not hand users full setup menus. For missing authentication, hand off only `--mode auth`, retaining matching API/CLI arguments.
+
 初始化后的“现在关联”答复仅授权配置团队区到当前个人执行区的桥接，不同时授权启动服务、原生登录或任务 opt-in。保留已有仓库、个人区和 runtime 选择；发现并核对不同于个人区的团队来源工作区，再通过 `--mode run --bridge` 配置。已有固定路线不悄悄改派，用户若要更换须明确指出目标并处理原映射。配置完成后报告实际关联的两区和服务状态，按需询问下一步，不自动启动。
 
 The post-initialization “Associate now” answer authorizes team-to-current-private bridge configuration only, not service startup, native login or task opt-in. Preserve existing repository, private-workspace and runtime selections; discover and validate a team source workspace distinct from the private one, then configure through `--mode run --bridge`. Do not silently retarget fixed routes; a requested change needs an explicit target and handling of the existing mapping. Report the actual workspace pair and service state afterward, asking about a next step when needed rather than starting services automatically.

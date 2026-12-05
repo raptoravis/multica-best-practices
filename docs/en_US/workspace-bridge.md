@@ -6,6 +6,15 @@ Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routin
 
 Preserve Squad G0/G4, independent verification and review. G4 still requires human acceptance or explicit authorization, with `in_review` while waiting. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
 
+
+For short tasks, the Agent fills the template from the title, labels, accessible context and replies, deriving minimal scope, observable acceptance and explicit inference evidence without a user form. An explicit bridge test can use the fixed development route for no-code workflow checks; clear goals with missing details permit bounded read-only investigation first. Ask one question only for consequential ambiguity in scope, route, permissions or acceptance; inference never approves human gates or proves verification.
+
+## Execution Project
+
+Each repository requires both its URL and actual local directory: `--repo` supplies the directory and `--repo-url` supplies a credential-free GitHub URL, paired in order when repeated. Reuse cached URLs or Git origin by default; missing URLs must be supplied and mismatches with a valid origin block setup. Attach and read back both github_repo and local_directory resources. Bind directories only to a verified same-device runtime daemon, using worktree for Git working trees and in_place otherwise; preserve existing resources/modes. Mirrors explicitly use the fixed execution Project; the interface skill creates children using the parent project_id with read-back. Team Project UUIDs are never copied across workspaces. One bridge configuration represents one product, without name-based cross-product routing.
+
+Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before adding a Project binding to an old bridge; only empty v2 mappings can be upgraded. Nonempty mappings or changed bindings require reconciliation without moving old tasks. Setup success does not establish actual model execution.
+
 ## Recommended v2 setup and operation
 
 For fewer manual steps, run `python multica-setup.py --mode run --bridge --output-lang en --language en_US` at this template library's root. It shares one Token and validated selections while explicitly composing development/fix bootstrap and interface setup; standalone interface setup below still does not bootstrap Squads. Use unified `--mode status|start|stop` and `--mode opt-in --issue '<TEAM-ISSUE-ID>'`. Opt-in checks current membership and active-task ownership, preserves status and labels last; calls are not transactional. StartDaemon starts a process without proving workspace monitoring, model authentication or actual-host isolation. See the [unified setup guide](../../QUICK-START.en.md#recommended-unified-setup).

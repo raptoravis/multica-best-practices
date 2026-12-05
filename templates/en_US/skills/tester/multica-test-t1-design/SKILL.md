@@ -1,7 +1,7 @@
 ---
 name: multica-test-t1-design
-description: T1 test design—AC↔design traceability, case templates and coverage self-check, Confluence master copy, XMind/JIRA after passphrase, Apifox scenarios and e2e planning. Integrates ac-design-trace + test-case-generator-squad.
-version: 3.3.0
+description: T1 test design—AC↔design traceability, case templates and coverage self-check, Confluence master copy, XMind/JIRA after passphrase, Apifox scenarios and e2e planning. Integrates ac-design-trace + test-case-generator-squad. Control-plane read-only checks support full task-local attachments.
+version: 3.3.1
 metadata:
   orchestrates:
     - multica-platform-jira
@@ -14,6 +14,20 @@ metadata:
 ---
 
 # Test Design (T1 Test Design · Content + Landing)
+
+
+## Task-local delivery for control-plane read-only checks
+
+CONTROL_PLANE_READONLY_V1
+
+Use this branch only for an explicitly bounded bridge/dispatch/task-record check excluding business implementation, product automation, configuration changes and deployment, with scope and applicable gates recorded by the Leader. It takes precedence over product-test external-publication examples below and in attachments.
+
+- Deliver complete case Markdown/JSON, steps/expected results, AC traceability, version and real installed CLI --help evidence as current-Issue attachments with stable task/comment/attachment references. Do not require extra Confluence, JIRA, Apifox setup or XMind generation and do not publish externally without authorization. Complete content and independent review remain mandatory.
+- Installed CLI --help may establish read-only command syntax. A check executing no product commands must not require product test paths, deployment or nonexistent product changes. Read accessible product context when present; absence from a run directory is not proof that the product lacks the file.
+- A non-producer still independently reviews cases and evidence and may Block/Revise. Producers cannot approve their own work. T1 review is not execution success. Control-plane CLI checks never represent product T3 automation, G2.5 PASS, full host-isolation verification or business acceptance.
+- Read only records allowed by current task credentials. Insufficient permissions, visibility or audit coverage remain UNOBSERVED/BLOCKED with explicit limits, never PASS through wider access or self-report. Preserve G0/G4, dispatch/recovery identities and source completion gates.
+
+Other business tasks retain the product-testing, team-platform and import-authorization rules below; this is not a general gate-bypass switch.
 
 ## Position
 

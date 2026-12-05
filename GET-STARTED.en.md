@@ -20,6 +20,11 @@ Follow the prompts for required authorization and choices. The remaining section
 
 Let `multica-setup` investigate product repositories, fill evidenced configuration and perform setup. You normally provide the repository location, complete required account authorization and answer questions the repository cannot resolve.
 
+Unified setup creates or reuses one Multica Project in the execution workspace and attaches product repositories. Repeated `--repo` belongs to that product Project. `--project` accepts an exact title or UUID; otherwise reuse cache or the first product directory name without a trailing `.git`. Ambiguous titles, archived or stale IDs block rather than create replacement Projects. Tell the Agent the existing Project title so it can verify identity and pass `--project`; see [Project binding](./QUICK-START.en.md#product-project-and-repository-binding).
+
+
+For short tasks, the Agent fills the template from the title, labels, accessible context and replies, deriving minimal scope, observable acceptance and explicit inference evidence without a user form. An explicit bridge test can use the fixed development route for no-code workflow checks; clear goals with missing details permit bounded read-only investigation first. Ask one question only for consequential ambiguity in scope, route, permissions or acceptance; inference never approves human gates or proves verification.
+
 ## 1. Open this template repository in your Agent
 
 Clone this template repository with Git and open it in an Agent tool supporting project-local skills. Keep its full source and `.git` metadata: the skill calls repository scripts, and local configuration persistence verifies Git ignore rules. Copying only `SKILL.md` is insufficient.
@@ -46,9 +51,11 @@ Preserve valid existing configuration. Report remaining gaps and the smallest ne
 
 The Agent reads repository documentation, project/test configuration and required facts. By default it installs development and fix Squads and creates or completes each product repository's `MULTICA.md`. You do not need to fill JSON, find UUIDs or run a chain of scripts yourself.
 
-Choose workspaces, runtimes or test ownership only when the Agent cannot determine them. Answer “defer” for unknown project facts; these remain `PENDING`. Missing tests do not become passing tests.
+Choose workspaces, runtimes or test ownership in chat only when the Agent cannot determine them. The Agent passes settings as arguments without terminal menus. Answer “defer” for unknown project facts; these remain `PENDING`. Missing tests do not become passing tests.
 
 **Provide Tokens only through local masked input or local secret configuration, never in chat.** Setup API credentials, saved native CLI-profile login and model account authorization are separate prerequisites; the Agent identifies the missing one. An existing usable runtime avoids starting another local daemon just for setup.
+
+For a missing API Token, the Agent guides only `python multica-setup.py --mode auth` (or `uv run multica-setup.py --mode auth`) from the template-library root. Enter the Token at the masked prompt; the command then exits, and you return to chat. The Agent queries workspace/runtime candidates with `--mode discover`, guides necessary choices in chat and completes configuration with `--mode run --non-interactive`, without asking you to run full setup menus just to enter a Token.
 
 ## 3. Read the outcome
 

@@ -64,14 +64,29 @@ Missing directories or test scripts do not establish `N/A`. Record reasoned `N/A
 For a setup request, briefly explain the intended product `MULTICA.md` changes, Git-ignored local settings and selected-workspace Squad synchronization, then execute within existing authorization. Do not reconfirm reliable facts or granted authorization. Analysis/preview requests remain read-only and deliver gaps and proposals.
 
 ```sh
-python multica-setup.py --mode run --repo '<PRODUCT_REPO>'
+python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --workspace '<WORKSPACE_SELECTOR>' --runtime '<RUNTIME_SELECTOR>'
 ```
 
 Reuse validated authentication, workspace and runtime selections matching this target; select a sole valid candidate automatically. Let users choose meaningful names among multiple candidates and map selectors yourself, without asking them to find UUIDs or edit JSON. Preserve selected Starter/language; new setups follow the quick start's regular development and fix Squads. Configure bridging only when requested; do not additionally start services or enroll tasks.
 
-Terminal `--output-lang chs/en` is independent of template `--language zh_CN/en_US`; changing display language does not reset cached template language. When preview exits `2`, prefer the entry point's recovery command, retaining bridge choice, self-hosted API, language and explicit targets with correct shell quoting, rather than making the user reconstruct arguments.
+Terminal `--output-lang chs/en` is independent of template `--language zh_CN/en_US`; changing display language does not reset cached template language. When preview exits `2`, use its recovery command only to retain arguments: resolve selectors, add `--non-interactive` and execute yourself, preserving bridge choice, self-hosted API, language and explicit targets with correct shell quoting. Do not send users to terminal menus or make them reconstruct arguments.
 
-**Noninteractive environments**: do not assume `run` will prompt. Resolve non-secret answers first using existing `--repo` / `--workspace` / `--runtime` selectors. If authentication is missing, guide one local interactive terminal step with masked Token input or local secret configuration, then continue. Reuse the entry point's safe credential reading; do not print credential files/environment values or put Tokens in chat, command arguments, reports or tracked files. Explain the concrete action for missing model authorization/runtime; `--agent codex` neither selects a runtime nor installs one.
+**Separate chat guidance from authentication, even when the host has a terminal**: guide every non-secret choice in coding-agent chat. For missing or rejected credentials, ask the user to run only this authentication command locally. It masks input, validates and saves the Token, then exits without product-context, workspace or runtime menus. Append confirmed `--api-url` / `--cli-path` / `--output-lang` as needed; omit `--repo`, workspace and initialization options. Never hand the user a full `--mode run` command just to enter a Token.
+
+```sh
+python multica-setup.py --mode auth
+```
+
+After the user completes authentication, run read-only discovery yourself without printing credentials or raw CLI output:
+
+```sh
+python multica-setup.py --mode discover
+python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
+```
+
+The first returns workspace candidates as JSON. Reuse verified choices matching this product; ask for meaningful names in chat only when several plausible candidates remain. The second verifies the execution workspace and returns runtime candidates including provider; resolve runtime the same way. Select any bridge source from workspace candidates, distinct from execution. Keep the same API/CLI arguments; do not read Token values or construct native commands containing credentials. Discover does not load old selections that could target another product; authentication saves no target selections.
+
+Then pass `--repo` / `--workspace` / `--runtime` (plus `--bridge --team-workspace` when requested) and execute unified setup with `--non-interactive`, preventing menus even with a TTY. Investigate missing candidates or ask essential questions in chat; never fall back to user-run full setup. Complete evidenced context through the existing handoff; unknowns may remain `PENDING`. Reuse safe credential reading; do not print credential files/environment values or put Tokens in chat, command arguments, reports or tracked files. Explain the concrete action for missing model authorization/runtime; `--agent codex` neither selects a runtime nor installs one.
 
 **Context established by investigation but missed by the detector**: read [context answer handoff](context-answers.md) when needed, generate the local evidenced answer file yourself and invoke this skill's `scripts/align_context.py`. It reuses existing validation, fills only empty/`PENDING` fields, rejects conflicting declarations and concurrent changes, validates all repos first and publishes atomically per repo. Report what actually completed. Do not modify the detector for one product or invent entry-point `--context-*` flags.
 
@@ -80,6 +95,8 @@ Do not write product context before authentication. After completion, use unifie
 On failure, retain completed phases and caches, addressing only the current gap. After failed remote writes, inspect actual results and validate identities before deciding to rerun. Do not silently switch workspaces/runtimes, recreate Squads, clear caches or retry in a loop. Repeated failure for the same reason without new evidence ends retries with one concrete unblocking action. Stop on cancellation.
 
 ## Verify initialization separately from execution readiness
+
+Unified setup also creates/reuses a Multica Project in the execution workspace and attaches product repositories, separately from local `MULTICA.md` initialization. One setup represents one product Project; repeated `--repo` attaches its multiple repositories. Use `--project <exact title or UUID>` for a manual Project; otherwise reuse cache or the first product directory name. Ambiguous titles, archived or stale IDs stop rather than create replacements. Require both URL and actual directory per repository: pair repeated --repo and --repo-url in order, default URLs to cache/origin, and block missing/conflicting URLs. Attach/read back both resource types, requiring a same-device runtime for directories and worktree for Git working trees. Preserve existing resources/modes. Report the real Project and attachments. Recover uncertain writes through `.cache/project-bindings.local.json`, never blind retries; cleancache retains this record and cleanup does not delete Projects/resources. Mirrors use the fixed execution Project and children inherit it. Stop bridging before adding a Project to an old configuration; nonempty old mappings or a different Project require explicit reconciliation without moving tasks automatically.
 
 After initialization, run the read-only entry point and inspect actual repository/workspace/runtime selections, both Squads, bindings and the local preflight report. Check required fields and pending facts in every `MULTICA.md`. With complete context and no new evidence, repeat operations should preserve file bytes without more questions. The helper's `--mode check` returns `2` while retaining overall `BLOCKED`; read `context.status` and specific gaps rather than calling this initialization failure. Interpret unified-entry exit codes using the quick start.
 

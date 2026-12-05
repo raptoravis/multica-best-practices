@@ -6,6 +6,15 @@
 
 保留小队 G0/G4、独立验证与评审；G4 仍需人类验收或明确授权，等待时保持 `in_review`。子任务执行结束、接口运行结束和生产者自述均不代表验收完成。桥接器本身不证明独立验证、评审或人类验收通过。
 
+
+简短任务由 Agent 先推断并补齐模板：结合标题、标签、可访问上下文与已有回复，整理最小范围、可观察验收及推断依据，不要求用户逐项填表。明确的“测试桥接”可按无代码流程检查进入固定开发路由；目标明确但细节不足时先做有边界的只读调查。仅对改变范围、路由、权限或验收的关键歧义问一个问题，不把推断当作 G0/G4 或验证通过。
+
+## 执行 Project
+
+每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project；接口 skill 用父任务 `project_id` 创建子任务并回读，源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
+
+`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有桥接增加 Project 绑定前先停止桥接；只有没有映射的旧 v2 配置可升级，非空映射或不同绑定需人工核对，不自动移动旧任务。初始化成功不代表实际模型执行通过。
+
 ## v2 推荐配置与运行
 
 如需减少手工配置，在本模板库根目录运行 `python multica-setup.py --mode run --bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `--mode status|start|stop`，任务用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../QUICK-START.md#推荐统一入口)。

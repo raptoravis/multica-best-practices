@@ -15,6 +15,8 @@ This repo turns everything a requirement needs to travel from Issue to productio
 
 ![Multica Best Practices intro](./display.png)
 
+**Project and repository binding**: setup creates/reuses the product Project and attaches both repository URLs and local directories (--repo-url / --repo); mirrors and execution children share it. Select a manual Project with `--project`; see the [quick start](./QUICK-START.en.md#product-project-and-repository-binding).
+
 ## What this is
 
 In one sentence: **a set of Multica squad configurations continuously refined through real tasks** — each agent owns one thing, the Leader owns orchestration and gatekeeping, and every step must produce evidence.
@@ -224,6 +226,8 @@ flowchart TB
 For minimal manual setup, follow the [script quick start](./QUICK-START.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
 
 Alternatively, invoke the experimental `multica-setup` skill in this template repository with your product path. The Agent investigates configuration, fills evidenced context and runs unified setup, asking only for required decisions. See [GET-STARTED](./GET-STARTED.en.md) for instructions and copyable prompts.
+
+Skill guidance uses terminal `--mode auth` only for masked API Token input. Workspace/runtime choices stay in Agent chat; the Agent discovers candidates and executes configuration with `--non-interactive`.
 
 After setup, follow [daily use](./QUICK-START.en.md#after-setup-daily-use): independent mode normally needs no terminal commands; linked mode starts bridging as needed and enrolls tasks individually, without daily initialization.
 

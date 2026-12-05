@@ -1,5 +1,6 @@
 """Loopback-only API fixture for native-CLI onboarding acceptance checks."""
 import json
+import socket
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,9 @@ REJECTED_TOKEN = 'OFFLINE_ONBOARDING_REJECTED_TOKEN'
 WORKSPACES = [dict(id=PRIVATE, name='Audit private', slug='audit-private'),
               dict(id=TEAM, name='Audit team', slug='audit-team'),
               dict(id=OTHER, name='Audit other', slug='audit-other')]
-RUNTIMES = [dict(id=RUNTIME, name='Audit Codex', provider='codex', status='online', workspace_id=PRIVATE),
+RUNTIMES = [dict(id=RUNTIME, name='Audit Codex', provider='codex', status='online', workspace_id=PRIVATE,
+                 daemon_id=str(uuid.UUID(int=107)), device_info=socket.gethostname() + ' fixture',
+                 metadata=dict(launched_by='desktop')),
             dict(id=RUNTIME2, name='Audit second runtime', provider='codex', status='online', workspace_id=PRIVATE)]
 
 
@@ -19,7 +22,7 @@ class Fixture:
     def __init__(self):
         self.counter = 1000
         self.lock = threading.RLock()
-        self.data = {key: {} for key in ('skills', 'agents', 'squads', 'members', 'bindings')}
+        self.data = {key: {} for key in ('skills', 'agents', 'squads', 'members', 'bindings', 'projects', 'project_resources')}
         self.requests = []
         self.external_attempts = 0
         self.inventory_requests = 0
@@ -68,13 +71,25 @@ class Fixture:
             return dict(id=self.inventory_request_id, runtime_id=RUNTIME, status='completed', supported=True,
                         skills=[dict(key='fixture-example', name='example-skill', root='provider', provider='codex',
                                      source_path='fixture/skills/example-skill', can_disable=True, file_count=1)])
-        if len(pieces) < 2 or pieces[1] not in ('skills', 'agents', 'squads') or scope != PRIVATE:
+        if scope == PRIVATE and pieces[:2] == ['api', 'projects'] and len(pieces) == 4 and pieces[3] == 'resources':
+            project_id = pieces[2]
+            if project_id not in self.data['projects']:
+                raise KeyError(path)
+            if method == 'GET':
+                return dict(resources=self.data['project_resources'].get(project_id, []))
+            if method == 'POST':
+                self.counter += 1
+                value = dict(body, id=str(uuid.UUID(int=self.counter)), project_id=project_id, workspace_id=scope)
+                self.data['project_resources'].setdefault(project_id, []).append(value)
+                return value
+        if len(pieces) < 2 or pieces[1] not in ('skills', 'agents', 'squads', 'projects') or scope != PRIVATE:
             raise KeyError(path)
         kind = pieces[1]
         store = self.data[kind]
         if len(pieces) == 2:
             if method == 'GET':
-                return list(store.values())
+                values = list(store.values())
+                return dict(projects=values) if kind == 'projects' else values
             if method == 'POST':
                 self.counter += 1
                 entity = dict(body, id=str(uuid.UUID(int=self.counter)), workspace_id=scope)

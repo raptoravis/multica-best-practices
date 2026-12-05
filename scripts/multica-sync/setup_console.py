@@ -65,6 +65,31 @@ class Console:
 
 
 ERRORS = {
+    '--repo-url requires setup dry-run/run without cleanup or task flags.': '--repo-url 仅用于不含清理或任务参数的 setup dry-run/run。',
+    'Supply one --repo-url per --repo, in the same order.': '--repo-url 与 --repo 必须按顺序逐仓一一对应。',
+    'Repository directory requires a verified same-device runtime; select the local runtime.': '关联本地目录需要核验同机 runtime；请选择本机运行时。',
+    'Repository URL missing or unsupported; pass one credential-free GitHub --repo-url per --repo.': '缺少有效仓库 URL；请为每个 --repo 指定一个无凭据 GitHub --repo-url。',
+    'Repository URL differs from the local Git origin; reconcile the URL/directory mapping.': '仓库 URL 与本地 Git origin 不符；请核对 URL 和目录的对应关系。',
+    'Repository URLs differ from Project recovery; reconcile before setup.': '仓库 URL 与 Project 恢复记录不符；请先核对，避免改变产品绑定。',
+    'Another Project setup holds the provisioning lock; retry after it finishes.': '另一轮 Project 设置正在执行；请等待结束后重试。',
+    'Project title must be printable and at most 200 characters.': 'Project 名称须为非空可打印文本，且不超过 200 个字符。',
+    '--project requires setup dry-run/run without cleanup or task flags.': '--project 仅用于不含清理或任务参数的 setup dry-run/run。',
+    'Project identity/workspace changed or Project is archived.': 'Project 身份或工作区不符，或项目已归档；请核对后重试。',
+    'Project selector is ambiguous; supply an exact --project UUID.': 'Project 同名候选有歧义；请用 --project 指定精确 UUID。',
+    'Saved/explicit Project was not found; no replacement was created.': '缓存或指定的 Project 已失效；未创建替代项目，请核对身份。',
+    'Local repository requires a verified same-device runtime; use a GitHub origin or select the local runtime.': '本地仓库需要经同机核验的 runtime；请配置 GitHub origin 或选择本机 runtime。',
+    'Stop the bridge with --mode stop before adding/changing its Project binding.': '新增或更改 Project 绑定前，请先用 --mode stop 停止桥接。',
+    'Existing bridge mappings require explicit Project reconciliation; no silent retargeting.': '已有桥接映射需要明确核对 Project 归属；不会自动移动旧任务。',
+    'Project recovery identity changed; reconcile before setup.': 'Project 恢复身份发生变化；请先核对原记录。',
+    'Project recovery ID differs; no silent retargeting is allowed.': 'Project ID 与恢复记录不符；不会自动改派，请先核对。',
+    'Project creation outcome is uncertain; verify server persistence before retrying.': 'Project 创建结果未知；请核对服务端是否已创建，不要盲目重试。',
+    'Uncertain Project creation has no matching ownership marker; reconcile before retrying.': '未知创建结果缺少匹配的归属标记；请先核对服务端记录。',
+    'Project resource creation outcome is uncertain; verify server persistence before retrying.': '仓库资源关联结果未知；请先核对服务端是否已关联。',
+    'Project repository resource read-back failed; setup stopped.': 'Project 仓库资源回读不符；设置已停止，恢复原操作后继续。',
+    'Duplicate matching Project resources; reconcile before setup.': 'Project 存在重复匹配的仓库资源；请先核对，不会自动删改。',
+    'API credentials are missing; use --mode auth in a local terminal.': '缺少 API 凭据；请在本机终端运行 --mode auth。',
+    'Auth/discover accept connection options only; discover also accepts --workspace.': 'auth/discover 仅接受连接选项；discover 还接受 --workspace。',
+    '--non-interactive requires setup dry-run/run without cleanup.': '--non-interactive 仅用于不含清理参数的设置 dry-run/run。',
     'Local state must remain inside the template repository.': '本地配置与状态必须留在模板库内。',
     'Linked local state paths are refused.': '本地配置与状态路径不能是链接或目录联接。',
     'Both current and legacy state directories exist; reconcile them first.': '新旧状态目录同时存在；请先核对，避免覆盖恢复记录。',
@@ -169,7 +194,7 @@ ERRORS.update({
 })
 for _label, _translated in (('Workspace', '执行工作区'), ('Runtime', '运行时'), ('Team workspace', '团队工作区')):
     ERRORS[_label + ' selector is stale or ambiguous; use an exact name, slug or full UUID.'] = _translated + '选择已失效或有歧义；请使用精确名称、slug 或完整 UUID。'
-    ERRORS[_label + ' requires an exact selector for unattended use; use --mode run in a terminal to choose once.'] = _translated + '在无头运行时需要精确选择；请在终端使用 --mode run 选择一次。'
+    ERRORS[_label + ' requires an exact selector for unattended use; query --mode discover and pass the selected target.'] = _translated + '在无头运行时需要精确选择；请用 --mode discover 查询候选并传入所选目标。'
     ERRORS[_label + ' has no available records; configure it separately.'] = _translated + '无可用记录；请另行配置。'
 for _kind in ('agent', 'squad'):
     ERRORS['Duplicate target ' + _kind + ' names; no bootstrap or connection-settings writes started.'] = '目标 ' + _kind + ' 重名；未开始建队或连接设置写入。'

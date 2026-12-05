@@ -15,6 +15,8 @@
 
 ![Multica Best Practices 介绍](./display.png)
 
+**Project 与仓库关联**：setup 创建或复用产品 Project，同时关联仓库 URL 与本地目录（`--repo-url` / `--repo`），桥接镜像与执行子任务归入该 Project。已有手工项目可用 `--project` 精确选择；详见[快速上手](./QUICK-START.md#产品-project-与仓库关联)。
+
 ## 这是什么
 
 一句话：**一套面向真实任务持续迭代的 Multica 小队配置**——每个 Agent 只负责一件事，Leader 负责编排与门禁，每步产出都要证据。
@@ -224,6 +226,8 @@ flowchart TB
 希望尽量少手动配置？按[脚本快速上手](./QUICK-START.md)逐步完成环境检查、登录、一次性 API 配置、自动建队与可选后台桥接；包含可复制命令、成功检查和常见卡点。
 
 也可在本模板库调用实验性 `multica-setup` skill，提供产品仓库，让 Agent 代读配置、补齐有依据的上下文并执行统一入口；只询问必需决策。见 [GET-STARTED](./GET-STARTED.md) 的使用方法与可复制提示词。
+
+skill 引导时仅在终端用 `--mode auth` 隐藏输入 API Token；工作区、runtime 等选择在 Agent 对话中完成，由 Agent 查询候选并以 `--non-interactive` 执行配置。
 
 设置后按[日常使用说明](./QUICK-START.md#设置完成后日常怎么用)操作：独立模式通常无需终端命令；关联模式按需启动桥接、逐条接入任务，不用每天重新初始化。
 

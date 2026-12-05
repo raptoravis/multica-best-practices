@@ -135,10 +135,40 @@ def interface_setup(args, path, api=None):
                  routes=routes, label=args.label, poll_seconds=args.poll_seconds,
                  timeout_seconds=60, cli_path=cli.path)
     value['interface_runtime_id'] = runtime
+    current = api.config_load(path) if path.exists() else None
+    project_id = getattr(args, 'project', None) or (current or {}).get('project_id')
+    if project_id:
+        project_id = api.uid(project_id)
+        project = cli.call(private, ['project', 'get', project_id])
+        if (not isinstance(project, dict) or project.get('id') != project_id
+                or project.get('workspace_id') != private or project.get('archived_at')):
+            raise api.BridgeError('Execution Project is archived or outside the private workspace.')
+        value['project_id'] = project_id
+
+    def persisted_state():
+        state_path = api.runtime_path(path) / 'state.json'
+        if not state_path.exists():
+            return None
+        state = api.read_json(state_path)
+        if (not isinstance(state, dict) or state.get('version') != 1
+                or not isinstance(state.get('mappings'), dict) or not isinstance(state.get('identity'), str)):
+            raise api.BridgeError('Invalid persisted bridge state; Project routing was not changed.')
+        return state
+
+    def compatible(previous):
+        if api.identity(previous) == api.identity(value):
+            return True
+        # An explicit Project addition can upgrade an idle, empty v2 bridge only.
+        if previous.get('version') != 2 or previous.get('project_id') or not value.get('project_id'):
+            return False
+        without_project = {k: v for k, v in value.items() if k != 'project_id'}
+        state = persisted_state()
+        return (api.identity(previous) == api.identity(without_project)
+                and not (state or {}).get('mappings'))
+
     # Check before creating anything: a different config must never orphan its mappings.
     if path.exists():
-        current = api.config_load(path)
-        if not selected or api.identity(current) != api.identity(value):
+        if not selected or not compatible(current):
             raise api.BridgeError("Config exists with different routing. Use a separate config path; reconcile old mappings manually.")
     if args.setup_mode == "dry-run":
         interface_skill.provision(cli, private, args.language, api, dry_run=True)
@@ -146,6 +176,9 @@ def interface_setup(args, path, api=None):
               % ("reuse" if selected else "create"))
         return
     with api.Lock(api.runtime_path(path) / "process.lock"):
+        state = persisted_state()
+        if value.get('project_id') and state and state['mappings'] and state['identity'] != api.identity(value):
+            raise api.BridgeError('Existing mappings conflict with the execution Project; no configuration writes performed.')
         if not selected:
             # A concurrent setup may have created the owned agent after discovery.
             agents = cli.call(private, ["agent", "list"])
@@ -158,7 +191,7 @@ def interface_setup(args, path, api=None):
                 selected = details(api.uid(matches[0].get("id")))
                 validate_owned(selected)
                 value["agent_id"] = selected["id"]
-        if path.exists() and (not selected or api.identity(api.config_load(path)) != api.identity(value)):
+        if path.exists() and (not selected or not compatible(api.config_load(path))):
             raise api.BridgeError("Config changed during provisioning. Use a separate config path.")
         skill_id = interface_skill.provision(cli, private, args.language, api)
         if not selected:
@@ -197,8 +230,13 @@ def interface_setup(args, path, api=None):
             fresh = api.squad_record(cli.call(private, ["squad", "get", squad["id"]]), private, squad["id"])
             if fresh["leader_id"] != routes[route]["leader_id"]:
                 raise api.BridgeError("Squad leader changed during provisioning; no config saved.")
-        if path.exists() and api.identity(api.config_load(path)) != api.identity(value):
+        if path.exists() and not compatible(api.config_load(path)):
             raise api.BridgeError("Config changed during provisioning. Use a separate config path.")
+        state_path = api.runtime_path(path) / 'state.json'
+        state = persisted_state()
+        if state is not None and not state.get('mappings') and value.get('project_id'):
+            state['identity'] = api.identity(value)
+            api.atomic_json(state_path, state)
         api.atomic_json(path, value)
     print("Local v2 interface bridge config saved; multica-create-issue installed and bound. "
           "No task or Squad was created; no default workspace was changed.")

@@ -65,10 +65,12 @@ def atomic_json(path, value):
 def config_load(path):
     value = read_json(path)
     allowed = {"version", "team_workspace_id", "private_workspace_id", "member_id", "squad_id",
-               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes", "interface_runtime_id"}
+               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes", "interface_runtime_id", "project_id"}
     if not isinstance(value, dict) or set(value) - allowed or type(value.get("version")) is not int or value["version"] not in (1, 2):
         raise BridgeError("Invalid config schema (version 1 or 2 required; no credentials allowed).")
     if value["version"] == 2:
+        if 'project_id' in value:
+            value['project_id'] = uid(value['project_id'])
         if 'interface_runtime_id' in value:
             value['interface_runtime_id'] = uid(value['interface_runtime_id'])
         routes = value.get("routes")
@@ -82,7 +84,7 @@ def config_load(path):
                 route[key] = uid(route[key])
         if routes["development"]["squad_id"] == routes["bug_fix"]["squad_id"]:
             raise BridgeError("Development and bug-fix Squads must differ.")
-    elif "routes" in value or 'interface_runtime_id' in value:
+    elif "routes" in value or 'interface_runtime_id' in value or 'project_id' in value:
         raise BridgeError("Version 1 cannot contain interface routes.")
     for key in ("team_workspace_id", "private_workspace_id", "member_id", "agent_id"):
         value[key] = uid(value.get(key))
@@ -227,6 +229,8 @@ def eligible(issue, config):
 def identity(config):
     if config.get("version") == 2:
         keys = ("version", "team_workspace_id", "private_workspace_id", "member_id", "agent_id", "label", "routes")
+        if 'project_id' in config:
+            keys += ('project_id',)
         return hashlib.sha256(json.dumps({x: config[x] for x in keys}, sort_keys=True).encode()).hexdigest()
     keys = ("team_workspace_id", "private_workspace_id", "member_id", "agent_id", "label")
     if "squad_id" in config:
@@ -338,7 +342,7 @@ class Bridge:
             for key, event in events.items():
                 if field != "notifications":
                     uid(key)
-                elif not re.fullmatch(r"[1-9][0-9]*:(in_review|blocked|cancelled|done)", key):
+                elif not re.fullmatch(r"[1-9][0-9]*:(in_progress|in_review|blocked|cancelled|done)", key):
                     raise BridgeError("Invalid notification event key.")
                 event_fields = {"content", "returned_id", "forwarded_at"} if field == "inbound" else {"content", "returned_id"}
                 if (not isinstance(event, dict) or set(event) - event_fields
@@ -373,6 +377,11 @@ class Bridge:
         self.cache_private_workspace(self.cli.call(private, ["workspace", "get", private]))
         agents = self.cli.call(private, ["agent", "list"])
         names = []
+        if c.get('project_id'):
+            value = self.cli.call(private, ['project', 'get', c['project_id']])
+            if (not isinstance(value, dict) or value.get('id') != c['project_id']
+                    or value.get('workspace_id') != private or value.get('archived_at')):
+                raise BridgeError('Configured execution Project changed or was archived; writes held.')
         for agent_id in {c["agent_id"]} | {x["leader_id"] for x in c["routes"].values()}:
             select_record(agents, agent_id, "id")
             agent = self.cli.call(private, ['agent', 'get', agent_id])
@@ -428,7 +437,7 @@ class Bridge:
     def safe_public(self, content, mirror, entry):
         c = self.config
         forbidden = [c["private_workspace_id"], c["agent_id"], c.get('interface_runtime_id'), mirror["id"], mirror.get("identifier"),
-                     entry.get("child_id")] + self.private_names + self.private_issue_identities + self.private_workspace_names
+                     entry.get("child_id"), c.get('project_id')] + self.private_names + self.private_issue_identities + self.private_workspace_names
         for route in c["routes"].values():
             forbidden.extend(route.values())
         child_id = entry.get("child_id")
@@ -465,6 +474,7 @@ class Bridge:
         # Event intent has already been persisted. Retry the same server key after response loss.
         self.validate_interface()
         parent = self.get(self.config["private_workspace_id"], entry["mirror_id"])
+        self.validate_project(parent)
         if (parent.get("assignee_type") != "agent" or parent.get("assignee_id") != self.config["agent_id"]
                 or not description_text(parent.get("description")).startswith(origin_marker(self.config, source_id) + "\n")):
             raise BridgeError("Interface parent changed before feedback; writes held.")
@@ -485,6 +495,7 @@ class Bridge:
         self.save()
 
     def link_child(self, mirror, entry, mirrors, dry_run):
+        self.validate_project(mirror)
         c = self.config
         metadata = mirror.get("metadata", {})
         if not isinstance(metadata, dict):
@@ -501,6 +512,9 @@ class Bridge:
         if "child_id" in entry and (entry["route"] != route or entry["child_id"] != child_id):
             raise BridgeError("Execution route or child changed; refusing to seize work.")
         child = self.get(c["private_workspace_id"], child_id)
+        self.validate_project(child)
+        if child.get('project_id') != mirror.get('project_id'):
+            raise BridgeError('Execution child Project differs from its parent; writes held.')
         marker = "<!-- multica-interface:v1:%s:execution -->" % mirror["id"]
         matches = [x for x in mirrors if description_text(x.get("description")).startswith(marker + "\n")]
         if len(matches) != 1 or matches[0]["id"] != child_id:
@@ -521,8 +535,9 @@ class Bridge:
         for field in ("outbound", "inbound", "notifications"):
             entry.setdefault(field, {})
         if child and child["status"] != entry.get("child_status"):
+            resumed = entry.get('child_status') == 'blocked' and child['status'] == 'in_progress'
             entry["child_status"] = child["status"]
-            if (child["status"] in {"in_review", "blocked", "cancelled", "done"}
+            if ((resumed or child["status"] in {"in_review", "blocked", "cancelled", "done"})
                     and not (child["status"] == "done" and mirror["status"] == "done")):
                 event_id = "%d:%s" % (len(entry["notifications"]) + 1, child["status"])
                 entry["notifications"][event_id] = {"content":
@@ -614,7 +629,13 @@ class Bridge:
         return (marker + "\n\nMULTICA_BRIDGE_INTERFACE_V1\n"
                 "You are the fixed interface parent owner; never reassign this parent to a Squad.\n"
                 "Allowed private routes (configuration, not source content): " + routes + "\n"
-                "Explicit source task type/labels precede semantic inference; ask if ambiguous.\n"
+                + ("Fixed execution project_id (configuration): " + self.config['project_id'] +
+                   ". Create the child with --project using this ID; verify parent/child project_id.\n"
+                   if self.config.get('project_id') else
+                   "Inherit the parent project_id when creating/recovering the execution child.\n") +
+                "Explicit source task type/labels precede semantic inference. Apply INTAKE_INFERENCE_V1 from multica-create-issue.\n"
+                "Infer the smallest goal/scope/acceptance; missing fields alone do not mean BLOCKED.\n"
+                "A clear bridge-test intent permits bounded no-code development-route checks. Ask only about consequential ambiguity.\n"
                   "Invoke multica-create-issue's MULTICA_CREATE_ISSUE_INTERFACE_V1 task-scoped branch\n"
                   "for templated child recovery/creation, exact Squad assignment and read-back; no manual bypass.\n"
                   "Missing skill/templates mean BLOCKED. Never use its host helper, setup cache or user PAT.\n"
@@ -638,6 +659,10 @@ class Bridge:
                 "\nLabels: " + json.dumps(source["labels"], ensure_ascii=False) +
                 "\nTask type: " + str(source.get("type", source.get("issue_type", "unspecified"))) +
                 "\n\n" + (source.get("description") or ""))
+
+    def validate_project(self, issue):
+        if self.config.get('project_id') and issue.get('project_id') != self.config['project_id']:
+            raise BridgeError('Mirror/child Project differs from the fixed execution Project; writes held.')
 
     def cycle_v2(self, dry_run=False):
         c = self.config
@@ -670,8 +695,11 @@ class Bridge:
                         continue
                     self.validate_interface()
                     description = self.interface_brief(source, marker)
-                    mirror = issue_record(self.cli.call(private, ["issue", "create", "--title", source["title"],
-                                           "--status", "todo", "--description-stdin"], description), private)
+                    command = ["issue", "create", "--title", source["title"], "--status", "todo", "--description-stdin"]
+                    if c.get('project_id'):
+                        command += ['--project', c['project_id']]
+                    mirror = issue_record(self.cli.call(private, command, description), private)
+                    self.validate_project(mirror)
                     if description_text(mirror.get("description")) != description_text(description) or mirror.get("assignee_id"):
                         raise BridgeError("Unexpected interface parent creation response; inspect before retrying.")
                     mirrors.append(mirror)
@@ -682,6 +710,7 @@ class Bridge:
                 if not dry_run:
                     self.save()
             mirror = self.get(private, entry["mirror_id"])
+            self.validate_project(mirror)
             if (not description_text(mirror.get("description")).startswith(marker + "\n")
                     or (matches and matches[0]["id"] != mirror["id"])):
                 raise BridgeError("Interface parent origin changed or conflicts with mapping.")
@@ -1266,6 +1295,7 @@ def main(argv=None):
     parser.add_argument("--interface-name", default="BridgeInterface")
     parser.add_argument("--interface-agent")
     parser.add_argument("--runtime")
+    parser.add_argument("--project", help="Optional exact execution Project UUID for v2 interface setup")
     parser.add_argument("--language", choices=["zh_CN", "en_US"], default="zh_CN")
     parser.add_argument("--setup-mode", choices=["dry-run", "run"], default="dry-run")
     parser.add_argument("--label", default="private-agent")

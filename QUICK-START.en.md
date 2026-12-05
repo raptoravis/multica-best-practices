@@ -10,6 +10,19 @@ Provide an API Token and select an execution workspace and product repository. U
 
 After initialization, use the [daily-use guide](#after-setup-daily-use): independent mode normally needs no terminal commands; linked mode starts bridging as needed and enrolls individual tasks, without daily setup.
 
+## Product Project and repository binding
+
+Unified setup creates or reuses one Multica Project in the execution workspace and attaches product repositories. Repeated `--repo` belongs to that product Project. `--project` accepts an exact title or UUID; otherwise reuse cache or the first product directory name without a trailing `.git`. Ambiguous titles, archived or stale IDs block rather than create replacement Projects.
+
+Each repository requires both its URL and actual local directory: `--repo` supplies the directory and `--repo-url` supplies a credential-free GitHub URL, paired in order when repeated. Reuse cached URLs or Git origin by default; missing URLs must be supplied and mismatches with a valid origin block setup. Attach and read back both github_repo and local_directory resources. Bind directories only to a verified same-device runtime daemon, using worktree for Git working trees and in_place otherwise; preserve existing resources/modes. Mirrors explicitly use the fixed execution Project; the interface skill creates children using the parent project_id with read-back. Team Project UUIDs are never copied across workspaces. One bridge configuration represents one product, without name-based cross-product routing.
+
+```sh
+python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
+python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
+```
+
+Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before adding a Project binding to an old bridge; only empty v2 mappings can be upgraded. Nonempty mappings or changed bindings require reconciliation without moving old tasks. Setup success does not establish actual model execution.
+
 ## Choose a workspace mode
 
 | Mode | Where tasks are created and executed | When to use |
@@ -109,6 +122,8 @@ Use multica-setup to configure <PRODUCT_REPO> following QUICK-START. Analyze the
 
 It reads project/test configuration, investigates context gaps and invokes unified setup below, preserving declarations and caches. Unknown facts remain `PENDING`, Tokens use local masked input and G0/G4 remain human decisions. This host onboarding skill stays outside product Squad bindings; real onboarding validation is pending in [ROADMAP](./ROADMAP.md).
 
+With the skill, terminal input is limited to a missing Token: run `python multica-setup.py --mode auth` (or `uv run multica-setup.py --mode auth`) from the template-library root. It validates/saves credentials and exits. The Agent guides workspace, runtime, project facts and bridging choices in chat, queries candidates with `--mode discover`, then passes selectors with `--mode run --non-interactive`. `discover --workspace '<WORKSPACE_SELECTOR>'` verifies the execution workspace and returns its runtime candidates as JSON without writes or old selection caches. Retain matching `--api-url` / `--cli-path` for custom services/CLIs; never pass Tokens as arguments.
+
 After initialization, if no team workspace is associated and no explicit choice was made in this flow, the skill asks “Associate now / Not now.” Confirmation configures team-to-private bridging without automatically starting services or enrolling tasks. Existing verified associations are not asked about again.
 
 ## Recommended: unified setup
@@ -127,7 +142,7 @@ With uv, use `uv run multica-setup.py --output-lang en --mode run`. Run `python 
 
 Terminal output defaults to Chinese (`--output-lang chs`); select English with `--output-lang en`. Progress is grouped by phase, recommendations/gaps/errors use separate lines, and text wraps to terminal width. This per-invocation display option is independent of `--language zh_CN/en_US` for generated templates/context and its saved selection.
 
-Run mode automatically asks for missing settings in an interactive terminal. Existing settings are reused. Non-terminal sessions, including redirected input and typical CI jobs, do not prompt and report missing authentication/target selections instead; unknown project facts may remain pending.
+Direct run mode automatically asks for missing settings in an interactive terminal; the skill adds `--non-interactive` to disable all terminal prompts. Existing settings are reused. Non-terminal sessions, including redirected input and typical CI jobs, do not prompt and report missing authentication/target selections instead; unknown project facts may remain pending.
 
 This one command reuses the current Python interpreter and finds the CLI on PATH (also checking the Desktop bundle on Windows), collects missing settings, bootstraps the Squad, initializes product context and saves selections. Follow the terminal prompts.
 

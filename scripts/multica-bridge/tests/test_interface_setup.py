@@ -143,6 +143,41 @@ class InterfaceSetupTests(unittest.TestCase):
     def run_setup(self):
         setup_module.interface_setup(self.args, self.path, bridge)
 
+    def test_explicit_project_addition_upgrades_only_an_empty_stopped_v2_bridge(self):
+        self.args.setup_mode = 'run'
+        self.run_setup()
+        previous = bridge.read_json(self.path)
+        identifier = str(bridge.uuid.UUID(int=71))
+        original = self.cli.call
+        def call(ws, args, *rest, **kw):
+            if args[:2] == ['project', 'get']:
+                return dict(id=identifier, workspace_id=PRIVATE, title='Product')
+            return original(ws, args, *rest, **kw)
+        self.cli.call = call
+        state_path = bridge.runtime_path(self.path) / 'state.json'
+        bridge.atomic_json(state_path, dict(version=1, identity=bridge.identity(previous), mappings={}))
+        self.args.project = identifier
+        self.run_setup()
+        saved = bridge.config_load(self.path)
+        self.assertEqual(saved['project_id'], identifier)
+        self.assertEqual(bridge.read_json(state_path)['identity'], bridge.identity(saved))
+        self.args.project = str(bridge.uuid.UUID(int=72))
+        with self.assertRaises(bridge.BridgeError): self.run_setup()
+
+    def test_project_addition_does_not_orphan_existing_mappings(self):
+        self.args.setup_mode = 'run'
+        self.run_setup()
+        previous = bridge.read_json(self.path)
+        identifier = str(bridge.uuid.UUID(int=71))
+        original = self.cli.call
+        self.cli.call = lambda ws, args, *rest, **kw: (dict(id=identifier, workspace_id=PRIVATE)
+            if args[:2] == ['project', 'get'] else original(ws, args, *rest, **kw))
+        bridge.atomic_json(bridge.runtime_path(self.path) / 'state.json',
+                           dict(version=1, identity=bridge.identity(previous), mappings={SOURCE:dict(mirror_id=MIRROR, phase='created')}))
+        self.args.project = identifier
+        with self.assertRaisesRegex(bridge.BridgeError, 'different routing'): self.run_setup()
+        self.assertEqual(bridge.read_json(self.path), previous)
+
     def writes(self):
         return [call for call in self.cli.calls if call[1][:2] == ["agent", "create"]]
 
@@ -303,7 +338,7 @@ class InterfaceSetupTests(unittest.TestCase):
         skill = next(iter(self.cli.skills.values()))
         self.assertEqual(skill['name'], 'multica-create-issue')
         self.assertIn('MULTICA_CREATE_ISSUE_INTERFACE_V1', skill['content'])
-        self.assertEqual(len(skill['files']), 3)
+        self.assertEqual(len(skill['files']), 4)
         self.assertEqual(self.cli.bindings[INTERFACE], [skill['id']])
         before = copy.deepcopy((self.cli.skills, self.cli.bindings))
         self.run_setup()
@@ -363,9 +398,23 @@ class InterfaceSetupTests(unittest.TestCase):
             for required in ('bridge_child_intake', 'creating', 'assigned', 'parent_issue_id',
                              'multica-interface:v1:', 'bridge_child_id', '--no-start', 'PAT', 'G0/G4'):
                 self.assertIn(required, content)
-            self.assertEqual(set(files), {'templates/' + starter + '.issue.md'
+            self.assertEqual(set(files), {'references/intake-inference.md'} | {'templates/' + starter + '.issue.md'
                                           for starter in ('software-development','software-development-reviewed','bug-fix')})
             self.assertTrue(files['templates/bug-fix.issue.md'].startswith('# Bug'))
+
+    def test_portable_inference_policy_is_bilingual_and_keeps_authorization_boundaries(self):
+        for language in ('zh_CN', 'en_US'):
+            content, files = setup_module.interface_skill.payload(language, bridge)
+            self.assertIn('references/intake-inference.md', content)
+            policy = files['references/intake-inference.md']
+            for required in ('INTAKE_INFERENCE_V1', 'development', 'bug_fix', 'G0/G4', 'BLOCKED'):
+                self.assertIn(required, policy)
+            if language == 'zh_CN':
+                for required in ('测试桥接', '不改业务代码', '一个最关键', '推断不是已确认事实'):
+                    self.assertIn(required, policy)
+            else:
+                for required in ('test the bridge', 'no business-code', 'one most consequential', 'Inference is not confirmation'):
+                    self.assertIn(required, policy)
 
 
 NATIVE_FAKE = r'''

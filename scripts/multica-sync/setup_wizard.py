@@ -8,6 +8,8 @@ Run prompts for missing settings only when stdin is a terminal; preview never pr
 import sys
 
 if __name__ == '__main__':
+    # Lazy helper imports must share this module and its controlled error types.
+    sys.modules['setup_wizard'] = sys.modules[__name__]
     # Read-only entry points must not create application bytecode on first use.
     # Importing this module does not change the importing process's policy.
     sys.dont_write_bytecode = True
@@ -34,16 +36,18 @@ import project_setup as project_context
 import runtime_preflight
 from multica_client import MulticaClient
 import local_state
+import project_binding
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
-MODES = ('dry-run', 'run', 'status', 'start', 'stop', 'opt-in')
+MODES = ('dry-run', 'run', 'auth', 'discover', 'status', 'start', 'stop', 'opt-in')
 STAGES = {
     'product context initialized/preserved (unknown facts remain PENDING)': '项目上下文已初始化或保留；未知事实仍为 PENDING',
     'missing connection settings saved (ignored local file)': '连接设置已保存到忽略的本地文件',
     'validated selections saved': '已保存验证后的选择',
     'daemon running': 'daemon 已运行', 'bridge running': '桥接已运行',
     'v2 interface configured': 'v2 接口已配置', 'v2 interface preview': 'v2 接口预览完成',
+    'Project and product repositories verified': 'Project 与产品仓库关联已回读核验',
     'product context initialized/preserved': '项目上下文已初始化或保留',
     'product context preview': '项目上下文预览完成',
     'opt-in label ensured': 'opt-in 标签已就绪', 'task member assigned (no-start)': '已分配成员，未启动任务',
@@ -69,8 +73,14 @@ OPERATION_NAMES = {
     'Starter preview': 'Starter 预览', 'bridge interface preflight': '桥接接口预检',
     'bridge interface configuration': '桥接接口配置', 'bridge interface preview': '桥接接口预览',
     'native operation': '原生 CLI 操作', 'setup helper': '设置子步骤',
+    'project discovery': 'Project 发现', 'project lookup': 'Project 查询',
+    'project creation': 'Project 创建', 'project resource discovery': 'Project 仓库资源查询',
+    'project resource creation': 'Project 仓库资源关联',
 }
 NATIVE_OPERATIONS = {
+    ('project', 'list'): 'project discovery', ('project', 'get'): 'project lookup',
+    ('project', 'create'): 'project creation', ('project', 'resource', 'list'): 'project resource discovery',
+    ('project', 'resource', 'add'): 'project resource creation',
     ('workspace', 'list'): 'workspace discovery', ('--version',): 'CLI version check',
     ('runtime', 'list'): 'runtime discovery', ('workspace', 'get'): 'workspace lookup',
     ('agent', 'list'): 'agent discovery', ('agent', 'get'): 'agent lookup',
@@ -313,7 +323,7 @@ def select(values, selector, label, interactive=False, secret=None, preview=Fals
     if not interactive:
         if preview:
             raise MissingSelection(label + ' selection is missing; use --mode run in a terminal to choose once.')
-        raise SetupError(label + ' requires an exact selector for unattended use; use --mode run in a terminal to choose once.')
+        raise SetupError(label + ' requires an exact selector for unattended use; query --mode discover and pass the selected target.')
     if not values:
         raise SetupError(label + ' has no available records; configure it separately.')
     ui = console or Console('en')
@@ -402,7 +412,7 @@ class Wizard:
         data = read_object(source)
         keys = {'version', 'workspace_id', 'team_workspace_id', 'runtime_id', 'repos', 'starter',
                 'bridge', 'agent', 'language', 'cli_path', 'python_path'}
-        if (set(data) != keys or type(data['version']) is not int or data['version'] != 1
+        if (set(data) - {'project_id', 'repo_urls'} != keys or type(data['version']) is not int or data['version'] != 1
                 or type(data['bridge']) is not bool or data['agent'] not in (None, 'codex')
                 or data['starter'] not in ('software-development', 'software-development-reviewed')
                 or data['language'] not in ('zh_CN', 'en_US') or not isinstance(data['repos'], list)
@@ -411,6 +421,11 @@ class Wizard:
             raise SetupError('Invalid setup cache schema; existing selections were not reset.')
         for field in ('workspace_id', 'runtime_id'):
             uid(data[field])
+        if data.get('project_id') is not None:
+            uid(data['project_id'])
+        if 'repo_urls' in data and (not isinstance(data['repo_urls'], list) or len(data['repo_urls']) != len(data['repos'])
+                                   or any(not isinstance(x, str) or not x or project_binding.github_url(x) != x for x in data['repo_urls'])):
+            raise SetupError('Invalid cached repository URLs; existing selections were preserved.')
         if data['team_workspace_id'] is not None:
             uid(data['team_workspace_id'])
         if data['bridge'] and (not data['team_workspace_id'] or data['team_workspace_id'] == data['workspace_id']):
@@ -523,6 +538,57 @@ class Wizard:
             raise SetupError('Existing legacy bridge config is preserved; automatic v1 migration is refused.')
         api.Bridge(config, api.runtime_path(path), None)
         return api, config
+
+    def credentials(self):
+        """Authenticate without entering product or target-selection questions."""
+        interactive = self.args.mode == 'auth' and stdin_terminal()
+        settings, token, url = self.connection(prompt=interactive)
+        if not token or not url:
+            raise SetupError('API credentials are missing; use --mode auth in a local terminal.')
+        self.cli = CLI(native_cli(self.args.cli_path), self.env)
+        self.cli.check_version()
+        workspaces = records(self.preflight_call(None, ['workspace', 'list'], interactive))
+        for item in workspaces:
+            uid(item.get('id'))
+        return settings, url, workspaces
+
+    def auth(self):
+        settings, url, _ = self.credentials()
+        # Reuse the existing migration/conflict guards before any local write.
+        self.migrate_local()
+        updated = dict(settings, api_token=self.env['MULTICA_API_TOKEN'], base_url=url)
+        if updated != settings or not self.settings_path.exists():
+            save_object(self.settings_path, updated, self.root, self.settings_bytes)
+        self.console.say('API Token 已验证并保存。请返回 coding agent 继续设置；工作区和 runtime 在对话中选择。',
+                         'API Token verified and saved. Return to your coding agent to continue; choose workspace and runtime in chat.')
+        return 0
+
+    def discover(self):
+        """Read-only, credential-free candidate data for the host skill."""
+        _, _, workspaces = self.credentials()
+        def public(values):
+            result = []
+            for value in values:
+                item = {'id': uid(value.get('id'))}
+                for key in ('name', 'slug', 'provider'):
+                    if isinstance(value.get(key), str):
+                        text = value[key]
+                        for token in sorted(set(self.used_tokens), key=len, reverse=True):
+                            text = text.replace(token, '[redacted]')
+                        item[key] = ''.join(c for c in text[:200] if c.isprintable())
+                result.append(item)
+            return result
+        result = {'workspaces': public(workspaces)}
+        if self.args.workspace is not None:
+            workspace = uid(select(workspaces, self.args.workspace, 'Workspace')['id'])
+            value = self.cli.call(workspace, ['workspace', 'get', workspace])
+            if not isinstance(value, dict) or value.get('id') != workspace:
+                raise SetupError('Selected workspace read-back mismatch; no setup writes started.')
+            runtimes = records(self.cli.call(workspace, ['runtime', 'list']))
+            runtimes = [x for x in runtimes if not x.get('archived_at') and x.get('workspace_id') in (None, workspace)]
+            result.update(workspace_id=workspace, runtimes=public(runtimes))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
 
     def bridge_status(self):
         path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
@@ -705,7 +771,7 @@ class Wizard:
         """Resume the same setup intent without optional-argument notation."""
         command = ['python', 'multica-setup.py', '--mode', 'run']
         for name in ('repo', 'workspace', 'runtime', 'team_workspace', 'starter',
-                     'agent', 'language', 'cli_path', 'python_path', 'api_url'):
+                     'agent', 'language', 'cli_path', 'python_path', 'api_url', 'project', 'repo_url'):
             value = getattr(self.args, name)
             for item in value if isinstance(value, list) else [value]:
                 if item is not None:
@@ -718,6 +784,8 @@ class Wizard:
         for name in ('start_daemon', 'start_bridge'):
             if getattr(self.args, name):
                 command.append('--' + name.replace('_', '-'))
+        if self.args.non_interactive:
+            command.append('--non-interactive')
         if self.console.language == 'en':
             command.extend(['--output-lang', 'en'])
         # Windows examples run in PowerShell; POSIX examples run in a shell.
@@ -814,7 +882,7 @@ class Wizard:
         cached = self.cache()
         if cached:
             self.console.say('已载入本地选择缓存；将重新验证目标。', 'Loaded cached selections; targets will be revalidated.')
-        interactive = args.mode == 'run' and stdin_terminal()
+        interactive = args.mode == 'run' and not args.non_interactive and stdin_terminal()
         bridge = args.bridge if args.bridge is not None else cached.get('bridge', False)
         if args.start_bridge and not bridge:
             raise SetupError('StartBridge requires a saved bridge choice or explicit --bridge.')
@@ -871,7 +939,7 @@ class Wizard:
         if not resolved:
             missing.append(self.console.text('产品仓库 (--repo <directory>)', 'product Repo (--repo <directory>)'))
         if not token:
-            missing.append(self.console.text('API Token（MULTICA_API_TOKEN 或终端 --mode run）', 'API Token (MULTICA_API_TOKEN or terminal --mode run)'))
+            missing.append(self.console.text('API Token（MULTICA_API_TOKEN 或终端 --mode auth）', 'API Token (MULTICA_API_TOKEN or terminal --mode auth)'))
         if not url:
             missing.append(self.console.text('API URL（--api-url 或 MULTICA_API_URL）', 'API URL (--api-url or MULTICA_API_URL; root Python entry provides Cloud fallback)'))
         try:
@@ -913,8 +981,9 @@ class Wizard:
             raise SetupError('Selected workspace read-back mismatch; no setup writes started.')
         runtimes = records(self.cli.call(workspace, ['runtime', 'list']))
         runtimes = [x for x in runtimes if not x.get('archived_at') and x.get('workspace_id') in (None, workspace)]
-        runtime = uid(select(runtimes, args.runtime if args.runtime is not None else cached.get('runtime_id'),
-                             'Runtime', interactive, self.used_tokens, args.mode == 'dry-run', console=self.console)['id'])
+        runtime_record = select(runtimes, args.runtime if args.runtime is not None else cached.get('runtime_id'),
+                                'Runtime', interactive, self.used_tokens, args.mode == 'dry-run', console=self.console)
+        runtime = uid(runtime_record['id'])
         team = None
         api, old_config = (self.bridge_config() if bridge else (None, None))
         if bridge:
@@ -955,6 +1024,27 @@ class Wizard:
                     counts[name] += 1
             if any(count > 1 for count in counts.values()):
                 raise SetupError('Duplicate target ' + kind + ' names; no bootstrap or connection-settings writes started.')
+        project_plan = project_binding.plan(self, workspace, runtime_record, resolved, args.project,
+                                            cached.get('project_id') if resolved == cached.get('repos') else None,
+                                            args.repo_url or (cached.get('repo_urls') if resolved == cached.get('repos') else None))
+        self.console.say('Project：将创建或复用并核验产品仓库关联。',
+                         'Project: create/reuse and verify product repository resources.')
+        title = project_plan['title']
+        for secret in self.used_tokens:
+            title = title.replace(secret, '[redacted]')
+        self.console.item('Project', ''.join(c for c in title if c.isprintable()))
+        for index, (directory, repo_url) in enumerate(zip(project_plan['repos'], project_plan['repo_urls']), 1):
+            for label, value in ((self.console.text('仓库目录 #%d', 'Repository directory #%d') % index, directory),
+                                 (self.console.text('仓库 URL #%d', 'Repository URL #%d') % index, repo_url)):
+                for secret in self.used_tokens:
+                    value = value.replace(secret, '[redacted]')
+                self.console.item(label, ''.join(c for c in value if c.isprintable()))
+        if old_config and (not old_config.get('project_id') or old_config.get('project_id') != project_plan['project_id']):
+            old_runtime = api.runtime_path(local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root))
+            if api.is_running(old_runtime):
+                raise SetupError('Stop the bridge with --mode stop before adding/changing its Project binding.')
+            if (old_runtime / 'state.json').exists() and api.read_json(old_runtime / 'state.json').get('mappings'):
+                raise SetupError('Existing bridge mappings require explicit Project reconciliation; no silent retargeting.')
         interface_command = [self.python, self.bridge_script, 'interface-setup',
                              '--private-workspace', workspace, '--team-workspace', team,
                              '--development-squad', names[starter], '--fix-squad', names['bug-fix'],
@@ -966,6 +1056,8 @@ class Wizard:
         state = dict(version=1, workspace_id=workspace, team_workspace_id=team, runtime_id=runtime,
                      repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, agent=agent,
                      language=language, cli_path=cli_path, python_path=self.python)
+        state['project_id'] = project_plan['project_id']
+        state['repo_urls'] = project_plan['repo_urls']
         # Validate every persistence boundary before the first remote mutation.
         report_bytes = None
         if args.mode == 'run':
@@ -1001,8 +1093,15 @@ class Wizard:
             # Choices are resumable input, not a claim that remote setup succeeded.
             # Persist before bootstrap/interface writes so failures do not lose them.
             save_object(self.cache_path, state, self.root, self.cache_bytes)
+            self.cache_bytes = self.cache_path.read_bytes()
             self.retire_cache(self.legacy_cache_path, self.legacy_cache_bytes)
             self.stage('validated selections saved')
+            identifier = project_binding.provision(self, project_plan)
+            state['project_id'] = identifier
+            save_object(self.cache_path, state, self.root, self.cache_bytes)
+            self.stage('Project and product repositories verified')
+        if bridge and project_plan['project_id']:
+            interface_command += ['--project', project_plan['project_id']]
         mode = args.mode
         if mode == 'run':
             self.env['MULTICA_SETUP_TRACK_CREATES'] = '1'
@@ -1047,6 +1146,9 @@ class Wizard:
             preview=mode == 'dry-run', interface_id=interface_id)
         required_gaps = sum(key in project_context.REQUIRED_CONTEXT for plan in context_plans for key in plan['missing'])
         report['context'] = dict(status='PENDING' if required_gaps else 'STATIC_OK', required_gaps=required_gaps)
+        report['project'] = dict(status='PLANNED' if mode == 'dry-run' else 'VERIFIED',
+                                 project_id=project_plan['project_id'], repository_count=len(project_plan['repos']),
+                                 resource_count=len(project_plan['resources']))
         if mode == 'run':
             report_path = self.preflight_path
             save_object(report_path, report, self.root, report_bytes)
@@ -1084,6 +1186,9 @@ def parser(default_api_url=None, output_lang='chs'):
         '  python multica-setup.py --mode run --repo ../user-service',
         '  python multica-setup.py --mode run --repo ../user-web --repo ../user-api',
         '  python multica-setup.py --mode run --bridge --team-workspace team',
+        '  python multica-setup.py --mode auth',
+        '  python multica-setup.py --mode discover --workspace private',
+        '  python multica-setup.py --mode run --non-interactive --repo ../product --workspace private --runtime Codex',
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
@@ -1101,8 +1206,9 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--output-lang', choices=('chs', 'en'), default=output_lang,
                         help=t('终端输出语言；默认 chs。独立于模板语言，不缓存。', 'Terminal output language; default chs. Independent of template language; never cached.'))
     result.add_argument('--mode', choices=MODES, default='dry-run',
-                        help=t('默认 dry-run：只读预览；run：初始化并缓存；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue。',
-                               'Mode, default dry-run: read-only preview; run: initialize and cache; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in.'))
+                        help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue。',
+                               'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in.'))
+    result.add_argument('--non-interactive', action='store_true', help=t('仅 dry-run/run：禁止所有终端提问。供 coding agent 在对话中收集选择后传入参数；缺少选择时退出。', 'Dry-run/run only: disable all terminal prompts. Coding agents collect choices in chat and pass selectors; missing selections stop execution.'))
     result.add_argument('--cleanup', action='store_true', help=t('预览配置执行区的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系。--mode run 确认后清理 Squad / Agent / Skill。', 'Preview creation receipts and corroborated legacy candidates in the configured execution workspace. Recover older resources through templates, bindings and memberships; --mode run cleans confirmed Squads/Agents/Skills.'))
     result.add_argument('--cleancache', action='store_true', help=t('预览本地重置；--mode run 清除连接凭据、.cache 中的选择 / 预检、旧缓存和桥接配置，转存旧映射，让下次从头配置。保留创建记录；可与 --cleanup 同用。', 'Preview local reset; --mode run clears saved connection credentials, .cache selections/preflight, legacy caches and bridge config, archiving old mappings for fresh setup. Keep creation receipts; may combine with --cleanup.'))
     result.add_argument('--yes', action='store_true', help=t('仅清理且 --mode run 时使用；确认已展示的清理范围，非交互执行必需。', 'Cleanup with --mode run only: confirm the displayed scope; required for unattended execution.'))
@@ -1126,10 +1232,27 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--start-daemon', action='store_true', help=t('仅 run/start；默认 false。start 仅带此项时只启动 daemon。', 'Run/start only; default false. Start with only this flag starts daemon only.'))
     result.add_argument('--start-bridge', action='store_true', help=t('仅 run/start；默认 false。start 无启动标志时启动已有桥接；两个标志同用启动两者。', 'Run/start only; default false. Start without start flags starts the configured bridge; both flags start both services.'))
     result.add_argument('--issue', metavar='ISSUE', help=t('Issue key 或完整 UUID，如 APP-123；默认未设置。仅 dry-run/opt-in；不重置状态；任务预览不接受设置选项。', 'Issue key or full UUID, e.g. APP-123; default unset. Dry-run/opt-in only; no status reset; task preview rejects setup flags.'))
+    result.add_argument('--project', help=t('执行区 Project 的精确名称或 UUID；默认复用缓存，否则取首个产品目录名；多个 --repo 归入同一产品 Project。', 'Exact execution Project title or UUID; reuse cache or first repository directory name. Repeated --repo belongs to one product Project.'))
+    result.add_argument('--repo-url', action='append', help=t('仓库 GitHub URL，可重复；与 --repo 按顺序一一对应。默认缓存或 Git origin；URL 与本地目录均须关联并回读。', 'Repeatable GitHub repository URL, paired with --repo in order. Default: cache or Git origin. Both URL and local directory are attached and read back.'))
     return result
 
 
 def validate_args(args):
+    if args.repo_url and (args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache or args.issue):
+        raise SetupError('--repo-url requires setup dry-run/run without cleanup or task flags.')
+    if args.project is not None and (not printable(args.project) or len(args.project) > 200):
+        raise SetupError('Project title must be printable and at most 200 characters.')
+    if args.project and (args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache or args.issue):
+        raise SetupError('--project requires setup dry-run/run without cleanup or task flags.')
+    if args.mode in ('auth', 'discover'):
+        if any((args.cleanup, args.cleancache, args.yes, args.repo, args.runtime, args.team_workspace,
+                args.starter, args.agent, args.language, args.bridge is not None, args.issue,
+                args.start_daemon, args.start_bridge, args.python_path, args.non_interactive,
+                args.mode == 'auth' and args.workspace)):
+            raise SetupError('Auth/discover accept connection options only; discover also accepts --workspace.')
+        return
+    if args.non_interactive and (args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache):
+        raise SetupError('--non-interactive requires setup dry-run/run without cleanup.')
     if args.cleanup or args.cleancache:
         if (args.mode not in ('dry-run', 'run') or any((args.repo, args.team_workspace, args.runtime,
                 args.starter, args.agent, args.language, args.bridge is not None, args.issue,
@@ -1176,6 +1299,10 @@ def main(argv=None, root=ROOT, default_api_url=None):
         args.default_api_url = args.default_api_url or default_api_url
         validate_args(args)
         wizard = Wizard(args, root)
+        if args.mode == 'auth':
+            return wizard.auth()
+        if args.mode == 'discover':
+            return wizard.discover()
         if args.cleanup or args.cleancache:
             import setup_cleanup
             return setup_cleanup.run(wizard)
@@ -1188,7 +1315,11 @@ def main(argv=None, root=ROOT, default_api_url=None):
         ui.say('已取消设置；已完成的阶段保留，可安全重试。', 'Setup cancelled. Completed stages retained; retry safely.', file=sys.stderr)
         return 130
     except MissingSelection as error:
-        ui.say('缺少必要选择；请在终端运行一次以选择目标。', str(error))
+        if wizard.args.non_interactive:
+            ui.say('缺少必要选择；请用 --mode discover 查询候选，在对话中确定并传入 selector。',
+                   'Missing selection; query --mode discover, choose in chat and pass an exact selector.')
+        else:
+            ui.say('缺少必要选择；请在终端运行一次以选择目标。', str(error))
         wizard.run_hint()
         return 2
     except ChildError as error:
@@ -1197,8 +1328,8 @@ def main(argv=None, root=ROOT, default_api_url=None):
             origin = urlsplit(wizard.env['MULTICA_API_URL'])
             ui.print(ui.text('API 来源: ', 'API origin: ') + origin.scheme + '://' + origin.netloc, file=sys.stderr)
         if error.category == 'authentication':
-            ui.say('仅初始工作区发现可在终端替换 Token。请检查凭据与账户权限，重新运行设置以重新验证全部身份与选择。',
-                   'Only initial workspace discovery can replace the Token in a terminal. Check credentials and account permissions, then rerun setup to revalidate all identities and selections.', file=sys.stderr)
+            ui.say('仅初始工作区发现可在终端替换 Token。请检查账户权限，并在本机运行 --mode auth 验证凭据，再返回 coding agent 继续核验身份与选择。',
+                   'Only initial workspace discovery can replace the Token in a terminal. Check account permissions and run --mode auth locally, then return to your coding agent to revalidate identities and selections.', file=sys.stderr)
     except (SetupError, project_context.SetupError, local_state.LocalStateError) as error:
         ui.print('setup: ' + ui.error(str(error)), file=sys.stderr)
     except Exception:
