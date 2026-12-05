@@ -2,9 +2,21 @@
 
 English | [中文](./quick-start.md)
 
-Use the unified entry point to import Skills, create or update Agents and a Squad, add members, bind skills and initialize product context. Add optional bridging to receive team tasks privately. Run all commands in **a terminal at this repository's root on Windows, macOS or Linux**.
+Use the unified entry point to import Skills, create or update Agents, install DevSquad and BugfixSquad by default, add members, bind skills and initialize product context. Add optional bridging to receive team tasks privately. Run all commands in **a terminal at this repository's root on Windows, macOS or Linux**.
 
-Provide an API Token once, select an execution workspace and product repository, and start configuration. The unified entry point shares the Token between CLI and Python and reuses confirmed selections. Scope decisions, unknown project conventions, model authentication, independent review and final acceptance still need real evidence.
+Provide an API Token and select an execution workspace and product repository. Unified setup discovers project configuration, fills reliable facts, installs development/fix Squads and runs read-only host preflight. Only unresolved required facts prompt; confirmed selections are cached. Preserve all existing host skills and daily Codex configuration; G0/G4 remain human decisions.
+
+## Optional: let an Agent guide setup
+
+Start with [GET-STARTED](./GET-STARTED.md#english) for opening the repository, invoking the skill, required authorization and common prompts.
+
+Open this template repository in an Agent supporting project-local skills and invoke the experimental `multica-setup` with your product repository path:
+
+```text
+Use multica-setup to configure <PRODUCT_REPO> following quick-start. Analyze the repo, fill evidenced settings, ask only for decisions I must make, and complete setup.
+```
+
+It reads project/test configuration, investigates context gaps and invokes unified setup below, preserving declarations and caches. Unknown facts remain `PENDING`, Tokens use local masked input and G0/G4 remain human decisions. This host onboarding skill stays outside product Squad bindings; real onboarding validation is pending in [ROADMAP](./ROADMAP.md).
 
 ## Recommended: unified setup
 
@@ -29,7 +41,7 @@ This one command reuses the current Python interpreter and finds the CLI on PATH
 When initial settings are missing, prompts appear in this order:
 
 1. **Product repository path:** enter the actual product repo, not this template library.
-2. **Project recommendations:** scan existing configuration and test entry points, suggest a project identifier and branch conventions, then press Enter to continue. Unknown project type, testing and platform details remain pending instead of becoming a field-by-field form. A numbered guided path is available for immediate completion.
+2. **Project facts:** discover root and nested projects by manifests/configuration rather than directory names; fill reliable facts and ask only about unresolved or ambiguous required fields.
 3. **API Token:** enter a Multica personal access token with masked input, or validate the environment/local Token. Authentication rejection identifies the step and cause, allowing a valid replacement in terminal run without repeating project choices.
 4. **Execution workspace:** choose by number; select the private execution workspace when bridging.
 5. **Runtime:** choose by number when multiple candidates exist and none was specified.
@@ -37,31 +49,45 @@ When initial settings are missing, prompts appear in this order:
 
 Existing explicit selections are reused, and a sole available candidate is selected without another prompt. Context answers are written directly to each product repo's `MULTICA.md`; paths, commands and N/A declarations are validated in the terminal, with invalid input retried.
 
-The default flow shows one compact recommendation summary. Existing declarations stay authoritative; reliably detected test entry points are reused. A project identifier can be suggested from the package/repo name, with recommended branch conventions. These are onboarding defaults, not verification of existing CI/deployment mappings or branches.
+After validating selections and saving context/connection settings, setup caches choices before bootstrap. Later bootstrap or interface failures retain repos, workspaces and runtime and revalidate them on retry; only unresolved required project facts prompt again. Cache does not prove setup success. Choices never saved by an older failed run must be selected once again.
 
-Press Enter to adopt recommendations and leave unknown facts as `PENDING` while account, environment and Squad initialization continues. Missing directories never imply inapplicability, and absent unit tests do not become invented commands or passing results. Normal onboarding does not require typing layout/service keys, test paths, branch patterns or N/A reasons.
+Default setup preserves existing declarations and performs bounded discovery of project manifests, test configuration and real test directories, excluding dependencies, build artifacts and links. Reliable facts are filled automatically; ambiguity or missing evidence triggers concise numbered questions. Project identifiers and branch conventions remain proposals, not verified CI/deployment mappings.
 
-Use the same entry to complete details now or later, when the project facts are known:
+Answer only unsettled required facts; explicit deferral preserves PENDING without inventing evidence. Missing directories never imply inapplicability, and absent tests do not become invented commands or passing results. Detected commands are recorded but never executed during setup.
+
+Completion is part of the default flow. Use the same command for first setup and later facts, with no extra option:
 
 ```sh
-uv run multica-setup.py --output-lang en --mode run --configure-context
+uv run multica-setup.py --output-lang en --mode run
 ```
 
-Numbered business questions ask whether the repo primarily contains a UI, API or multiple apps, and whether test entry points already exist. Enter / unknown keeps facts pending; only custom choices ask for exact names, paths or commands. A reasoned `N/A` is recorded only after an explicit responsibility choice. Optional platform details stay under an advanced choice, and credentials contain variable names only.
+Numbered questions use business language about repository purpose and test responsibility. Only custom choices require exact values. Record reasoned N/A only after an explicit responsibility choice. Advanced optional fields stay out of default questions; credentials contain variable names only.
 
-Repeated runs do not reopen the project confirmation for an initialized repo, even with pending facts. Without new evidence, file bytes remain unchanged; newly detected real test configuration can fill placeholders while valid declarations and notes remain intact. Advanced field meanings and examples remain available through `--help`.
+Complete required context repeats without questions; remaining required gaps are the only questions. New real configuration can fill placeholders while valid declarations and notes remain intact. Without new facts, file bytes stay unchanged. Field meanings and examples remain available through `--help`.
 
 Desktop / daemon must provide a model runtime with model authentication completed and visibility in the target workspace. The entry point discovers and selects it, reporting absence; it does not install model tools or authorize model accounts.
 
 Optionally preview with `python multica-setup.py --output-lang en`; preview is not a mandatory first step. It remains read-only, reports missing tools, Token or selections with exit 2, and never launches login, prompts for a Token, writes files or starts services.
 
-For later configuration updates, use `python multica-setup.py --output-lang en --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Valid existing context and custom notes are preserved. Initialized repos do not repeat questions even with pending fields, and remain byte-identical when no new facts are found. Successful initialization does not establish execution readiness; unverified actual hosts remain `BLOCKED`.
+If preview needs information or selections, copy its printed `--mode run` command. It preserves this invocation's bridge choice, language and explicit target options, quoting values for the current system shell. Terminal prompts collect any missing repo, Token or workspace selection; no optional-argument notation needs replacing.
 
-For team → private bridging, add `--bridge` on the first run. Setup bootstraps both development and fix Squads and provisions the interface using the workspaces and routes already selected:
+For later updates, keep using `python multica-setup.py --output-lang en --mode run --language en_US`; no repeated paths, Token or UUID lookup is needed. Default setup discovers new evidence and asks only unresolved required facts, preserving valid context and notes. Initialization success does not replace execution evidence or human gates.
+
+Regular setup and `--no-bridge` both install development and fix Squads. `--starter software-development-reviewed` replaces the development Squad with DevReviewSquad while still installing BugfixSquad. For shared (team) → private task sync, add `--bridge` on the first or a later run to reuse the selected Squads and configure the interface:
 
 ```sh
 python multica-setup.py --output-lang en --mode run --bridge --language en_US
 ```
+
+Successful installation prints bridge configuration, service startup, task enrollment and status commands. Configure bridging and confirm that the target runtime is authenticated and watches the intended workspace. When an existing Desktop / daemon runtime is usable, start only the bridge:
+
+```sh
+python multica-setup.py --mode start --start-bridge --output-lang en
+```
+
+Use `python multica-setup.py --mode start --start-daemon --start-bridge --output-lang en` only when a local native CLI daemon must also start. **That CLI profile must first have a saved native login**. Unified setup does not write its API Token to native CLI login configuration, and environment credentials do not replace the saved login required by the current native daemon. If needed, run `multica --server-url '<API_URL>' login --token` for the matching API/profile and enter the Token at its masked prompt. This saves Multica CLI login without changing Codex configuration.
+
+Then enroll the shared task with `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` and inspect bridge status with `--mode status`. Opt-in assigns membership and adds a label while preserving task status; **it does not directly start model execution**. The owned interface and execution Squad subsequently advance the workflow. Configured bridging skips repeat configuration, and each task still requires explicit enrollment.
 
 No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or per-role skill-isolation verification.
 
@@ -73,11 +99,27 @@ The entry point fills missing local settings and preserves existing values in th
 | --- | --- |
 | `scripts/multica-sync/config.local.json` | API URL and Token; credentials remain local |
 | `scripts/multica-sync/setup.local.json` | Confirmed product paths, workspace, runtime and setup options |
+| `scripts/multica-sync/preflight.local.json` | Context/host preflight statuses, counts and evidence gaps, without raw configuration or credentials |
 | `scripts/multica-bridge/config.local.json` | Fixed interface and both routes after bridge setup |
 
-Terminal run collects and validates each repo's recommendation choice before config writes or Squad synchronization. Unknown context can remain a draft; actual development/test execution still requires necessary facts and stays BLOCKED until they are complete. Concurrent edits, conflicting definitions and unsafe paths still stop without overwriting; cancellation leaves no half-filled context. Unattended default runs apply safe recommendations and record unknowns, but missing authentication or target selectors still fails. Configure-context requires a terminal; previews never prompt.
+Terminal run collects and validates each repo's necessary answers before config writes or Squad synchronization. Explicitly deferred facts can remain pending, but execution requires necessary facts. Concurrent edits, conflicting definitions and unsafe paths stop without overwriting; cancellation leaves no half-filled context. Headless runs apply only reliable facts/proposals and report gaps; preview never prompts or writes.
 
-At the end, read `Completed / 已完成`; use `python multica-setup.py --output-lang en` for a read-only check when needed. Context completion does not execute product commands. Verify actual model authentication, platform connections, host skill isolation and acceptance through the normal project process. Credential fields contain environment variable names only; keep secret values in local or platform secret settings.
+Initialization also performs read-only host preflight: report selected runtime identity, selected-role required skills and workflow boundaries, user-level skill inventory and unavailable actual-task evidence separately. Preserve all existing skills, daily Codex configuration, Agent arguments and daemon state. Availability is not invocation, and online is not verified execution. Humans approve scope at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
+
+At the end, read “Initialization and host preflight results” and “Installation complete”. Use `python multica-setup.py --output-lang en` for a read-only check. The local preflight report listed above contains details:
+
+| Result | Meaning and next action |
+| --- | --- |
+| Context `STATIC_OK` / `PENDING` | Required metadata is complete or still has gaps; detected commands have not run. Normal run mode continues required completion |
+| Inventory `COMPLETED` | The runtime user-level inventory was read; consult the report for repository, plugin and actual-task coverage |
+| Selected roles `DECLARED` / `BLOCKED` | Per-Squad rosters, required skills and boundary declarations were checked, or gaps/conflicts remain; verify actual execution evidence separately |
+| Actual task `UNOBSERVED` | Initialization has not executed a model task; proceed using actual invocation, test and review evidence |
+
+### Start the first task
+
+Create a Multica task using the [development Issue template](./templates/en_US/squad/software-development/issue.md), specify the product repository, goal, scope and testable acceptance criteria, then assign it to the appropriate development or fix Squad. After the Leader summarizes scope and unresolved items, confirm **G0** before implementation is dispatched. Following independent verification and review, accept delivery at **G4**. Initialization approves neither gate.
+
+Context completion never executes product commands; verify model authentication, platform connectivity and actual-task evidence through the project process. Credential fields contain variable names only; keep secret values in local or platform secret settings.
 
 | Exit code | Meaning and action |
 | --- | --- |
@@ -107,6 +149,7 @@ Keep using the same entry point afterward:
 | `python` / `multica` unavailable | Install Python 3.9+ before running setup; provide the CLI on PATH or via `--cli-path`. If your macOS / Linux interpreter is named `python3`, use it instead of `python` in the examples |
 | Workspace query fails with CLI exit 3 | Native CLI 3 means authentication/permission rejection (401/403), not invalid context. Check the API origin, supply a new valid Multica personal access token and verify workspace permission; self-hosting needs the matching --api-url. Initial workspace discovery accepts replacement; failures after identity selection stop for fresh validation. Preview/CI never prompts |
 | Network, address or input error | Errors name the failed operation/category. CLI 2 is network-related, 4 is not found and 5 is validation failure. Follow the API/proxy/target/input remedy |
+| Daemon startup says `not logged in` | API Token validation and native daemon login are separate prerequisites. Complete native login for the matching CLI profile/API before starting; an existing usable runtime only needs `--mode start --start-bridge` for the bridge |
 | Runtime unavailable or no Codex Agents | Prepare an authenticated runtime visible in the target workspace through Desktop / daemon, then use unified `--runtime` with its exact name or ID; `--agent codex` does not switch runtimes |
 | Change execution workspace | Use unified `--mode run --workspace '<workspace-slug>'`; existing bridge routes are not retargeted automatically, so reconcile old mappings first |
 | `Existing custom args need manual merging` | Preserve current arguments and backups; merge permissions / isolation manually. Bootstrap may already have completed; do not clear arguments to bypass the check |

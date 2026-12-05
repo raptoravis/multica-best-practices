@@ -4,7 +4,7 @@
 
 ```text
 【SKILL AND WORKFLOW BOUNDARY】
-- Before starting, the Leader must obtain evidence that the actual runtime enables only the required `multica-*` skills. Stay BLOCKED and do not dispatch implementation until verified. Carry this boundary into every assignment; do not assume members receive Squad Instructions.
+- Before starting, check required skills, workflow boundaries and host-preflight evidence for every role. Preserve all host skills; availability alone is not a failure. Do not change skill switches or daily configuration. Missing required skills or higher-priority workflow conflicts mean BLOCKED; verify actual task evidence and human G0/G4 separately. Carry this boundary into every assignment; do not assume members receive Squad Instructions.
 - Use only skills whose names start with `multica-` (`multica-*`) for this task.
 - Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates. Do not start a second planning, implementation, review or ticket workflow. Keep following repository safety constraints, coding conventions and verification commands; normal CLI, MCP and test-tool use is not another skill invocation.
 - If a required `multica-*` skill is unavailable, or higher-priority host instructions require another skill, report BLOCKED with the missing capability or conflict. Do not install skills, switch frameworks or bypass gates on your own.

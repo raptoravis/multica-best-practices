@@ -4,6 +4,42 @@ English | [中文](../zh_CN/onboarding-validation.md)
 
 See the [quick start](../../quick-start.en.md) for normal onboarding. This page explains maintainer verification of first setup and repeated runs; it adds no user installation or configuration steps.
 
+## Automatic guidance regression (14 stages per language)
+
+[Onboarding guidance regression](../../.github/workflows/onboarding-guidance.yml) runs automatically for PRs / pushes changing the unified entry, `scripts/**`, `templates/**` or that workflow, and also supports manual dispatch. Ubuntu and macOS each download official CLI 0.14.0 with pinned SHA-256 validation, run the formal unittest suite, fault injection and complete replay in both output languages, then upload sanitized `onboarding-guidance-<runner>` JSON. Download, checksum, stage or test failures fail the job; native replay cannot be skipped.
+
+With an existing native CLI >=0.14.0, run locally:
+
+```sh
+python -B -m unittest discover -s scripts/tests -v
+python -B scripts/tests/verify_guidance.py --cli-path '<NATIVE_CLI>' --output '<TEMP_DIR>/onboarding-guidance.json'
+```
+
+unittest discovers the CLI on PATH and also checks the standard desktop installation on Windows. Set the dedicated `MULTICA_GUIDANCE_CLI` environment variable to select a native executable. Missing automatic discovery produces a clear local skip; an invalid explicit path, rejected authentication or insufficient version fails. The standalone runner always requires actual replay. On POSIX, omit `--cli-path` to download checksum-validated 0.14.0, or select `--cli-version 0.14.1`. Windows requires `--cli-path`.
+
+Each output language, `chs/en`, independently follows the same chain; output language does not change template language:
+
+| Stage | Check |
+| --- | --- |
+| 01 | Cold preview exits 2, writes nothing and prints an executable run command |
+| 02 | Follow the actual stage-01 hint, interactively install both Squads and record initial prompt order |
+| 03 | Cached preview exits 0 without prompts or writes |
+| 04 | Missing shared workspace selection exits 2; recovery retains `--bridge` |
+| 05 | Explicit team preview includes the interface plan without writes |
+| 06 | Follow the actual stage-04 hint, ask only for team selection, reuse config / both Squads and create the interface |
+| 07 | Cached bridge preview has no prompts or writes |
+| 07b | Actual local status returns stopped without writes |
+| 08 | Follow the stage-06 startup hint; intercept daemon / bridge and execute real read-only bridge preflight |
+| 09 | Preview the task from the hint without assignment, label or status changes |
+| 10 | Follow the stage-06 status hint with controlled running feedback and no writes |
+| 11 | Follow the stage-06 opt-in hint; only create a label, assign the member with no-start and associate the label, retaining todo |
+| 12 | Repeat the same opt-in command without prompts or new writes |
+| 13 | Actual bridge dry-run finds the eligible source and plans a fixed-interface parent without writes |
+
+The replay extracts next commands from actual output instead of constructing substitutes. Fault injection removing hints or losing `--bridge` must fail with a language / stage diagnostic. Full snapshots include copied source files, product files, local config, API identities / bindings, tasks and labels, catching preview or repeat side effects beyond exit-code checks.
+
+Replay uses temporary source copies and product directories, isolated HOME / Windows profiles, fixed fictional identities and an ephemeral loopback API. Service guards cover Windows / POSIX paths and reject unknown start / stop paths; real daemon or background bridge services never start. Evidence retains only stages, digests, counts and fixed identifiers, excluding raw output, Tokens and local absolute paths. No model / product command or live workspace is used. Actual task isolation, model authorization, public result delivery and independent G0/G4 acceptance remain separate. The existing real-terminal macOS acceptance below remains separately dispatched.
+
 ## Automated macOS acceptance
 
 The [macOS onboarding acceptance](../../.github/workflows/macos-onboarding.yml) workflow runs only when manually dispatched, not on every push. Select Run workflow in GitHub Actions, or use:
@@ -17,14 +53,31 @@ The job requires the actual system to be Darwin, then runs both setup and bridge
 The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME / CLI profiles, fictional identities and an ephemeral loopback API. Both regular development and optional bridging are checked:
 
 1. Cold preview exits `2` without prompts, file writes or API calls.
-2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, adopting project recommendations, masked Token and workspace / runtime prompts; bridging adds `--bridge`.
+2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, only required facts still unresolved after discovery, masked Token and workspace / runtime prompts; bridging adds `--bridge`.
 3. Known projects have required metadata STATIC_OK; unknown projects may stay PENDING but must remain context-BLOCKED without invented unit commands or inferred N/A. Both initialize the expected local config and Squads; optional gaps are reported honestly.
 4. Remove the API URL and CLI path environment overrides used for first discovery, then run only `--mode run` with no input and reuse all saved settings.
 5. Compare config/context byte digests, remote identities and skill bindings before and after the repeat; verify that a subsequent preview performs zero remote writes.
 
+Host-preflight regressions must cover exact identities, completed/empty/unsupported/timed-out inventories, member boundaries and skill gaps. Daily Codex configuration, skill switches and existing Agent arguments must stay unchanged. Preview creates no inventory request; user-level inventory cannot substitute for actual-task coverage, and G0/G4 are never approved automatically.
+
 The masked Token must never appear in terminal output. Temporary API servers and subprocesses close on success or failure, and temporary files are removed. Successful jobs upload `macos-onboarding-evidence`, containing only actual platform, Python / CLI versions, verified revision, counts and file digests. It excludes credentials, real identities and local absolute paths.
 
 ## Evidence and scope
+
+### 2026-12-05: current quick-start replay
+
+This run tested the current uncommitted worktree using native CLI0.14.1, temporary repos/profiles and a loopback API. No production team task or daily configuration was changed.
+
+| Check | Observed result |
+| --- | --- |
+| First initialization | Regular/bridge and known/pending POSIX terminal cases passed; two Squads, honest unknowns and write-free preview |
+| Cached repeat | Complete context required no input and preserved config/context bytes, identities and bindings; unresolved required facts still prompted |
+| Printed commands | Fourteen native-CLI stages passed in each output language, extracting actual commands; that runner intercepts daemon/bridge startup for preflight |
+| Native daemon prerequisite | An isolated profile with environment credentials but no saved native login failed startup with exit1; quick-start and hints now explain this prerequisite |
+| Dedicated service case | Actual daemon and bridge processes started, reused their processes on repeat, reported status and stopped in a disposable profile; saved login/provider availability were fixtures, and model operations were refused |
+| Task entry | Actual bridge lifecycle and native Issue creation/Squad-assignment requests passed; opt-in made exactly three required writes, repeated with zero writes and preserved todo status |
+
+These isolated results do not establish real model authentication, workspace monitoring, model/business execution, experimental Agent guidance or human G0/G4. All temporary services stopped, with real settings and daily Codex configuration fingerprints unchanged. Native daemon saved login and setup API credentials are separate prerequisites; an existing usable runtime only requires bridge startup.
 
 The macOS record below describes the flow at revision `1715013`. New pending-project acceptance for recommendation-based setup must be judged from a run of that implementation.
 

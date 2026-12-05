@@ -1,0 +1,63 @@
+name: Onboarding guidance regression
+
+on:
+  pull_request:
+    paths:
+      - 'multica-setup.py'
+      - 'scripts/**'
+      - 'templates/**'
+      - '.github/workflows/onboarding-guidance.yml'
+  push:
+    paths:
+      - 'multica-setup.py'
+      - 'scripts/**'
+      - 'templates/**'
+      - '.github/workflows/onboarding-guidance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guidance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Download and validate pinned native CLI
+        shell: bash
+        run: |
+          python -B - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          sys.path.insert(0, 'scripts/tests')
+          from verify_onboarding import download_cli, validate_cli_version
+          cli = download_cli(Path(os.environ['RUNNER_TEMP']), '0.14.0')
+          validate_cli_version(subprocess.check_output([str(cli), '--version'], timeout=20).decode(), '0.14.0')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write('MULTICA_GUIDANCE_CLI=' + str(cli) + '\n')
+          PY
+      - name: Test helpers, guards, fault injection and native bilingual replay
+        run: python -B -m unittest discover -s scripts/tests -v
+      - name: Record all fourteen stages in each output language
+        shell: bash
+        run: python -B scripts/tests/verify_guidance.py --cli-path "$MULTICA_GUIDANCE_CLI" --output "$RUNNER_TEMP/onboarding-guidance.json"
+      - name: Upload sanitized guidance evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: onboarding-guidance-${{ matrix.os }}
+          path: ${{ runner.temp }}/onboarding-guidance.json
+          if-no-files-found: error

@@ -8,6 +8,7 @@
 | --- | --- |
 | "What we're doing this time" | Issue |
 | "What background does this project have" | Project Instructions |
+| "Have an Agent analyze a product repo and complete initial setup" | Host onboarding skill `multica-setup` (experimental, outside product Squad bindings; see [getting started](../../GET-STARTED.md#english)) |
 | "What role are you" | Agent Instructions |
 | "Who is responsible for what" | Squad Instructions |
 | "Where do stage artifacts go / how does downstream read" | landed by the `multica-artifact-*` skill to the team platform, returning a stable link (see [artifact-conventions](./artifact-conventions.md)) |

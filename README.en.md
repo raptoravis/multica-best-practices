@@ -8,7 +8,7 @@
 
 This repo turns everything a requirement needs to travel from Issue to production — **roles, workflow, gates, platform integration** — into copy-ready config. You don't write prompts from scratch: copy a Starter → fill the platform shells' `.env` → run a real task, then tailor to your team.
 
-**Only `multica-*` controls Squad workflows**: only skills whose names start with `multica-` are allowed. Squad and every member's Instructions declare this boundary. Deployment must also verify that the actual runtime enables only the required `multica-*` skills; stay BLOCKED until verified. Template updates do not isolate existing Squads automatically; see [workflow isolation](docs/en_US/role-skills-architecture.md#workflow-isolation).
+**Only `multica-*` controls Squad workflows**: tasks invoke only skills with this prefix, declared in Squad and every member Instructions. Initialization performs read-only host preflight, preserving daily Codex configuration and all enabled skills. Bindings, boundaries and actual task evidence are reported separately; availability or online status does not prove verification. See [workflow isolation](docs/en_US/role-skills-architecture.md#workflow-isolation).
 
 > **Background**: many teams keep rebuilding the "requirement → design → implementation → test → deploy" loop on Multica, and hard-code Confluence / Jira / Jenkins / Figma URLs and credentials into prompts — so switching company or platform means rewriting everything.
 > The core idea here: **platforms live only inside `multica-platform-*` shells; role prompts only say "which skill to use"**. Skills mount by name, so a team just fills the shells to reuse. Validated templates are published as "Copy. Paste. Run.".
@@ -55,8 +55,10 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    ```text
    AGENTS.md     ⭐ Agent entry: project conventions & change rules
+   GET-STARTED.md  Bilingual guide to using the multica-setup skill
    quick-start.md / quick-start.en.md  Script setup: login, bootstrap, optional workspace bridge
    multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
+   .agents/skills/  Host onboarding skill (experimental multica-setup; outside shared Squad skills)
    templates/  ⭐ Start here: all copy-ready config
    ├── zh_CN/              Chinese templates (default; copy the whole subdir)
    │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-interface role)
@@ -218,6 +220,8 @@ flowchart TB
 
 For minimal manual setup, follow the [script quick start](./quick-start.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
 
+Alternatively, invoke the experimental `multica-setup` skill in this template repository with your product path. The Agent investigates configuration, fills evidenced context and runs unified setup, asking only for required decisions. See [GET-STARTED](./GET-STARTED.md#english) for instructions and copyable prompts.
+
 ### Prerequisites
 
 A **Multica environment** where you can create Agents / Squads / Skills / Issues.
@@ -236,11 +240,11 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then bootstrap and initialize context. Add `--bridge` to provision both Squads and the interface. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
+Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
 
 Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Existing configuration and bridge state require no migration. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
 
-Unified setup scans the repo and offers a compact recommendation summary: Enter continues, unknown facts stay PENDING and existing valid declarations/notes remain intact. Initialized repos repeat without questions; use `--mode run --configure-context` for numbered completion now or later, without an editor. The standalone [project helper](./scripts/multica-sync/project_setup.py) retains read-only inspection and create-only defaults. Platforms and actual execution hosts still need independent verification; see [unified setup](./quick-start.en.md#recommended-unified-setup).
+Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all current Codex skills/configuration and distinguishes checked facts from evidence gaps. G0/G4 remain human decisions. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./quick-start.en.md#recommended-unified-setup).
 
 Optional workspace bridge: bootstrap development and fix Squads in the private workspace, then preview with [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) (default `dry-run`); add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively, use the current member automatically, and require no routine Agent UUID lookup. Optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`. The fixed interface agent owns the parent mirror, classifies work and assigns one execution child to the development or fix Squad; parent ownership stays fixed. `scripts/multica-bridge/bridge.py` previews by default, with once, polling and hidden background modes for opted-in active tasks of the fixed member. Only explicit interface-authored public updates/questions and final summaries return; both the selected child and parent must be `done` before source completion. Preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad and explicit `--agent` direct modes without migration. See the [guide and validation limits](./docs/en_US/workspace-bridge.md).
 

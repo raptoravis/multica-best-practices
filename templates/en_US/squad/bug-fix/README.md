@@ -1,13 +1,15 @@
 # Bug Fix Starter
 
-> **Workflow isolation**: use only skills whose names start with `multica-` (`multica-*`). Update both Squad and all member Instructions and disable other skills in the actual runtime. Template restrictions do not establish runtime isolation; stay BLOCKED until verified. See the [isolation checks](../../../../docs/en_US/role-skills-architecture.md#workflow-isolation).
+> **Workflow isolation**: Squad tasks invoke only `multica-*` skills, declared in Squad and all member Instructions. Setup reads host evidence while preserving all enabled skills and daily configuration. Availability is not invocation; inventory and templates do not verify actual tasks. G0/G4 remain human decisions. See [isolation checks](../../../../docs/en_US/role-skills-architecture.md#workflow-isolation).
 
 > The minimal squad combination: **bug fixes don't go through the Architect.**
 > Reuses the Agents under [`../../agents/`](../../agents/) (Leader / FrontendDev / BackendDev / Tester / Reviewer); only the orchestration changes.
 
 ## Flow
 
-For complete initial setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --bridge --language en_US`. It creates development/fix Squads, product context and the interface. To sync only this fix Squad, keep using the standalone command below.
+For complete initial setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --language en_US`. It installs development/fix Squads and product context by default. For shared workspace sync, follow the terminal's next steps and add `--bridge` to configure the interface. To sync only this fix Squad, keep using the standalone command below.
+
+For Agent-assisted initial setup, invoke the experimental `multica-setup` host skill in the template repository; it stays outside this Squad's bindings and unified setup still installs both Squads by default. See [getting started](../../../../GET-STARTED.md#english).
 
 See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) for automated cold-setup and repeat acceptance scope.
 
@@ -15,7 +17,7 @@ Automatic setup: run `python scripts/multica-sync/launch.py --starter bug-fix` f
 
 Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/bridge.py interface-setup`, and add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/bridge.py` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad / explicit `--agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
 
-Unified setup scans context and presents recommendations; Enter continues, unknowns stay PENDING and valid declarations/notes remain intact. Initialized repos repeat without questions. Use numbered `--mode run --configure-context` completion when needed; unresolved execution facts still mean BLOCKED. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
+Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
 
 Default squad name: `BugfixSquad [bug-fix]`.
 

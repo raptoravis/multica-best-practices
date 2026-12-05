@@ -244,8 +244,7 @@ class LocalSafetyTests(unittest.TestCase):
     def test_invalid_flags_fail_before_any_child(self):
         combinations=[['--start-bridge'],['--mode','run','--no-bridge','--start-bridge'],
                       ['--mode','status','--api-url',URL],['--mode','stop','--workspace',PRIVATE],
-                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive'],
-                      ['--configure-context'],['--mode','status','--configure-context']]
+                      ['--mode','opt-in'],['--mode','start','--repo','x'],['--mode','run','--interactive']]
         for args in combinations:
             with self.subTest(args=args), patch.object(wizard,'run_child') as child,contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main_en(args,self.root),1)
@@ -272,14 +271,6 @@ class LocalSafetyTests(unittest.TestCase):
         with patch('builtins.input',return_value='q'), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 wizard.select(values,None,'Workspace',interactive=True)
-
-    def test_configure_context_requires_terminal_before_children_or_writes(self):
-        before=list(self.root.iterdir())
-        with patch.object(wizard,'stdin_terminal',return_value=False), patch.object(wizard,'run_child') as child, \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(main_en(['--mode','run','--configure-context'],self.root),1)
-        child.assert_not_called()
-        self.assertEqual(list(self.root.iterdir()),before)
 
     def test_project_report_expands_only_required_context_and_counts_optional_gaps(self):
         obj=wizard.Wizard(wizard.parser(output_lang='en').parse_args([]),self.root)
@@ -315,8 +306,9 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py'):
+        for name in ('setup_wizard.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','runtime_preflight.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
+        (self.sync/'multica_client.py').write_text('class MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
         for name in ('bridge.py','interface_setup.py'):
             shutil.copyfile(ROOT/'scripts/multica-bridge'/name,self.bridge/name)
         for language in ('zh_CN','en_US'):
@@ -337,6 +329,12 @@ class NativeSetupTests(unittest.TestCase):
         self.env.update(SETUP_FIXTURE=str(self.folder),SETUP_FIXTURE_SCRIPT=str(self.folder/'fake.py'),
                         SETUP_FIXTURE_PYTHON=sys.executable,MULTICA_API_TOKEN=TOKEN,MULTICA_API_URL=URL,
                         MULTICA_TEMPLATES_DIR='poison inherited template root')
+        class OfflineClient:
+            def __init__(self, *args, **kwargs): pass
+            def list_squads(self, workspace): return []
+        client_patch = patch.object(wizard, 'MulticaClient', OfflineClient)
+        client_patch.start()
+        self.addCleanup(client_patch.stop)
 
     def save(self): (self.folder/'state.json').write_text(json.dumps(self.state),encoding='utf-8')
     def reload(self): self.state=json.loads((self.folder/'state.json').read_text(encoding='utf-8'))
@@ -361,6 +359,33 @@ class NativeSetupTests(unittest.TestCase):
     def base(self,bridge=False):
         args=['--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,'--cli-path',str(self.cli)]
         return args+(['--bridge','--team-workspace','team'] if bridge else [])
+
+    def test_cached_legacy_agent_preference_never_mutates_custom_args_or_config(self):
+        args = ['-c', 'custom_setting=true']
+        self.state['agents'] = [dict(id=LEADER,name='Leader',runtime_id=RUNTIME,workspace_id=PRIVATE,custom_args=args)]
+        self.save()
+        self.assertEqual(self.run_setup(*self.base()).returncode, 0)
+        path = self.sync / 'setup.local.json'
+        cached = json.loads(path.read_text(encoding='utf-8')); cached['agent'] = 'codex'
+        path.write_text(json.dumps(cached), encoding='utf-8')
+        daily = self.folder / 'daily-codex-config.toml'
+        daily.write_bytes(b'[skills]\nbmad-build=true\n')
+        before = daily.read_bytes()
+        self.assertEqual(self.run_setup('--mode', 'run').returncode, 0)
+        self.reload()
+        self.assertEqual(self.state['agents'][0]['custom_args'], args)
+        self.assertEqual(daily.read_bytes(), before)
+        self.assertFalse(any('agent' in call and 'update' in call for call in self.calls()))
+        self.assertFalse(list(self.root.glob('agent-args-backup-*')))
+
+    def test_host_preflight_receives_expected_members_per_selected_starter(self):
+        with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=False), \
+                patch.object(wizard.runtime_preflight, 'collect', wraps=wizard.runtime_preflight.collect) as collect, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main_en(self.base(), self.root), 0)
+        self.assertEqual(collect.call_args.args[4], {
+            'DevSquad [software-development]': wizard.STARTER_STEMS['software-development'],
+            'BugfixSquad [bug-fix]': wizard.STARTER_STEMS['bug-fix']})
 
     def calls(self):
         path=self.folder/'calls.jsonl'
@@ -417,7 +442,12 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('bridge interface configuration', result.stderr)
         self.assertNotIn('<tool_call>', result.stdout+result.stderr)
-        self.assertFalse((self.sync/'setup.local.json').exists())
+        self.assertTrue((self.sync/'setup.local.json').exists())
+        before=(self.sync/'setup.local.json').read_bytes()
+        self.reload(); self.state.pop('failure'); self.save()
+        retry=self.run_setup('--mode','run')
+        self.assertEqual(retry.returncode,0,retry.stdout+retry.stderr)
+        self.assertEqual((self.sync/'setup.local.json').read_bytes(),before)
 
     def recover_auth(self, source):
         path = self.sync/'config.local.json'
@@ -442,7 +472,7 @@ class NativeSetupTests(unittest.TestCase):
                 patch.object(wizard.getpass, 'getpass', side_effect=replacement) as token, \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(main_en(self.base(), self.root), 0, output.getvalue()+errors.getvalue())
-        inputs.assert_called_once()
+        self.assertEqual(inputs.call_count,4)
         token.assert_called_once()
         saved = json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(saved, dict(api_token=TOKEN, base_url=URL, keep={'untouched': 7}))
@@ -457,10 +487,10 @@ class NativeSetupTests(unittest.TestCase):
         env.pop('MULTICA_API_TOKEN', None)
         old = path.read_bytes()
         with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=True), \
-                patch('builtins.input') as inputs, patch.object(wizard.getpass, 'getpass') as token, \
+                patch('builtins.input',return_value='') as inputs, patch.object(wizard.getpass, 'getpass') as token, \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main_en(['--mode', 'run'], self.root), 0)
-        inputs.assert_not_called()
+        self.assertEqual(inputs.call_count,4)
         token.assert_not_called()
         self.assertEqual(path.read_bytes(), old)
 
@@ -507,10 +537,10 @@ class NativeSetupTests(unittest.TestCase):
         help_text=' '.join(result.stdout.split())
         for option in ('--mode','--repo','--workspace','--runtime','--team-workspace','--cli-path',
                        '--python-path','--api-url','--starter','--agent','--language','--bridge',
-                       '--no-bridge','--start-daemon','--start-bridge','--issue','--help','--configure-context'):
+                       '--no-bridge','--start-daemon','--start-bridge','--issue','--help'):
             self.assertIn(option,help_text)
         for phrase in ('default dry-run', 'cached repos', 'repeatable', 'Exact name, slug or full UUID',
-                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'cache -> unset',
+                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'Explicit legacy action',
                        'cache -> false', 'overriding cached true', 'default false', 'default unset',
                        'sandbox_mode=danger-full-access', 'approval_policy=never', 'backup and read-back',
                        'does not switch runtime', 'current sys.executable', 'never the old cached interpreter',
@@ -518,7 +548,7 @@ class NativeSetupTests(unittest.TestCase):
                        'daemon only', 'both flags start both', '--mode opt-in --issue APP-123',
                        '--repo ../user-web --repo ../user-api', '--mode run --bridge --team-workspace team',
                        'CI/deployment service identifier', 'user-service', 'N/A: this project has no deployment',
-                       'bare N/A is invalid', 'unknown facts stay PENDING', 'never actual credential values',
+                       'bare N/A is invalid', 'Unknowns may defer', 'never actual credential values',
                        'help reads no local config', '--output-lang'):
             self.assertIn(phrase.lower(),help_text.lower())
         for key in project_setup.CONTEXT_FIELDS:
@@ -555,7 +585,7 @@ class NativeSetupTests(unittest.TestCase):
             self.assertEqual(call['python'],str(Path(sys.executable).resolve()))
             self.assertEqual(call['workspace'],PRIVATE)
             self.assertEqual(call['argv'][call['argv'].index('--runtime')+1],RUNTIME)
-        self.assertFalse(any('daemon' in x or 'assign' in x for x in self.calls()))
+        self.assertFalse(any(('daemon' in x and 'start' in x) or 'assign' in x for x in self.calls()))
         self.assertNotIn(TOKEN,json.dumps(self.calls()))
         self.assertIn('Context: declared',result.stdout)
         self.assertNotIn('fill the listed',result.stdout)
@@ -567,6 +597,8 @@ class NativeSetupTests(unittest.TestCase):
         cache=json.loads((self.sync/'setup.local.json').read_text(encoding='utf-8'))
         self.assertFalse(cache['bridge'])
         self.assertFalse(any('squad' in x and 'get' in x or 'create' in x for x in self.calls()[calls_before:]))
+        self.assertIn('Existing bridge configuration retained',result.stdout)
+        self.assertNotIn('python multica-setup.py --mode run --bridge',result.stdout)
 
     def test_root_python_enums_preserve_workspace_runtime_and_paths(self):
         self.state.update(provider='codex',workspace_name='PrivateCase',runtime_name='RuntimeCase'); self.save()
@@ -581,10 +613,13 @@ class NativeSetupTests(unittest.TestCase):
                 result=self.run_setup(*common,'--mode',mode,'--starter',starter,'--agent',agent,'--language',language,root_entry=True)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 boots=[json.loads(x) for x in (self.folder/'bootstrap.jsonl').read_text(encoding='utf-8').splitlines()]
-                self.assertEqual(boots[-1]['language'],expected_language)
-                self.assertEqual(boots[-1]['argv'][boots[-1]['argv'].index('--starter')+1],expected_starter)
-                self.assertEqual(boots[-1]['argv'][boots[-1]['argv'].index('--runtime')+1],RUNTIME)
-                self.assertEqual('--dry-run' in boots[-1]['argv'],mode!='run')
+                self.assertEqual([call['argv'][call['argv'].index('--starter')+1] for call in boots[-2:]],
+                                 [expected_starter,'bug-fix'])
+                for call in boots[-2:]:
+                    self.assertEqual(call['language'],expected_language)
+                    self.assertEqual(call['argv'][call['argv'].index('--runtime')+1],RUNTIME)
+                    self.assertEqual('--dry-run' in call['argv'],mode!='run')
+                self.assertEqual('Installation complete' in result.stdout,mode=='run')
         cache=json.loads((self.sync/'setup.local.json').read_text(encoding='utf-8'))
         self.assertEqual(cache['starter'],'software-development')
         self.assertEqual(cache['agent'],'codex')
@@ -628,7 +663,7 @@ class NativeSetupTests(unittest.TestCase):
                 patch('builtins.input',side_effect=['']) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
             self.assertEqual(main_en(self.base(),self.root),0,output.getvalue()+errors.getvalue())
-        self.assertEqual(inputs.call_count,1)
+        inputs.assert_not_called()
         before=target.read_bytes()
         report=project_setup.inspect_context(self.repo,before.decode('utf-8'))
         self.assertEqual(report['status'],'STATIC_OK',report)
@@ -664,11 +699,11 @@ class NativeSetupTests(unittest.TestCase):
         self.assertNotIn(b'N/A:',before)
         output,errors=io.StringIO(),io.StringIO()
         with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
-                patch('builtins.input',side_effect=['2','2','2','1','python -m unittest','']) as inputs, \
+                patch('builtins.input',side_effect=['2','2','2','1','python -m unittest']) as inputs, \
                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
-            self.assertEqual(main_en(['--mode','run','--configure-context'],self.root),0,
+            self.assertEqual(main_en(['--mode','run'],self.root),0,
                              output.getvalue()+errors.getvalue())
-        self.assertEqual(inputs.call_count,6)
+        self.assertEqual(inputs.call_count,5)
         self.assertEqual(project_setup.inspect_context(self.repo,(self.repo/'MULTICA.md').read_text(encoding='utf-8'))['status'],
                          'STATIC_OK')
         self.assertIn('execution_ready=false',output.getvalue())
@@ -770,12 +805,34 @@ class NativeSetupTests(unittest.TestCase):
         self.assertFalse(self.calls())
         self.assertEqual(self.snapshot(self.root),before)
 
-    def test_no_bridge_one_starter_and_explicit_false_overrides_cache(self):
-        self.assertEqual(self.run_setup(*self.base()).returncode,0)
+    def test_default_and_no_bridge_install_both_starters_and_show_sync_commands(self):
+        result=self.run_setup(*self.base(),root_entry=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn('Installation complete',result.stdout)
+        for name in ('DevSquad [software-development]','BugfixSquad [bug-fix]'):
+            self.assertIn(name,result.stdout)
+        for command in ('--mode run --bridge','--mode start --start-daemon --start-bridge',
+                        '--mode opt-in --issue APP-123','--mode status'):
+            self.assertIn('python multica-setup.py '+command,result.stdout)
         self.assertFalse((self.bridge/'config.local.json').exists())
-        self.assertEqual(len((self.folder/'bootstrap.jsonl').read_text().splitlines()),1)
+        self.reload(); self.assertEqual(len(self.state['squads']),2)
+        boots=[json.loads(line) for line in (self.folder/'bootstrap.jsonl').read_text().splitlines()]
+        self.assertEqual([call['argv'][call['argv'].index('--starter')+1] for call in boots],
+                         ['software-development','bug-fix'])
         self.assertFalse(any('agent' in x and 'list' not in x for x in self.calls()))
-        self.assertEqual(self.run_setup('--mode','run','--no-bridge').returncode,0)
+        result=self.run_setup('--mode','run','--no-bridge')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.reload(); self.assertEqual(len(self.state['squads']),2)
+        self.assertEqual(len((self.folder/'bootstrap.jsonl').read_text().splitlines()),4)
+        self.assertFalse(any(('daemon' in call and 'start' in call) or 'assign' in call for call in self.calls()))
+        # The printed bridge command works with saved selections; only the new
+        # source workspace needs choosing. No repo/runtime/Token repetition.
+        result=self.run_setup('--mode','run','--bridge','--team-workspace','team')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn('Shared workspace bridging is configured.',result.stdout)
+        self.assertNotIn('python multica-setup.py --mode run --bridge',result.stdout)
+        self.assertIn('--mode start --start-daemon --start-bridge',result.stdout)
+        self.assertTrue((self.bridge/'config.local.json').exists())
 
     def test_stale_cached_python_uses_current_interpreter_without_prompting(self):
         self.assertEqual(self.run_setup(*self.base()).returncode,0)
@@ -787,6 +844,22 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         saved=json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(saved['python_path'],str(Path(sys.executable).resolve()))
+
+    def test_missing_url_recovery_never_echoes_known_token_in_a_selector(self):
+        env={k:v for k,v in self.env.items() if k!='MULTICA_API_URL'}
+        for saved in (False,True):
+            with self.subTest(saved=saved):
+                if saved:
+                    env.pop('MULTICA_API_TOKEN',None)
+                    (self.sync/'config.local.json').write_text(json.dumps(dict(api_token=TOKEN)),encoding='utf-8')
+                before=self.snapshot(self.root)
+                result=self.run_setup('--cli-path',str(self.cli),'--workspace',TOKEN,env=env)
+                self.assertEqual(result.returncode,2,result.stdout+result.stderr)
+                command=next(line for line in result.stdout.splitlines()
+                             if line.startswith('python multica-setup.py '))
+                self.assertNotIn('--workspace',command)
+                self.assertEqual(self.snapshot(self.root),before)
+                self.assertEqual(self.calls(),[])
 
     def test_missing_preview_does_not_prompt_network_or_write(self):
         env={k:v for k,v in self.env.items() if k not in ('MULTICA_API_TOKEN','MULTICA_API_URL')}
@@ -845,7 +918,7 @@ class NativeSetupTests(unittest.TestCase):
         for bridge in (False, True):
             for mode in ('run','dry-run'):
                 with self.subTest(bridge=bridge,mode=mode):
-                    name='BugfixSquad [bug-fix]' if bridge else 'DevSquad [software-development]'
+                    name='BugfixSquad [bug-fix]'
                     self.state['squads']=[dict(id=value,name=name,workspace_id=PRIVATE,leader_id=LEADER)
                                           for value in (DEV,FIX)]
                     self.save()
@@ -877,7 +950,12 @@ class NativeSetupTests(unittest.TestCase):
                     before=self.snapshot(self.root)
                     result=self.run_setup(*args)
                     self.assertEqual(result.returncode,1 if invalid else 2,result.stdout+result.stderr)
-                    if not invalid: self.assertIn('--mode run',result.stdout)
+                    if not invalid:
+                        command=next(line for line in result.stdout.splitlines()
+                                     if line.startswith('python multica-setup.py '))
+                        self.assertIn('--mode run',command)
+                        self.assertNotIn('[--',command)
+                        self.assertEqual('--bridge' in command,field=='team-workspace')
                     self.assertFalse((self.folder/'bootstrap.jsonl').exists())
                     self.assertEqual(self.snapshot(self.root),before)
                     self.assertEqual((self.repo/'MULTICA.md').read_bytes(),self.product_context)
@@ -896,15 +974,46 @@ class NativeSetupTests(unittest.TestCase):
         (self.sync/'setup.local.json').write_text(json.dumps(cache))
         self.assertEqual(self.run_setup('--mode','run').returncode,1)
 
-    def test_child_failure_retains_settings_without_later_stage_or_success_cache(self):
+    def test_child_failure_retains_validated_choices_and_retry_never_prompts(self):
+        # Complete context retries without reselecting repo/workspace/runtime.
         self.state['failure']='bootstrap'; self.save()
         result=self.run_setup(*self.base())
         self.assertEqual(result.returncode,1)
         self.assertTrue((self.sync/'config.local.json').exists())
-        self.assertFalse((self.sync/'setup.local.json').exists())
-        self.assertEqual((self.repo/'MULTICA.md').read_bytes(),self.product_context)
+        cache_path=self.sync/'setup.local.json'
+        self.assertTrue(cache_path.exists())
+        cache=json.loads(cache_path.read_bytes())
+        self.assertEqual(cache['repos'],[str(self.repo.resolve())])
+        self.assertEqual(cache['workspace_id'],PRIVATE)
+        self.assertEqual(cache['runtime_id'],RUNTIME)
+        before=cache_path.read_bytes(),(self.repo/'MULTICA.md').read_bytes()
         self.assertIn('missing connection settings saved',result.stderr)
         self.assertIn('Starter bootstrap',result.stderr)
+        self.assertNotIn('execution_ready=false',result.stdout)
+        self.assertNotIn('Installation complete',result.stdout)
+        self.assertNotIn('Next steps',result.stdout)
+        self.state.pop('failure'); self.save()
+        output,errors=io.StringIO(),io.StringIO()
+        with patch.object(os,'environ',self.env), patch.object(wizard,'stdin_terminal',return_value=True), \
+                patch('builtins.input',side_effect=AssertionError('retry must not prompt')) as inputs, \
+                contextlib.redirect_stdout(output),contextlib.redirect_stderr(errors):
+            self.assertEqual(main_en(['--mode','run'],self.root),0,output.getvalue()+errors.getvalue())
+        inputs.assert_not_called()
+        self.assertEqual((cache_path.read_bytes(),(self.repo/'MULTICA.md').read_bytes()),before)
+        boots=[json.loads(x) for x in (self.folder/'bootstrap.jsonl').read_text().splitlines()]
+        self.assertEqual(len(boots),3)
+        self.assertTrue(all(x['workspace']==PRIVATE for x in boots))
+
+    def test_failed_setup_cache_revalidates_runtime_without_retargeting(self):
+        self.state['failure']='bootstrap'; self.save()
+        self.assertEqual(self.run_setup(*self.base()).returncode,1)
+        cache_path=self.sync/'setup.local.json'
+        self.assertTrue(cache_path.exists())
+        before=cache_path.read_bytes()
+        self.state.pop('failure'); self.state['ids'][2]=LABEL; self.save()
+        self.assertEqual(self.run_setup('--mode','run').returncode,1)
+        self.assertEqual(cache_path.read_bytes(),before)
+        self.assertEqual(len((self.folder/'bootstrap.jsonl').read_text().splitlines()),1)
 
     def test_local_lifecycle_ignores_corrupt_credentials_and_cache(self):
         self.assertEqual(self.run_setup(*self.base(bridge=True)).returncode,0)

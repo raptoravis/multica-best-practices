@@ -38,7 +38,7 @@ ARCHIVES = {
     },
 }
 
-PROMPTS = (b'Product repository path', b'recommendations [', b'choice [', b'custom ',
+PROMPTS = (b'Product repository path', b'choice [', b'custom ',
            b'Token (masked', b'Number (', b'[value or N/A:',
            '产品仓库路径'.encode('utf-8'), '选择编号'.encode('utf-8'),
            '推荐 ['.encode('utf-8'), '替换 API Token'.encode('utf-8'))
@@ -146,7 +146,7 @@ def prepare(folder, known=True):
         path.mkdir(parents=True)
     files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
     # Source-only checks must include the new helper before it is committed.
-    files.append('scripts/multica-sync/setup_console.py')
+    files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py'])
     for name in filter(None, files):
         source = ROOT / name
         if source.is_file():
@@ -166,7 +166,7 @@ def prepare(folder, known=True):
 def hashes(root, product):
     paths = {'product/MULTICA.md': product / 'MULTICA.md'}
     for name in ('scripts/multica-sync/config.local.json', 'scripts/multica-sync/setup.local.json',
-                 'scripts/multica-bridge/config.local.json'):
+                 'scripts/multica-bridge/config.local.json', 'scripts/multica-sync/preflight.local.json'):
         if (root / name).exists():
             paths[name] = root / name
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
@@ -187,20 +187,33 @@ def isolated_env(folder, cli, url):
 
 def verify_case(folder, cli, bridge, known=True):
     root, product, caller = prepare(folder, known)
+    def verify_host_report():
+        report = json.loads((root / 'scripts/multica-sync/preflight.local.json').read_text(encoding='utf-8'))
+        if (report.get('inventory', {}).get('status') != 'COMPLETED'
+                or report.get('inventory', {}).get('non_multica_count') != 1
+                or report.get('roles', {}).get('status') != 'DECLARED'
+                or report.get('actual_task') != 'UNOBSERVED'
+                or report.get('isolation') != 'UNVERIFIED'
+                or report.get('execution_ready') is not False
+                or report.get('human_gates') != dict(G0='AWAITING_HUMAN_SCOPE', G4='AFTER_DELIVERY_HUMAN_ACCEPTANCE')):
+            raise RuntimeError('Host report lost selected-role checks, preserved skill availability or evidence/human-gate boundaries.')
     with Fixture() as fixture:
         env = isolated_env(folder, cli, fixture.url)
         entry = [sys.executable, '-B', str(root / 'multica-setup.py'), '--output-lang', 'en']
         terminal(entry, env, caller, [], expected=2)
         if fixture.requests or any(root.rglob('*.local.json')) or (product / 'MULTICA.md').exists():
             raise RuntimeError('Cold preview wrote files or accessed the API.')
-        answers = [(b'Product repository path', str(product)), (b'recommendations [', ''),
-                   (b'Multica API Token', TOKEN),
+        answers = [(b'Product repository path', str(product))]
+        if not known:
+            answers += [(b'choice [', '')] * 4
+        answers += [(b'Multica API Token', TOKEN),
                    (b'Number (', '1'), (b'Number (', '1')]
         if bridge:
             answers.append((b'Number (', '1'))
         first = terminal(entry + ['--mode', 'run'] + (['--bridge'] if bridge else []), env, caller, answers)
         if 'execution_ready=false' not in first or 'PRODUCT_COMMAND_MUST_NOT_RUN' in first:
             raise RuntimeError('Initialization claimed execution readiness or executed a product command.')
+        verify_host_report()
         before_files, before_remote = hashes(root, product), fixture.snapshot()
         sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
         import project_setup
@@ -210,11 +223,12 @@ def verify_case(folder, cli, bridge, known=True):
         if not known and (not any(item.startswith('unit_test:') for item in context['issues'])
                           or (product / 'tests').exists()):
             raise RuntimeError('Unknown testing facts were falsely resolved.')
-        if len(before_files) != (4 if bridge else 3):
+        if len(before_files) != (5 if bridge else 4):
             raise RuntimeError('First run did not save the expected configuration files.')
         env.pop('MULTICA_API_URL')
         env.pop('MULTICA_CLI_PATH')
-        terminal(entry + ['--mode', 'run'], env, caller, [])
+        terminal(entry + ['--mode', 'run'], env, caller, [] if known else [(b'choice [', '')] * 4)
+        verify_host_report()
         if before_files != hashes(root, product) or before_remote != fixture.snapshot():
             raise RuntimeError('Repeat changed config/context, identities or bindings.')
         writes = fixture.counts()['writes']
@@ -222,12 +236,12 @@ def verify_case(folder, cli, bridge, known=True):
         if fixture.counts()['writes'] != writes or before_files != hashes(root, product):
             raise RuntimeError('Preview changed files or wrote to the API.')
         counts = fixture.counts()
-        if counts['agents'] != (10 if bridge else 9) or counts['squads'] != (2 if bridge else 1):
+        if counts['agents'] != (10 if bridge else 9) or counts['squads'] != 2:
             raise RuntimeError('Expected cold-run agents and squads were not provisioned.')
         if any(not x['authorized'] or x.get('unsupported') for x in fixture.requests):
             raise RuntimeError('Unexpected native CLI API requests.')
         return dict(mode='bridge' if bridge else 'regular', project='known' if known else 'pending',
-                    first_run='passed', repeat='passed', repeat_prompts=0, context=context['status'],
+                    first_run='passed', repeat='passed', repeat_prompts=0 if known else 4, context=context['status'],
                     required_gaps=len(context['issues']), optional_gaps=len(context['optional_pending']),
                     execution_ready=False, file_hashes=before_files,
                     identities_and_bindings_unchanged=True, preview_write_delta=0, counts=counts)
@@ -273,7 +287,7 @@ def verify_auth_recovery(folder, cli, origin):
                         or any(secret in text for secret in (TOKEN, REJECTED_TOKEN))):
                     raise RuntimeError('Headless/preview authentication rejection was not safe and actionable.')
                 require_readonly()
-        answers = [(b'recommendations [', '')]
+        answers = []
         if origin == 'terminal':
             answers.append((b'Multica API Token', REJECTED_TOKEN))
         terminal(entry + ['--mode', 'run'] + args, env, caller,
@@ -282,7 +296,7 @@ def verify_auth_recovery(folder, cli, origin):
         first = terminal(entry + ['--mode', 'run'] + args, env, caller,
                          answers + [(b'Replacement API Token', TOKEN, require_readonly),
                                     (b'Number (', '1'), (b'Number (', '1')])
-        if (first.count('recommendations [') != 1 or first.count('Replacement API Token') != 1
+        if (first.count('choice [') != 0 or first.count('Replacement API Token') != 1
                 or 'Authentication rejected' not in first or 'workspace discovery' not in first
                 or 'execution_ready=false' not in first):
             raise RuntimeError('Native authentication recovery repeated context questions or lost diagnostics.')

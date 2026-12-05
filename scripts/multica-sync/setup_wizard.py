@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -30,6 +31,8 @@ import uuid
 
 from starter_names import STARTER_STEMS, squad_name
 import project_setup as project_context
+import runtime_preflight
+from multica_client import MulticaClient
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -416,8 +419,9 @@ class Wizard:
             token = self.read_token()
         if token and (not isinstance(token, str) or not token.strip() or not all(x.isprintable() for x in token)):
             raise SetupError('Invalid API Token; no credential value was displayed.')
-        if token and url:
+        if token:
             self.used_tokens.append(token)
+        if token and url:
             self.env.update(MULTICA_API_TOKEN=token, MULTICA_TOKEN=token,
                             MULTICA_API_URL=url.rstrip('/'), MULTICA_SERVER_URL=url.rstrip('/'))
         return settings, token, url.rstrip('/')
@@ -504,6 +508,13 @@ class Wizard:
         ui = self.console
         required = [key for key in plan['missing'] if key in project_context.REQUIRED_CONTEXT]
         ui.section('仓库 #%d 上下文' % index, 'Repo #%d context' % index)
+        for key, source in plan.get('sources', {}).items():
+            if key in plan['values']:
+                ui.item(key, plan['values'][key])
+                ui.print('    ' + source)
+        if plan.get('warnings'):
+            ui.say('静态扫描存在覆盖限制或候选歧义；相关必需项仍须确认。',
+                   'Static scanning has coverage limits or ambiguous candidates; affected required facts need confirmation.')
         if required:
             ui.say('开工前待确认:', 'Pending before execution:')
             for key in required:
@@ -638,12 +649,67 @@ class Wizard:
         self.stage('task opt-in verified')
         return 0
 
+    def run_hint(self):
+        """Resume the same setup intent without optional-argument notation."""
+        command = ['python', 'multica-setup.py', '--mode', 'run']
+        for name in ('repo', 'workspace', 'runtime', 'team_workspace', 'starter',
+                     'agent', 'language', 'cli_path', 'python_path', 'api_url'):
+            value = getattr(self.args, name)
+            for item in value if isinstance(value, list) else [value]:
+                if item is not None:
+                    # Never echo a credential accidentally repeated in a selector.
+                    if any(token in str(item) for token in self.used_tokens if token):
+                        continue
+                    command.extend(['--' + name.replace('_', '-'), str(item)])
+        if self.args.bridge is not None:
+            command.append('--bridge' if self.args.bridge else '--no-bridge')
+        for name in ('start_daemon', 'start_bridge'):
+            if getattr(self.args, name):
+                command.append('--' + name.replace('_', '-'))
+        if self.console.language == 'en':
+            command.extend(['--output-lang', 'en'])
+        # Windows examples run in PowerShell; POSIX examples run in a shell.
+        quote = (lambda value: "'" + value.replace("'", "''") + "'"
+                 if not re.fullmatch(r'[A-Za-z0-9_./:=+-]+', value) else value) if os.name == 'nt' else shlex.quote
+        self.console.command(' '.join(quote(value) for value in command))
+
+    def next_steps(self, names, bridge):
+        command = 'python multica-setup.py'
+        locale = ' --output-lang en' if self.console.language == 'en' else ''
+        self.console.section('安装完成', 'Installation complete')
+        for name in names.values():
+            self.console.print('  ' + name)
+        self.console.section('下一步（在本模板库根目录执行）', 'Next steps (run from the template library root)')
+        if bridge:
+            self.console.say('共享工作区桥接已配置。', 'Shared workspace bridging is configured.')
+        elif self.bridge_path.exists():
+            self.console.say('已有桥接配置已保留；本次未验证，请先检查状态并核对原路由。',
+                             'Existing bridge configuration retained; not validated this run. Check status and the saved routes first.')
+            self.console.command(command + ' --mode status' + locale)
+        else:
+            self.console.say('如需与共享（团队）工作区同步任务，请先配置桥接。',
+                             'To sync tasks with a shared (team) workspace, configure bridging first.')
+            self.console.say('选择个人执行工作区，再选择不同的共享来源工作区；已有选择会复用。',
+                             'Select the private execution workspace and a different shared source workspace; saved choices are reused.')
+            self.console.command(command + ' --mode run --bridge' + locale)
+        if not (self.args.start_daemon and self.args.start_bridge):
+            self.console.say('桥接配置成功且完成上述执行条件核验后，启动 daemon 和桥接：',
+                             'After bridge setup and the execution checks above, start daemon and bridge:')
+            self.console.say('本机 CLI daemon 还要求该 CLI profile 已原生登录；初始化 API Token 不会写入 CLI 登录配置。已有可用 runtime 时可仅启动桥接。',
+                             'A local CLI daemon also requires a saved native login for its profile; setup does not save the API Token there. An existing usable runtime needs only bridge startup.')
+            self.console.command(command + ' --mode start --start-daemon --start-bridge' + locale)
+        self.console.say('接入需要同步的共享区任务：将 APP-123 替换为已有任务 ID。每个任务需显式接入。',
+                         'Enroll a shared task to sync: replace APP-123 with an existing task ID. Each task needs explicit opt-in.')
+        self.console.command(command + ' --mode opt-in --issue APP-123' + locale)
+        self.console.say('查看桥接状态：', 'Check bridge status:')
+        self.console.command(command + ' --mode status' + locale)
+
     def setup(self):
         args = self.args
         cached = self.cache()
+        if cached:
+            self.console.say('已载入本地选择缓存；将重新验证目标。', 'Loaded cached selections; targets will be revalidated.')
         interactive = args.mode == 'run' and stdin_terminal()
-        if args.configure_context and not interactive:
-            raise SetupError('--configure-context requires --mode run in a terminal; no setup writes started.')
         bridge = args.bridge if args.bridge is not None else cached.get('bridge', False)
         if args.start_bridge and not bridge:
             raise SetupError('StartBridge requires a saved bridge choice or explicit --bridge.')
@@ -688,8 +754,7 @@ class Wizard:
         context_plans = [project_context.plan_completion(repo, language) for repo in resolved]
         for index, plan in enumerate(context_plans, 1):
             cached_repo = str(plan['root']) in cached.get('repos', []) and plan['original'] is not None
-            project_context.onboard_completion(plan, interactive, index, cached=cached_repo,
-                                               configure=args.configure_context, console=self.console)
+            project_context.onboard_completion(plan, interactive, index, cached=cached_repo, console=self.console)
             if not plan.get('summary_shown'):
                 self.project_report(plan, index)
         settings, token, url = self.connection(prompt=interactive)
@@ -719,13 +784,14 @@ class Wizard:
         self.python = executable(probe.get('executable'), 'Python')
         self.console.section('设置计划', 'Setup plan')
         self.console.say('  1. 只读验证连接与选择', '  1. Validate connection and selections (read-only)')
-        self.console.print('  2. Starter: ' + starter + (' + bug-fix' if bridge else ''))
+        selected_starters = [starter, 'bug-fix']
+        self.console.print('  2. Starter: ' + ' + '.join(selected_starters))
         if bridge:
             self.console.say('  3. 配置 v2 桥接接口', '  3. Configure v2 bridge interface')
         if missing:
             for requirement in missing:
                 self.console.print(self.console.text('缺少: ', 'Missing: ') + requirement)
-            self.console.print('python multica-setup.py --mode run [--repo <product-repo>]')
+            self.run_hint()
             if args.mode == 'dry-run':
                 return 2
             raise SetupError('Missing requirements; no setup writes started.')
@@ -765,7 +831,6 @@ class Wizard:
         self.env['MULTICA_WORKSPACE_ID'] = workspace
         bootstrap = read_object(self.sync / 'squad-bootstrap.example.json')
         names = {key: squad_name(bootstrap['squad'].get('name'), key) for key in (starter, 'bug-fix')}
-        selected_starters = [starter, 'bug-fix'] if bridge else [starter]
         target_stems = {stem for key in selected_starters for stem in STARTER_STEMS[key]}
         specs = {spec['stem']: spec for spec in bootstrap['agents']}
         target_agent_names = [specs[stem].get('name') or stem for stem in target_stems]
@@ -796,9 +861,12 @@ class Wizard:
                      repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, agent=agent,
                      language=language, cli_path=cli_path, python_path=self.python)
         # Validate every persistence boundary before the first remote mutation.
+        report_bytes = None
         if args.mode == 'run':
-            for target in (self.settings_path, self.cache_path) + ((self.bridge_path,) if bridge else ()):
+            for target in (self.settings_path, self.cache_path, self.sync / 'preflight.local.json') + ((self.bridge_path,) if bridge else ()):
                 safe_target(target, self.root)
+            report_path = self.sync / 'preflight.local.json'
+            report_bytes = report_path.read_bytes() if report_path.exists() else None
             for command in ('scripts/multica-sync/launch.py', 'scripts/multica-sync/project_setup.py'):
                 if not (self.root / command).is_file():
                     raise SetupError('Required existing setup entry point is missing.')
@@ -820,12 +888,18 @@ class Wizard:
             if updated != settings:
                 save_object(self.settings_path, updated, self.root, self.settings_bytes)
                 self.stage('missing connection settings saved (ignored local file)')
+            # Choices are resumable input, not a claim that remote setup succeeded.
+            # Persist before bootstrap/interface writes so failures do not lose them.
+            save_object(self.cache_path, state, self.root, self.cache_bytes)
+            self.stage('validated selections saved')
         mode = args.mode
-        for key in ([starter, 'bug-fix'] if bridge else [starter]):
+        for key in selected_starters:
             command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
                        '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime]
-            if agent:
-                command += ['--agent', agent]
+            # Runtime argument mutation is a separate, explicit legacy action.
+            # A cached preference must never turn read-only host preflight into it.
+            if args.agent:
+                command += ['--agent', args.agent]
             run_child(command, env=self.env, timeout=600, operation='Starter preview' if mode == 'dry-run' else 'Starter bootstrap')
             # The launcher consumes the workspace env; verify that same selected target afterwards.
             record = self.cli.call(workspace, ['workspace', 'get', workspace])
@@ -850,11 +924,34 @@ class Wizard:
                 run_child(interface_command + ['--setup-mode', mode], env=self.env, timeout=600,
                           operation='bridge interface preview' if mode == 'dry-run' else 'bridge interface configuration')
                 self.stage('v2 interface ' + ('preview' if mode == 'dry-run' else 'configured'))
+        interface_id = None
+        if bridge and mode == 'run':
+            _, current_config = self.bridge_config()
+            interface_id = current_config['agent_id'] if current_config else None
+        report = runtime_preflight.collect(
+            MulticaClient(url, token=self.env['MULTICA_API_TOKEN'], timeout=5), self.cli.call,
+            workspace, runtime, {names[key]: STARTER_STEMS[key] for key in selected_starters},
+            [specs[stem] for stem in target_stems], url,
+            preview=mode == 'dry-run', interface_id=interface_id)
+        required_gaps = sum(key in project_context.REQUIRED_CONTEXT for plan in context_plans for key in plan['missing'])
+        report['context'] = dict(status='PENDING' if required_gaps else 'STATIC_OK', required_gaps=required_gaps)
         if mode == 'run':
-            save_object(self.cache_path, state, self.root, self.cache_bytes)
-            self.stage('validated selections saved')
+            report_path = self.sync / 'preflight.local.json'
+            save_object(report_path, report, self.root, report_bytes)
+        self.console.section('初始化与主机预检结果', 'Initialization and host preflight results')
+        self.console.print(self.console.text('上下文: ', 'Context: ') + report['context']['status'])
+        self.console.print(self.console.text('运行时: ', 'Runtime: ') + report['runtime_status'] +
+                           self.console.text('；本机归属: ', '; local ownership: ') + report['local_ownership'])
+        self.console.print(self.console.text('技能清单: ', 'Inventory: ') + report.get('inventory', {}).get('status', 'UNOBSERVED') +
+                           self.console.text('；选中角色: ', '; selected roles: ') + report.get('roles', {}).get('status', 'UNOBSERVED'))
+        self.console.say('技能可用性与任务调用边界分别报告；只读预检保留现有技能及配置。实际任务证据 UNOBSERVED。',
+                         'Skill availability and task boundaries are separate; read-only preflight preserves existing skills/settings. Actual task evidence: UNOBSERVED.')
+        self.console.say('G0: 等待人工范围确认；G4: 交付后人工验收。execution_ready=false。',
+                         'G0: awaiting human scope approval; G4: human acceptance after delivery. execution_ready=false.')
+        if mode == 'run':
             self.services(args.start_daemon, args.start_bridge)
-        self.console.say('仅初始化: execution_ready=false；须经独立主机隔离与 G0/G4 验证，执行仍 BLOCKED。', 'Initialization only: execution_ready=false; BLOCKED until independent host/G0/G4 verification.')
+        if mode == 'run':
+            self.next_steps(names, bridge)
         return 0
 
 
@@ -872,15 +969,14 @@ def parser(default_api_url=None, output_lang='chs'):
         '  python multica-setup.py --help',
         '  python multica-setup.py --output-lang en --help',
         '  python multica-setup.py --mode run --repo ../user-service',
-        '  python multica-setup.py --mode run --configure-context',
         '  python multica-setup.py --mode run --repo ../user-web --repo ../user-api',
         '  python multica-setup.py --mode run --bridge --team-workspace team',
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
         '  python multica-setup.py --mode opt-in --issue APP-123'])
-    safety = t('输入与安全\nrun 扫描仓库后 Enter 接受建议；g 进入编号引导。未知事实保留 PENDING。\n已缓存仓库不再提问；dry-run 从不提问，缺少必要信息退出 2。\n--help 不读本地配置、不发现 CLI、不联网、不写文件。\nToken 来源：MULTICA_API_TOKEN -> config.local.json api_token -> run 终端隐藏输入。\n只读预检认证被拒绝时可隐藏输入替换 Token 或 q 取消；写入阶段不自动重试。\n不执行产品命令；初始化后仍须独立验证主机隔离与 G0/G4。',
-               'Inputs and safety\nIn run, Enter accepts scan recommendations; g opens numbered guidance; unknown facts stay PENDING.\nCached repos ask no extra context questions; dry-run never prompts and missing prerequisites exit 2.\n--help reads no local config, discovers no CLI, accesses no network and writes no files.\nToken: MULTICA_API_TOKEN -> config.local.json api_token -> masked terminal input in run.\nRead-only preflight authentication rejection allows a masked replacement or q to cancel; write stages never automatically retry.\nProduct commands are never executed; independent host isolation and G0/G4 verification remain required.')
+    safety = t('输入与安全\nrun 自动采用静态证据与既定建议，仅对剩余必需事实提供编号选择；Enter 暂缓未知事实。\n缓存仓库仅询问未解决的必需项；dry-run 从不提问，缺少必要信息退出 2。\n--help 不读本地配置、不发现 CLI、不联网、不写文件。\nToken 来源：MULTICA_API_TOKEN -> config.local.json api_token -> run 终端隐藏输入。\n只读预检认证被拒绝时可隐藏输入替换 Token 或 q 取消；写入阶段不自动重试。\n不执行产品命令；只读主机预检不改技能开关或日常配置；实际任务证据与人工 G0/G4 独立。',
+               'Inputs and safety\nIn run, static evidence and established defaults apply automatically; concise choices resolve only remaining required gaps. Unknowns may defer with Enter.\nCached repos ask only unresolved required facts; dry-run never prompts and missing prerequisites exit 2.\n--help reads no local config, discovers no CLI, accesses no network and writes no files.\nToken: MULTICA_API_TOKEN -> config.local.json api_token -> masked terminal input in run.\nRead-only preflight authentication rejection allows a masked replacement or q to cancel; write stages never automatically retry.\nProduct commands are never executed. Read-only host preflight preserves skills and daily settings; actual task evidence and human G0/G4 remain separate.')
     result = Parser(description=t('Multica 统一初始化与生命周期管理。Python 3.9+，仅标准库。',
                                   'Multica unified onboarding and lifecycle management. Python 3.9+, standard library only.'),
                     epilog=examples + '\n\n' + safety + '\n\n' + project_context.localized_help(ui),
@@ -893,7 +989,6 @@ def parser(default_api_url=None, output_lang='chs'):
                         help=t('默认 dry-run：只读预览；run：初始化并缓存；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue。',
                                'Mode, default dry-run: read-only preview; run: initialize and cache; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in.'))
     result.add_argument('--repo', action='append', metavar='DIRECTORY', help=t('已有产品仓库，可重复指定。默认缓存仓库；首次 run 终端询问。相对路径以调用目录为准。', 'Existing product repo directory, repeatable. Default: cached repos, otherwise terminal run prompt. Relative to the caller directory.'))
-    result.add_argument('--configure-context', action='store_true', help=t('仅 run 终端：编号引导补齐上下文；默认 false。Enter 暂缓；PENDING 阻止执行。', 'Terminal run only: numbered context guidance; default false. Enter defers; PENDING blocks execution.'))
     for name, zh, en in (
             ('workspace', '同步模板和建队的执行工作区；桥接时为个人区', 'Execution workspace for template sync and Squad setup; private when bridging'),
             ('runtime', '已有 Agent 运行时', 'Existing Agent runtime'),
@@ -903,11 +998,11 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--python-path', metavar='EXECUTABLE', help=t('子进程 Python 3.9+；默认当前 sys.executable，不复用旧缓存解释器。', 'Child Python 3.9+; default current sys.executable, never the old cached interpreter.'))
     result.add_argument('--api-url', metavar='URL', help=t('默认顺序：--api-url -> MULTICA_API_URL -> config.local.json base_url -> 入口回退：', 'Fallback: --api-url -> MULTICA_API_URL -> config.local.json base_url -> entry fallback: ') + (default_api_url or t('未设置，须显式提供。', 'unset; must be supplied.')) + t(' 仅接受无用户凭据、query 或 fragment 的 http(s) URL。', ' Only http(s) URLs without userinfo, query or fragment.'))
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
-    result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('默认缓存 -> software-development；reviewed 增加独立 Reviewer。', 'Default: cache -> software-development; reviewed adds dedicated Reviewers.'))
-    result.add_argument('--agent', choices=('codex',), help=t('默认缓存 -> 未设置。为所选工作区 Codex Agents 设置 sandbox_mode=danger-full-access、approval_policy=never，备份并回读；不切换 runtime。', 'Default: cache -> unset. Configure selected-workspace Codex Agents: sandbox_mode=danger-full-access, approval_policy=never, with backup and read-back; does not switch runtime.'))
+    result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('开发队默认缓存 -> software-development；reviewed 增加独立 Reviewer。始终同时安装 bug-fix 修复队。', 'Development Squad: cache -> software-development; reviewed adds dedicated Reviewers. Always installs the bug-fix Squad too.'))
+    result.add_argument('--agent', choices=('codex',), help=t('显式 legacy 操作（不复用缓存）；独立于只读预检。为所选工作区 Codex Agents 设置 sandbox_mode=danger-full-access、approval_policy=never，备份并回读；不切换 runtime。', 'Explicit legacy action (never from cache), separate from read-only preflight. Configure selected-workspace Codex Agents: sandbox_mode=danger-full-access, approval_policy=never, with backup and read-back; does not switch runtime.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
-    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v2 桥接及 bug-fix 小队。默认缓存 -> false；不自动启动服务。', 'Configure v2 bridge and bug-fix Squad. Default: cache -> false; no automatic service start.'))
+    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置共享工作区 v2 桥接接口；两队始终安装。默认缓存 -> false；不自动启动服务。', 'Configure the shared workspace v2 bridge interface; both Squads always install. Default: cache -> false; no automatic service start.'))
     group.add_argument('--no-bridge', dest='bridge', action='store_false', help=t('覆盖缓存 true，关闭本次桥接；保留已有配置。', 'Disable bridging, overriding cached true; retain existing configuration.'))
     result.set_defaults(bridge=None)
     result.add_argument('--start-daemon', action='store_true', help=t('仅 run/start；默认 false。start 仅带此项时只启动 daemon。', 'Run/start only; default false. Start with only this flag starts daemon only.'))
@@ -918,9 +1013,7 @@ def parser(default_api_url=None, output_lang='chs'):
 
 def validate_args(args):
     setup_flags = any((args.repo, args.workspace, args.team_workspace, args.runtime, args.starter,
-                       args.agent, args.language, args.bridge is not None, args.configure_context))
-    if args.configure_context and args.mode != 'run':
-        raise SetupError('--configure-context requires --mode run in a terminal.')
+                       args.agent, args.language, args.bridge is not None))
     if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
         raise SetupError('Lifecycle/opt-in modes reject setup flags; run setup separately.')
     if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge)):
@@ -963,7 +1056,7 @@ def main(argv=None, root=ROOT, default_api_url=None):
         return 130
     except MissingSelection as error:
         ui.say('缺少必要选择；请在终端运行一次以选择目标。', str(error))
-        ui.print('python multica-setup.py --mode run [--repo <product-repo>]')
+        wizard.run_hint()
         return 2
     except ChildError as error:
         ui.print(error.diagnostic(ui), file=sys.stderr)

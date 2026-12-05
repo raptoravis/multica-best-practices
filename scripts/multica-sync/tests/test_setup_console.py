@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +20,58 @@ SECRET = 'OPAQUE_FAKE_TEST_CREDENTIAL'
 
 
 class ConsoleTests(unittest.TestCase):
+    def test_recovery_command_preserves_setup_intent_and_has_no_optional_markup(self):
+        for language in ('chs', 'en'):
+            for flags in ([], ['--bridge'], ['--no-bridge']):
+                with self.subTest(language=language, flags=flags):
+                    args = wizard.parser(output_lang=language).parse_args(
+                        ['--repo', '../product space', '--api-url', 'https://self.example.invalid',
+                         '--workspace', 'private', '--starter', 'software-development-reviewed'] + flags)
+                    obj = wizard.Wizard(args)
+                    obj.console = Console(language, width=24)
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        obj.run_hint()
+                    lines = output.getvalue().splitlines()
+                    self.assertEqual(len(lines), 1)
+                    self.assertNotIn('[--', lines[0])
+                    restored = wizard.parser(output_lang=language).parse_args(shlex.split(lines[0])[2:])
+                    wizard.validate_args(restored)
+                    self.assertEqual(restored.mode, 'run')
+                    for key in ('repo', 'api_url', 'workspace', 'starter', 'bridge', 'output_lang'):
+                        self.assertEqual(getattr(restored, key), getattr(args, key))
+
+    def test_next_steps_follow_bridge_and_service_choices_in_both_languages(self):
+        for language in ('chs', 'en'):
+            for bridge, retained, services in ((False, False, []), (False, True, []),
+                                              (True, False, []), (True, False, ['--start-daemon']),
+                                              (True, False, ['--start-bridge']),
+                                              (True, False, ['--start-daemon', '--start-bridge'])):
+                with self.subTest(language=language, bridge=bridge, services=services):
+                    args = wizard.parser(output_lang=language).parse_args(['--mode', 'run'] + services)
+                    obj = wizard.Wizard(args)
+                    obj.console = Console(language, width=48)
+                    output = io.StringIO()
+                    with patch.object(obj, 'bridge_path') as path, contextlib.redirect_stdout(output):
+                        path.exists.return_value = retained
+                        obj.next_steps({'dev': 'DevSquad', 'fix': 'BugfixSquad'}, bridge)
+                    lines = output.getvalue().splitlines()
+                    commands = [line for line in lines if line.startswith('python multica-setup.py ')]
+                    self.assertEqual(any('--mode run --bridge' in line for line in commands), not (bridge or retained))
+                    if retained:
+                        self.assertIn('--mode status', commands[0])
+                    self.assertEqual(any('--mode start ' in line for line in commands), len(services) != 2)
+                    self.assertTrue(any('--mode opt-in --issue APP-123' in line for line in commands))
+                    self.assertTrue(any('--mode status' in line for line in commands))
+                    for command in commands:
+                        parsed = wizard.parser(output_lang=language).parse_args(command.split()[2:])
+                        wizard.validate_args(parsed)
+                        self.assertEqual(parsed.output_lang, language)
+                    if language == 'en':
+                        self.assertFalse(any('\u4e00' <= char <= '\u9fff' for char in output.getvalue()))
+                    else:
+                        self.assertIn('安装完成', output.getvalue())
+
     def test_cjk_paths_and_combining_marks_wrap_at_display_width(self):
         for width in (48, 60, 80):
             value = wrap('已有项目上下文 ' * 15 + ' e\u0301 ' + 'x' * 120, width)
@@ -96,7 +149,7 @@ class ConsoleTests(unittest.TestCase):
                 text = output.getvalue()
                 self.assertTrue(all(display_width(line) <= 60 for line in text.splitlines()))
                 self.assertTrue(all(display_width(line) <= 60 for prompt in prompts for line in prompt.splitlines()))
-                self.assertEqual(len(prompts), 8)
+                self.assertEqual(len(prompts), 5)
                 self.assertFalse((Path(folder) / 'MULTICA.md').exists())
                 if language == 'en':
                     self.assertFalse(any('\u4e00' <= c <= '\u9fff' for c in text + ''.join(prompts)))

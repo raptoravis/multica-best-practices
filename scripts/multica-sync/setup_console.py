@@ -43,6 +43,10 @@ class Console:
     def say(self, chinese, english, file=None):
         self.print(self.text(chinese, english), file=file)
 
+    def command(self, value):
+        """Keep copyable commands on one line, even in narrow terminals."""
+        print(value, flush=True)
+
     def section(self, chinese, english):
         self.print('\n' + self.text(chinese, english))
 
@@ -70,8 +74,6 @@ ERRORS = {
     'Missing requirements; no setup writes started.': '缺少必要信息；尚未开始任何设置写入。',
     'Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.': '需要 Multica CLI >=0.14.0。请升级 CLI 或通过 --cli-path 指定可执行文件。',
     'Python 3.9+ is required.': '需要 Python 3.9+。',
-    '--configure-context requires --mode run in a terminal.': '--configure-context 需要在终端中使用 --mode run。',
-    '--configure-context requires --mode run in a terminal; no setup writes started.': '--configure-context 需要在终端中使用 --mode run；未开始写入。',
     'Lifecycle/opt-in modes reject setup flags; run setup separately.': '生命周期和 opt-in 模式不接受设置参数；请单独运行初始化。',
     'Status/stop accept only local lifecycle settings.': 'status/stop 仅接受本地生命周期设置。',
     'Start flags require explicit --mode run or --mode start.': '启动参数需要显式指定 --mode run 或 --mode start。',

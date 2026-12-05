@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Cross-platform Multica onboarding; preview is the read-only default."""
+"""Cross-platform onboarding for development + bug-fix Squads, with sync guidance.
+
+Preview is the read-only default; --mode run installs both Squads.
+"""
 import sys
 
 if sys.version_info < (3, 9):

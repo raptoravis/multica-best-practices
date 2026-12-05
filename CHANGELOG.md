@@ -3,6 +3,102 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.63 - 2026-12-05 · 最简用法前置 / Simplest usage first
+
+### Changed / 变更
+
+- 在 `GET-STARTED.md` 开头前置中英文最简调用说明与一条可复制提示词，后续章节保留为详细说明。/ Lead `GET-STARTED.md` with bilingual minimal usage and a copyable prompt, leaving detailed instructions in the following sections.
+
+## v0.0.62 - 2026-12-05 · Skill 使用入门 / Skill getting-started guide
+
+### Added / 新增
+
+- 新增中英同页 `GET-STARTED.md`，提供 `multica-setup` 的打开仓库、复制提示词、必要授权、结果解读及只读 / 多仓 / 恢复 / 桥接 / 任务接入示例；同步文档入口，保留实验性与人工门禁说明。/ Add bilingual `GET-STARTED.md` with repository setup, copyable prompts, required authorization, outcome interpretation and preview/multi-repo/resume/bridge/enrollment examples; align documentation entry points while retaining experimental status and human gates.
+
+## v0.0.61 - 2026-12-05 · 引导 skill 对齐启动与接入流程 / Onboarding skill aligned with startup and enrollment
+
+### Changed / 变更
+
+- 同步 `multica-setup` 中英文指令与按需生命周期参考：区分初始化 API Token、原生 CLI profile 登录和模型授权；优先复用已有 runtime 仅启动桥接，另启 daemon 前完成对应原生隐藏登录，明确 opt-in 不改任务状态且不直接启动模型。补充工具前提、显示 / 模板语言独立及保留参数的预览恢复；上下文适配脚本行为不变。/ Align bilingual `multica-setup` instructions and an on-demand lifecycle reference with separate setup API credentials, saved native CLI-profile login and model authorization. Prefer bridge-only startup with an existing runtime, require matching masked native login before a separate daemon, and explain status-preserving enrollment without direct model startup. Clarify tool prerequisites, independent display/template languages and argument-preserving preview recovery; preserve context-adapter behavior.
+
+## v0.0.60 - 2026-12-05 · 快速上手实跑与 daemon 登录前提 / Quick-start replay and daemon login prerequisite
+
+### Changed / 变更
+
+- 实跑发现原生 daemon 需要已保存的 CLI profile 登录，初始化 API Token 不替代该前提；同步中英文快速上手与终端提示，区分复用现有 runtime 时仅启动桥接，以及另启本机 daemon 的操作。明确 opt-in 只分配和打标签，不直接启动模型。/ Document the saved native CLI-profile login required by daemon startup, separately from setup API credentials. Align both quick starts and terminal hints, distinguish bridge-only startup with an existing runtime, and clarify that opt-in enrolls rather than directly starting a model.
+- 使用临时仓库、隔离 API 和真实原生 CLI 回放首次初始化、缓存 / 桥接重跑、任务接入和 Squad 派发；在独立测试 profile 实启停 daemon 与桥接，验证重复启动复用和未登录失败。模型业务执行、真实宿主授权及人工 G0/G4 不在隔离回放结论内。/ Replay initialization, cached/bridge setup, task enrollment and Squad dispatch with native CLI and isolated API; exercise actual daemon/bridge processes in a disposable profile, including reuse and missing-login failure. Real model execution, production host authentication and human G0/G4 remain outside this evidence.
+
+## v0.0.59 - 2026-12-05 · 仓库自适应引导 skill / Adaptive repository onboarding skill
+
+### Added / 新增
+
+- 配套离线上下文适配器默认只读，接收带证据的非密答案并复用既有校验；保护已有声明、路径、并发 revision 与重复运行，逐仓原子写入并报告部分完成，附隔离单元测试。/ Add a read-only-by-default offline context adapter for evidenced non-secret answers, reusing validation and protecting declarations, paths, concurrent revisions and repeats, with per-repo atomic writes, partial-progress reporting and isolated unit tests.
+
+- 新增项目级实验性 `multica-setup` skill 及英文镜像：代读目标仓库配置、依据证据补齐上下文、精简必需决策，并复用统一入口完成设置；覆盖非终端与隐藏凭据输入、保留声明 / 缓存、失败恢复和分层证据，不绑定产品小队。同步快速上手、入口与方法说明，真实接入验证列入 ROADMAP。/ Add an experimental project-local `multica-setup` skill and English mirror for evidence-based repository adaptation, minimal required decisions and unified setup, including nonterminal/secret input, preservation, recovery and distinct evidence states outside product Squad bindings. Align onboarding, entry and methodology docs; track live validation in ROADMAP.
+
+- 将中英各 14 段原生 CLI 引导回放纳入正式 runner 与 unittest；从真实提示提取命令，验证首次双队安装、缓存 / 桥接选择、只读服务预检、任务显式接入及重复零写入，并覆盖提示删除、桥接意图丢失和未知服务启动拒绝。/ Add a formal native-CLI runner and unittest replay with 14 stages per output language, extracting actual hints and checking two-Squad setup, cache / bridge selection, read-only service preflight, explicit task opt-in and write-free repeats, including removed-hint, lost-bridge and unknown-service fault cases.
+- 增加 PR / push 自动触发的 Ubuntu / macOS 引导回归，校验固定官方 CLI 资产并上传脱敏阶段证据。/ Add PR / push Ubuntu / macOS guidance regression with checksum-pinned official CLI assets and sanitized stage evidence.
+
+### Changed / 变更
+
+- 同步双语验证指南，说明本地 CLI 前提、缺失 skip 与显式无效失败、CI 触发及 14 段隔离边界；保留原有手动 macOS 真实终端验收。/ Align bilingual validation docs on local CLI prerequisites, missing-discovery skips versus explicit failures, CI triggers and fourteen-stage isolation boundaries, preserving existing manual macOS terminal acceptance.
+
+## v0.0.58 - 2026-12-05 · 快速上手对齐默认流程 / Quick start aligned with default setup
+
+### Changed / 变更
+
+- 同步中英文快速上手，集中说明自动事实补齐、失败后的缓存复用与宿主只读预检；补充结果状态解读和首次任务的人工 G0/G4 流程，统一保留所有现有技能的表述。/ Align both quick starts with default context completion, cached failure recovery and read-only host preflight; explain report states and first-task human G0/G4, using generic skill-preservation wording.
+
+## v0.0.57 - 2026-12-05 · 统一技能保留表述 / Generic skill-preservation wording
+
+### Changed / 变更
+
+- 文档、复制模板与宿主报告统一表述为保留所有现有技能，不单独点名或统计某个外部技能；只读预检行为保持不变。/ Use generic preservation wording in docs, copyable templates and host reports without naming or separately counting an external skill; preserve read-only preflight behavior.
+
+## v0.0.56 - 2026-12-04 · 安装提示命令可回放 / Replayable onboarding guidance
+
+### Changed / 变更
+
+- 修复首次预览及缺少目标选择时输出不可复制的可选参数标记；恢复命令保留桥接开关、输出语言、自建 API、仓库及显式目标参数，并按系统 shell 引用。避免桥接预览恢复时丢失 `--bridge` 而仅重复普通安装。/ Replace optional-argument notation in recovery hints with executable commands preserving bridge choice, output language, self-hosted API, repos and explicit targets with shell quoting; retain bridge setup intent after missing-selection previews.
+- 验证默认上下文补齐调用兼容，并通过原生 CLI 与隔离 API 回放首次安装、后续共享工作区配置、服务启动预检、任务预览/接入及桥接预览；真实工作区与个人服务保持不变。/ Verify default context-call compatibility and replay cold setup, shared workspace configuration, service preflight, task preview/enrollment and bridge preview through the native CLI and an isolated API, preserving real workspaces and personal services.
+
+## v0.0.55 - 2026-12-05 · 默认补齐与宿主只读预检 / Default completion and read-only host preflight
+
+### Added / 新增
+
+- 初始化集成宿主只读预检，分别报告准确 runtime/daemon 归属、所选角色的必需技能和流程边界、用户级技能清单及实际任务证据缺口；保留全部现有 Codex 技能、日常配置和 Agent 参数，G0/G4 仍人工确认。/ Integrate read-only host preflight with separate identity, selected-role skills/boundaries, user inventory and actual-task evidence gaps; preserve all Codex skills, daily configuration and Agent arguments, with human G0/G4.
+
+### Changed / 变更
+
+- 默认初始化按项目标识与配置发现根目录和子项目，不限 frontend/backend 名称；补齐可靠事实，仅在必需项缺少依据或有歧义时提问，保留已有有效声明、字节与安全写入边界。/ Discover root/nested projects by manifests and configuration rather than directory names; fill reliable facts and ask only unresolved or ambiguous required fields, preserving declarations and safe persistence.
+- 同步中英文模板与指令，区分宿主技能可用、小队实际调用与实际运行证据；不再要求为预检禁用个人技能，也不把 online 或清单读取成功当成开工验证通过。/ Align bilingual templates/instructions around availability, invocation and execution evidence without disabling personal skills or treating online/inventory as readiness.
+- Windows 完整回归通过 170 项初始化、164 项桥接和 4 项验收辅助测试；Windows / Linux 原生 CLI 隔离验收通过首次、重跑、失败恢复及宿主报告检查。覆盖动态配置、逐项目候选范围、链接路径与逐队名册边界，日常 Codex 配置保持不变；这些结果不替代实际任务证据或人工门禁。/ Pass 170 setup,164 bridge and4 helper regressions on Windows, plus Windows/Linux native-CLI isolated cold/repeat/recovery and host-report acceptance. Cover dynamic configuration, per-project scope, links and per-Squad rosters without changing daily Codex configuration; actual-task evidence and human gates remain separate.
+
+### Removed / 移除
+
+- 移除 `--configure-context` 参数，补齐直接进入默认流程，无需额外开关。/ Remove the configure-context option; completion is part of the default flow.
+
+## v0.0.54 - 2026-12-04 · 默认双队与同步引导 / Default Squads and sync guidance
+
+### Changed / 变更
+
+- 统一入口默认同时安装 DevSquad 和 BugfixSquad，不再依赖 `--bridge`；reviewed 开发队及缓存重跑也始终包含修复队，预览对两队保持只读预检。共享区桥接仍按需显式配置。/ Always install the selected development Squad and BugfixSquad through unified setup, including reviewed and cached runs, with read-only previews for both. Shared workspace bridging remains opt-in.
+- 安装成功后显示实际小队名称与下一步命令，引导配置共享工作区桥接、启动 daemon/桥接、显式接入指定任务和查看状态；按本次配置跳过已配置/已显式启动步骤，命令不因终端宽度被拆行。同步双语帮助与指南、隔离回归及原生终端验收期望。/ Print installed Squad names and state-aware commands for shared workspace bridge setup, daemon/bridge startup, explicit task opt-in and status. Skip configured/explicitly started steps and keep commands on one line, with bilingual guidance, isolated regressions and native terminal acceptance expectations aligned.
+
+## v0.0.53 - 2026-12-04 · 失败重试保留选择 / Retain selections across failed setup retries
+
+### Changed / 变更
+
+- 将已验证的仓库、工作区、runtime 与初始化选项缓存提前到 Starter 建队前保存；后续建队或桥接接口失败后重跑无需重复选择。保留缓存格式、目标重新验证、显式覆盖与预览不写入约束，缓存不表示初始化成功。/ Persist validated repo/workspace/runtime/options before Starter bootstrap so later bootstrap or interface failures can retry without repeated selection; preserve schema, target revalidation, explicit overrides and read-only preview semantics. Cached selections do not establish setup success.
+- 新增失败后终端零提问重试、待确认上下文保留、失效 runtime 拒绝回退与桥接接口失败恢复回归，同步中英文说明。/ Cover prompt-free terminal retry, preserved pending context, stale-runtime rejection and bridge-interface failure recovery, with synchronized Chinese/English guidance.
+
+## v0.0.52 - 2026-12-04 · 建队工作区路由修复 / Bootstrap workspace routing fix
+
+### Changed / 变更
+
+- 修复 Python 同步客户端将工作区 UUID 误放入 `X-Workspace-Slug` 导致 Starter 建队返回 404 的问题：UUID 改用 `X-Workspace-ID`，保留 slug 支持，不更换目标工作区或凭据。/ Fix Starter bootstrap HTTP404 caused by sending workspace UUIDs as slugs; use `X-Workspace-ID` for UUIDs while preserving slug support, workspace identity and credentials.
+- 本地验收服务严格区分 UUID 与 slug 请求头，增加真实 HTTP 读写路由及请求间隔离回归，防止宽松测试掩盖同类故障。/ Enforce distinct UUID/slug headers in the loopback acceptance service and cover HTTP read/write scoping and per-request isolation.
+
 ## v0.0.51 - 2026-12-04 · 终端显示与认证恢复 / Terminal display and authentication recovery
 
 ### Changed / 变更

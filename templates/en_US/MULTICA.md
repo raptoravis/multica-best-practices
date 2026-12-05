@@ -1,9 +1,9 @@
 # MULTICA — Squad context for this repo
 
 > **Copy this to the root of the product repo** (with split frontend/backend repos, **one copy per repo**).
-> Unified setup can generate a draft: accept recommendations to finish initialization and leave unknowns PENDING; use numbered `--mode run --configure-context` completion when needed. Pending does not mean inapplicable or execution-ready.
+> Default setup discovers project manifests/configuration and fills reliable facts, asking only about unresolved required fields without an extra switch. Explicitly deferred facts remain PENDING, not inapplicable or execution-ready.
 > @Tester / @FrontendDev / @BackendDev / Leader: **read this before starting**. Paths come from this file — **never guess them**.
-> **Squad skill boundary**: tasks in this repo may use only skills whose names start with `multica-` (`multica-*`). Every role must carry the same boundary. The deployer must verify host skill isolation in the actual execution environment; stay BLOCKED until verified.
+> **Squad skill boundary**: tasks invoke only `multica-*` skills and every role carries this boundary. Host preflight is read-only, preserving all skills and daily Codex configuration; availability is not invocation. Check required skills, workflow boundaries and actual task evidence separately. G0/G4 remain human decisions; missing required skills or higher-priority workflow conflicts mean BLOCKED.
 
 ---
 

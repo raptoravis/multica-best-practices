@@ -9,6 +9,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 # No host is baked in on purpose — keep this repo shareable. Supply the base URL
@@ -20,6 +21,11 @@ TIMEOUT = 120
 
 class MulticaError(Exception):
     """API call failed."""
+
+    def __init__(self, message, status=None, category=None):
+        super().__init__(message)
+        self.status = status
+        self.category = category
 
 
 def load_local_config() -> dict:
@@ -51,11 +57,12 @@ def resolve_base_url(base_url: str | None = None) -> str:
 class MulticaClient:
     """Minimal Multica REST client for agent / skill / squad sync."""
 
-    def __init__(self, base_url: str, token: str = "", cookie: str = "", csrf: str = ""):
+    def __init__(self, base_url: str, token: str = "", cookie: str = "", csrf: str = "", timeout=TIMEOUT):
         self.base_url = base_url.rstrip("/")
         self.token = token.strip()
         self.cookie = cookie.strip()
         self.csrf = csrf.strip()
+        self.timeout = timeout
         self._headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -93,7 +100,14 @@ class MulticaClient:
 
         headers = dict(self._headers)
         if workspace:
-            headers["X-Workspace-Slug"] = str(workspace)
+            workspace = str(workspace)
+            try:
+                if str(uuid.UUID(workspace)) != workspace.lower():
+                    raise ValueError()
+            except ValueError:
+                headers["X-Workspace-Slug"] = workspace
+            else:
+                headers["X-Workspace-ID"] = workspace
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         if self.cookie:
@@ -107,7 +121,7 @@ class MulticaClient:
 
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8")
                 if not raw:
                     return None, resp.status
@@ -118,12 +132,15 @@ class MulticaClient:
                 detail = e.read().decode("utf-8", "replace")[:800]
             except Exception:
                 pass
+            finally:
+                e.close()
             hint = ""
             if e.code in (401, 403):
                 hint = " (check MULTICA_API_TOKEN or MULTICA_COOKIE/MULTICA_CSRF)"
-            raise MulticaError(f"HTTP {e.code} {e.reason} — {method} {url}{hint}\n{detail}") from e
+            raise MulticaError(f"HTTP {e.code} {e.reason} — {method} {url}{hint}\n{detail}", status=e.code) from e
         except urllib.error.URLError as e:
-            raise MulticaError(f"Network error — {method} {url}: {e.reason}") from e
+            raise MulticaError(f"Network error — {method} {url}: {e.reason}",
+                               category='timeout' if isinstance(e.reason, TimeoutError) else 'network') from e
 
     # --- Agents ---
     def list_agents(self, workspace: str):
@@ -202,6 +219,17 @@ class MulticaClient:
         params = {"owner": owner} if owner else None
         data, _ = self._request("GET", "/api/runtimes", workspace=workspace, params=params)
         return data or []
+
+    def request_runtime_skills(self, workspace: str, runtime_id: str):
+        """Request observation only; this endpoint never changes a skill switch."""
+        runtime_id = str(uuid.UUID(runtime_id))
+        data, _ = self._request("POST", f"/api/runtimes/{runtime_id}/local-skills", workspace=workspace)
+        return data
+
+    def get_runtime_skills_request(self, workspace: str, runtime_id: str, request_id: str):
+        runtime_id, request_id = str(uuid.UUID(runtime_id)), str(uuid.UUID(request_id))
+        data, _ = self._request("GET", f"/api/runtimes/{runtime_id}/local-skills/{request_id}", workspace=workspace)
+        return data
 
     # --- Agents (create) ---
     def create_agent(self, workspace: str, payload: dict):

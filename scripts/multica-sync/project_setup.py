@@ -3,6 +3,7 @@
 import argparse
 import configparser
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -93,9 +94,109 @@ def explicit_text(value):
     return value
 
 
-def detect(root, args):
+def literal_test_directories(content):
+    """Read one supported exported object, never unrelated examples or overrides."""
+    token_pattern = re.compile(
+        r'(?P<comment>/\*.*?\*/|//[^\r\n]*)|'
+        r'(?P<string>\x22(?:\\.|[^\x22\\])*\x22|\x27(?:\\.|[^\x27\\])*\x27)|'
+        r'(?P<template>`(?:\\.|[^`\\])*`)|(?P<word>[A-Za-z_$][A-Za-z0-9_$]*)|(?P<other>\S)', re.S)
+    tokens = [(match.lastgroup, match.group()) for match in token_pattern.finditer(content)
+              if match.lastgroup != 'comment']
+    values = [value for _, value in tokens]
+    exports, depth = [], 0
+    for index, (kind, value) in enumerate(tokens):
+        if depth == 0 and values[index:index + 2] == ['export', 'default']:
+            exports.append(index + 2)
+        if depth == 0 and values[index:index + 4] == ['module', '.', 'exports', '=']:
+            exports.append(index + 4)
+        if kind == 'other' and value in ('{', '[', '('):
+            depth += 1
+        elif kind == 'other' and value in ('}', ']', ')'):
+            depth -= 1
+    if len(exports) != 1 or depth != 0:
+        return []
+    start = exports[0]
+    wrapped = values[start:start + 2] == ['defineConfig', '(']
+    if wrapped:
+        start += 2
+    if start >= len(tokens) or values[start] != '{':
+        return []
+    properties, current, stack = [], [], []
+    end = None
+    for index in range(start + 1, len(tokens)):
+        kind, value = tokens[index]
+        if kind == 'other' and value == '}' and not stack:
+            if current:
+                properties.append(current)
+            end = index + 1
+            break
+        if kind == 'other' and value == ',' and not stack:
+            properties.append(current)
+            current = []
+            continue
+        current.append(tokens[index])
+        if kind == 'other' and value in ('{', '[', '('):
+            stack.append(value)
+        elif kind == 'other' and value in ('}', ']', ')'):
+            if not stack or stack.pop() != {'}': '{', ']': '[', ')': '('}[value]:
+                return []
+    if end is None:
+        return []
+    if wrapped:
+        if values[end:end + 1] != [')']:
+            return []  # Additional merge arguments can override testDir.
+        end += 1
+    if any(value != ';' for value in values[end:]):
+        return []  # Unsupported export expressions or later mutations.
+    result = []
+    for prop in properties:
+        if not prop:
+            continue
+        if prop[0][1] in ('.', '['):
+            return []  # Root spreads/computed keys can override the path.
+        key = prop[0][1].strip('\x22\x27')
+        if key in ('get', 'set') and len(prop) > 1 and prop[1][1] == 'testDir':
+            return []
+        if key != 'testDir':
+            continue
+        if (len(prop) != 3 or prop[1][1] != ':' or prop[2][0] != 'string'
+                or '\\' in prop[2][1]):
+            return []
+        result.append(prop[2][1][1:-1])
+    return result if len(result) == 1 else []
+
+
+def detect_component(root, args, repo_root=None):
+    repo_root = checked_repo(repo_root or root)
     fields = {name: entry() for name in ('layout', 'ui_test_path', 'api_test_path') + COMMANDS}
     warnings = []
+
+    def configured_directory(relative):
+        """Resolve a static config literal against its component, within the repo."""
+        try:
+            if (not relative or Path(relative).is_absolute() or PureWindowsPath(relative).drive
+                    or ':' in relative or any(ord(character) < 32 for character in relative)):
+                raise SetupError('Unsafe configured test directory.')
+            # Check each lexical segment before collapsing '..': a symlink/..
+            # follows the link's target under OS path semantics.
+            current = root
+            for part in re.split(r'[/\\]', relative):
+                if not part or part == '.':
+                    continue
+                current = current.parent if part == '..' else current / part
+                current.relative_to(repo_root)
+                info = current.lstat()
+                if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                        or getattr(info, 'st_file_attributes', 0) & 0x400):
+                    raise SetupError('Unsafe configured test directory.')
+            contained = current.relative_to(repo_root).as_posix()
+            path = safe_path(repo_root, contained)
+            if path.is_dir():
+                return Path(os.path.relpath(path, root)).as_posix().rstrip('/') + '/'
+        except (SetupError, OSError, ValueError):
+            pass
+        warnings.append('A configured test directory is unavailable, unsafe or outside the product repo; confirm its scope.')
+        return None
     package_text = read_text(root, 'package.json')
     if package_text is not None:
         try:
@@ -139,6 +240,7 @@ def detect(root, args):
         if isinstance(package.get('workspaces'), (list, dict)) and package['workspaces']:
             fields['layout'] = entry('monorepo', 'package.json:workspaces')
     pytest_sources = []
+    test_roots = []
     for filename, section in (('pytest.ini', 'pytest'), ('setup.cfg', 'tool:pytest'), ('tox.ini', 'pytest')):
         content = read_text(root, filename)
         if content is not None:
@@ -149,6 +251,9 @@ def detect(root, args):
                 raise SetupError('A pytest configuration has invalid INI syntax.') from None
             if parser.has_section(section):
                 pytest_sources.append(filename + ':' + section)
+                if parser.has_option(section, 'testpaths'):
+                    test_roots.extend((value, filename + ':' + section + '.testpaths')
+                                      for value in parser.get(section, 'testpaths').split())
     content = read_text(root, 'pyproject.toml')
     if content is not None:
         if tomllib is None:
@@ -163,12 +268,53 @@ def detect(root, args):
             pytest = tool.get('pytest', {}) if isinstance(tool, dict) else {}
             if isinstance(pytest, dict) and isinstance(pytest.get('ini_options'), dict):
                 pytest_sources.append('pyproject.toml:tool.pytest.ini_options')
+                paths = pytest['ini_options'].get('testpaths', [])
+                if isinstance(paths, list) and all(isinstance(value, str) for value in paths):
+                    test_roots.extend((value, 'pyproject.toml:tool.pytest.ini_options.testpaths') for value in paths)
+    existing_roots = []
+    for relative, source in test_roots:
+        directory = configured_directory(relative)
+        if directory:
+            existing_roots.append(directory)
+    if existing_roots:
+        pytest_sources.append('existing testpaths: ' + ', '.join(existing_roots))
     if pytest_sources and fields['unit_test']['status'] == 'PENDING':
         fields['unit_test'] = entry('python -m pytest', ', '.join(pytest_sources))
     for name, candidate in (('ui_test_path', 'tests/e2e'), ('api_test_path', 'tests/api')):
         path = safe_path(root, candidate)
         if path.is_dir():
             fields[name] = entry(candidate + '/', 'existing directory')
+    ui_paths, configured_ui, unresolved_ui = [], False, False
+    for filename in ('playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs'):
+        content = read_text(root, filename)
+        if content is None:
+            continue
+        configured_ui = True
+        # Only literal testDir values; imports/functions/env expressions are never evaluated.
+        literals = literal_test_directories(content)
+        if not literals:
+            unresolved_ui = True
+        for relative in literals:
+            directory = configured_directory(relative)
+            if directory:
+                ui_paths.append(entry(directory, filename + ':testDir (literal)'))
+            else:
+                unresolved_ui = True
+    unique_ui = {candidate['value']: candidate for candidate in ui_paths}
+    if configured_ui:
+        fields['ui_test_path'] = entry(source='configured UI test scope requires confirmation')
+        fields['ui_test_path']['configured_ui'] = True
+        fields['ui_test_path']['unresolved_config'] = unresolved_ui
+    if len(unique_ui) == 1 and not unresolved_ui:
+        fields['ui_test_path'] = next(iter(unique_ui.values()))
+        fields['ui_test_path']['configured_ui'] = True
+    elif unique_ui:
+        fields['ui_test_path'] = entry(source='ambiguous configured UI test directories')
+        fields['ui_test_path']['candidates'] = list(unique_ui.values())
+        fields['ui_test_path']['configured_ui'] = True
+        fields['ui_test_path']['unresolved_config'] = unresolved_ui
+    if unresolved_ui:
+        warnings.append('Configured UI test scope is unresolved; existing conventional directories are not a fallback.')
     for name in fields:
         supplied = getattr(args, name if name not in COMMANDS else name + '_command', None)
         if supplied is None:
@@ -183,6 +329,163 @@ def detect(root, args):
         if name == 'unit_test' and not_applicable(supplied):
             raise SetupError('A unit-test command is required for G2; N/A is not sufficient.')
         fields[name] = entry(supplied, 'explicit argument (not executed)')
+    return fields, warnings
+
+
+SCAN_DEPTH = 6
+SCAN_LIMIT = 512
+SCAN_EXCLUDES = frozenset(('node_modules', 'vendor', 'dist', 'build', 'coverage',
+                           '__pycache__', 'venv', 'target', 'site-packages',
+                           'fixtures', '__fixtures__', 'testdata', 'test-data'))
+PROJECT_MARKERS = ('package.json', 'pyproject.toml', 'go.mod', 'Cargo.toml', 'pom.xml',
+                   'build.gradle', 'build.gradle.kts', 'composer.json', 'Gemfile')
+COMPONENT_MARKERS = ('package.json', 'pyproject.toml', 'pytest.ini', 'setup.cfg',
+                     'tox.ini', 'go.mod', 'Cargo.toml', 'pom.xml', 'build.gradle',
+                     'build.gradle.kts', 'composer.json', 'Gemfile', 'playwright.config.ts',
+                     'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs')
+
+
+def discover_components(root):
+    """Bounded static traversal; names of application directories are irrelevant."""
+    root = checked_repo(root)
+    queue, components, directories, warnings, projects = [(root, 0)], [], [], [], []
+    visited = 0
+    while queue and visited < SCAN_LIMIT:
+        folder, depth = queue.pop(0)
+        visited += 1
+        relative = folder.relative_to(root).as_posix()
+        directories.append(relative)
+        if any(safe_path(root, (folder / name).relative_to(root).as_posix()).is_file() for name in PROJECT_MARKERS):
+            projects.append(relative)
+        if folder == root or any(safe_path(root, (folder / name).relative_to(root).as_posix()).is_file()
+                                 for name in COMPONENT_MARKERS):
+            components.append(relative)
+        if depth >= SCAN_DEPTH:
+            if any(child.is_dir() and not child.name.startswith('.') and child.name not in SCAN_EXCLUDES
+                   for child in itertools.islice(folder.iterdir(), SCAN_LIMIT)):
+                warnings.append('Nested discovery reached its depth limit; coverage is incomplete.')
+            continue
+        try:
+            children = sorted(itertools.islice(folder.iterdir(), SCAN_LIMIT + 1), key=lambda path: path.name)
+        except OSError:
+            warnings.append('A nested directory could not be scanned; discovery coverage is incomplete.')
+            continue
+        if len(children) > SCAN_LIMIT:
+            warnings.append('Nested discovery reached its entry limit; coverage is incomplete.')
+            children = children[:SCAN_LIMIT]
+        for child in children:
+            if child.name.startswith('.') or child.name in SCAN_EXCLUDES:
+                continue
+            info = child.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                continue
+            if child.is_dir():
+                if visited + len(queue) >= SCAN_LIMIT:
+                    warnings.append('Nested discovery reached its directory limit; remaining facts need confirmation.')
+                    break
+                queue.append((child, depth + 1))
+    if queue:
+        warnings.append('Nested discovery reached its directory limit; remaining facts need confirmation.')
+    return components, directories, warnings, projects
+
+
+def detect(root, args):
+    """Merge static candidates, retaining ambiguous component/test scopes."""
+    root = checked_repo(root)
+    components, directories, warnings, projects = discover_components(root)
+    fields, own_warnings = detect_component(root, argparse.Namespace())
+    warnings.extend(own_warnings)
+    candidates = {key: [] for key in fields}
+    configured_ui_scopes, unresolved_ui_scopes, scoped_ui = set(), set(), []
+
+    def component_scope(relative):
+        owners = [project for project in projects if project == '.' or relative == project
+                  or relative.startswith(project + '/')]
+        return max(owners, key=lambda project: 0 if project == '.' else len(project.split('/'))) if owners else '.'
+
+    def add_candidate(key, candidate, scope):
+        if key == 'ui_test_path':
+            scoped_ui.append((scope, candidate))
+        else:
+            candidates[key].append(candidate)
+
+    def record_ui_scope(scope, value):
+        if value.get('configured_ui'):
+            configured_ui_scopes.add(scope)
+        if value.get('unresolved_config'):
+            unresolved_ui_scopes.add(scope)
+
+    record_ui_scope(component_scope('.'), fields['ui_test_path'])
+    for key, value in fields.items():
+        for candidate in value.get('candidates', []):
+            add_candidate(key, candidate, component_scope('.'))
+        if value['status'] != 'PENDING':
+            add_candidate(key, value, component_scope('.'))
+    for relative in components:
+        if relative == '.':
+            continue
+        nested, notes = detect_component(safe_path(root, relative), argparse.Namespace(), repo_root=root)
+        scope = component_scope(relative)
+        record_ui_scope(scope, nested['ui_test_path'])
+        warnings.extend(notes)
+        for key, candidate in nested.items():
+            if candidate.get('candidates'):
+                for item in candidate['candidates']:
+                    add_candidate(key, entry(Path(os.path.normpath(relative + '/' + item['value'])).as_posix().rstrip('/') + '/',
+                                             relative + '/' + item['source']), scope)
+            if candidate['status'] == 'PENDING' or key == 'layout':
+                continue
+            value = candidate['value']
+            if key in COMMANDS:
+                # These are recorded, never executed. Refuse shell metacharacters
+                # in directory names rather than inventing platform-specific quoting.
+                if not re.fullmatch(r'[A-Za-z0-9_./ -]+', relative):
+                    warnings.append('A nested command path needs an explicit command.')
+                    continue
+                value = 'cd "' + relative + '" && ' + value
+            else:
+                value = Path(os.path.normpath(relative + '/' + value)).as_posix().rstrip('/') + '/'
+            add_candidate(key, entry(value, relative + '/' + candidate['source']), scope)
+    for key, suffix in (('ui_test_path', 'tests/e2e'), ('api_test_path', 'tests/api')):
+        for relative in directories:
+            scope = component_scope(relative)
+            if key == 'ui_test_path' and scope in configured_ui_scopes:
+                continue
+            if relative == suffix or relative.endswith('/' + suffix):
+                if not any(item['value'] == relative + '/' for item in candidates[key]):
+                    add_candidate(key, entry(relative + '/', 'existing directory: ' + relative), scope)
+    candidates['ui_test_path'] = [item for scope, item in scoped_ui if scope not in configured_ui_scopes
+                                 or ':testDir (literal)' in item['source']]
+    if len(projects) > 1 and fields['layout']['status'] == 'PENDING':
+        candidates['layout'].append(entry('monorepo', 'multiple project manifests'))
+    partial = any('limit' in warning or 'coverage is incomplete' in warning for warning in warnings)
+    nested_count = len([relative for relative in components if relative != '.'])
+    for key, options in candidates.items():
+        if key == 'ui_test_path' and unresolved_ui_scopes:
+            fields[key] = entry(source='configured UI test scope requires confirmation')
+            if options:
+                fields[key]['candidates'] = list({item['value']: item for item in options}.values())
+            continue
+        # Root commands can orchestrate nested projects. Test directories, however,
+        # must remain ambiguous whenever multiple scopes are actually present.
+        if key in COMMANDS and fields[key]['status'] != 'PENDING':
+            options = [fields[key]]
+        unique = {item['value']: item for item in options}
+        uncertain_scope = (key in COMMANDS and nested_count > 1 and fields[key]['status'] == 'PENDING')
+        if unique and (uncertain_scope or (partial and key in COMMANDS and fields[key]['status'] == 'PENDING')):
+            fields[key] = entry(source='partial or ambiguous static scope')
+            fields[key]['candidates'] = list(unique.values())
+            warnings.append('Static scope for ' + key + ' needs confirmation.')
+        elif len(unique) == 1:
+            fields[key] = next(iter(unique.values()))
+        elif len(unique) > 1:
+            fields[key] = entry(source='ambiguous static candidates')
+            fields[key]['candidates'] = list(unique.values())
+            warnings.append('Multiple static candidates for ' + key + '; select the intended scope.')
+    for key in fields:
+        supplied = getattr(args, key if key not in COMMANDS else key + '_command', None)
+        if supplied is not None:
+            fields[key] = entry(validate_context_value(root, key, supplied), 'explicit argument (not executed)')
     return fields, warnings
 
 
@@ -285,7 +588,7 @@ def context_help_reference():
     return ('高级字段与执行要求 / Advanced fields and execution requirements\n'
             '执行前必需 / Required before execution: ' + ', '.join(REQUIRED_CONTEXT) + '\n'
             '普通初始化不要求填写此表；未知信息保留 PENDING / ordinary setup defers unknown facts as PENDING.\n'
-            '--configure-context 提供编号引导；仅自定义选项需要输入原始值 / numbered guidance; only custom choices need raw values.\n\n'
+            '默认初始化自动补齐证据明确的事实，并对剩余必需项提供编号引导 / initialization fills established facts and guides remaining required choices.\n\n'
             + '\n\n'.join(context_guidance(key) for key in CONTEXT_FIELDS))
 
 
@@ -323,8 +626,8 @@ def localized_guidance(key, console, allow_defer=False):
 
 
 def localized_help(console):
-    return console.text('高级字段与执行要求\n普通初始化保留未知事实为 PENDING；--configure-context 可稍后补齐。',
-                        'Advanced fields and execution requirements\nOrdinary setup leaves unknown facts as PENDING; use --configure-context to complete them later.') + '\n\n' + '\n\n'.join(localized_guidance(key, console) for key in CONTEXT_FIELDS)
+    return console.text('高级字段与执行要求\n默认初始化补齐必需事实；明确暂缓的未知信息保留 PENDING。',
+                        'Advanced fields and execution requirements\nInitialization completes required facts; explicitly deferred unknowns remain PENDING.') + '\n\n' + '\n\n'.join(localized_guidance(key, console) for key in CONTEXT_FIELDS)
 
 
 def context_slots(text):
@@ -422,13 +725,14 @@ def plan_completion(repo, language='zh_CN'):
     target = safe_path(root, 'MULTICA.md')
     existing = read_text(root, 'MULTICA.md')
     original = target.read_bytes() if existing is not None else None
+    warnings = []
     if original is not None:
         if len(original) > MAX_BYTES:
             raise SetupError('A scanned configuration must be a regular file under 2 MiB.')
         text = original.decode('utf-8-sig')
         detected = None
     else:
-        detected, _ = detect(root, argparse.Namespace())
+        detected, warnings = detect(root, argparse.Namespace())
         text = generate(language, detected)
     slots = context_slots(text)
     values, missing = {}, []
@@ -464,7 +768,7 @@ def plan_completion(repo, language='zh_CN'):
     # Merge every existing representation before config detection can propose a
     # value. A secondary manifest path is just as authoritative as the main row.
     if original is not None and missing:
-        detected, _ = detect(root, argparse.Namespace())
+        detected, warnings = detect(root, argparse.Namespace())
         for key in tuple(missing):
             if key == 'layout' and any(layout_alternatives(slot[2]) for slot in slots[key]):
                 continue
@@ -473,7 +777,11 @@ def plan_completion(repo, language='zh_CN'):
                 values[key] = validate_context_value(root, key, detected[key]['value'])
                 missing.remove(key)
     return dict(root=root, original=original, text=text, slots=slots, values=values,
-                missing=missing, language=language)
+                missing=missing, language=language, warnings=warnings,
+                sources={key: value['source'] for key, value in (detected or {}).items()
+                         if value['status'] != 'PENDING'},
+                candidates={key: value['candidates'] for key, value in (detected or {}).items()
+                            if value.get('candidates')})
 
 
 def collect_completion(plan, interactive, index=1):
@@ -620,12 +928,6 @@ def guided_completion(plan, index=1, console=None):
             plan['values'][key] = validate_context_value(plan['root'], key, value)
             plan['missing'].remove(key)
 
-    # Template branch examples are proposals only for a new file.
-    if plan['original'] is None:
-        for key in BRANCH_DEFAULTS:
-            plan['values'].pop(key, None)
-            if key not in plan['missing']:
-                plan['missing'].append(key)
     if 'layout' in plan['missing']:
         adopt('layout', choose(text('这个仓库主要做什么？', 'What does this repo contain?'), [
             (text('用户界面', 'UI'), 'frontend'), (text('API 或后端服务', 'API or backend'), 'backend'),
@@ -638,14 +940,13 @@ def guided_completion(plan, index=1, console=None):
             (text('采用建议', 'Use proposal'), recommendation), (text('自定义', 'Custom'), 'CUSTOM'),
             (text('不单独部署', 'Not independently deployed'), 'N/A: this project is not independently deployed'),
             (text('暂不确定', 'Unknown'), None)]))
-    detected, _ = detect(plan['root'], argparse.Namespace())
     for key, label in (('ui_test_path', text('UI 自动化测试', 'UI automation')),
                        ('api_test_path', text('API 测试', 'API tests'))):
         if key not in plan['missing']:
             continue
         options = []
-        if detected[key]['status'] != 'PENDING':
-            options.append((text('采用检测到的已有目录', 'Use detected existing directory'), detected[key]['value']))
+        for candidate in plan.get('candidates', {}).get(key, []):
+            options.append((candidate['value'] + ' (' + candidate['source'] + ')', candidate['value']))
         options += [(text('暂不知道目录', 'Directory unknown'), None),
                     (text('不由本仓库负责', 'Not this repo responsibility'),
                      'N/A: ' + ('UI automation' if key == 'ui_test_path' else 'API tests') + ' is outside this repo responsibility'),
@@ -653,8 +954,8 @@ def guided_completion(plan, index=1, console=None):
         adopt(key, choose(label, options))
     if 'unit_test' in plan['missing']:
         options = []
-        if detected['unit_test']['status'] != 'PENDING':
-            options.append((text('采用检测命令', 'Use detected command'), detected['unit_test']['value']))
+        for candidate in plan.get('candidates', {}).get('unit_test', []):
+            options.append((candidate['value'] + ' (' + candidate['source'] + ')', candidate['value']))
         options += [(text('自定义真实命令', 'Custom real command'), 'CUSTOM'),
                     (text('暂不知道', 'Unknown'), None), (text('尚未配置', 'Not configured yet'), None)]
         adopt('unit_test', choose(text('单元测试（仅记录，不执行）', 'Unit tests (recorded, never executed)'), options))
@@ -663,21 +964,12 @@ def guided_completion(plan, index=1, console=None):
             adopt(key, choose(text('分支命名建议: ', 'Branch naming proposal: ') + BRANCH_DEFAULTS[key], [
                 (text('采用约定', 'Adopt convention'), BRANCH_DEFAULTS[key]),
                 (text('自定义', 'Custom'), 'CUSTOM'), (text('暂不确定', 'Unknown'), None)]))
-    optional = [key for key in plan['missing'] if key in OPTIONAL_CONTEXT]
-    if optional and choose(text('高级平台与可选信息', 'Advanced platform and optional details'), [
-            (text('稍后补充', 'Defer'), None), (text('逐项自定义', 'Custom fields'), 'CUSTOM')]) == 'CUSTOM':
-        for key in optional:
-            adopt(key, 'CUSTOM')
     plan['deferred'] = list(plan['missing'])
     return plan
 
 
-def onboard_completion(plan, interactive, index=1, cached=False, configure=False, console=None):
-    """One summary choice for a fresh repo; cached drafts require no input."""
-    if configure:
-        return guided_completion(plan, index, console=console)
-    if cached:
-        return plan
+def onboard_completion(plan, interactive, index=1, cached=False, console=None):
+    """Complete required facts in the same flow, including cached pending drafts."""
     if interactive and any(key in REQUIRED_CONTEXT for key in plan['missing']):
         if console is None:
             # Compatible public helper default; the root always supplies its UI locale.
@@ -688,6 +980,11 @@ def onboard_completion(plan, interactive, index=1, cached=False, configure=False
         console.say('已有声明或静态候选:', 'Declared or detected:')
         for key in detected:
             console.item(onboarding_label(key, console), plan['values'][key])
+            if key in plan.get('sources', {}):
+                console.print('    ' + plan['sources'][key])
+        if plan.get('warnings'):
+            console.say('静态扫描存在覆盖限制或候选歧义；相关必需项仍须确认。',
+                        'Static scanning has coverage limits or ambiguous candidates; affected required facts need confirmation.')
         defaults = dict(BRANCH_DEFAULTS)
         if 'service' in plan['missing'] and replaceable_context(plan, 'service'):
             defaults['service'] = project_recommendation(plan['root'])
@@ -706,17 +1003,9 @@ def onboard_completion(plan, interactive, index=1, cached=False, configure=False
             console.say('高级可选信息暂缓: %d' % optional, 'Advanced optional details deferred: %d' % optional)
         console.say('未知事实保留 PENDING；执行仍 BLOCKED。', 'Unknown facts stay PENDING; execution remains BLOCKED.')
         plan['summary_shown'] = True
-        while True:
-            answer = console.prompt('仓库 #%d 推荐 [Enter=继续, g=引导, q=取消]: ' % index,
-                                    'Repo #%d recommendations [Enter=continue, g=guided, q=cancel]: ' % index).strip().lower()
-            if answer == 'q':
-                raise KeyboardInterrupt()
-            if answer in ('g', '2'):
-                return guided_completion(plan, index, console=console)
-            if answer in ('', '1'):
-                break
-            console.say('请选择 Enter、g 或 q。', 'Choose Enter, g or q.')
     recommended_completion(plan)
+    if interactive and any(key in REQUIRED_CONTEXT for key in plan['missing']):
+        return guided_completion(plan, index, console=console)
     return plan
 
 

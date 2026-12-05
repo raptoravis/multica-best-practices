@@ -11,26 +11,20 @@ It is the full argument behind the "three-layer model" in [artifact-conventions]
 
 These Squads may use only skills whose names start with `multica-` (`multica-*`). Squad / Agent Instructions control stages, role assignments, task states and gates; skill eligibility is determined by the name prefix. Normal CLI, MCP, compiler and test-tool use, and repository safety constraints, coding conventions and verification commands remain applicable.
 
-**Configure both instruction boundaries and runtime isolation.** Squad Instructions reach only the Leader and cannot replace each member's boundary. Every shared role, including dedicated Reviewers and the optional interface agent, declares the same restriction inside its copyable block; the Leader must carry it into assignments too. An unavailable required `multica-*` skill means BLOCKED, without automatically installing skills or switching frameworks.
+**Verify workflow boundaries separately from actual host evidence.** Squad Instructions reach only the Leader and cannot replace each member's boundary. Every shared role, including dedicated Reviewers and the optional interface agent, declares the restriction inside its copyable block; the Leader carries it into assignments. Missing required `multica-*` skills mean BLOCKED without installing skills or switching frameworks.
 
-Deployment checks for strict mode:
+Host preflight in unified setup is read-only: preserve daily Codex configuration, Agent arguments, skill switches and daemon state. All host skills remain available. Availability is not invocation and does not itself fail the check. Report higher-priority instructions that force another framework instead of bypassing them.
 
-1. Synchronize the Squad **and every member's** Instructions. Keep platform bindings limited to the `multica-*` skills needed for the task. The sync script's default `ensure` mode is additive and does not remove existing other skills; use `--bind-mode replace` for selected agents only after manually checking their intended bindings.
-2. Inspect the actual execution process's user, configuration, skill directories and plugins. Changing Multica bindings does not isolate personal or repository skills discovered by the host. Each Leader, member and optional interface agent needs a dedicated runtime environment with only the required `multica-*` skills enabled. Keep personal everyday environments for work outside the Squad; do not modify global configuration from a Squad task.
-3. Codex can disable other skills individually in the configuration its process actually reads, as in the single-skill example below. Cover the actual skill inventory; `multica-*` denotes the allowed name prefix, not a supported configuration wildcard selector. Setting only `allow_implicit_invocation: false` still permits explicit invocation and does not meet the multica-only requirement. See the [official Codex skill configuration](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills).
+Check scope and evidence:
 
-```toml
-# One skill only; this is not a complete isolation configuration.
-[[skills.config]]
-name = "example-other-skill"
-enabled = false
-```
+1. Check identities, Instructions and required `multica-*` bindings for selected Squads, Leaders, members and the owned interface. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
+2. Match workspace, runtime and daemon identities exactly, never by name or hostname. A stopped local daemon, profile mismatch or remote runtime has explicit evidence gaps; do not start or switch environments automatically.
+3. Read the runtime skill inventory and distinguish completed, empty, unsupported and timed-out responses. Its user-level coverage is not a complete inventory of repository, plugin, bundled or actual task skills, so it cannot establish actual task isolation. See the [official Codex skill rules](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills); initialization does not change them.
+4. Inspect each role's boundary declaration, then check invocation records from actual execution. Report checked bindings, declared boundaries and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Humans confirm scope and unresolved items at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
 
-4. Start fresh execution sessions after configuration. Check the actual available skills, every role's Instructions and execution records for other frameworks being loaded, initialized or run. Until these checks pass, label runtime isolation as unverified; the Leader stays BLOCKED and does not dispatch implementation. Report conflicts with higher-priority host instructions requiring other skills instead of attempting a bypass.
+**Why it works**: collect checkable host evidence mechanically while preserving everyday skills. Stages, artifacts and acceptance retain one source of control; incomplete evidence is not promoted to approval.
 
-**Why it works**: both the Leader and members carry the boundary, while the runtime limits available skills. Task matching cannot silently start a second workflow; stages, artifacts and acceptance retain one source of control.
-
-**Common failures**: updating only the Squad; replacing platform bindings but leaving host-level personal skills enabled; disabling only implicit invocation; or treating updated templates as proof that existing Squads are isolated. Repository updates do not automatically change deployed Squads or host configuration.
+**Common failures**: updating only the Squad; treating available skills as violations; treating an inventory, template update or online runtime as verified task isolation; changing daily Codex configuration to pass preflight. Repository updates do not automatically verify existing execution sessions.
 
 ## 1. Why layering at all
 

@@ -22,6 +22,7 @@ class Fixture:
         self.data = {key: {} for key in ('skills', 'agents', 'squads', 'members', 'bindings')}
         self.requests = []
         self.external_attempts = 0
+        self.inventory_requests = 0
 
     def snapshot(self):
         with self.lock:
@@ -31,7 +32,8 @@ class Fixture:
         with self.lock:
             result = {key: len(self.data[key]) for key in ('skills', 'agents', 'squads')}
             result.update({key: sum(len(x) for x in self.data[key].values()) for key in ('members', 'bindings')})
-            result['writes'] = sum(x['method'] != 'GET' for x in self.requests)
+            result['writes'] = sum(x['method'] != 'GET' and '/local-skills' not in x['path'] for x in self.requests)
+            result['inventory_requests'] = self.inventory_requests
             result['external_attempts'] = self.external_attempts
             return result
 
@@ -52,6 +54,15 @@ class Fixture:
             return dict(id=USER, name='Audit user', email='audit@example.invalid')
         if method == 'GET' and path == '/api/runtimes':
             return RUNTIMES
+        if (len(pieces) in (4, 5) and pieces[:2] == ['api', 'runtimes']
+                and pieces[2] == RUNTIME and pieces[3] == 'local-skills' and scope == PRIVATE):
+            if method == 'POST' and len(pieces) == 4:
+                self.inventory_requests += 1
+            elif method != 'GET' or len(pieces) != 5:
+                raise KeyError(path)
+            return dict(id=str(uuid.UUID(int=500)), runtime_id=RUNTIME, status='completed', supported=True,
+                        skills=[dict(key='fixture-bmad', name='bmad-build', root='provider', provider='codex',
+                                     source_path='fixture/skills/bmad-build', can_disable=True, file_count=1)])
         if len(pieces) < 2 or pieces[1] not in ('skills', 'agents', 'squads') or scope != PRIVATE:
             raise KeyError(path)
         kind = pieces[1]
@@ -121,12 +132,17 @@ class Fixture:
                 authorized = self.headers.get('Authorization') == 'Bearer ' + TOKEN
                 body = (json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
                         if self.command != 'GET' else None)
-                scope = self.headers.get('X-Workspace-Slug') or self.headers.get('X-Workspace-ID')
+                slug = self.headers.get('X-Workspace-Slug')
+                scope = (next((x['id'] for x in WORKSPACES if x['slug'] == slug), None)
+                         if slug else self.headers.get('X-Workspace-ID'))
                 with fixture.lock:
                     request = dict(method=self.command, path=path, authorized=authorized, scope=scope)
                     fixture.requests.append(request)
                     if not authorized:
                         self.reply({'error': 'Fixture token required'}, 401)
+                        return
+                    if slug and scope is None:
+                        self.reply({'error': 'Workspace slug not found'}, 404)
                         return
                     try:
                         value = fixture.route(self.command, path, body, scope)

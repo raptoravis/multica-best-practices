@@ -1,13 +1,15 @@
 # Bug Fix Starter
 
-> **流程隔离**：本小队仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）。须同时更新 Squad 与全部成员 Instructions，并在实际运行环境中禁用其他 skills；模板限制不等于运行时已隔离，未核验前保持 BLOCKED。见[隔离检查](../../../../docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
+> **流程隔离**：小队任务只调用 `multica-*` skills，Squad 与全部成员均携带此边界。初始化只读检查宿主证据，保留所有已启用技能和日常配置；技能存在不等于调用，清单与模板不等于实际任务验证。G0/G4 保留人工确认。见[隔离检查](../../../../docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
 
 > 最小小队组合：**Bug 修复不需要经过 Architect。**
 > 复用 [`../../agents/`](../../agents/) 的 Agents（Leader / FrontendDev / BackendDev / Tester / Reviewer），只换编排。
 
 ## 流程
 
-首次完整配置可用[统一入口](../../../../quick-start.md#推荐统一入口) `python multica-setup.py --mode run --bridge`，自动建立开发/修复双队、产品上下文及接口；只同步本修复队则使用下面的独立命令。
+首次完整配置可用[统一入口](../../../../quick-start.md#推荐统一入口) `python multica-setup.py --mode run`，默认建立开发/修复双队和产品上下文；需要共享工作区同步时按安装后的终端提示加 `--bridge` 配置接口。只同步本修复队则使用下面的独立命令。
+
+需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill；它不加入本小队绑定，统一入口仍默认建立双队。见[使用入门](../../../../GET-STARTED.md#中文)。
 
 自动化首次配置与重复运行验收的范围见[统一入口验证](../../../../docs/zh_CN/onboarding-validation.md)。
 
@@ -15,7 +17,7 @@
 
 可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/bridge.py interface-setup` 预览，加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/bridge.py` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
 
-产品上下文由统一入口自动扫描并给出建议，回车继续即可；未知事实保留 PENDING，有效声明和说明不变，已初始化仓库重跑不重复提问。需要时用 `--mode run --configure-context` 编号完善；执行必需项未确认仍 BLOCKED。见[统一入口](../../../../quick-start.md#推荐统一入口)。
+默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../quick-start.md#推荐统一入口)。
 
 默认小队名：`BugfixSquad [bug-fix]`。
 

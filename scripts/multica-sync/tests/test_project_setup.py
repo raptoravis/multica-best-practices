@@ -791,6 +791,190 @@ class ContextCompletionTests(ProjectSetupFixture):
         self.assertFalse((self.root / 'MULTICA.md').exists())
 
 
+class NestedDiscoveryTests(ProjectSetupFixture):
+    def test_arbitrary_nested_manifests_fill_pending_with_provenance_and_never_execute(self):
+        self.write('products/store/widget/package.json', json.dumps(dict(
+            packageManager='npm@10', scripts={'test:unit': 'vitest run', 'build': 'vite build'})))
+        (self.root / 'products/store/widget/tests/e2e').mkdir(parents=True)
+        (self.root / 'products/store/widget/tests/api').mkdir(parents=True)
+        plan = setup.plan_completion(self.root)
+        self.assertEqual(plan['values']['unit_test'], 'cd "products/store/widget" && npm run test:unit')
+        self.assertEqual(plan['values']['ui_test_path'], 'products/store/widget/tests/e2e/')
+        self.assertEqual(plan['values']['api_test_path'], 'products/store/widget/tests/api/')
+        self.assertIn('products/store/widget/package.json', plan['sources']['unit_test'])
+        setup.onboard_completion(plan, False)
+        setup.write_completion(plan)
+        content = (self.root / 'MULTICA.md').read_bytes()
+        repeat = setup.plan_completion(self.root)
+        setup.onboard_completion(repeat, False)
+        self.assertFalse(setup.write_completion(repeat))
+        self.assertEqual((self.root / 'MULTICA.md').read_bytes(), content)
+
+    def test_multiple_component_commands_and_test_scopes_remain_choices(self):
+        for name in ('products/catalog', 'services/orders'):
+            self.write(name + '/pytest.ini', '[pytest]\n')
+            self.write(name + '/pyproject.toml', '[project]\nname="component"\n')
+            (self.root / name / 'tests/api').mkdir(parents=True)
+        plan = setup.plan_completion(self.root)
+        self.assertEqual(plan['values']['layout'], 'monorepo')
+        self.assertIn('unit_test', plan['missing'])
+        self.assertIn('api_test_path', plan['missing'])
+        self.assertEqual(len(plan['candidates']['unit_test']), 2)
+        self.assertEqual(len(plan['candidates']['api_test_path']), 2)
+        self.assertTrue(plan['warnings'])
+
+    def test_exclusions_depth_and_preserved_existing_declarations(self):
+        for name in ('node_modules/dependency', '.cache/package', 'vendor/tool', 'a/b/c/d/e/f/g'):
+            self.write(name + '/pytest.ini', '[pytest]\n')
+            self.write(name + '/pyproject.toml', '[project]\nname="component"\n')
+        plan = setup.plan_completion(self.root)
+        self.assertIn('unit_test', plan['missing'])
+        self.write('apps/core/pytest.ini', '[pytest]\n')
+        plan['values']['unit_test'] = 'python -m unittest discover'
+        plan['missing'].remove('unit_test')
+        setup.write_completion(plan)
+        repeated = setup.plan_completion(self.root)
+        self.assertEqual(repeated['values']['unit_test'], 'python -m unittest discover')
+
+    def test_static_config_declares_custom_test_directory_without_execution(self):
+        self.write('apps/portal/playwright.config.ts', "export default defineConfig({testDir: './quality/browser',});\n")
+        (self.root / 'apps/portal/quality/browser').mkdir(parents=True)
+        self.write('services/billing/pyproject.toml', '[tool.pytest.ini_options]\ntestpaths=["quality/contracts"]\n')
+        (self.root / 'services/billing/quality/contracts').mkdir(parents=True)
+        plan = setup.plan_completion(self.root)
+        self.assertEqual(plan['values']['ui_test_path'], 'apps/portal/quality/browser/')
+        self.assertIn('playwright.config.ts:testDir (literal)', plan['sources']['ui_test_path'])
+        if setup.tomllib is not None:
+            self.assertIn('quality/contracts', plan['candidates']['unit_test'][0]['source'])
+        self.assertIn('api_test_path', plan['missing'])
+
+    def test_one_known_command_does_not_hide_other_project_unknown_scope(self):
+        self.write('apps/shop/package.json', json.dumps(dict(packageManager='npm@10', scripts={'test': 'vitest run'})))
+        self.write('custom/orders/package.json', json.dumps(dict(scripts={'test': 'vitest run'})))
+        self.write('custom/orders/package-lock.json', '{}')
+        self.write('custom/orders/yarn.lock', '')
+        plan = setup.plan_completion(self.root)
+        self.assertIn('unit_test', plan['missing'])
+        self.assertEqual(len(plan['candidates']['unit_test']), 1)
+        self.assertEqual(plan['values']['layout'], 'monorepo')
+
+    def test_fixture_manifests_and_test_config_do_not_establish_extra_projects(self):
+        self.write('services/one/pyproject.toml', '[project]\nname="one"\n')
+        self.write('services/one/quality/pytest.ini', '[pytest]\n')
+        self.write('tests/fixtures/fake/package.json', '{ invalid fixture data')
+        self.write('__fixtures__/fake/pyproject.toml', '{ invalid fixture data')
+        plan = setup.plan_completion(self.root)
+        self.assertIn('layout', plan['missing'])
+        self.assertIn('unit_test', plan['missing'])
+        self.assertEqual(plan['candidates']['unit_test'][0]['value'], 'cd "services/one/quality" && python -m pytest')
+
+    def test_config_relative_parent_paths_normalize_inside_repo_without_weakening_boundary(self):
+        self.write('apps/portal/playwright.config.ts', "export default {testDir: '../shared/browser',};\n")
+        (self.root / 'apps/shared/browser').mkdir(parents=True)
+        plan = setup.plan_completion(self.root)
+        self.assertEqual(plan['values']['ui_test_path'], 'apps/shared/browser/')
+        self.write('apps/portal/playwright.config.ts', "// testDir: '../shared/browser',\nexport default {testDir: '../../../../outside',};\n")
+        plan = setup.plan_completion(self.root)
+        self.assertIn('ui_test_path', plan['missing'])
+        self.assertTrue(plan['warnings'])
+        with self.assertRaises(setup.SetupError):
+            setup.safe_path(self.root, '../outside')
+
+    def test_comment_strings_and_dynamic_config_values_are_not_directory_facts(self):
+        self.assertEqual(setup.literal_test_directories('''
+// testDir: './fake',
+const example = "testDir: './fake',";
+export default { // testDir: './fake',
+  /* testDir: './fake', */
+  testDir: process.env.TEST_PATH,
+  other: `testDir: './fake',`,
+  'testDir': './quality/browser',
+};
+'''), [])
+
+    def test_only_supported_actual_export_establishes_test_directory(self):
+        for content, expected in [
+                ("const example={testDir:'./old'}; export default {testDir:'./actual'};", ['./actual']),
+                ("export default defineConfig({testDir:'../e2e',use:{...devices['Desktop'],...(remote?{trace:'on'}:{})}})", ['../e2e']),
+                ("module.exports = {testDir:'./actual'};", ['./actual']),
+                ("const example={testDir:'./old'}; export default {testDir:process.env.TEST_DIR};", []),
+                ("export default {testDir:'./old',testDir:process.env.TEST_DIR};", []),
+                ("export default {testDir:'./old',...overrides};", []),
+                ("export default {...overrides,testDir:'./old'};", []),
+                ("export default defineConfig({testDir:'./old'},overrides);", []),
+                ("export default {testDir:'./old',[key]:value};", []),
+                ("export default {testDir:'./old',get testDir(){return process.env.TEST_DIR}};", []),
+                ("const config={testDir:'./old'}; export default config;", [])]:
+            with self.subTest(content=content):
+                self.assertEqual(setup.literal_test_directories(content), expected)
+
+    def test_unresolved_or_unsafe_export_never_falls_back_to_conventional_directory(self):
+        (self.root / 'tests/e2e').mkdir(parents=True)
+        (self.root / 'old').mkdir()
+        self.write('not-dir', 'ordinary file')
+        for exported in ("{testDir:process.env.TEST_DIR}", "{testDir:'./old',...overrides}",
+                         "{testDir:'../outside'}", "{testDir:'missing/../tests/e2e'}", "{testDir:'not-dir/../tests/e2e'}"):
+            with self.subTest(exported=exported):
+                self.write('playwright.config.ts', "const example={testDir:'./old'}; export default " + exported)
+                plan = setup.plan_completion(self.root)
+                self.assertIn('ui_test_path', plan['missing'])
+                self.assertTrue(plan['warnings'])
+
+    def test_symlink_segment_before_parent_traversal_is_rejected_without_fallback(self):
+        outside = Path(self.tmp.name) / 'outside'
+        (outside / 'child').mkdir(parents=True)
+        (outside / 'tests/e2e').mkdir(parents=True)
+        (self.root / 'tests/e2e').mkdir(parents=True)
+        link = self.root / 'link'
+        try:
+            link.symlink_to(outside / 'child', target_is_directory=True)
+        except OSError:
+            self.skipTest('Symlink creation requires host support; covered by the isolated POSIX run.')
+        self.write('playwright.config.ts', "export default {testDir:'link/../tests/e2e'}")
+        plan = setup.plan_completion(self.root)
+        self.assertIn('ui_test_path', plan['missing'])
+        self.assertTrue(plan['warnings'])
+
+    def test_config_scope_preserves_other_projects_conventional_candidates(self):
+        for name in ('apps/a', 'apps/b'):
+            self.write(name + '/package.json', '{}')
+            (self.root / name / 'tests/e2e').mkdir(parents=True)
+        (self.root / 'apps/a/quality/browser').mkdir(parents=True)
+        # A nested config still belongs to project A, rather than its tests folder.
+        for config, relative in (('apps/a/playwright.config.ts', './quality/browser'),
+                                 ('apps/a/tests/playwright/playwright.config.ts', '../../quality/browser')):
+            with self.subTest(config=config):
+                self.write(config, "export default {testDir:'" + relative + "'}")
+                plan = setup.plan_completion(self.root)
+                self.assertIn('ui_test_path', plan['missing'])
+                self.assertEqual({candidate['value'] for candidate in plan['candidates']['ui_test_path']},
+                                 {'apps/a/quality/browser/', 'apps/b/tests/e2e/'})
+                (self.root / config).unlink()
+
+    def test_unresolved_project_config_keeps_sibling_candidates_without_claiming_uniqueness(self):
+        for name in ('apps/a', 'apps/b'):
+            self.write(name + '/package.json', '{}')
+            (self.root / name / 'tests/e2e').mkdir(parents=True)
+        for value in ('process.env.TEST_DIR', "'../../../../outside'"):
+            with self.subTest(value=value):
+                self.write('apps/a/tests/playwright/playwright.config.ts', 'export default {testDir:' + value + '}')
+                plan = setup.plan_completion(self.root)
+                self.assertIn('ui_test_path', plan['missing'])
+                self.assertEqual({candidate['value'] for candidate in plan['candidates']['ui_test_path']}, {'apps/b/tests/e2e/'})
+
+    def test_partial_traversal_preserves_positive_layout_and_configured_directory_evidence(self):
+        self.write('apps/shop/package.json', json.dumps(dict(packageManager='npm@10', scripts={'test': 'vitest run'})))
+        self.write('services/api/pyproject.toml', '[project]\nname="api"\n')
+        self.write('apps/shop/playwright.config.ts', "export default {testDir: './quality/browser',};\n")
+        (self.root / 'apps/shop/quality/browser').mkdir(parents=True)
+        (self.root / 'a/b/c/d/e/f/g').mkdir(parents=True)
+        plan = setup.plan_completion(self.root)
+        self.assertTrue(any('depth limit' in warning for warning in plan['warnings']))
+        self.assertEqual(plan['values']['layout'], 'monorepo')
+        self.assertEqual(plan['values']['ui_test_path'], 'apps/shop/quality/browser/')
+        self.assertIn('unit_test', plan['missing'])
+
+
 class RecommendedOnboardingTests(ProjectSetupFixture):
     def onboard(self, plan, answers=(), **kwargs):
         output=io.StringIO()
@@ -799,63 +983,52 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         self.assertNotIn(SECRET,output.getvalue())
         return inputs
 
-    def test_unknown_bilingual_one_enter_deferred_and_cached_bytes_stable(self):
-        for language in ('zh_CN','en_US'):
+    def test_unknown_bilingual_required_choices_recur_until_resolved(self):
+        for language in ('zh_CN', 'en_US'):
             with self.subTest(language=language):
-                target=self.root/'MULTICA.md'; target.unlink(missing_ok=True)
-                plan=setup.plan_completion(self.root,language)
-                self.assertEqual(self.onboard(plan,['']).call_count,1)
-                self.assertTrue(set(plan['missing']) >= {'layout','ui_test_path','api_test_path','unit_test'})
-                self.assertTrue(set(plan['missing']) & set(setup.OPTIONAL_CONTEXT))
+                target = self.root / 'MULTICA.md'; target.unlink(missing_ok=True)
+                plan = setup.plan_completion(self.root, language)
+                self.assertEqual(self.onboard(plan, [''] * 4).call_count, 4)
+                self.assertTrue(set(plan['missing']) >= {'layout', 'ui_test_path', 'api_test_path', 'unit_test'})
                 setup.write_completion(plan)
-                original=target.read_bytes()
-                self.assertNotIn(b'N/A:',original)
-                self.assertNotIn(b'`API_TEST_TOKEN`',original)
-                self.assertNotIn(b'| `tests/api/` |',original)
-                self.assertEqual(setup.inspect_context(self.root,original.decode())['status'],'BLOCKED')
-                repeat=setup.plan_completion(self.root,language)
-                self.onboard(repeat,cached=True).assert_not_called()
+                original = target.read_bytes()
+                self.assertNotIn(b'N/A:', original)
+                repeat = setup.plan_completion(self.root, language)
+                self.assertEqual(self.onboard(repeat, [''] * 4, cached=True).call_count, 4)
                 self.assertFalse(setup.write_completion(repeat))
-                self.assertEqual(target.read_bytes(),original)
+                self.assertEqual(target.read_bytes(), original)
 
-    def test_guided_defer_then_resolve_with_business_choices(self):
-        plan=setup.plan_completion(self.root)
-        # Summary -> guidance; defer every unknown and optional detail.
-        self.onboard(plan,['g']+['']*8)
+    def test_cached_required_gaps_resolve_without_optional_questionnaire(self):
+        plan = setup.plan_completion(self.root)
+        self.onboard(plan, [''] * 4)
         setup.write_completion(plan)
-        self.assertEqual(setup.inspect_context(self.root,(self.root/'MULTICA.md').read_text(encoding='utf-8'))['status'],'BLOCKED')
-        repeat=setup.plan_completion(self.root)
-        self.assertIn('deploy_branch',repeat['missing'])
-        self.assertIn('feature_branch',repeat['missing'])
-        self.onboard(repeat,cached=True).assert_not_called()
-        self.assertFalse(setup.write_completion(repeat))
-        # API repo, proposed ID, explicit business N/A, a custom real command,
-        # adopted branch conventions and deferred advanced platform facts.
-        resolved=setup.plan_completion(self.root)
-        self.onboard(resolved,['2','1','2','2','1','python -m unittest','1','1',''],configure=True)
+        resolved = setup.plan_completion(self.root)
+        # Summary, API purpose, explicit UI/API responsibility, real command.
+        inputs = self.onboard(resolved, ['2', '2', '2', '1', 'python -m unittest'], cached=True)
+        self.assertEqual(inputs.call_count, 5)
         setup.write_completion(resolved)
-        report=setup.inspect_context(self.root,(self.root/'MULTICA.md').read_text(encoding='utf-8'))
-        self.assertEqual(report['status'],'STATIC_OK',report)
-        self.assertTrue(report['optional_pending'])
-        self.assertTrue(resolved['values']['ui_test_path'].startswith('N/A:'))
-        self.assertEqual(resolved['values']['unit_test'],'python -m unittest')
+        original = (self.root / 'MULTICA.md').read_bytes()
+        self.assertEqual(setup.inspect_context(self.root, original.decode())['status'], 'STATIC_OK')
+        repeat = setup.plan_completion(self.root)
+        self.onboard(repeat, cached=True).assert_not_called()
+        self.assertFalse(setup.write_completion(repeat))
+        self.assertEqual((self.root / 'MULTICA.md').read_bytes(), original)
 
-    def test_bilingual_fresh_guided_custom_branches_round_trip_and_preserve_existing(self):
-        for language in ('zh_CN','en_US'):
+    def test_existing_custom_branches_are_never_replaced_by_defaults(self):
+        for language in ('zh_CN', 'en_US'):
             with self.subTest(language=language):
-                target=self.root/'MULTICA.md'; target.unlink(missing_ok=True)
-                plan=setup.plan_completion(self.root,language)
-                self.onboard(plan,['2','1','2','2','1','python -m unittest',
-                                   '2','deploy/<ISSUE-KEY>','2','work/<slug>',''],configure=True)
+                target = self.root / 'MULTICA.md'; target.unlink(missing_ok=True)
+                plan = setup.plan_completion(self.root, language)
+                self.onboard(plan, ['2', '2', '2', '1', 'python -m unittest'])
+                plan['values'].update(deploy_branch='deploy/<ISSUE-KEY>', feature_branch='work/<slug>')
                 setup.write_completion(plan)
-                original=target.read_bytes()
-                repeat=setup.plan_completion(self.root,language)
-                self.assertEqual(repeat['values']['deploy_branch'],'deploy/<ISSUE-KEY>')
-                self.assertEqual(repeat['values']['feature_branch'],'work/<slug>')
-                self.assertEqual(setup.inspect_context(self.root,original.decode())['status'],'STATIC_OK')
-                self.onboard(repeat,cached=True).assert_not_called()
+                original = target.read_bytes()
+                repeat = setup.plan_completion(self.root, language)
+                self.assertEqual(repeat['values']['deploy_branch'], 'deploy/<ISSUE-KEY>')
+                self.assertEqual(repeat['values']['feature_branch'], 'work/<slug>')
+                self.onboard(repeat, cached=True).assert_not_called()
                 self.assertFalse(setup.write_completion(repeat))
-                self.assertEqual(target.read_bytes(),original)
+                self.assertEqual(target.read_bytes(), original)
 
     def test_bilingual_recommended_branch_values_match_display_and_saved_values(self):
         for language in ('zh_CN','en_US'):
@@ -872,7 +1045,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
                     self.assertEqual(plan['values'][key],value)
                     self.assertEqual(saved['values'][key],value)
                 original=target.read_bytes()
-                self.onboard(saved,cached=True).assert_not_called()
+                self.onboard(saved,['']*4,cached=True)
                 self.assertFalse(setup.write_completion(saved))
                 self.assertEqual(target.read_bytes(),original)
 
@@ -882,7 +1055,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         output=io.StringIO()
         with mock.patch('builtins.input',return_value='') as inputs, contextlib.redirect_stdout(output):
             setup.onboard_completion(plan,True)
-        inputs.assert_called_once()
+        self.assertEqual(inputs.call_count, 4)
         text=output.getvalue()
         pending=text.split('Pending before execution:', 1)[1].split('Advanced optional details deferred:', 1)[0]
         for key in ('layout','ui_test_path','api_test_path','unit_test'):
@@ -921,7 +1094,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         with mock.patch.object(setup,'project_recommendation',side_effect=AssertionError('unnecessary naming probe')), \
                 mock.patch('builtins.input',return_value='') as inputs, contextlib.redirect_stdout(io.StringIO()):
             setup.onboard_completion(complete,True)
-        inputs.assert_called_once()
+        self.assertEqual(inputs.call_count, 1)
         self.assertIn('layout',complete['missing'])
         # Required detection remains strict when context still needs evidence.
         target.write_bytes(original.replace(b'unit_test: python -m unittest',b'unit_test: PENDING').replace(
@@ -932,7 +1105,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
     def test_reliable_new_evidence_only_fills_pending_and_preserves_declared_facts(self):
         self.node(name='@team/catalog',packageManager='pnpm@9',workspaces=['apps/*'])
         plan=setup.plan_completion(self.root)
-        self.onboard(plan,[''])
+        self.onboard(plan,['']*3)
         self.assertEqual(plan['values']['service'],'team-catalog')
         setup.write_completion(plan)
         target=self.root/'MULTICA.md'
@@ -940,7 +1113,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         target.write_bytes(original)
         (self.root/'tests/api').mkdir(parents=True)
         repeat=setup.plan_completion(self.root)
-        self.onboard(repeat,cached=True).assert_not_called()
+        self.onboard(repeat,[''],cached=True)
         self.assertEqual(repeat['values']['api_test_path'],'tests/api/')
         self.assertEqual(repeat['values']['service'],'team-catalog')
         setup.write_completion(repeat)
@@ -954,7 +1127,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
     def test_existing_declaration_is_not_replaced_by_recommendation_or_detection(self):
         self.node(name='@team/new-name',packageManager='npm@10',workspaces=['apps/*'])
         plan=setup.plan_completion(self.root)
-        self.onboard(plan,[''])
+        self.onboard(plan,['']*3)
         setup.write_completion(plan)
         target=self.root/'MULTICA.md'
         content=target.read_bytes().replace(b'team-new-name',b'confirmed-id')
@@ -962,7 +1135,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         target.write_bytes(content)
         (self.root/'tests/api').mkdir(parents=True)
         repeat=setup.plan_completion(self.root)
-        self.onboard(repeat,cached=True).assert_not_called()
+        self.onboard(repeat,['']*3,cached=True)
         self.assertEqual(repeat['values']['service'],'confirmed-id')
         self.assertIn('api_test_path',repeat['missing'])
         self.assertFalse(setup.write_completion(repeat))
@@ -985,9 +1158,7 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
         self.assertNotIn('Enter is invalid',setup.context_guidance('unit_test',allow_defer=True))
         (self.root/'automation/ui').mkdir(parents=True)
         plan=setup.plan_completion(self.root)
-        self.onboard(plan,['invalid','2','2','password='+SECRET,'custom-api',
-                           '3','../outside','automation/ui','2','3','1','1',''],configure=True)
-        self.assertEqual(plan['values']['service'],'custom-api')
+        self.onboard(plan,['invalid','2','3','../outside','automation/ui','2','3'])
         self.assertEqual(plan['values']['ui_test_path'],'automation/ui/')
         self.assertTrue(plan['values']['api_test_path'].startswith('N/A:'))
         self.assertIn('unit_test',plan['missing'])

@@ -1,0 +1,226 @@
+"""Selected-host observations never mutate daily configuration or task state."""
+import copy
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import runtime_preflight as host
+from multica_client import MulticaError
+
+WORKSPACE, RUNTIME, DAEMON, REQUEST, SQUAD, AGENT, OTHER = [str(uuid.UUID(int=n)) for n in range(1, 8)]
+BOUNDARY = 'Use only skills whose names start with `multica-` (`multica-*`) for this task.'
+
+
+class HostFixture:
+    def __init__(self):
+        self.runtime = dict(id=RUNTIME, workspace_id=WORKSPACE, daemon_id=DAEMON, status='online')
+        self.daemon = dict(status='running', daemon_id=DAEMON, server_url='https://api.example.invalid/api',
+                           workspaces=[dict(id=WORKSPACE, runtimes=[RUNTIME])])
+        self.record = dict(id=REQUEST, runtime_id=RUNTIME, status='completed', supported=True,
+                           skills=[dict(name='bmad-build', root='provider', source_path='SECRET_PATH'),
+                                   dict(name='multica-verification', root='universal')])
+        self.squad = dict(id=SQUAD, name='Selected', workspace_id=WORKSPACE, leader_agent_id=AGENT,
+                          instructions=BOUNDARY)
+        self.agent = dict(id=AGENT, name='Leader', workspace_id=WORKSPACE, runtime_id=RUNTIME,
+                          instructions=BOUNDARY, custom_args=['-c', 'custom=SECRET_ARG'])
+        self.specs = [dict(name='Leader', stem='leader', skills=['multica-verification'])]
+        self.client = Mock()
+        self.client.request_runtime_skills.side_effect = lambda *args: copy.deepcopy(self.record)
+        self.client.get_runtime_skills_request.side_effect = lambda *args: copy.deepcopy(self.record)
+        self.client.list_squads.return_value = [self.squad, dict(id=OTHER, name='Unrelated', workspace_id=OTHER)]
+        self.client.get_squad.side_effect = lambda workspace, ident: copy.deepcopy(self.squad)
+        self.client.list_squad_members.return_value = [dict(member_type='agent', member_id=AGENT)]
+        self.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(self.agent)
+        self.client.list_agent_skills.return_value = [dict(name='multica-verification', workspace_id=WORKSPACE),
+                                                     dict(name='bmad-build', workspace_id=WORKSPACE)]
+
+    def native(self, workspace, args):
+        if args == ['runtime', 'list']:
+            return [copy.deepcopy(self.runtime)]
+        if workspace is None and args == ['daemon', 'status']:
+            return copy.deepcopy(self.daemon)
+        raise AssertionError('Unexpected native mutation')
+
+    def collect(self, **kwargs):
+        return host.collect(self.client, self.native, WORKSPACE, RUNTIME, {'Selected': ('leader',)}, self.specs,
+                            'https://api.example.invalid', **kwargs)
+
+
+class InventoryTests(unittest.TestCase):
+    def test_completed_inventory_including_empty_is_distinct_from_unknown(self):
+        fixture = HostFixture()
+        for skills in (fixture.record['skills'], [], None):
+            with self.subTest(skills=skills):
+                fixture.record.pop('skills', None)
+                if skills is not None:
+                    fixture.record['skills'] = skills
+                result = host.inventory(fixture.client, WORKSPACE, RUNTIME)
+                self.assertEqual(result['status'], 'COMPLETED')
+                self.assertEqual(result['count'], len(skills or []))
+                self.assertEqual(result['actual_task'], 'UNOBSERVED')
+                self.assertNotIn('SECRET', json.dumps(result))
+
+    def test_pending_running_unsupported_failed_timeout_and_invalid_states(self):
+        for state, supported, expected in [('pending', True, 'TIMED_OUT'), ('running', True, 'TIMED_OUT'),
+                                          ('completed', False, 'UNSUPPORTED'), ('failed', True, 'FAILED'),
+                                          ('timeout', True, 'TIMED_OUT'), ('unexpected', True, 'INVALID_DATA')]:
+            with self.subTest(state=state):
+                fixture = HostFixture()
+                fixture.record.update(status=state, supported=supported, error='SECRET_SERVER_ERROR')
+                result = host.inventory(fixture.client, WORKSPACE, RUNTIME, attempts=2, sleep=lambda _: None)
+                self.assertEqual(result['status'], expected)
+                self.assertNotIn('count', result)
+                self.assertLessEqual(fixture.client.get_runtime_skills_request.call_count, 2)
+                self.assertNotIn('SECRET', json.dumps(result))
+
+    def test_mismatch_malformed_and_transport_errors_never_become_empty_success(self):
+        for record, expected in [(dict(id=REQUEST, runtime_id=OTHER, status='completed', supported=True), 'IDENTITY_MISMATCH'),
+                                 (dict(id='../../SECRET'), 'INVALID_DATA'),
+                                 (dict(id=REQUEST, runtime_id=RUNTIME, status='completed', supported=True, skills=None), 'INVALID_DATA')]:
+            fixture = HostFixture(); fixture.record = record
+            self.assertEqual(host.inventory(fixture.client, WORKSPACE, RUNTIME)['status'], expected)
+        for error, expected in [(TimeoutError('SECRET'), 'TIMED_OUT'),
+                                (MulticaError('SECRET', category='timeout'), 'TIMED_OUT'),
+                                (MulticaError('SECRET', status=404), 'UNSUPPORTED_ENDPOINT'),
+                                (MulticaError('SECRET', status=401), 'AUTHENTICATION_REJECTED'),
+                                (MulticaError('SECRET'), 'UNAVAILABLE')]:
+            fixture = HostFixture(); fixture.client.request_runtime_skills.side_effect = error
+            result = host.inventory(fixture.client, WORKSPACE, RUNTIME)
+            self.assertEqual(result['status'], expected)
+            self.assertNotIn('SECRET', json.dumps(result))
+
+    def test_preview_never_requests_inventory(self):
+        fixture = HostFixture()
+        result = fixture.collect(preview=True)
+        self.assertEqual(result['inventory']['status'], 'NOT_REQUESTED_PREVIEW')
+        fixture.client.request_runtime_skills.assert_not_called()
+        fixture.client.get_runtime_skills_request.assert_not_called()
+
+
+class SelectedHostTests(unittest.TestCase):
+    def test_exact_identity_and_enabled_bmad_preserve_args_and_never_prove_task_isolation(self):
+        fixture = HostFixture()
+        original = copy.deepcopy((fixture.agent, fixture.runtime, fixture.daemon, fixture.record))
+        for _ in range(2):
+            result = fixture.collect()
+            self.assertEqual(result['local_ownership'], 'EXACT_LOCAL')
+            self.assertEqual(result['roles']['status'], 'DECLARED')
+            self.assertEqual(result['inventory']['non_multica_count'], 1)
+            self.assertEqual(result['isolation'], 'UNVERIFIED')
+            self.assertFalse(result['execution_ready'])
+            self.assertEqual(result['human_gates']['G0'], 'AWAITING_HUMAN_SCOPE')
+            self.assertNotIn('SECRET', json.dumps(result))
+        self.assertEqual((fixture.agent, fixture.runtime, fixture.daemon, fixture.record), original)
+        permitted = {'list_squads', 'get_squad', 'list_squad_members', 'get_agent', 'list_agent_skills',
+                     'request_runtime_skills', 'get_runtime_skills_request'}
+        self.assertTrue(all(call[0] in permitted for call in fixture.client.mock_calls))
+        self.assertTrue(all(call.args[1] == AGENT for call in fixture.client.get_agent.call_args_list))
+
+    def test_remote_stopped_mismatched_daemon_workspace_runtime_and_origin(self):
+        changes = [lambda f: f.daemon.update(status='stopped'),
+                   lambda f: f.daemon.update(daemon_id=OTHER),
+                   lambda f: f.daemon.update(workspaces=[dict(id=OTHER, runtimes=[RUNTIME])]),
+                   lambda f: f.daemon.update(workspaces=[dict(id=WORKSPACE, runtimes=[OTHER])]),
+                   lambda f: f.daemon.update(server_url='https://other.example.invalid'),
+                   lambda f: f.daemon.update(server_url='https://SECRET@api.example.invalid')]
+        for change in changes:
+            fixture = HostFixture(); change(fixture)
+            result = fixture.collect()
+            self.assertNotEqual(result['local_ownership'], 'EXACT_LOCAL')
+            self.assertEqual(result['inventory']['status'], 'COMPLETED')
+            self.assertFalse(result['execution_ready'])
+
+    def test_runtime_identity_and_offline_do_not_create_inventory_requests(self):
+        for change in (lambda f: f.runtime.update(workspace_id=OTHER), lambda f: f.runtime.update(status='offline')):
+            fixture = HostFixture(); change(fixture)
+            result = fixture.collect()
+            fixture.client.request_runtime_skills.assert_not_called()
+            self.assertIn(result['runtime_status'], ('OFFLINE', 'IDENTITY_MISMATCH'))
+
+    def test_foreign_or_malformed_squad_identity_stops_before_detail_or_agent_reads(self):
+        for update in (dict(workspace_id=OTHER), dict(id='../../unrelated'), dict(id=str(uuid.UUID(int=0)))):
+            fixture = HostFixture(); fixture.squad.update(update)
+            result = fixture.collect()['roles']
+            self.assertEqual(result['status'], 'BLOCKED')
+            self.assertGreater(result['identity_mismatches'], 0)
+            fixture.client.get_squad.assert_not_called()
+            fixture.client.get_agent.assert_not_called()
+
+    def test_selected_roles_missing_bindings_boundaries_identities_and_actual_conflicts(self):
+        for change, field in [(lambda f: f.client.list_agent_skills.__setattr__('return_value', []), 'missing_skills'),
+                              (lambda f: f.client.list_agent_skills.__setattr__('return_value', [dict(name='multica-verification', enabled=False)]), 'missing_skills'),
+                              (lambda f: f.agent.update(instructions='No boundary'), 'missing_boundaries'),
+                              (lambda f: f.agent.update(workspace_id=OTHER), 'identity_mismatches'),
+                              (lambda f: f.agent.update(runtime_id=OTHER), 'identity_mismatches'),
+                              (lambda f: f.agent.update(instructions=BOUNDARY + '\nMust use bmad-build'), 'instruction_conflicts'),
+                              (lambda f: f.specs.append(dict(name='Backend', stem='backend', skills=[])), 'missing_roles')]:
+            with self.subTest(field=field):
+                fixture = HostFixture(); change(fixture)
+                result = fixture.collect()['roles']
+                self.assertEqual(result['status'], 'BLOCKED')
+                self.assertGreater(result[field], 0)
+                if field == 'missing_skills':
+                    self.assertEqual(result['details'][0], dict(role='leader', missing_skills=['multica-verification']))
+
+    def test_each_squad_requires_its_own_members_and_actual_leader(self):
+        from starter_names import STARTER_STEMS
+        for failure in (None, 'missing_fix_member', 'wrong_fix_leader'):
+            with self.subTest(failure=failure):
+                fixture = HostFixture()
+                stems = STARTER_STEMS['software-development']
+                agents = {stem: dict(fixture.agent, id=str(uuid.UUID(int=100 + index)), name=stem)
+                          for index, stem in enumerate(stems)}
+                specs = [dict(stem=stem, name=stem, skills=[]) for stem in stems]
+                squads = {SQUAD: dict(fixture.squad, name='Development', leader_agent_id=agents['leader']['id']),
+                          OTHER: dict(fixture.squad, id=OTHER, name='Fix', leader_agent_id=agents['leader']['id'])}
+                rosters = {'Development': stems, 'Fix': STARTER_STEMS['bug-fix']}
+                members = {squad['id']: [dict(member_type='agent', member_id=agents[stem]['id'])
+                                         for stem in rosters[squad['name']]] for squad in squads.values()}
+                if failure == 'missing_fix_member':
+                    members[OTHER] = [member for member in members[OTHER] if member['member_id'] != agents['tester']['id']]
+                if failure == 'wrong_fix_leader':
+                    squads[OTHER]['leader_agent_id'] = agents['reviewer']['id']
+                fixture.client.list_squads.return_value = list(squads.values())
+                fixture.client.get_squad.side_effect = lambda workspace, ident: copy.deepcopy(squads[ident])
+                fixture.client.list_squad_members.side_effect = lambda workspace, ident: copy.deepcopy(members[ident])
+                by_id = {agent['id']: agent for agent in agents.values()}
+                fixture.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(by_id[ident])
+                result = host.roles(fixture.client, WORKSPACE, RUNTIME, rosters, specs)
+                self.assertEqual(result['status'], 'DECLARED' if failure is None else 'BLOCKED')
+                self.assertEqual(result['missing_roles'], 1 if failure == 'missing_fix_member' else 0)
+                self.assertEqual(result['wrong_leaders'], 1 if failure == 'wrong_fix_leader' else 0)
+                self.assertEqual(fixture.client.get_agent.call_count, len(agents))
+
+    def test_runtime_and_daemon_failures_are_independent_and_correctly_attributed(self):
+        scenarios = [(None, None), (TimeoutError('SECRET'), None), (RuntimeError('SECRET'), None),
+                     (None, TimeoutError('SECRET')), (None, RuntimeError('SECRET')),
+                     (MulticaError('SECRET', category='timeout'), RuntimeError('SECRET')),
+                     (RuntimeError('SECRET'), MulticaError('SECRET', category='timeout'))]
+        for runtime_error, daemon_error in scenarios:
+            with self.subTest(runtime_error=type(runtime_error), daemon_error=type(daemon_error)):
+                fixture = HostFixture()
+                def native(workspace, args):
+                    error = runtime_error if args == ['runtime', 'list'] else daemon_error
+                    if error:
+                        raise error
+                    return fixture.native(workspace, args)
+                callback = Mock(side_effect=native)
+                result = host.collect(fixture.client, callback, WORKSPACE, RUNTIME,
+                                      {'Selected': ('leader',)}, fixture.specs, 'https://api.example.invalid')
+                def status(error, success):
+                    return ('TIMED_OUT' if isinstance(error, TimeoutError) or getattr(error, 'category', None) == 'timeout'
+                            else 'UNAVAILABLE') if error else success
+                self.assertEqual(result['runtime_status'], status(runtime_error, 'ONLINE'))
+                self.assertEqual(result['daemon_status'], status(daemon_error, 'RUNNING'))
+                self.assertEqual(callback.call_args_list[0].args, (WORKSPACE, ['runtime', 'list']))
+                self.assertEqual(callback.call_args_list[1].args, (None, ['daemon', 'status']))
+                self.assertEqual(fixture.client.request_runtime_skills.call_count, 0 if runtime_error else 1)
+                self.assertNotIn('SECRET', json.dumps(result))
+
+
+if __name__ == '__main__':
+    unittest.main()
