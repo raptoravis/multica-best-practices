@@ -22,63 +22,40 @@ Default setup discovers project manifests and test configuration and fills relia
 Default squad name: `DevSquad`.
 
 ```text
-                Leader
-                  │
-    ┌─────────────┼─────────────┐
-    ↓             ↓             ↓
-Architect  FrontendDev  BackendDev
-    │             │             │
-    └──────┬──────┴──────┬──────┘
-           ↓             ↓
-        Tester（cases shift left）  ↓
-        Reviewer（business review）
+Leader (orchestration / independent verification) → necessary implementers
+Add by risk: PM / Architect / Designer / Tester / Reviewer / DevOps
 ```
 
 ## Workflow
 
-Trim by the Issue's scope; any role can be missing:
-
 ```text
-Issue → [ProductManager prepares PRD when requirements are not ready]
-  ↓ G0 Human approves scope (technical design? UI? frontend? backend? CI/CD?) ── vague scope → write back / ask Human
-  ↓
-[Design] Architect technical design / Designer UI (parallel when in scope)
-  ↓ G1: Leader (multica-verification skill) aligns acceptance criteria + Reviewer business review ── FAIL → back to the author
-  ↓ PASS
-[In parallel]
-  ├─ [Backend] BackendDev: API contract → Leader gate
-  └─ [Testing] Tester: feature cases → Leader gate
-  ↓
-[Implementation] (in parallel, don't wait for each other)
-  ├─ [Frontend] FrontendDev (works with the UI design) → G2: Leader reruns the verification commands
-  └─ [Backend] BackendDev → G2: Leader reruns the verification commands
-  ↓
-[Deploy] DevOps: G2 PASS + deploy branch pushed → CI/CD → G2.5 checks deployment evidence and URL
-  ↓ G2.5 PASS (without CI/CD, record N/A and the local/manual verification approach)
-[Testing] Tester: T2 coverage assessment + T3 execution → test report
-  ↓ G3: Leader reviews item-by-item coverage of the acceptance criteria ── FAIL → back to the responsible implementer
-  ↓ PASS
-Human (G4 human acceptance)
-  ↓
-Done
+Issue → human G0 → minimum implementers (brief plan + implementation + self-test)
+      → Leader independent verification → in_review → human G4 acceptance → Done
 ```
 
-> `[xxx]` = run only if the scope includes that role; missing roles skip their lines and the gate chain stays intact.
+Dispatch only implementers needed for this change. A created role need not appear on every task. Complete plan, implementation and tests in one assignment without gating every intermediate note. G2 implementation and G3 acceptance evidence may converge in the same independent verification pass.
 
 ## Artifacts and gates
 
-| Artifact | Producer (per scope) | Gate |
+| Required item | Content | Owner |
 | --- | --- | --- |
-| Requirements ready | Issue / ProductManager | G0 (Human approves scope + goal + acceptance criteria) |
-| Technical / UI design | Architect / Designer | G1 (Leader with the multica-verification skill + Reviewer business review) |
-| API contract | BackendDev | Leader gate (parallel input for frontend / testing) |
-| Feature cases | Tester | Leader gate |
-| Frontend implementation | FrontendDev | G2 (Leader reruns the verification commands) |
-| Backend implementation | BackendDev | G2 (Leader reruns the verification commands) |
-| API test cases | Tester | Leader gate |
-| Deployment evidence and URL | DevOps (CI/CD in scope) | G2.5 (Leader checks CI/deployment evidence) |
-| Test report | Tester | G3 (Leader reviews item by item) |
-| Acceptance | Human | G4 (delivery decision) |
+| G0 | Goal, scope, non-goals, ACs, Owner, verification and risk; cite applicable prior approval | Human confirms, Leader records |
+| Implementation delivery | Code and relevant tests, changed files, brief plan, per-AC results, revision and log references | Responsible implementers |
+| Independent verification | Inspect diff; check trustworthy same-revision / scope / environment CI or non-producer evidence; independently rerun gaps | Leader (`multica-verification`) |
+| G4 | Accept after reviewing evidence; agents cannot sign or automatically declare Done / ship | Human |
+
+Keep short notes in the current Issue and full logs in attachments or agreed repo locations; handoffs carry key output and stable references. Recheck only affected work with reasons; scope / AC changes require human G0 reconfirmation.
+
+| Trigger | Added step |
+| --- | --- |
+| Multi-party requirement alignment / formal PRD | ProductManager clarifies and publishes necessary artifacts |
+| Cross-system work, major constraints, hard-to-reverse decisions / new critical interactions | Necessary technical / UI design and G1 |
+| New / changed API or cross-end dependency | Update the needed contract; only dependent work waits |
+| Testing gaps, cross-module regression, specialized automation | Tester adds specific scenarios and execution; no default full T1/T2/T3 |
+| Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases, major architecture | Escalate to humans first; add independent Reviewer and necessary design / regression |
+| Acceptance requires real deployment | G2.5 URL / revision evidence before deployed T3; reuse valid environments, BLOCKED if missing |
+
+New deployments / merge / push / releases require authorization. Record N/A once at G0 if deployment is unnecessary and run real local regression. Optional roles cannot bypass high-risk controls; missing capability means BLOCKED. Explicitly choose [`software-development-reviewed`](../software-development-reviewed) for professional review of each formal artifact; its two-layer gates remain.
 
 ## When to use
 
@@ -96,14 +73,11 @@ Done
 
 ### Step 1 — Create the Agents
 
-Create Agents in Multica (decide which ones per your scope; naming follows "role + project + member-id" in [`docs/naming-conventions.md`](../../../../docs/en_US/naming-conventions.md)). Minimum usable set:
+Create Agents in Multica (decide which ones per your scope; naming follows "role + project + member-id" in [`docs/naming-conventions.md`](../../../../docs/en_US/naming-conventions.md)). Default execution needs only Leader + the responsible implementer:
 
 ```text
-Architect
-FrontendDev
-BackendDev
-Tester
-Reviewer
+Leader
+FrontendDev or BackendDev (both only for cross-end work)
 ```
 
 Add `DevOps` when scope includes CI/CD; `ProductManager` when the Issue doesn't already provide a ready scope. Copy the code block from the matching file under [`../../agents/`](../../agents/) into each Agent's Instructions.
@@ -152,10 +126,10 @@ Assign the Issue to this Squad.
 The squad automatically walks the workflow above:
 
 ```text
-Issue → [Design] → [parallel artifacts] → [Implementation] → [Testing] → Human
+G0 → implementation + self-test → independent verification → G4
 ```
 
-Every artifact is gated by the Leader with the multica-verification skill; PASS moves it forward. Roles outside the scope are skipped.
+Default to one delivery and one independent verification pass; dispatch separate design, testing or review only when this task requires it.
 That's it. Run one real requirement, then tune it to your team.
 
 ## Important reminder
@@ -180,10 +154,7 @@ The multica-verification skill is a **soft gate** in the agent world (executed b
 
 ## Why this works
 
-This Starter has 9 roles: the Leader owns orchestration and gatekeeping; ProductManager (product requirement / PRD) turns ideas into reviewable deliverables; Architect (technical) / Designer (UI, platform via `multica-design-ui-impl`) / FrontendDev / BackendDev / Tester (T1/T2/T3 three-phase) / DevOps (G2.5 triggers CI/CD) each own a piece of the artifacts, and the **Reviewer does the business review**.
-Gatekeeping is standardized as [`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md), executed by the non-producing Leader (executor and gatekeeper are different parties); objective verification that can be machine-run is upgraded to CI hard gates (see [`../../skills/devops/multica-artifact-cicd-sync/`](../../skills/devops/multica-artifact-cicd-sync/)).
-**Gates anchor to artifacts, not roles**: the Issue's "affected ends" decides routing; artifacts for missing roles are skipped and the gate chain stays intact — no design / no frontend / no backend / full-stack are all permutations of the same instructions.
-Routing logic is written once (Squad), not copied into every Agent; each Agent has a narrow responsibility and can be copied as-is.
+The nine roles are a capability pool. Ordinary tasks use the Leader and necessary implementers; explicit risks add roles. The short flow reduces handoffs and repeated context reads while preserving independent verification, actual evidence and human G0/G4.
 
 ## Common failure
 

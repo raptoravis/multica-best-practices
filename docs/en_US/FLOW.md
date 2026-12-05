@@ -5,6 +5,16 @@
 
 ---
 
+## Default development / fix short flow
+
+software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → in_review → human G4. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact.
+
+Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign G0/G4.
+
+Independently check trustworthy same-revision, scope and environment CI / non-producer execution evidence; rerun gaps without repeating covered checks. Recheck only affected work after changes, retaining revision-based reasons for unaffected evidence. Short notes stay in the current Issue; reference full logs. Enable G2.5 / deployed T3 only for deployment acceptance; missing environments cannot be replaced by mocks.
+
+The two-layer loops, work-package table and full diagrams below apply to explicitly selected software-development-reviewed and retain its Required artifact professional reviews. They are not mandatory routes for the default two Squads. Live cost/quality acceptance of the new short flow remains tracked in ROADMAP.
+
 ## 0. Two layers to separate before you read
 
 | Layer | What it answers | Where |
@@ -14,7 +24,17 @@
 
 **The point of this document:** correct the misconception that "every producing role must appear in sequence" — **not** to remove the quality gates the Starter already configures.
 
-### 0.1 Reviewed Starter fixed configuration (defaults relative to the method layer)
+### Default development / fix short flow
+
+software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → in_review → human G4. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact.
+
+Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign G0/G4.
+
+Independently check trustworthy same-revision, scope and environment CI / non-producer execution evidence; rerun gaps without repeating covered checks. Recheck only affected work after changes, retaining revision-based reasons for unaffected evidence. Short notes stay in the current Issue; reference full logs. Enable G2.5 / deployed T3 only for deployment acceptance; missing environments cannot be replaced by mocks.
+
+The two-layer loops, work-package table and full diagrams below apply to explicitly selected software-development-reviewed and retain its Required artifact professional reviews. They are not mandatory routes for the default two Squads. Live cost/quality acceptance of the new short flow remains tracked in ROADMAP.
+
+## 0.1 Reviewed Starter fixed configuration (defaults relative to the method layer)
 
 ```text
 ● Enabled standard deliverable → Leader multica-verification → dedicated multica-review-*

@@ -5,9 +5,17 @@ description: 后端实现：读 JIRA/Confluence/架构设计，TDD 驱动 API �
 
 # Backend Implementation
 
+## 本次范围与最小交付
+
+software-development / bug-fix 默认先读产品 MULTICA.md、真实 Issue 与相关代码，在一次派发内完成简短方案、实现和相关测试。自包含 Issue 不要求新建外部工单；读取已提供的相关上游与关联 Issue，不制造不存在的 PRD / 设计 / UI / API 文档。沿用现有设计与接口时引用代码或既有约定即可；只有关键输入不明才 BLOCKED。
+
+@BackendDev 仅在 API 行为变化时更新并通过 `multica-artifact-backend` 发布必要契约，回传稳定引用供前端与测试读取。普通交付说明与日志引用放当前 Issue，不强制外部平台。只调用本次必需技能，不按绑定清单逐个执行。正式产物或 reviewed 工作包已要求时保留对应落地与独立专业评审。
+
+测试采用 MULTICA.md 的相关命令与项目必需检查；项目要求的全套测试仍须通过，可复用同版本可信 CI，缺口不能跳过。交付实际命令、关键输出、版本与完整日志引用，不重复调用验证 skill 重跑自测。最终由 Leader 独立核验 CI / 非产出者证据或复跑缺口，G0/G4 保留人类确认。无授权不 merge / commit / push / 发布。
+
 ## Purpose
 
-在已批准的技术设计与 Issue 范围内，**契约先行 + TDD** 完成后端实现。
+在已批准的 Issue 范围内，沿用必要设计，完成最小实现与相关测试；API 行为变化时契约先行。
 
 > 与 `multica-artifact-backend` 分工：**backend-impl 管怎么读上游、怎么写代码与测试；artifact-backend 管 API 契约文档规范与 Confluence 落地**。
 
@@ -20,39 +28,29 @@ description: 后端实现：读 JIRA/Confluence/架构设计，TDD 驱动 API �
 
 发布契约走 `multica-artifact-backend` → platform skill；本 skill 不直接写 REST。
 
-## 开工前：读上游（必做）
+## 开工前：按本次范围读上游
 
-| 顺序 | 来源 | 方式 |
+必读真实 Issue / AC、产品 MULTICA.md 与相关代码。已提供且与本次范围相关的上游和关联 Issue 必须读取；下表中的外部来源按条件读取，不要求为自包含 Issue 新建 JIRA、PRD 或设计文档。
+
+| 顺序 | 来源 / 条件 | 方式 |
 | --- | --- | --- |
-| 1 | Issue / 验收标准 | `multica-platform-jira` → `get-issue`；含 **`linked_issues`** |
-| 2 | **关联 JIRA**（Relates/依赖等） | `get_issue.py --with-linked` → 必读关联的 Confluence/Figma（见 `upstream-read.md`） |
-| 3 | PRD / 需求正文 | JIRA 解析 Confluence → `fetch_page.py` |
-| 4 | 架构设计 | Leader 派活链接或 JIRA 描述中的设计链接 → `fetch_page.py` |
-| 5 | 现有代码 | codegraph / 局部阅读，遵循项目约定 |
+| 1 | Issue / 验收标准（必读） | 自包含时直接读当前 Issue；链接型用 `multica-platform-jira` → `get-issue`，含 **`linked_issues`** |
+| 2 | 关联 JIRA（已提供且相关时） | `get_issue.py --with-linked` → 读取相关 Confluence/Figma（见 `upstream-read.md`） |
+| 3 | PRD / 外部需求正文（已提供且相关时） | 按 Issue 引用读取；Confluence 用 `fetch_page.py` |
+| 4 | 架构设计（已提供且相关，或本次明确要求时） | 读取 Leader / Issue 的设计引用；沿用架构可读现有代码与约定 |
+| 5 | 现有代码（必读） | codegraph / 局部阅读，遵循项目约定 |
 
-信息不足 → **BLOCKED**，写入待确认项，不猜接口形状。
+仅本次必需的输入缺失、不可访问或语义不明时 → **BLOCKED**，写入待确认项，不猜接口形状；没有新 PRD / 架构文档本身不构成阻塞。reviewed 已启用工作包的必需输入仍须齐备。
 
-## G2 前：单元测试（硬门禁）
+## G2 前：相关测试与项目必需检查
 
-**merge 到 deploy branch 之前**，必须在本地（或项目标准 dev 容器）跑通 **全部** 单元测试：
-
-```text
-1. 跑项目约定的 unit test 命令（如 mvn test / npm test / pytest tests/unit）
-2. 必须 0 failure；既有测试不得因本次改动失败（无退步）
-3. 新增/变更 API 须有对应单元测试（Red-Green-Refactor）
-4. 失败 → 自行修复后再跑，直至全绿
-5. 仅当本地无法跑（缺依赖/缺硬件）→ BLOCKED 列环境缺口，不得 push 后「等 CI 再看」
-```
-
-**禁止**：把单元测试失败留给 Jenkins/CICD 才发现；禁止为通过而删除或 skip 既有测试（除非 Architect/Leader 书面砍 scope）。
-
-CI 是 **二次确认**，不是第一次跑单测的地方。
+执行 MULTICA.md 声明的相关测试与必需检查；本次新增 / 变化的行为须有回归证据。可信同版本 CI 覆盖的全套检查可直接核验，未覆盖部分运行真实命令。不得为通过而删测 / skip；必需检查失败或环境缺口如实 FAIL / BLOCKED，不以等待 CI 代替未知结论。
 
 ## TDD 流程（核心）
 
 ```text
-1. 读 AC- / 架构「实现步骤（后端）」→ 列出 API-ID 与行为
-2. 写/更新 api-contract.md（交 multica-artifact-backend 发布，供前端并行）
+1. 读 AC-、必要设计或现有实现 → 列出相关 API-ID 与行为
+2. 仅 API 行为变化时更新契约（交 multica-artifact-backend 发布，供依赖方使用）
 3. Red   — 写失败单元测试（业务逻辑、边界、异常）
 4. Green — 最小实现使测试通过
 5. Refactor — 保持测试绿，不扩 scope
@@ -62,7 +60,7 @@ CI 是 **二次确认**，不是第一次跑单测的地方。
 **规则**：
 
 - 业务逻辑须有**单元测试**；纯 CRUD 也需覆盖异常分支与边界。
-- 先改契约文档再改实现；Breaking change 须升版本并知会 Leader / @FrontendDev。
+- API 行为变化时先改契约文档再改实现；Breaking change 须升版本并知会 Leader / @FrontendDev。
 - 不静默改字段名/语义；与 Architect 设计偏离须说明。
 
 ## 编码规则
@@ -74,9 +72,9 @@ CI 是 **二次确认**，不是第一次跑单测的地方。
 
 ## 完成证据
 
-- API 契约 Confluence 链接（`multica-artifact-backend`）
+- API 契约引用（仅新增 / 变更 API，`multica-artifact-backend`）
 - 变更文件列表
-- **单元测试**：命令 + **全绿**结果（merge deploy branch **前**已跑通；0 failure、无测试退步）
+- 相关测试与项目必需检查：命令 / CI + 实际结果、版本与日志引用；无测试退步
 - 集成测试（若项目要求）命令 + 结果
 - 与 API-ID / AC- 的追溯说明
 - 已知限制

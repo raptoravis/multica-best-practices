@@ -8,6 +8,8 @@
 - **Upload / retrieval is handled by the `multica-artifact-*` skill family.** Each role writes only one line in its prompt: "use `multica-artifact-*` to land it". The concrete platform is implemented inside that skill and is swappable.
 - **Stable reference = link or path**: downstream locates upstream artifacts via the link/path returned by the skill, not via "you should know what upstream produced".
 
+Small tasks in the default two Squads need no new formal artifacts or external publication: keep brief plans, delivery notes and log references in the current Issue, with code/tests in the product repo. Create and land formal artifacts through the corresponding orchestration skill only for changed API behavior, cross-role dependencies or explicit governance requirements. Enabled reviewed work packages and professional reviews remain unchanged.
+
 ## 1.1 Three-layer architecture: content / orchestration / platform
 
 To make "switch company, switch only the skill" actually hold, artifact landing splits into three layers — the deeper, the more internal; the higher, the more reusable:
@@ -63,7 +65,7 @@ No platform name, no local path, no "upload to XXX".
 1. After upstream finishes, the skill returns a **stable link/path**; the Leader includes that reference explicitly when dispatching (e.g. "read `<PRD link>` then do X"), never by word of mouth.
 2. Gate verdicts reference artifacts by "link + id" (e.g. "`<API contract link>` BR-3 missing error code"), not "that doc earlier".
 3. The same artifact type always lands via the same skill — downstream locates by skill name + issue id, not by search.
-4. When an artifact is modified, the reference stays, content updates; downstream gates must re-judge (see gates' "artifact change invalidates gate").
+4. Keep stable references with revision identifiers after changes. Recheck affected downstream work only; record why unaffected evidence still applies. Scope / AC changes return to G0; reviewed retains its enabled-artifact two-layer order.
 
 ## 5. Relation to the numbering spec
 

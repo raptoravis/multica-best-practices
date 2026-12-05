@@ -8,6 +8,8 @@
 
 本仓库把「一个需求从 Issue 走到可上线」需要的**角色、流程、门禁、平台对接**做成可直接复制的配置。你不必从零写 Prompt：复制一个 Starter → 在平台壳里填 `.env` → 跑真实任务，再按团队情况裁剪。
 
+**默认短流程**：开发队与修复队均为 G0 人类确认 → 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4 人类验收。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
+
 **小队流程仅由 `multica-*` 控制**：任务只调用此前缀的 skills；Squad 与所有成员 Instructions 均声明此边界。初始化自动做只读宿主预检，保留日常 Codex 配置和所有已启用技能，分别报告绑定、边界与实际任务证据，不把技能存在或 online 当成验证通过。详见[小队流程隔离](docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
 
 > **背景**：很多团队在 Multica 上反复重造「需求 → 设计 → 实现 → 测试 → 部署」的轮子，还把 Confluence / Jira / Jenkins / Figma 等平台地址与凭据写死在 Prompt 里——换一家公司或平台就得重写。
@@ -22,11 +24,8 @@
 一句话：**一套面向真实任务持续迭代的 Multica 小队配置**——每个 Agent 只负责一件事，Leader 负责编排与门禁，每步产出都要证据。
 
 ```text
-你创建：Agent（角色） + Squad（编排） + Skill（做法） + Issue（任务）
-                  ↓
-       Leader 带队：需求收敛(G0) → 设计 → 实现 → 单测 → 部署 → 自动化测试
-                  ↓
-   每步门禁（multica-verification skill 复跑）→ Human 最终验收
+Issue → 人类 G0 → 方案 / 实现 / 自测 → Leader 独立验证 → 人类 G4
+                    按依赖 / 风险增加设计、测试、评审或部署
 ```
 
 ## 角色与职责（Agent Matrix）
@@ -38,7 +37,7 @@
 | Architect | 设计方案 | 大量写代码 |
 | FrontendDev | 前端实现（对接 UI 设计） | 修改需求 / 自审自放行 / 发明 API |
 | BackendDev | 后端实现 + API 契约 | 修改需求 / 自审自放行 / 处理 UI |
-| Tester | T1/T2 用例与覆盖率 / T3 部署后自动化验证 | 修改需求 / 在 G2.5 前跑部署型 T3 |
+| Tester | 默认补验证缺口；按需正式 T1/T2/T3验证 | 修改需求 / 在 G2.5 前跑部署型 T3 |
 | DevOps | G2 后触发 CI/CD、回传部署 URL | 写业务代码 / 自宣部署成功 |
 | Reviewer | 业务评审（设计 / 关键改动） | 替代客观验证 / 替代人类验收 |
 | Leader | 编排与门禁（用 multica-verification skill） | 亲自实现 / 给自己盖章 |
@@ -50,7 +49,7 @@
 | Starter | 用途 | 状态 |
 | --- | --- | --- |
 | [Software Development (Reviewed)](./templates/zh_CN/squad/software-development-reviewed) | 可选评审流程：每个常规角色配专属 Reviewer，两层门禁（通用门禁 + 专业产出物评审） | 可选 |
-| [Software Development](./templates/zh_CN/squad/software-development) | 默认且推荐：前后端按范围路由，任意角色可缺失，仅一层通用门禁（无专业评审） | 推荐 |
+| [Software Development](./templates/zh_CN/squad/software-development) | 默认且推荐：短流程，必要实现者一次交付，独立验证，风险触发额外环节 | 推荐 |
 | [Bug Fix](./templates/zh_CN/squad/bug-fix) | 根因 / 修复 / 回归（按影响面路由，跳过 Architect） | 实验性 |
 
 更多 Starter（Technical Research 等）将基于真实任务验证后补充。**不要假装最佳实践已经完成。**
@@ -85,141 +84,23 @@ scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建�
 
 ## 完整流程一览
 
-一个需求从 Issue 进来到测试通过的全链路（基于 `templates/zh_CN/squad/software-development-reviewed`，展示可选的双层门禁；默认且推荐使用 `software-development`）：
+默认开发 / 修复队先走短流程，只有实际依赖与风险要求时才增加工作包。完整专业评审路线见 [FLOW](docs/zh_CN/FLOW.md) 与 [reviewed Starter](templates/zh_CN/squad/software-development-reviewed/README.md)。
 
 ```mermaid
-flowchart TB
-    IN([需求 / 想法 / Issue 输入])
-
-    subgraph P0["阶段 0：需求收敛与 G0"]
-        direction TB
-        L0["@Leader<br/>读取 Issue，判断事实源"]
-        PM["@ProductManager（可选）<br/>multica-pm-requirement-spec<br/>+ multica-pm-artifact-publish<br/>落地平台由 sync skill 决定"]
-        REQ[/"需求事实源<br/>PRD 或已有 Issue<br/>G- FR- BR- AC- OP- RISK-"/]
-        SCOPE["@Leader<br/>确定范围、在场角色、路由图<br/>声明 deploy branch"]
-        OP{"OP- 关闭且范围明确？"}
-        CLARIFY["人类 / @ProductManager<br/>补充口径与待确认项"]
-        G0["G0 人工确认<br/>范围、业务规则、参与角色"]
-
-        L0 --> PM --> REQ
-        REQ --> SCOPE --> OP
-        OP -->|"否"| CLARIFY --> SCOPE
-        OP -->|"是"| G0
-    end
-
-    subgraph P1["阶段 1：设计、测试左移与 G1"]
-        direction TB
-        ARCH["@Architect（可选）<br/>multica-technical-design<br/>+ multica-artifact-architect<br/>Output: 技术设计稳定引用"]
-        DESIGNER["@Designer（可选）<br/>multica-design-ui-impl<br/>Output: UI、全状态、Token、标注"]
-        T1["@Tester T1（可选）<br/>multica-test-t1-design<br/>+ multica-test-orchestration<br/>Output: 功能用例 + AC- 追溯"]
-        R1["@ProductReviewer / @ArchReviewer / @DesignReviewer（可选）<br/>G1 专业产出物评审<br/>（需求 / 技术设计 / UI 各自独立评审）"]
-        V1["@Leader<br/>multica-verification<br/>检查设计与 AC- 对齐"]
-        G1{"G1 通过？"}
-        FIX1["退回对应设计角色<br/>最多返工 2 次"]
-
-        ARCH --> R1
-        DESIGNER --> R1
-        T1 --> R1
-        R1 --> V1 --> G1
-        G1 -->|"FAIL"| FIX1 --> R1
-    end
-
-    subgraph P2["阶段 2：契约先行、并行实现与 G2"]
-        direction TB
-        API["@BackendDev（可选）<br/>先发布 API 契约<br/>multica-artifact-backend"]
-        BDEV["@BackendDev（可选）<br/>multica-backend-impl<br/>Output: 服务端代码 + 单测"]
-        FDEV["@FrontendDev（可选）<br/>依赖 UI + API 契约<br/>multica-frontend-impl"]
-        APICASE["@Tester（可选）<br/>与开发并行写接口用例<br/>multica-test-orchestration"]
-        SELF["开发自查<br/>multica-verification"]
-        R2["@FrontendReviewer / @BackendReviewer（可选）<br/>G2 专业产出物评审<br/>（前端 / 后端各自独立评审）"]
-        V2["@Leader<br/>multica-verification<br/>独立复跑实现证据"]
-        G2{"G2 通过？"}
-        FIX2["退回对应开发角色<br/>附失败证据与修改清单"]
-        PUSH["各端 merge 到 deploy branch 并 push"]
-
-        API --> BDEV
-        API --> FDEV
-        API --> APICASE
-        BDEV --> SELF
-        FDEV --> SELF
-        APICASE --> R2
-        SELF --> R2 --> V2 --> G2
-        G2 -->|"FAIL"| FIX2 --> SELF
-        G2 -->|"PASS"| PUSH
-    end
-
-    subgraph P25["阶段 2.5：覆盖率评估、CI/CD 与部署"]
-        direction TB
-        T2["@Tester T2（可选）<br/>multica-test-t2-coverage<br/>Output: 用例补充 + AC- 覆盖率评估"]
-        DEVOPS["@DevOps（可选）<br/>multica-artifact-cicd-sync<br/>（内部调用 multica-platform-* 壳）"]
-        DISCOVER["discover-only<br/>复制上次成功参数，仅改 deploy branch"]
-        READY{"discover ready？"}
-        CICD["触发 CI/CD 构建、打包、部署<br/>（平台由 platform 壳决定）"]
-        DEPLOY[/"CI/CD 证据<br/>Build URL + 日志摘要 + 环境 URL"/]
-        G25["G2.5 @Leader 门禁<br/>核对部署证据"]
-        FIX25["BLOCKED / FAIL<br/>补参数、修流水线或退回开发"]
-
-        DEVOPS --> DISCOVER --> READY
-        READY -->|"否"| FIX25 --> DEVOPS
-        READY -->|"是"| CICD --> DEPLOY --> G25
-    end
-
-    subgraph P3["阶段 3：真实环境自动化测试与 G3"]
-        direction TB
-        T3["@Tester T3（可选）<br/>输入: T1 + 接口用例 + T2 + 环境 URL<br/>multica-test-t3-ui-automation<br/>+ multica-test-orchestration"]
-        RT["@TestReviewer（可选）<br/>G3 测试评审"]
-        REPORT[/"测试报告<br/>自动化日志 + AC- 逐条结果<br/>PASS / FAIL / BLOCKED"/]
-        V3["@Leader<br/>multica-verification<br/>复核测试证据"]
-        G3{"G3 通过？"}
-        FAIL3["FAIL: 建缺陷并退回开发<br/>修复后重新经过 G2 / G2.5 / G3"]
-        BLOCK3["BLOCKED: 补环境、数据或权限"]
-
-        T3 --> RT --> REPORT --> V3 --> G3
-        G3 -->|"FAIL"| FAIL3
-        G3 -->|"BLOCKED"| BLOCK3
-    end
-
-    subgraph P4["阶段 4：人工验收"]
-        direction TB
-        G4["G4 人工验收<br/>业务价值、发布风险、最终放行"]
-        DONE([测试通过 / 可合并 / Done])
-        REJECT["不通过: 指定责任角色返工<br/>重新经过对应门禁"]
-        ESC["统一升级人类<br/>返工超 2 次 / 安全或发布风险 / 证据矛盾"]
-
-        G4 -->|"通过"| DONE
-        G4 -->|"不通过"| REJECT
-        REJECT -. "达到升级条件" .-> ESC
-    end
-
-    IN --> L0
-    G0 -. "范围含技术设计" .-> ARCH
-    G0 -. "范围含 UI" .-> DESIGNER
-    G0 -. "Tester 在场，启动 T1" .-> T1
-    G1 -->|"PASS"| API
-    G1 -. "仅前端或无后端时跳过 API 契约" .-> FDEV
-    PUSH --> T2
-    PUSH --> DEVOPS
-    T2 --> T3
-    G25 -->|"PASS"| T3
-    G25 -->|"FAIL"| FIX25
-    G3 -->|"PASS"| G4
-
-    classDef terminal fill:#1f2937,color:#fff,stroke:#111827,stroke-width:2px;
-    classDef role fill:#e8f5e9,color:#173b1b,stroke:#2e7d32,stroke-width:1.5px;
-    classDef artifact fill:#f3e5f5,color:#3b1742,stroke:#8e24aa,stroke-width:1.5px;
-    classDef gate fill:#ffebee,color:#56151b,stroke:#c62828,stroke-width:2px;
-    classDef human fill:#eeeeee,color:#222,stroke:#616161,stroke-width:1.5px;
-    classDef action fill:#fff8e1,color:#3d3100,stroke:#b58500,stroke-width:1.2px;
-
-    class IN,DONE terminal;
-    class L0,PM,SCOPE,ARCH,DESIGNER,T1,R1,V1,API,BDEV,FDEV,APICASE,SELF,R2,V2,T2,DEVOPS,T3,V3 role;
-    class REQ,DEPLOY,REPORT artifact;
-    class OP,G0,G1,G2,READY,G25,G3,G4 gate;
-    class CLARIFY,ESC human;
-    class FIX1,FIX2,PUSH,DISCOVER,CICD,FIX25,FAIL3,BLOCK3,REJECT action;
+flowchart TD
+    ISSUE[Issue 与必要上游] --> G0[人类 G0：范围 / AC / Owner / 风险]
+    G0 --> RISK{需要额外控制？}
+    RISK -->|普通任务| IMPL[必要实现者：简短方案 / 实现 / 自测]
+    RISK -->|明确依赖或高风险| EXTRA[先确认风险处置，再补必要设计 / 契约 / 独立评审]
+    EXTRA --> IMPL
+    IMPL --> VERIFY[Leader 独立验证：核验可信证据 / 复跑缺口]
+    VERIFY -->|FAIL| IMPL
+    VERIFY -->|缺必需证据| BLOCKED[BLOCKED：补输入 / 权限 / 环境]
+    VERIFY -->|PASS| REVIEW[in_review：人类 G4 验收]
+    REVIEW -->|接受| DONE[Done]
 ```
 
-> 关键约束：① 所有门禁由 Leader 用 `multica-verification` 独立复跑，不采信成员自述；② T3 **必须**等 G2.5 PASS 后才派发；③ 外部工具（Confluence / JIRA / Jenkins / Figma / 用例平台）经编排层 skill（`multica-artifact-*` 系列等）与 `multica-platform-*` 壳层可替换接入，公开仓库只保留占位壳；④ 任一产物被修改后，其下游门禁立即失效、必须重新门禁。
+> 部署验收仍需 G2.5 真实 URL 与版本证据；高风险先升级人类，增加必要独立评审。修改只重验受影响部分，可信证据必须匹配本次版本 / 范围 / 环境；G0/G4 不能由 Agent 代签。缺必需能力时 BLOCKED。
 
 ## 5 分钟快速开始
 
@@ -302,14 +183,14 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 你将得到：
 
 - 1 个 Squad Leader（编排 + 门禁）
-- 9 个 Agent：默认 `software-development` 使用通用 `Reviewer`（含 Leader 共 9 人）；可选 `software-development-reviewed` 为 15 个，增加 6 个专属 `*-reviewer`
+- 9 个角色的能力池：默认执行只需 Leader + 必要实现者；可选 `software-development-reviewed` 为 15 个角色，正式产物按两层门禁执行
 - 29 个 Skill（按需复制；其中 multica-verification 是必备门禁 Skill，推荐起步集见下表）
 - 1 个 Issue 模板（含「涉及端」范围声明；来源支持「链接型 / 全量自包含」二选一）
 - 1 个软件开发工作流（任意角色可缺失的条件路由，含 G2.5 CI/CD）
 
 #### Step 1 — 创建 Agents
 
-在 Multica 创建 9 个 Agent（命名遵循 [`docs/zh_CN/naming-conventions.md`](./docs/zh_CN/naming-conventions.md)），把 [`templates/zh_CN/agents/`](./templates/zh_CN/agents/) 下对应文件的代码块复制到各自 Instructions：
+在 Multica 创建 Leader + 本次所需 FrontendDev / BackendDev，其他角色按风险增加。自动建队仍安装完整能力池，不代表每单全员运行。命名遵循 [`docs/zh_CN/naming-conventions.md`](./docs/zh_CN/naming-conventions.md)，下表为可选角色与文件：
 
 | Agent | 复制 |
 | --- | --- |
@@ -327,7 +208,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 
 #### Step 2 — 创建 Skills
 
-把 `templates/zh_CN/skills/` 下的 Skill 按需复制到 Multica 的 `skills/`（完整清单与分层见 [`skills/README.md`](./templates/zh_CN/skills/README.md)，目前共 29 个，分**内容 / 编排 / 平台 / 评审**四层）。推荐起步最少集：
+按所选角色绑定必需 Skill，完整清单与分层见 [`skills/README.md`](./templates/zh_CN/skills/README.md)。下表是能力索引，不是每单必调列表；绑定不等于调用，只有正式产物需要落地时才执行对应编排 skill：
 
 | Skill | 来源 | 挂给谁 |
 | --- | --- | --- |
@@ -372,10 +253,10 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 ### Step 6 — 运行
 
 ```text
-Issue → [设计] → [API 契约 ∥ 功能用例] → [前端 ∥ 后端实现 ∥ API 测试用例] → [G2.5 CI/CD 部署] → [T3 测试报告] → Human
+人类 G0 → 方案 / 实现 / 自测 → Leader 独立验证 → 人类 G4
 ```
 
-每个产物的门禁由 Leader 用 multica-verification skill 执行，PASS 才进入下一阶段；范围里没有的角色直接跳过；设计与关键改动由 Reviewer 做业务评审；G2 后由 DevOps 触发 CI/CD（G2.5），Tester 在其部署环境跑自动化（T3）。
+默认一次交付、一次独立验证；必要设计、Tester、Reviewer 与部署按风险 / 依赖启用。有效独立证据可复用，缺口独立复跑，人类 G0/G4 保留。
 就这些。先跑一个真实需求，再按你的团队调整。
 
 ## 一条指令该放哪？
@@ -420,7 +301,7 @@ CI / PR = 什么必须真的通过？
 
 | 模式 | 门禁层数 | 评审触发 | 适用 |
 | --- | --- | --- | --- |
-| 常规开发（software-development，默认且推荐）/ 修复（bug-fix） | 1 层：Leader 通用门禁（multica-verification skill） | 仅 G1 单点业务评审 | 通用协作、起步期、无强把关要求 |
+| 常规开发（software-development，默认且推荐）/ 修复（bug-fix） | 1 层：Leader 通用门禁（multica-verification skill） | 按业务 / 安全 / 数据 / 兼容性风险触发 | 通用协作、起步期、无强把关要求 |
 | 可选评审流程（software-development-reviewed） | 2 层：通用门禁 + 每角色专属 Reviewer 专业评审 | Leader 在通用门禁 PASS 后派专属 Reviewer | 高专业把关要求、产物须经得起推敲 |
 
 **两层门禁怎么走**（加强模式）：产出角色完成产物 → Leader 用 multica-verification 复跑验收/流程（管「对不对」）→ PASS 后派专属 Reviewer 用 multica-review-* 做专业分析（管「专不专业」）→ 评审 PASS 才放行；FAIL 则专属 Reviewer 汇报 Leader、指派作者修改、再复审，最多 3 轮，仍不通过升级人类。两层任一 FAIL 均退回，轮次独立计数但共用「3 次上限」。

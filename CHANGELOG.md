@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.88 - 2026-12-05 · 实现技能职责与输入澄清 / Clarify implementation ownership and inputs
+
+### Changed / 变更
+
+- 前后端实现技能按本次范围读取上游：自包含 Issue 直接读取，外部需求及已提供的相关引用按条件取回；缺少新 PRD / 设计文档不单独构成 BLOCKED，保留必需输入与 reviewed 工作包要求。/ Read implementation inputs by task scope: use self-contained Issues directly and retrieve linked requirements and supplied relevant references conditionally. Missing new PRD / design documents alone do not block work; essential inputs and enabled reviewed work-package requirements remain mandatory.
+- 明确 API 契约仅由 BackendDev 更新 / 发布，FrontendDev 读取稳定引用；同步中英文技能，移除后端技能中的前端说明发布职责，并让前端简短对接说明可留当前 Issue。/ Make BackendDev the sole contract update/publication owner and FrontendDev a reader of stable references. Align bilingual skills, remove frontend-note publication from backend duties and permit short frontend integration notes in the current Issue.
+
+## v0.0.87 - 2026-12-05 · 默认短流程 / Short flow by default
+
+### Changed / 变更
+
+- 开发 / 修复队默认 G0 → 最少实现者一次完成方案、实现、自测 → Leader 独立验证 → G4；按真实依赖及高风险增加设计、契约、Tester、独立 Reviewer 和部署，保留人类确认、in_review、必需检查与 reviewed 已启用产物两层门禁。/ Default development/fix to human G0, one plan/implementation/self-test delivery by minimum implementers, Leader independent verification and human G4; add design, contracts, testing, independent review and deployment by dependencies/risk, retaining required checks, in_review and reviewed artifact gates.
+- 同步中英文 Squad、共享角色、实现 / 测试编排 / 验证技能、README 与方法文档；核查同版本 / 范围 / 环境的可信独立证据后复用，缺口复跑，修改只重验受影响部分。短说明留当前 Issue，完整日志用稳定引用；不强制普通任务新建 PRD、未变化契约或 T1/T2/T3 全套。真实 token / 时间 / 返工对照仍待 ROADMAP 验证，不改变建队人数或自动迁移线上配置。/ Align bilingual Squads, shared roles, implementation/testing/verification skills, README and methodology. Inspect and reuse trustworthy same-revision/scope/environment independent evidence, rerun gaps and affected checks, and reference full logs from short Issue notes. Ordinary tasks need no new PRD, unchanged contracts or full T1/T2/T3. Live token/time/rework comparisons remain pending; no roster changes or automatic live migration.
+
 ## v0.0.86 - 2026-12-05 · 先推断再澄清 / Infer before clarifying
 
 ### Fixed / 修复

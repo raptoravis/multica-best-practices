@@ -22,22 +22,13 @@ Default setup discovers project manifests and test configuration and fills relia
 Default squad name: `BugfixSquad`.
 
 ```text
-Bug Issue
-  ↓ Determine the impact area (frontend? backend?)
-  ↓
-FrontendDev / BackendDev (per impact area)
-  Reproduce → root cause → fix + regression test
-  ↓
-Leader (multica-verification skill)
-  Independent rerun verification
-  ├─ FAIL → back to the responsible implementer
-  └─ PASS ↓
-  ↓
-Reviewer (business review, when necessary)
-  ↓
-Human
-  Acceptance → Done
+Bug Issue → human G0 → implementer (reproduce / root cause / fix / self-test)
+          → Leader independent verification → in_review → human G4 acceptance → Done
 ```
+
+Default to the Leader and necessary implementers. Tester fills verification gaps; Reviewer is enabled for required risks, never merely because roles exist. Reusable independent evidence must match this revision / scope / environment and be checked by the Leader. Author-only self-tests or evidence gaps require independent reruns.
+
+Escalate security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks to humans first, then add independent review and necessary regression. Retain G2.5 / deployed T3 when acceptance needs deployment; missing environment means BLOCKED, never substitute local mocks. Recheck affected work only; scope / AC changes require G0 reconfirmation.
 
 ## Stage responsibilities
 
@@ -45,7 +36,7 @@ Human
 | --- | --- | --- | --- |
 | Reproduce | Frontend / BackendDev | Reproducible steps + root cause | — |
 | Fix | Frontend / BackendDev | Minimal-scope fix + regression test | — |
-| Verify | Leader | Independent rerun verdict (PASS / FAIL) | Leader (multica-verification skill) |
+| Verify | Leader | Check independent evidence or rerun gaps (PASS / FAIL / BLOCKED) | Leader (multica-verification skill) |
 | Review | Reviewer | Business-risk judgment (when necessary) | Reviewer |
 | Accept | Human | Ship / Done decision | Human |
 
@@ -53,10 +44,10 @@ Human
 
 | Stage | Software Development | Bug Fix |
 | --- | --- | --- |
-| Design | Architect designs first | Skipped; reproduce + locate the root cause first |
+| Design | Brief plan by default; Architect only for major design | Reproduce + root cause; no default separate design phase |
 | Implementation | Frontend / BackendDev (per scope) | Frontend / BackendDev (per impact area) |
-| Gatekeeping | Leader with the multica-verification skill (G1–G3) | Leader reruns the fix verification with the multica-verification skill |
-| Testing | Tester full acceptance | Targeted regression tests |
+| Gatekeeping | Leader independent verification (one default convergence) | Leader independent verification (one default convergence) |
+| Testing | Implementer self-tests; Tester for gaps | Targeted regression; Tester for gaps |
 | Acceptance | Human | Human |
 
 ## Why there's no Architect
@@ -69,8 +60,8 @@ This is exactly the repo's core principle:
 
 ## Setup
 
-1. Create the Agents per [`../../agents/`](../../agents/): Leader / FrontendDev / BackendDev / Tester / Reviewer.
-2. Copy the shared gatekeeping Skill: [`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md), mounted to the **Leader** (this Starter depends on this one Skill only).
+1. Create Leader + necessary FrontendDev / BackendDev per [`../../agents/`](../../agents/); enable Tester / Reviewer by task risk.
+2. Copy the shared gatekeeping Skill: [`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md), mounted to the **Leader** (required for Leader; implementers and optional roles still need their own required bindings; see the [skill inventory](../../skills/README.md)).
 3. Copy [`squad.md`](./squad.md) from this directory into the Squad Instructions (overrides the default orchestration).
 4. Create the Bug Issue with [`issue.md`](./issue.md).
 5. Assign it to the Squad.
@@ -78,6 +69,8 @@ This is exactly the repo's core principle:
 Alternatively, describe the failure, reproduction and expected behavior to experimental host skill `multica-create-issue` in the template repository. It creates a Bug-template task and assigns the fix Squad without starting a model by default, retaining G0/G4. See [requirement intake](../../../../GET-STARTED.en.md#4-describe-a-requirement-and-create-the-task).
 
 ## Important reminder
+
+Keep short notes and log references in the current Issue, full logs in attachments / agreed repo locations. Ordinary bugs need no new contracts or multi-phase reports. Humans confirm G0/G4; cite applicable prior G0 approval.
 
 Fix tasks are especially prone to "skipping verification to ship fast." CI, regression tests, and human approval must stay in the engineering system — don't rely on agent self-discipline.
 

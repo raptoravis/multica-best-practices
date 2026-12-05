@@ -28,6 +28,8 @@ Check scope and evidence:
 
 **Common failures**: updating only the Squad; treating available skills as violations; treating an inventory, template update or online runtime as verified task isolation; changing daily Codex configuration to pass preflight. Repository updates do not automatically verify existing execution sessions.
 
+Default development / fix Squads use the short flow. The binding matrix lists capabilities, not mandatory invocations on every task. At G0 select minimum implementers, adding design, Tester, Reviewer and deployment by dependencies / risk while retaining independent verification and human G0/G4. Formal reviewed work packages retain two layers. Reuse still-valid setup preflight evidence instead of repeating host discovery on every dispatch.
+
 ## 1. Why layering at all
 
 Without layers, a Squad grows like this:

@@ -22,63 +22,40 @@
 默认小队名：`DevSquad`。
 
 ```text
-                Leader
-                  │
-    ┌─────────────┼─────────────┐
-    ↓             ↓             ↓
-Architect  FrontendDev  BackendDev
-    │             │             │
-    └──────┬──────┴──────┬──────┘
-           ↓             ↓
-        Tester（用例左移）   ↓
-        Reviewer（业务评审）
+Leader（编排 / 独立验证）→ 必要实现者
+按风险增派：PM / Architect / Designer / Tester / Reviewer / DevOps
 ```
 
 ## 工作流
 
-按 Issue 范围裁剪，任意角色可缺失：
-
 ```text
-Issue → [ProductManager 补齐 PRD（需求未就绪时）]
-  ↓ G0 人类确认范围（技术设计? UI? 前端? 后端? CI/CD?）── 范围含糊 → 回写 Issue / 问人类
-  ↓
-[设计] Architect 技术设计 / Designer UI（按范围并行）
-  ↓ G1：Leader(multica-verification skill) 对齐验收标准 + Reviewer 业务评审 ── FAIL → 回对应作者
-  ↓ PASS
-[并行]
-  ├─ [后端] BackendDev：API 契约 → Leader 判门
-  └─ [测试] Tester：功能用例 → Leader 判门
-  ↓
-[实现]（并行互不等待）
-  ├─ [前端] FrontendDev（对接 UI 设计）→ G2：Leader 复跑验证命令
-  └─ [后端] BackendDev → G2：Leader 复跑验证命令
-  ↓
-[部署] DevOps：G2 PASS + deploy branch 已推送 → CI/CD → G2.5 核对部署证据与 URL
-  ↓ G2.5 PASS（无 CI/CD 时注明 N/A 与本地 / 手动验证方式）
-[测试] Tester：T2 覆盖评估 + T3 执行 → 测试报告
-  ↓ G3：Leader 复核是否逐条覆盖验收标准 ── FAIL → 回对应实现者
-  ↓ PASS
-Human（G4 人类验收）
-  ↓
-Done
+Issue → G0 人类确认 → 最少实现者（简短方案 + 实现 + 自测）
+      → Leader 独立验证 → in_review → G4 人类验收 → Done
 ```
 
-> `[xxx]` = 范围包含该角色才执行；缺失的角色直接跳过对应行，门禁链不断。
+默认按实际改动只派必要实现者；角色已创建不等于每单都要出场。单次派发连续完成方案、实现和测试，不对每个中间说明单独判门。G2 实现与 G3 验收证据可在同次独立验证中收敛。
 
 ## 产物与门禁
 
-| 产物 | 产出者（按范围） | 门禁 |
+| 必需项 | 内容 | 负责方 |
 | --- | --- | --- |
-| 需求就绪 | Issue / ProductManager | G0（人类确认范围 + 目标 + 验收标准） |
-| 技术 / UI 设计 | Architect / Designer | G1（Leader 用 multica-verification skill + Reviewer 业务评审） |
-| API 契约 | BackendDev | Leader 判门（前端 / 测试的并行输入） |
-| 功能用例 | Tester | Leader 判门 |
-| 前端实现 | FrontendDev | G2（Leader 复跑验证命令） |
-| 后端实现 | BackendDev | G2（Leader 复跑验证命令） |
-| 接口测试用例 | Tester | Leader 判门 |
-| 部署证据与 URL | DevOps（范围含 CI/CD） | G2.5（Leader 核对 CI 与部署证据） |
-| 测试报告 | Tester | G3（Leader 复核逐条对照） |
-| 验收 | Human | G4（交付决策） |
+| G0 | 目标、范围、非目标、AC、Owner、验证方式与风险；已有适用批准直接引用 | Human 确认，Leader 记录 |
+| 实现交付 | 代码与相关测试、变更文件、简短方案、逐项 AC、版本与日志引用 | 对应实现者 |
+| 独立验证 | 检查 diff；核对同版本 / 范围 / 环境的可信 CI 或非产出者证据，缺口独立复跑 | Leader（`multica-verification`） |
+| G4 | 查看证据后验收；Agent 不代签或自动 Done / 上线 | Human |
+
+短说明留当前 Issue，完整日志放附件或仓库约定位置，交接只传关键输出与稳定引用。修改后只重验受影响部分并记录依据，范围 / AC 改变重新确认 G0。
+
+| 触发条件 | 增加的环节 |
+| --- | --- |
+| 需求需多方统一 / 正式 PRD | ProductManager 澄清并发布必要产物 |
+| 跨系统、重大约束、难回滚决策 / 新关键交互 | 必要技术 / UI 设计及 G1 |
+| 新增 / 变更 API、跨端依赖 | 更新必要契约，真正依赖的工作再等待 |
+| 测试缺口、跨模块回归、专门自动化 | Tester 补具体场景与执行；不默认 T1/T2/T3 全套 |
+| 安全 / 权限、资金、数据迁移 / 丢失、破坏兼容性、生产事故 / 发布、重大架构 | 先升级人类，再加独立 Reviewer 与必要设计 / 回归 |
+| 验收需真实部署 | G2.5 URL / 版本证据后才跑部署型 T3；有效既有环境可复用，缺环境 BLOCKED |
+
+新部署 / merge / push / 发布仍须授权；不需要部署时 G0 一次注明 N/A，执行真实本地回归。高风险不能用角色可选性绕过必需控制；缺能力 BLOCKED。每项正式交付物需专业评审时，显式用 [`software-development-reviewed`](../software-development-reviewed)，其两层门禁保持。
 
 ## 何时使用
 
@@ -96,14 +73,11 @@ Done
 
 ### Step 1 — 创建 Agents
 
-在 Multica 创建 Agent（按你的范围决定建哪些；命名遵循 [`docs/naming-conventions.md`](../../../../docs/zh_CN/naming-conventions.md) 的「角色+项目+成员标识」）。最小可用集合：
+在 Multica 创建 Agent（按你的范围决定建哪些；命名遵循 [`docs/naming-conventions.md`](../../../../docs/zh_CN/naming-conventions.md) 的「角色+项目+成员标识」）。默认执行只需 Leader + 对应实现者：
 
 ```text
-Architect
-FrontendDev
-BackendDev
-Tester
-Reviewer
+Leader
+FrontendDev 或 BackendDev（跨端时按需两者）
 ```
 
 范围含 CI/CD 时再加 `DevOps`；`ProductManager` 在 Issue 未给出就绪范围时启用。把 [`../../agents/`](../../agents/) 下对应文件的代码块分别复制到各 Agent 的 Instructions。
@@ -154,10 +128,10 @@ Reviewer
 小队会自动按上面的「工作流」走完：
 
 ```text
-Issue → [设计] → [并行产物] → [实现] → [测试] → Human
+G0 → 实现 + 自测 → 独立验证 → G4
 ```
 
-每个产物的门禁由 Leader 用 multica-verification skill 判门，PASS 才放行；范围里没有的角色直接跳过。
+默认一次交付、一次独立验证；只有本次风险要求的设计、测试或评审才单独派发。
 就这些。先跑一个真实需求，再按你的团队调整。
 
 ## 重要提醒
@@ -182,10 +156,7 @@ multica-verification skill 是 Agent 世界的**软门禁**（由 Leader 执行�
 
 ## 为什么有效
 
-这个 Starter 有 9 个角色：Leader 负责编排与判门，ProductManager（产品需求 / PRD）把想法变可评审交付物，Architect（技术架构）/ Designer（UI）/ FrontendDev / BackendDev / Tester（T1/T2/T3 三阶段）/ DevOps（G2.5 触发 CI/CD）各管一段产物，**Reviewer 做业务评审**。
-判门动作标准化为 [`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md)，由不产出的 Leader 执行（执行者与判门者不同源）；客观验证能机器化就升级到 CI 硬门禁（见 [`../../skills/devops/multica-artifact-cicd-sync/`](../../skills/devops/multica-artifact-cicd-sync/)）。
-**门禁锚定产物而不是角色**：Issue 的「涉及端」决定路由，缺失角色对应产物跳过、门禁链不断——无设计 / 无前端 / 无后端 / 全栈都是同一套指令的排列组合。
-路由逻辑只写一次（Squad），不复制进每个 Agent；每个 Agent 职责很窄，可以原样照搬。
+9 个角色是可用能力池，普通任务默认仅启用 Leader 与必要实现者；有明确风险再增加角色。短流程减少交接和重复读取，同时保留独立验证、真实证据与人类 G0/G4。
 
 ## 常见失败
 

@@ -8,6 +8,8 @@
 
 This repo turns everything a requirement needs to travel from Issue to production — **roles, workflow, gates, platform integration** — into copy-ready config. You don't write prompts from scratch: copy a Starter → fill the platform shells' `.env` → run a real task, then tailor to your team.
 
+**Short flow by default**: both development and fix Squads use human G0 → necessary implementers completing plan / implementation / self-test in one assignment → Leader independent verification → human G4. Add design, API contracts, Tester and Reviewer for actual dependencies and risk; escalate high risk to humans before adding necessary steps. Reuse trustworthy same-revision independent evidence and rerun gaps; reference full logs. Nine / five roles are capability pools, not mandatory per-task participants; reviewed retains its explicitly optional two-layer gates.
+
 **Only `multica-*` controls Squad workflows**: tasks invoke only skills with this prefix, declared in Squad and every member Instructions. Initialization performs read-only host preflight, preserving daily Codex configuration and all enabled skills. Bindings, boundaries and actual task evidence are reported separately; availability or online status does not prove verification. See [workflow isolation](docs/en_US/role-skills-architecture.md#workflow-isolation).
 
 > **Background**: many teams keep rebuilding the "requirement → design → implementation → test → deploy" loop on Multica, and hard-code Confluence / Jira / Jenkins / Figma URLs and credentials into prompts — so switching company or platform means rewriting everything.
@@ -22,12 +24,9 @@ This repo turns everything a requirement needs to travel from Issue to productio
 In one sentence: **a set of Multica squad configurations continuously refined through real tasks** — each agent owns one thing, the Leader owns orchestration and gatekeeping, and every step must produce evidence.
 
 ```text
-You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue (task)
-                  ↓
-       Leader runs the squad: converge (G0) → design → implement → unit test → deploy → automated testing
-                  ↓
-   Gate each step (rerun via the multica-verification skill) → Human final acceptance
-   ```
+Issue → human G0 → plan / implementation / self-test → Leader verification → human G4
+                    Add design, testing, review or deployment by dependency / risk
+```
 
    ## Roles & responsibilities (Agent Matrix)
 
@@ -38,7 +37,7 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    | Architect | Design the solution | Write lots of code |
    | FrontendDev | Frontend implementation (works with the UI design) | Change requirements / self-approve / invent APIs |
    | BackendDev | Backend implementation + API contract | Change requirements / self-approve / touch UI |
-   | Tester | T1/T2 cases & coverage / T3 post-deploy automation | Change requirements / run deployed T3 before G2.5 |
+   | Tester | Fill verification gaps by default; formal T1/T2/T3 when needed | Change requirements / run deployed T3 before G2.5 |
    | DevOps | Trigger CI/CD after G2, return deploy URL | Write business code / self-claim deploy success |
    | Reviewer | Business review (design / critical changes) | Replace objective verification / replace human acceptance |
    | Leader | Orchestration and gatekeeping (multica-verification skill) | Implement personally / rubber-stamp itself |
@@ -50,7 +49,7 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    | Starter | Use | Status |
    | --- | --- | --- |
    | [Software Development (Reviewed)](./templates/en_US/squad/software-development-reviewed/README.md) | Optional reviewed flow: dedicated Reviewer per regular role and a two-layer gate (generic gate + professional artifact review) | Optional |
-   | [Software Development](./templates/en_US/squad/software-development/README.md) | Default and recommended: frontend/backend routed by scope; any role can be missing, single-layer generic gate (no professional review) | Recommended |
+   | [Software Development](./templates/en_US/squad/software-development/README.md) | Default and recommended: short flow, one delivery by necessary implementers, independent verification and risk-triggered additions | Recommended |
    | [Bug Fix](./templates/en_US/squad/bug-fix/README.md) | Root cause / fix / regression (routed by impact, skips Architect) | Experimental |
 
    More starters (Technical Research, etc.) will be added after being validated on real tasks. **Don't pretend best practices are finished.**
@@ -85,141 +84,23 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    ## Full flow at a glance
 
-The complete chain from a requirement coming in as an Issue to tests passing (based on `templates/en_US/squad/software-development-reviewed`, showing the optional two-layer gate; `software-development` is the default and recommended Starter):
+Default development / fix Squads start with the short flow and add work packages only for actual dependencies and risk. See [FLOW](docs/en_US/FLOW.md) and the [reviewed Starter](templates/en_US/squad/software-development-reviewed/README.md) for the full professional-review route.
 
 ```mermaid
-flowchart TB
-    IN([Requirement / Idea / Issue in])
-
-    subgraph P0["Phase 0: requirement convergence & G0"]
-        direction TB
-        L0["@Leader<br/>reads Issue, finds the source of truth"]
-        PM["@ProductManager (optional)<br/>multica-pm-requirement-spec<br/>+ multica-pm-artifact-publish"]
-        REQ[/"Requirement source of truth<br/>PRD or existing Issue<br/>G- FR- BR- AC- OP- RISK-"/]
-        SCOPE["@Leader<br/>scope, roles present, routing<br/>declare deploy branch"]
-        OP{"OP- closed & scope clear?"}
-        CLARIFY["Human / @ProductManager<br/>fill gaps & open questions"]
-        G0["G0 human confirmation<br/>scope, business rules, roles"]
-
-        L0 --> PM --> REQ
-        REQ --> SCOPE --> OP
-        OP -->|"no"| CLARIFY --> SCOPE
-        OP -->|"yes"| G0
-    end
-
-    subgraph P1["Phase 1: design, test shift-left & G1"]
-        direction TB
-        ARCH["@Architect (optional)<br/>multica-technical-design<br/>+ multica-artifact-architect"]
-        DESIGNER["@Designer (optional)<br/>multica-design-ui-impl"]
-        T1["@Tester T1 (optional)<br/>multica-test-t1-design<br/>+ multica-test-orchestration"]
-        R1["@ProductReviewer / @ArchReviewer / @DesignReviewer (optional)<br/>G1 professional artifact review<br/>(requirements / technical design / UI reviewed independently)"]
-        V1["@Leader<br/>multica-verification<br/>check design vs AC-"]
-        G1{"G1 pass?"}
-        FIX1["return to design role<br/>max 2 reworks"]
-
-        ARCH --> R1
-        DESIGNER --> R1
-        T1 --> R1
-        R1 --> V1 --> G1
-        G1 -->|"FAIL"| FIX1 --> R1
-    end
-
-    subgraph P2["Phase 2: contract-first, parallel impl & G2"]
-        direction TB
-        API["@BackendDev (optional)<br/>publish API contract first<br/>multica-artifact-backend"]
-        BDEV["@BackendDev (optional)<br/>multica-backend-impl"]
-        FDEV["@FrontendDev (optional)<br/>depends on UI + API contract<br/>multica-frontend-impl"]
-        APICASE["@Tester (optional)<br/>write API cases in parallel<br/>multica-test-orchestration"]
-        SELF["dev self-check<br/>multica-verification"]
-        R2["@FrontendReviewer / @BackendReviewer (optional)<br/>G2 professional artifact review<br/>(frontend / backend reviewed independently)"]
-        V2["@Leader<br/>multica-verification<br/>rerun impl evidence"]
-        G2{"G2 pass?"}
-        FIX2["return to dev role<br/>with failure evidence"]
-        PUSH["merge to deploy branch & push"]
-
-        API --> BDEV
-        API --> FDEV
-        API --> APICASE
-        BDEV --> SELF
-        FDEV --> SELF
-        APICASE --> R2
-        SELF --> R2 --> V2 --> G2
-        G2 -->|"FAIL"| FIX2 --> SELF
-        G2 -->|"PASS"| PUSH
-    end
-
-    subgraph P25["Phase 2.5: coverage, CI/CD & deploy"]
-        direction TB
-        T2["@Tester T2 (optional)<br/>multica-test-t2-coverage<br/>coverage vs AC-"]
-        DEVOPS["@DevOps (optional)<br/>multica-artifact-cicd-sync<br/>(calls multica-platform-* shell)"]
-        DISCOVER["discover-only<br/>copy last good params, change branch"]
-        READY{"discover ready?"}
-        CICD["trigger CI/CD build & deploy<br/>(platform by shell)"]
-        DEPLOY[/"CI/CD evidence<br/>Build URL + log + env URL"/]
-        G25["G2.5 @Leader gate<br/>verify deploy evidence"]
-        FIX25["BLOCKED / FAIL<br/>fix params, pipeline, or dev"]
-
-        DEVOPS --> DISCOVER --> READY
-        READY -->|"no"| FIX25 --> DEVOPS
-        READY -->|"yes"| CICD --> DEPLOY --> G25
-    end
-
-    subgraph P3["Phase 3: live automation & G3"]
-        direction TB
-        T3["@Tester T3 (optional)<br/>in: T1 + API cases + T2 + env URL<br/>multica-test-t3-ui-automation"]
-        RT["@TestReviewer (optional)<br/>G3 test review"]
-        REPORT[/"Test report<br/>logs + AC- per item<br/>PASS / FAIL / BLOCKED"/]
-        V3["@Leader<br/>multica-verification<br/>review test evidence"]
-        G3{"G3 pass?"}
-        FAIL3["FAIL: defect & return to dev"]
-        BLOCK3["BLOCKED: fix env/data/access"]
-
-        T3 --> RT --> REPORT --> V3 --> G3
-        G3 -->|"FAIL"| FAIL3
-        G3 -->|"BLOCKED"| BLOCK3
-    end
-
-    subgraph P4["Phase 4: human acceptance"]
-        direction TB
-        G4["G4 human acceptance<br/>value, risk, final release"]
-        DONE([tests pass / mergeable / Done])
-        REJECT["reject: rework by owner role"]
-        ESC["escalate to human<br/>rework>2 / risk / conflict"]
-
-        G4 -->|"pass"| DONE
-        G4 -->|"reject"| REJECT
-        REJECT -. "escalation" .-> ESC
-    end
-
-    IN --> L0
-    G0 -. "scope has design" .-> ARCH
-    G0 -. "scope has UI" .-> DESIGNER
-    G0 -. "tester present, start T1" .-> T1
-    G1 -->|"PASS"| API
-    G1 -. "frontend-only, skip contract" .-> FDEV
-    PUSH --> T2
-    PUSH --> DEVOPS
-    T2 --> T3
-    G25 -->|"PASS"| T3
-    G25 -->|"FAIL"| FIX25
-    G3 -->|"PASS"| G4
-
-    classDef terminal fill:#1f2937,color:#fff,stroke:#111827,stroke-width:2px;
-    classDef role fill:#e8f5e9,color:#173b1b,stroke:#2e7d32,stroke-width:1.5px;
-    classDef artifact fill:#f3e5f5,color:#3b1742,stroke:#8e24aa,stroke-width:1.5px;
-    classDef gate fill:#ffebee,color:#56151b,stroke:#c62828,stroke-width:2px;
-    classDef human fill:#eeeeee,color:#222,stroke:#616161,stroke-width:1.5px;
-    classDef action fill:#fff8e1,color:#3d3100,stroke:#b58500,stroke-width:1.2px;
-
-    class IN,DONE terminal;
-    class L0,PM,SCOPE,ARCH,DESIGNER,T1,R1,V1,API,BDEV,FDEV,APICASE,SELF,R2,V2,T2,DEVOPS,T3,V3 role;
-    class REQ,DEPLOY,REPORT artifact;
-    class OP,G0,G1,G2,READY,G25,G3,G4 gate;
-    class CLARIFY,ESC human;
-    class FIX1,FIX2,PUSH,DISCOVER,CICD,FIX25,FAIL3,BLOCK3,REJECT action;
+flowchart TD
+    ISSUE[Issue and necessary upstream] --> G0[Human G0: scope / ACs / Owner / risk]
+    G0 --> RISK{Extra controls required?}
+    RISK -->|ordinary task| IMPL[Necessary implementers: brief plan / implementation / self-test]
+    RISK -->|dependency or high risk| EXTRA[Confirm risk handling, add needed design / contract / independent review]
+    EXTRA --> IMPL
+    IMPL --> VERIFY[Leader independent verification: inspect trustworthy evidence / rerun gaps]
+    VERIFY -->|FAIL| IMPL
+    VERIFY -->|missing required evidence| BLOCKED[BLOCKED: obtain input / access / environment]
+    VERIFY -->|PASS| REVIEW[in_review: human G4 acceptance]
+    REVIEW -->|accepted| DONE[Done]
 ```
 
-> Key constraints: ① every gate is independently rerun by the Leader via `multica-verification` (never trust member self-reports); ② T3 **must** dispatch only after G2.5 PASS; ③ external tools (Confluence / JIRA / Jenkins / Figma / test-case platforms) are plugged in replaceably through the orchestration-layer skills (`multica-artifact-*` series, etc.) and `multica-platform-*` shells — the public repo ships placeholders only; ④ once any artifact changes, its downstream gates go stale and must be re-run.
+> Deployed acceptance still requires real G2.5 URL and revision evidence. Escalate high risk to humans and add necessary independent review. Recheck affected work only; trustworthy evidence must match this revision / scope / environment. Agents cannot sign G0/G4; missing required capability means BLOCKED.
 
 ## 5-minute quick start
 
@@ -303,14 +184,14 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 You get:
 
 - 1 Squad Leader (orchestration + gatekeeping)
-- 9 Agents: the default `software-development` uses a general `Reviewer` (9 including the Leader); optional `software-development-reviewed` has 15 Agents, adding 6 dedicated `*-reviewer` agents
+- A nine-role capability pool: default execution needs only Leader and necessary implementers; optional `software-development-reviewed` has 15 roles with two-layer gates for formal artifacts
 - 29 Skills (copy as needed; `multica-verification` is the mandatory gatekeeping Skill, minimum set in the table below)
 - 1 Issue template (with the "affected ends" scope declaration; source supports "linked / fully self-contained" — pick one)
 - 1 squad workflow (`software-development`, with conditional routing where any role can be missing, including G2.5 CI/CD)
 
 #### Step 1 — Create Agents
 
-In Multica, create 9 Agents (naming follows [`docs/en_US/naming-conventions.md`](./docs/en_US/naming-conventions.md)) and copy the code block from the matching file under [`templates/en_US/agents/`](./templates/en_US/agents/) into each Agent's Instructions:
+Create Leader + the FrontendDev / BackendDev needed for this task; add other roles by risk. Automatic bootstrap still installs the full capability pool, not mandatory per-task participants. Follow [`naming conventions`](./docs/en_US/naming-conventions.md); the table maps optional roles to their instruction files:
 
 | Agent | Copy |
 | --- | --- |
@@ -328,7 +209,7 @@ In Multica, create 9 Agents (naming follows [`docs/en_US/naming-conventions.md`]
 
 #### Step 2 — Create Skills
 
-In Multica, create the Skills below, copying the code block from the matching `SKILL.md`:
+Bind required skills for selected roles; see the [complete inventory](./templates/en_US/skills/README.md). The table is a capability index, not mandatory per-task invocations. Binding is not invocation; run artifact orchestration only for required formal artifacts:
 
 | Skill | Source | Mount to |
 | --- | --- | --- |
@@ -372,13 +253,13 @@ Assign the Issue to this Squad.
 
 ### Step 6 — Run
 
-During implementation, dispatch API test cases in parallel as soon as the API contract is ready; the test report follows the relevant implementation and API-test gates.
+Dispatch additional design, testing or review only for actual dependencies / risks; ordinary work stays in one implementation assignment.
 
 ```text
-Issue → [Design] → [API contract ∥ feature cases] → [Frontend ∥ Backend implementation] → [G2.5 CI/CD deploy] → [T3 testing] → Human
+Human G0 → plan / implementation / self-test → Leader independent verification → human G4
 ```
 
-The Leader gatekeeps every artifact with the multica-verification skill; only PASS moves to the next stage. Roles outside the scope are skipped; design and critical changes get a business review from the Reviewer; after G2, DevOps triggers CI/CD (G2.5), and the Tester runs automation in that deploy env (T3).
+Default to one delivery and one independent verification pass. Add necessary design, Tester, Reviewer and deployment by risk / dependency. Reuse valid independent evidence and rerun gaps; retain human G0/G4.
 That's it. Run one real requirement, then tune it to your team.
 
 ## Where does an instruction go?
@@ -423,7 +304,7 @@ Every Squad workflow in this repo uses the "stage gate + evidence" framework, bu
 
 | Mode | Gate layers | Review trigger | Use |
 | --- | --- | --- | --- |
-| Regular development (software-development, default and recommended) / fixes (bug-fix) | 1: Leader generic gate (multica-verification skill) | G1 single-point business review only | general collaboration, early phase, no strong assurance need |
+| Regular development (software-development, default and recommended) / fixes (bug-fix) | 1: Leader generic gate (multica-verification skill) | By business / security / data / compatibility risk | general collaboration, early phase, no strong assurance need |
 | Optional reviewed flow (software-development-reviewed) | 2: generic gate + per-role dedicated Reviewer professional review | Leader dispatches dedicated Reviewer after generic-gate PASS | high professional bar, artifacts must be defensible |
 
 **How the two layers run** (strengthened mode): producing role finishes → Leader reruns multica-verification on acceptance/process ("correct?") → after PASS, dispatch the dedicated Reviewer with multica-review-* for professional analysis ("professional?") → release only on review PASS; on FAIL the dedicated Reviewer reports to Leader, who dispatches the author to fix, then re-reviews — max 3 rounds, still FAIL → escalate to human. Either layer FAIL returns; rounds counted independently but share the "3-strike cap".

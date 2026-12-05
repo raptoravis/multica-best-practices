@@ -16,18 +16,17 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## Who executes it
 
-- **Gatekeeping**: the **Leader** triggers this Skill at the gate points (G1 / G2 / G3) and reruns independently. The Leader produces no artifacts, so it's naturally a third party.
-- **Self-check**: after finishing, a producer may first run this Skill to self-verify (pasting the command output), but self-check is not gatekeeping — gatekeeping must be rerun by a non-producer.
-
-> The gate issuer must be a different party from the gated. Authors cannot stamp "PASS" on themselves.
+- The non-producer Leader owns gating; author self-tests are not independent verification. The default short flow may check implementation and acceptance evidence together; reviewed retains Required packages and two-layer ordering.
+- Implementers return existing self-test evidence without repeating checks just to invoke this skill.
 
 ## Process
 
-1. Read the Issue's acceptance criteria.
-2. Map every criterion to evidence (which test / which command / which output).
-3. **Rerun** the verification commands; don't cite someone else's described output.
-4. Check the change scope: does the diff only touch this requirement?
-5. Give PASS / FAIL for each criterion.
+1. Read actual Issue ACs and diff / revision; inspect scope. Product-code work must read product MULTICA.md. Pure control-plane read-only tasks follow their explicit scope without inventing product-code or deployment prerequisites.
+2. Map every AC to actual tests, commands or other verifiable evidence.
+3. Independently read trustworthy CI or non-producer Tester execution records. Verify revision, check scope, environment, result and log provenance; reuse only checks covering this change, never author-pasted self-report.
+4. Without trustworthy independent evidence, with author-only self-tests, contradictions or coverage gaps, the Leader independently reruns relevant commands. Do not repeat already-covered checks.
+5. Changes invalidate only affected evidence, which must be rechecked; retain unaffected evidence with revision associations and reasons. Scope changes require human G0 reconfirmation.
+6. Return per-AC PASS / FAIL / BLOCKED, diff scope, key output and full-log references, without repeating full logs or editing the author's work. Independent PASS still requires human G4.
 
 ## Result
 
@@ -39,8 +38,7 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## Relationship to CI hard gates
 
-This Skill is the verification function's form in the agent world (soft gate), suitable for getting started, no CI, or an exploration phase.
-The same function's machine form is the CI hard-gate template carried by the `multica-artifact-cicd-sync` skill. If it can run in CI, run it in CI; the soft gate is transitional.
+Reuse trustworthy CI or non-producer execution evidence and independently rerun gaps. A green badge alone is insufficient: verify this revision, scope and environment. Required checks, independent gating and human G0/G4 remain mandatory. The reviewed variant retains its additional `multica-review-*` professional review.
 
 ## Why this works
 

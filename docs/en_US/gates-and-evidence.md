@@ -2,29 +2,29 @@
 
 The most common way multi-agent collaboration falls apart: **an agent says "done", but nobody knows whether it's actually true.**
 
-There is only one cure: **put a gate at every stage, require evidence at every gate, and have a non-producer rerun the key evidence.**
+Completion requires evidence and non-producer gating; reduce intermediate handoffs by default and add checks by risk.
 
 ## What is a gate
 
-A gate is a checkpoint that can clearly answer "pass / fail". In the software-development Starter these are G0–G4:
+Default software-development / bug-fix use a short flow: human G0 → one delivery by minimum implementers → Leader independent verification → in_review → human G4. A gate label does not require another agent session.
 
-| Gate | Content | Who judges |
+| Gate | When needed | Decision |
 | --- | --- | --- |
-| G0 | Requirements ready: goal + testable acceptance criteria | Leader / Human |
-| G1 | Design approved: design aligns with acceptance criteria + acceptable from a business standpoint | Leader (multica-verification skill) + Reviewer (default software-development does business review at G1 only; the reviewed variant gives every artifact a dedicated Reviewer) |
-| G2.5 | CI/CD deploy: after G2 PASS and code push, build & deploy to the test env and return the env URL | Leader (checks CI evidence, triggered by @DevOps) |
-| G3 | Tests pass: the T3 automation report maps every acceptance criterion (depends on the G2.5 deploy env) | Leader (reviews the report) |
-| G4 | Human acceptance: delivery decision | Human |
+| G0 | Every task; cite applicable existing explicit human approval | Human confirms goal, scope, non-goals, ACs, Owner, verification and risk |
+| G1 | Risk or dependencies require a separate plan / contract | Necessary plan covers constraints and ACs; add independent Reviewer by risk |
+| G2 | Implementation delivery | Leader checks diff and implementation evidence |
+| G2.5 | Acceptance needs a real deployed environment | Reachable same-revision URL and deployment evidence; BLOCKED if missing |
+| G3 | Acceptance evidence | Leader checks per-AC evidence, by default together with G2; local regression needs no deployment |
+| G4 | Every delivery | Human acceptance; agents cannot sign or automatically declare Done / ship |
 
-The key property of a gate is **decidability**: every gate maps to a question that can be answered PASS / FAIL. If you can't judge it, it's not a gate — it's a wish.
+Gate only Required work. Do not create artifacts or per-role N/A round trips for unused roles; record omitted steps and reasons once at G0. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases and major architecture risks escalate to humans first, then add necessary design, independent review and regression. Missing required capability means BLOCKED. Explicitly selected reviewed retains its two-layer gates.
 
 ## The gatekeeping action: the multica-verification skill
 
-Verification is a **function**, not a role. It is standardized as `templates/en_US/skills/leader/multica-verification/` and triggered by the **Leader** at the gate points (G1 / G2 / G3):
-
-- The Leader produces no artifacts → the gatekeeper and the gated are different parties
-- Gatekeeping = rerun the verification commands + map each acceptance criterion item by item, without citing the producer's description; when the repo has CI configured, **prefer the CI verdict** (e.g. `[G2 PASS · CI #123]`) and don't rerun (how to read CI: the `multica-artifact-cicd-sync` skill)
-- Producer self-certification (running it yourself) doesn't count; key commands must be rerun
+- The Leader does not implement; independently inspect diff and per-AC evidence, never PASS from author self-report.
+- Check revision, scope, environment and log provenance of trustworthy CI or non-producer Tester execution records. Do not repeat covered checks. With author-only self-tests, missing independent evidence, contradictions or gaps, independently rerun relevant commands.
+- Tester-produced cases still need a non-producer to check coverage and evidence; another role saying PASS is not itself independence.
+- Changes invalidate affected evidence only, which must be rechecked. Record revision-based reasons that unaffected evidence still applies. Scope / AC changes return to G0. Independent PASS still waits for human G4.
 
 ## Verification and review are two different kinds of checks
 
@@ -38,7 +38,7 @@ Verification can be standardized into a Skill and machine-run; review must be do
 
 ## Two-layer gate: generic gate + professional artifact review
 
-`software-development` has only **one generic gate** (the Leader reruns with the multica-verification skill at G1/G2/G3). `software-development-reviewed` stacks a **second layer: professional artifact review**, forming "generic gate + professional review". They differ in standard, trigger, and are mutually non-substitutable.
+This section applies only to explicitly selected software-development-reviewed: enabled regular artifacts pass Leader verification and then dedicated professional review; DevOps is the exception. Default development / fix Squads use the short flow and risk triggers above without automatically applying per-artifact two-layer loops.
 
 ### Why two layers
 
@@ -56,7 +56,7 @@ Producing role finishes artifact
         → if PASS: artifact released, advance to next stage
         → if FAIL: dedicated Reviewer outputs conclusion + fix list, reports to Leader
              → Leader dispatches the producing role to fix
-             → after fix, re-review by same dedicated Reviewer (same person, consistent口径)
+             → after changes, reverify affected evidence, then re-review by the same dedicated Reviewer
              → max 3 rounds; still FAIL at round 3 → escalate to human
   → if FAIL: return to author, counted as generic-gate FAIL (3 consecutive → escalate to human)
 ```
@@ -79,7 +79,7 @@ Either layer FAIL returns; professional-review rounds and generic-gate FAIL roun
 ### Three hard constraints (same as single-layer, stricter)
 
 1. **Dedicated Reviewer doesn't modify on the author's behalf**: only outputs conclusion + fix list and reports to the Leader; the Leader dispatches the producing role to fix. This separates "review power" from "modify power", and advancement stays with the Leader.
-2. **Leader must not substitute review conclusion for the generic gate**: each layer owns its own — the generic gate is always run by the Leader personally via multica-verification skill; never skip the rerun just because the dedicated Reviewer said PASS.
+2. **Reviewer verdicts do not replace generic verification**: the Leader independently checks evidence or reruns gaps with multica-verification. Reviewer PASS alone cannot release the artifact; trustworthy covered checks need no duplicate execution.
 3. **Dedicated Reviewer and producer are independent**: the same artifact's re-review must be by the same dedicated Reviewer, keeping review口径 continuous; never let the producer review themselves, nor let the Leader both gatekeep and do professional review.
 
 ### When to use the reviewed variant
@@ -88,14 +88,14 @@ Either layer FAIL returns; professional-review rounds and generic-gate FAIL roun
 - The team holds a high professional bar for architecture design, UI, requirements, frontend/backend implementation, and test artifacts.
 - You want professional review opinions **independent of the implementer**, unified and dispatched by the Leader in a fix-and-re-review loop.
 
-If you only want the lightweight flow, use the default `software-development` (just the Leader-triggered multica-verification generic gate). Both Starters are identical in routing / stage-gates / evidence / failure handling / escalation except for the extra review layer — zero migration cost.
+Use default software-development for the short flow. Explicitly select reviewed when enabled formal artifacts need two layers; confirm its required roles and evidence.
 
 ## What counts as evidence
 
 "Done" has no evidentiary value. Valuable evidence:
 
 - List of changed files (git diff summary)
-- Commands actually executed + full output
+- Actual commands + key output, revision / environment and stable full-log references (retain raw logs without repeating them)
 - Item-by-item mapping to acceptance criteria (each criterion → the test or check covering it)
 - Test / check results
 - Known limitations and risks
@@ -106,7 +106,7 @@ The rule is simple: **don't let the person who did the work judge whether the wo
 
 - Implementers don't pass themselves
 - Gatekeeping is done by the Leader rerunning the multica-verification skill (or citing the CI verdict), not by citing the implementer's description
-- The gatekeeper personally reruns the automated verification output
+- The gatekeeper independently reruns checks lacking trustworthy independent evidence or coverage; reuse covered checks after inspecting evidence
 
 ## Soft gates (agent world) vs. hard gates (CI)
 
@@ -125,17 +125,14 @@ Don't rely on "the agent was asked not to do this."
 
 ## A full walkthrough of a real requirement
 
-Using "add a CSV export feature" as an example:
+For a CSV export missing-row bug that reuses existing APIs:
 
-1. **G0**: The Issue states acceptance criteria, e.g. "after calling the export API, the returned CSV contains all filtered results."
-2. **G1**: Architect gives a minimal-change plan (reuse the existing export middleware). The Leader uses the multica-verification skill to confirm the plan covers the acceptance criteria, and the Reviewer checks business acceptability.
-3. **Implementation**: Frontend / BackendDev (per the Issue scope) submit code + unit tests + changed-file list + verification command output (self-claimed).
-4. **G2**: The Leader prefers the CI verdict (or reruns the verification commands if there's no CI) and checks that the diff only touches this requirement. PASS.
-5. **G2.5**: @DevOps, after G2 PASS and code pushed, triggers CI/CD, builds & deploys to the test env and returns the env URL; the Leader gates G2.5 PASS from the CI evidence. (When G0 excludes deployment, record reasoned N/A for G2.5/deployed T3 and report independent local regression. Required deployment without its environment remains BLOCKED, without local-mock substitution.)
-6. **G3**: The Tester produces and executes feature / API cases per the multica-test-t1-design skill; after G2.5, runs automation via multica-test-t3-ui-automation against the deploy env, verifies "filter → export → inspect CSV content" against the acceptance criteria, and produces a test report; the Leader reviews whether the report covers every criterion.
-7. **G4**: A human reviews the evidence and decides whether to merge / ship.
+1. Human G0 confirms scope and ACs; cite still-applicable prior approval.
+2. BackendDev completes reproduction, root cause, brief plan, minimal fix and regression self-tests in one assignment, returning diff / revision and evidence without a new unchanged-interface contract.
+3. The Leader independently inspects trustworthy same-revision CI or reruns relevant regression, mapping implementation / acceptance verdicts to ACs without full T1/T2/T3 dispatches.
+4. Enter in_review after independent verification, then human G4 accepts. If permission / data-leak risks emerge, escalate to humans and add independent review and targeted checks before delivery.
 
-If any G2/G3 FAILs, the task returns to the responsible implementer and **previous gate conclusions are void — they must be rerun.** "It passed last time" doesn't excuse skipping the rerun. More generally: **once any artifact is modified, its downstream gates become invalid immediately and must be re-judged.** It's not just implementation changes: once design / API contract / cases change, the downstream implementation, testing, and acceptance gates also become invalid — never carry over an old PASS. And when an in-scope artifact is judged "Not Applicable (N/A)", never skip it silently — mark N/A explicitly with the reason and the Leader's confirmation; an unconfirmed N/A counts as a missing scope and is written back to the Issue.
+Recheck affected work only after changes; retain revision-based reasons for unaffected evidence. Scope / AC changes require G0 reconfirmation. Deployed acceptance still requires G2.5, never local-mock substitution.
 
 ### Gate verdict values
 
@@ -148,11 +145,11 @@ A gate verdict isn't just PASS / FAIL; use these four values:
 
 ### Join gates (parallel branches)
 
-When multiple artifacts advance in parallel and join at one gate (e.g. software-dev G2 = API contract + feature cases, G3 = frontend + backend + API cases), that gate requires **every branch APPROVED to open the downstream**; if any branch is REJECTED, only that branch is returned and the join stays closed. The gatekeeper judges each branch independently and doesn't vouch for a failed branch.
+When multiple artifacts advance in parallel and join at one gate (default G2 joins Required implementation and G3 joins Required acceptance evidence; reviewed labels follow its Squad), that gate requires **every Required branch APPROVED to open the downstream**; if any branch is REJECTED, only that branch is returned and the join stays closed. The gatekeeper judges each branch independently and doesn't vouch for a failed branch.
 
 ### "AI-readable" discipline for requirement / design artifacts
 
-Requirements and product docs are not only for human review — downstream @Architect / @Designer / @FrontendDev / @BackendDev / @Tester use them to break down tasks. When the Leader gates G0/G1, beyond the four values, also check these hard constraints (from the Product Manager role):
+Requirements and product docs are not only for human review — downstream @Architect / @Designer / @FrontendDev / @BackendDev / @Tester use them to break down tasks. Apply the following discipline when formal requirement / design artifacts are required. Default small tasks need clear traceable ACs and necessary facts without mandatory full numbering or new documents:
 
 1. **Stable headings**: heading levels and section names in a doc are fixed, so AI can locate (e.g. "Acceptance Criteria" is always AC-, not "acceptance" today and "pass criteria" tomorrow).
 2. **Stable table columns**: field tables / metric definitions use fixed column names (e.g. "field / type / required / note").

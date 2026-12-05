@@ -23,7 +23,7 @@
 - Affected ends (check):
   - [ ] Design (needs Architect to propose a plan)
   - [ ] Frontend (needs FrontendDev)
-  - [ ] Backend (needs BackendDev + API contract)
+  - [ ] Backend (needs BackendDev; update the contract only for API changes)
 - What to change: <!-- What should change? -->
 
 ## Non-goals

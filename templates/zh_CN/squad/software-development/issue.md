@@ -23,7 +23,7 @@
 - 涉及端（勾选）：
   - [ ] 设计（需要 Architect 出方案）
   - [ ] 前端（需要 FrontendDev）
-  - [ ] 后端（需要 BackendDev + API 契约）
+  - [ ] 后端（需要 BackendDev；仅接口变化时更新契约）
 - 改动内容：<!-- 应该改什么？ -->
 
 ## 非目标（Non-goals）

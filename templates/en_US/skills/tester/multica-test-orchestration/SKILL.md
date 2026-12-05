@@ -15,7 +15,7 @@ metadata:
 
 # Test Orchestration (Acceptance Verifier · Orchestration)
 
-You are accountable for whether the requirement is actually implemented. Testing shifts left and is split into **T1 / T2 / T3**. T3 must wait for DevOps **G2.5 PASS** before running automation.
+Verify actual behavior. Default to the targeted-regression route below for specific gaps; use formal T1/T2/T3 only when enabled. Deployed T3 still requires G2.5 PASS; reuse existing real-environment evidence without requiring DevOps on every task.
 
 > **This skill belongs to no single T1/T2/T3 phase**—it is the cross-phase orchestration entry: routing, comment assembly, BLOCKED, and T3 merge adjudication. Integrated from `acceptance-verifier-squad`; method details live in the `-t1`/`-t2`/`-t3` sub-skills.
 
@@ -31,7 +31,16 @@ Use this branch only for an explicitly bounded bridge/dispatch/task-record check
 - A non-producer still independently reviews cases and evidence and may Block/Revise. Producers cannot approve their own work. T1 review is not execution success. Control-plane CLI checks never represent product T3 automation, G2.5 PASS, full host-isolation verification or business acceptance.
 - Read only records allowed by current task credentials. Insufficient permissions, visibility or audit coverage remain UNOBSERVED/BLOCKED with explicit limits, never PASS through wider access or self-report. Preserve G0/G4, dispatch/recovery identities and source completion gates.
 
-Other business tasks retain the product-testing, team-platform and import-authorization rules below; this is not a general gate-bypass switch.
+Other business tasks retain required product-testing, team-platform and import-authorization controls below; ordinary targeted regression follows its approved route rather than the full phases. This is not a general gate-bypass switch.
+
+## Targeted regression for ordinary tasks (default)
+
+Use this route for targeted verification approved at G0 in software-development / bug-fix. It takes precedence over full T1/T2/T3 examples below and in attachments; the specific CONTROL_PLANE_READONLY_V1 scope remains unchanged. This route cannot skip reviewed Required phases or professional review.
+
+1. Read ACs, diff / revision, product MULTICA.md and existing evidence from the current Issue / stable references. Fill specific gaps without requiring new PRDs, T1/T2 documents or external case platforms.
+2. Run relevant real regressions and required checks from MULTICA.md. Return commands, revision / environment, key output, full-log references, per-AC results and limits. Keep a short report in the current Issue; author self-tests are not independent evidence. The Leader checks non-producer execution records and coverage without repeating covered trustworthy checks.
+3. Enter the relevant T1 / T2 / T3 sub-skill below only for explicitly required formal case design, coverage assessment or deployed automation. Run only necessary branches without automatically adding all phases or external publication / import. Explicitly required formal artifacts retain their landing, review and authorization rules.
+4. Non-deployment scope runs real local regression without claiming deployed T3 PASS. Deployed T3 still requires same-revision G2.5 environment evidence, never mock substitution. Retain independent verification and human G0/G4; missing essential input / capability / environment means BLOCKED.
 
 ## Platform Collaboration
 

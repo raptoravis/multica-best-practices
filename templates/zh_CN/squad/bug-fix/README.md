@@ -22,22 +22,13 @@
 默认小队名：`BugfixSquad`。
 
 ```text
-Bug Issue
-  ↓ 确定影响面（前端? 后端?）
-  ↓
-FrontendDev / BackendDev（按影响面）
-  复现 → 根因 → 修复 + 回归测试
-  ↓
-Leader（multica-verification skill）
-  独立复跑验证
-  ├─ FAIL → 回对应实现者
-  └─ PASS ↓
-  ↓
-Reviewer（业务评审，必要时）
-  ↓
-Human
-  验收 → Done
+Bug Issue → G0 人类确认 → 实现者（复现 / 根因 / 修复 / 自测）
+          → Leader 独立验证 → in_review → G4 人类验收 → Done
 ```
+
+默认只启用 Leader + 必要实现者。Tester 只补验证缺口，Reviewer 只在风险要求时启用，不因名单中已有角色就增加交接。可信独立证据须匹配本次版本 / 范围 / 环境，Leader 核验后可复用；作者自测或证据缺口必须独立复跑。
+
+安全 / 权限、资金、数据迁移 / 丢失、破坏兼容性、生产事故 / 发布或重大架构风险先升级人类，再补独立评审与必要回归。需要部署验收时保留 G2.5 / 部署型 T3；缺环境 BLOCKED，不能用本地 mock 替代。修改只重验受影响部分；范围 / AC 变化重新确认 G0。
 
 ## 阶段分工
 
@@ -45,7 +36,7 @@ Human
 | --- | --- | --- | --- |
 | 复现 | Frontend / BackendDev | 可复现步骤 + 根因 | — |
 | 修复 | Frontend / BackendDev | 最小范围修复 + 回归测试 | — |
-| 验证 | Leader | 独立复跑结论（PASS / FAIL） | Leader（multica-verification skill） |
+| 验证 | Leader | 核验独立证据或复跑缺口（PASS / FAIL / BLOCKED） | Leader（multica-verification skill） |
 | 评审 | Reviewer | 业务风险判断（必要时） | Reviewer |
 | 验收 | Human | 上线 / Done 决策 | Human |
 
@@ -53,10 +44,10 @@ Human
 
 | 环节 | Software Development | Bug Fix |
 | --- | --- | --- |
-| 设计 | Architect 先设计 | 跳过，先复现 + 定位根因 |
+| 设计 | 默认简短方案，重大设计才派 Architect | 默认先复现 + 根因，不设独立设计阶段 |
 | 实现 | Frontend / BackendDev（按范围） | Frontend / BackendDev（按影响面） |
-| 判门 | Leader 用 multica-verification skill（G1–G3） | Leader 用 multica-verification skill 复跑修复验证 |
-| 测试 | Tester 全量验收 | 针对性的回归测试 |
+| 判门 | Leader 独立验证（默认一次收敛） | Leader 独立验证（默认一次收敛） |
+| 测试 | 实现者自测，Tester 按缺口启用 | 针对性回归，Tester 按缺口启用 |
 | 验收 | Human | Human |
 
 ## 为什么没有 Architect
@@ -69,8 +60,8 @@ Bug 的目标是「恢复正确行为」，不是「引入新能力」。多一�
 
 ## 上手
 
-1. 按 [`../../agents/`](../../agents/) 创建 Agents：Leader / FrontendDev / BackendDev / Tester / Reviewer。
-2. 复制共享判门 Skill：[`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md) 挂给 **Leader**（本 Starter 只依赖这一个 Skill）。
+1. 按 [`../../agents/`](../../agents/) 创建 Leader + 必要 FrontendDev / BackendDev；Tester / Reviewer 按任务风险启用。
+2. 复制共享判门 Skill：[`../../skills/leader/multica-verification/SKILL.md`](../../skills/leader/multica-verification/SKILL.md) 挂给 **Leader**（Leader 必备；实现者与按需角色仍须绑定各自必需技能，见[技能索引](../../skills/README.md)）。
 3. 把本目录 [`squad.md`](./squad.md) 复制到 Squad Instructions（覆盖默认编排）。
 4. 用 [`issue.md`](./issue.md) 创建 Bug Issue。
 5. 分配给 Squad。
@@ -79,7 +70,7 @@ Bug 的目标是「恢复正确行为」，不是「引入新能力」。多一�
 
 ## 重要提醒
 
-修复类任务尤其容易「为了快速上线而跳过验证」。CI、回归测试、人类审批这些硬约束必须留在工程系统里，不要只靠 Agent 自觉。
+短说明和日志引用留当前 Issue；完整日志留附件 / 仓库约定位置，不为普通 Bug 强制发布新契约或多阶段报告。G0/G4 必须由人类确认，已有适用 G0 批准直接引用。修复类任务尤其容易「为了快速上线而跳过验证」。CI、回归测试、人类审批这些硬约束必须留在工程系统里，不要只靠 Agent 自觉。
 
 ## 何时使用
 

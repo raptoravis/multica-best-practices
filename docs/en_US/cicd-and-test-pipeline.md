@@ -2,6 +2,8 @@
 
 > This document describes the methodology behind **G2.5 (CI/CD deploy)** and **Tester three-phase (T1 / T2 / T3)** in the Squad pipeline. No concrete platform URL, Job name, or credential appears here — they live inside the `multica-platform-*` and `multica-artifact-*` placeholder shells; each team fills in its own internal network.
 
+The stages below describe explicitly required deployment acceptance / formal testing, not mandatory routes for default development and fix Squads. Ordinary work is G0 → implementation and relevant self-tests → Leader independent verification → G4; G2/G3 may converge once, with Tester filling actual gaps. No mandatory full T1/T2/T3 or external case platform; required project checks remain.
+
 ## 1. Stage overview
 
 ```text
@@ -17,7 +19,7 @@ G3 test acceptance (@Tester T3, multica-test-t3-ui-automation + multica-test-orc
 Human acceptance (G4)
 ```
 
-**Key link**: G2.5 is the hard pre-gate of G3. Without the deploy env URL, T3 must not start (never substitute local mock for deploy-env verification). @DevOps and @Tester are decoupled — deploy only produces the env, test execution only consumes it.
+**Key link**: G2.5 is the hard prerequisite for deployed T3; local-regression G3 does not require deployment. Without the deploy env URL, T3 must not start (never substitute local mock for deploy-env verification). @DevOps and @Tester are decoupled — deploy only produces the env, test execution only consumes it.
 
 ## 2. Tester three-phase
 
@@ -28,11 +30,11 @@ Human acceptance (G4)
 | **T2** supplement + coverage | after G2 PASS, before T3 | case-supplement list + coverage assessment (not a report) | Leader gates |
 | **T3** automation exec | **after G2.5 PASS** | automation log + test report (G3 input) | G3 (Leader reviews) |
 
-T1 / T2 only write cases and assess; **T3 is the only execution phase** and binds to the real deploy env.
+Formal T1/T2 produce cases and assessments; deployed T3 executes real-environment automation. Default targeted local regression can run actual commands outside these phases. Retain explicitly required reviewed phases and professional reviews.
 
 ## 3. Deploy branch model
 
-- The Squad declares one **deploy branch** at G0 (default `release/<ISSUE-KEY>-<slug>`); all implementation ends merge to it then push.
+- Only when new deployment is needed, the Squad declares one **deploy branch** at G0 (default `release/<ISSUE-KEY>-<slug>`); all implementation ends merge to it then push.
 - @DevOps CI/CD **only honors the deploy branch**, never a feature branch.
 - For multi-repo multi-service, every service shares the same deploy branch (don't guess a separate feature branch per frontend/backend).
 
@@ -47,7 +49,9 @@ T1 / T2 only write cases and assess; **T3 is the only execution phase** and bind
 
 ## 5. Degradation path without @DevOps / no CI
 
-- For library/CLI scope explicitly excluding deployment at G0, record reasoned N/A for G2.5 and deployed T3. Tester independently runs local regression with commands, outputs and uncovered scope; this is not deployed T3 PASS. Work requiring deployment remains BLOCKED without CI/a real environment; missing DevOps alone does not waive the gate or permit local mocks.
+Reuse reachable same-revision environment evidence for Leader G2.5 without forcing DevOps participation or a new deployment. New build/deployment runs only after G2 PASS and required merge / push / release authorization.
+
+- For library/CLI scope explicitly excluding deployment at G0, record reasoned N/A for G2.5 and deployed T3. The Leader independently verifies or dispatches Tester for local-regression gaps with commands, outputs and uncovered scope; this is not deployed T3 PASS. Work requiring deployment remains BLOCKED without CI/a real environment; missing DevOps alone does not waive the gate or permit local mocks.
 - Trim gates by approved scope: absent CI does not mean deployment is unnecessary or automatically N/A. Retain independent verification, required review and human G4; see `gates-and-evidence.md`.
 
 ## 6. Why it works

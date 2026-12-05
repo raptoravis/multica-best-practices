@@ -69,7 +69,7 @@ See `multica-test-orchestration` → `references/automation-assets-lifecycle.md`
 ## 5. Relationship to gates
 
 - **G2**: Leader runs `multica-verification` against the ACs + unit-test evidence (may cite CI — see `gates-and-evidence.md`)
-- **G3**: T3 runs the **e2e** command from `MULTICA.md` + the API platform batch; professional sign-off comes from **TestReviewer** (reviewed Starter)
+- **G3**: check relevant regression and per-AC evidence, by default together with G2; an unused Tester does not waive acceptance evidence. Run relevant **e2e** / API automation from `MULTICA.md` after G2.5 only when deployed T3 is required. Enabled reviewed work packages retain **TestReviewer** professional review.
 
 ---
 

@@ -68,7 +68,7 @@
 ## 5. 与门禁
 
 - **G2**：Leader `multica-verification` 对照 AC + 单测证据（可引用 CI，见 gates-and-evidence.md）
-- **G3**：T3 跑 MULTICA 中 **e2e** + Apifox；专业把关用 **TestReviewer**（reviewed 版）
+- **G3**：默认核验本次相关回归与逐项 AC，可与 G2 同次收敛；不因未启用 Tester 就缺省跳过验收证据。只有明确需要部署型 T3 时才在 G2.5 后跑 MULTICA 中的相关 **e2e** / 接口自动化；reviewed 已启用工作包保留 **TestReviewer** 专业评审。
 
 ---
 
