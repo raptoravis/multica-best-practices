@@ -1,17 +1,21 @@
 # Multica 模板同步 / Multica template sync
 
-首次使用推荐先读[脚本快速上手](../../quick-start.md)：通过统一入口完成配置，按需启用桥接。/ Start with the [quick start](../../quick-start.en.md) to configure through the unified entry point and optionally enable bridging.
+首次使用推荐先读[脚本快速上手](../../QUICK-START.md)：通过统一入口完成配置，按需启用桥接。/ Start with the [quick start](../../QUICK-START.en.md) to configure through the unified entry point and optionally enable bridging.
 
 可选自动化：把本仓库 `templates/zh_CN` 下的 **skills / agents / squad** 推送到你的 Multica workspace。
 Python 3.9+，**仅标准库**，全部操作**幂等**。
 Optional automation that pushes this repo's templates to your Multica workspace — Python 3.9+, stdlib only, fully idempotent.
+
+**语言资源范围 / Language asset scope**：两种语言各有 29 个技能名，但部分英文技能仍缺脚本、配置或参考附件；同步仅打包所选目录，不从中文源自动合并。需要这些实现时使用完整中文包，或先补齐并验证团队适配器；见 [ROADMAP](../../ROADMAP.md)。/ Both trees contain 29 skill names, but some English entries lack supporting assets. Import packages only the selected tree without merging Chinese attachments. Use the complete Chinese package or supply and validate a team adapter before execution; see ROADMAP.
 
 维护者验证首次配置、缓存重跑和 macOS 行为时，使用[统一入口验证](../../docs/zh_CN/onboarding-validation.md)中的手动工作流与隔离终端验收程序；普通使用者仍只运行根目录入口。/ Maintainers can use the manual workflow and isolated terminal harness in [unified-entry validation](../../docs/en_US/onboarding-validation.md); normal onboarding still uses only the root entry.
 
 > 只想手动复制粘贴？直接用 [`templates/zh_CN/squad/software-development`](../../templates/zh_CN/squad/software-development) 即可，不必用脚本。
 > Prefer copy-paste? Skip this folder — the starters work on their own.
 
-**技能与流程预检 / Skill and workflow preflight**：小队任务仅调用 `multica-*` skills，边界同步到 Squad 与全部成员。默认宿主预检只读，保留所有现有技能、Codex 配置和 Agent 参数；不因技能存在而失败。分别报告绑定、边界与实际任务证据，缺必需技能或有高优先级流程冲突时仍 BLOCKED。独立 launcher 的显式 `--agent codex` 是原有参数修改功能，不属于只读预检，也不会自动启用。见[中文检查](../../docs/zh_CN/role-skills-architecture.md#小队流程隔离) / [English checks](../../docs/en_US/role-skills-architecture.md#workflow-isolation)。/ Squad tasks invoke only multica-* skills, declared in Squad and every member Instructions. Default host preflight preserves all skills, Codex configuration and Agent arguments. Availability is not failure; required-skill gaps or higher-priority workflow conflicts remain BLOCKED. The launcher's explicit legacy argument option is separate and never enabled implicitly.
+显式桥接配置额外安装并仅向受管接口绑定 `multica-create-issue` 的便携子任务分支和三份 Issue 模板；普通开发 / 修复队的默认技能不变。接口缺少该绑定时，预检与桥接运行阻塞，重跑桥接配置可更新受管接口而不迁移映射。/ Explicit bridging also installs the portable child-intake package and three templates, binding only the managed interface. Default product Squad skills stay unchanged; missing interface binding blocks preflight/runtime. Reconfigure the owned interface to update it without migrating mappings.
+
+**技能与流程预检 / Skill and workflow preflight**：小队任务仅调用 `multica-*` skills，边界同步到 Squad 与全部成员。默认宿主预检只读，保留所有现有技能、Codex 配置和 Agent 参数；不因技能存在而失败。分别报告绑定、边界与实际任务证据，缺必需技能或有高优先级流程冲突时仍 BLOCKED。建队写入目标 Agent 的 `custom_args` 与只读宿主预检分开：新建 / 空参数 Codex Agent 自动设置并回读，非空参数保留。见[中文检查](../../docs/zh_CN/role-skills-architecture.md#小队流程隔离) / [English checks](../../docs/en_US/role-skills-architecture.md#workflow-isolation)。/ Squad tasks invoke only multica-* skills, declared in Squad and every member Instructions. Default host preflight preserves all skills, Codex configuration and Agent arguments. Availability is not failure; required-skill gaps or higher-priority workflow conflicts remain BLOCKED. Bootstrap writes target custom_args separately from read-only preflight: initialize new/empty Codex arguments with read-back while preserving nonempty values.
 
 跨工作区执行推荐 [`scripts/multica-bridge/bridge.py interface-setup`](../../scripts/multica-bridge/bridge.py)（默认只读 `dry-run`，`--setup-mode run` 创建/复用受管接口 Agent 并保存 v2 配置），再用 [`scripts/multica-bridge/bridge.py`](../../scripts/multica-bridge/bridge.py) 预览或运行。先在个人区建立开发和修复 Squad；共用 [`starter_names.py`](./starter_names.py) 解析名称。接口 Agent 持有父镜像、分诊唯一子任务到允许的 Squad；选定子任务与父任务均 done 且接口 Agent 有公开摘要才回传完成，保留 G0/G4、独立评审和 in_review。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent`，不自动迁移。参见[中文指南](../../docs/zh_CN/workspace-bridge.md)。/ Prefer interface setup (read-only by default; run creates/reuses an owned interface agent and saves v2 config), then preview/run the bridge. Bootstrap both Squads first and share naming logic. The fixed interface owns the parent and routes one child; completion requires both done and an explicit interface summary, with normal gates retained. Legacy setup retains v1 modes without migration. See the [English guide](../../docs/en_US/workspace-bridge.md).
 
@@ -46,7 +50,7 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | `--api-url` | 显式 API 地址优先于环境与本地配置；自建无需改 JSON / explicit API URL overrides environment/local config |
 | `--cli-path` / `--python-path` | 覆盖 CLI 路径或 Python 解释器；默认复用当前解释器，不使用旧缓存中的解释器路径 / explicit CLI/interpreter overrides; current interpreter by default, not a cached executable |
 | `--language` | 省略时复用缓存，首次 `zh_CN`；仅用于模板与上下文，终端语言另用 output-lang / reuse cached template/context language, fresh default zh_CN; output language is separate |
-| `--agent codex` | 显式请求原 launcher 的工作区 Codex 参数设置；接口创建前处理；不会自动启用 / explicit workspace-wide Codex argument option, processed before interface provisioning |
+| `--agent codex` | 兼容选项；目标 Codex Agent 的 custom_args 默认随建队设置并回读，保留非空参数 / compatibility option; bootstrap automatically sets and reads back target Codex arguments, preserving nonempty values |
 | `--start-daemon` / `--start-bridge` | 仅显式启动；不注册开机任务；`--mode start` 无服务开关时启动已有桥接 / start only on request, no boot registration; start mode defaults to existing bridge |
 | `--issue` | 用已有桥接配置预览 / 接入指定活动任务 / preview or enroll an active task against fixed bridge config |
 
@@ -58,21 +62,33 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 
 初始化可完成而执行仍因待确认项目事实 `BLOCKED`；`STATIC_OK` 只描述必要元信息齐全，不代表命令已运行、CI 已接通或角色宿主已通过验证。建议项目标识和分支约定也不证明既有 CI / 部署映射。所有仓库方案在写入前收集，取消、并发修改、冲突及不安全路径继续保留原数据并停止。/ Initialization may finish while pending project facts keep execution BLOCKED. STATIC_OK concerns required metadata only, not executed commands, connected CI or verified hosts. Suggested IDs/conventions are not verified deployment mappings. Gather choices before writes and preserve cancellation/race/conflict/path guards.
 
-同一个 API Token 通过子进程环境同时提供给 CLI 与 Python，无需重复浏览器登录或把 Token 传入 argv。`run` 检测到终端时自动隐藏输入缺失的 Token，保存前验证本地文件未被跟踪且被 Git 忽略；地址与已有字段保留，环境变量优先。非终端环境缺少配置时退出，不等待输入。API 设置在 `scripts/multica-sync/config.local.json`，非凭据选择在 `scripts/multica-sync/setup.local.json`，均只留本机。损坏配置不自动清空，身份失效不自动换目标，默认不修改调用者环境、PATH 或 CLI 默认区。/ Share one Token through child environments, without repeated browser login or credential argv. Terminal run automatically prompts for a missing Token; unattended runs exit instead of waiting. Verify ignore/tracking before persistence. Keep API settings and nonsecret selections in the two local files; preserve corrupt data and stale identities rather than resetting or retargeting. Caller environment, PATH and CLI default remain unchanged.
+同一个 API Token 通过子进程环境同时提供给 CLI 与 Python，无需重复浏览器登录或把 Token 传入 argv。`run` 检测到终端时自动隐藏输入缺失的 Token，保存前验证本地文件未被跟踪且被 Git 忽略；地址与已有字段保留，环境变量优先。非终端环境缺少配置时退出，不等待输入。API 设置在 `.cache/config.local.json`，非凭据选择在 `.cache/setup.local.json`，均只留本机。损坏配置不自动清空，身份失效不自动换目标，默认不修改调用者环境、PATH 或 CLI 默认区。/ Share one Token through child environments, without repeated browser login or credential argv. Terminal run automatically prompts for a missing Token; unattended runs exit instead of waiting. Verify ignore/tracking before persistence. Keep API settings and nonsecret selections in the two local files; preserve corrupt data and stale identities rather than resetting or retargeting. Caller environment, PATH and CLI default remain unchanged.
 
 选择缓存会在连接与目标预检完成、项目上下文和连接设置保存后、Starter 建队前写入；之后建队或桥接接口失败，重跑仍复用仓库、工作区、runtime 和选项，不重复选择。尚未解决的必需项目事实仍按默认流程询问，完整上下文则零提问。每次重新核验目标，失效时停止而非换目标；缓存不代表初始化成功。旧版失败时未写入的选择须再选一次。/ Save validated selections after connection/target preflight and context/connection persistence, before Starter bootstrap. Later failures retain repos, workspaces, runtime and options without repeated selection. Unresolved required project facts still prompt; complete context does not. Revalidate targets without retargeting; cache does not prove setup success. Choices never saved by an older failed run must be selected once again.
 
-统一入口始终安装所选开发队（默认 DevSquad；reviewed 为 DevReviewSquad）与 BugfixSquad，与桥接开关无关；独立 `launch.py` 仍每次选择一个 Starter。成功后按当前桥接与显式服务启动选项，给出桥接配置、daemon/桥接启动、指定任务 opt-in 和状态命令；默认不启动服务、不接入任务。窄终端中的命令也保持单行。/ The unified entry always installs the selected development Squad (DevSquad by default, DevReviewSquad for reviewed) and BugfixSquad regardless of bridging; standalone launch still selects one Starter per invocation. Success prints bridge configuration, daemon/bridge startup, task opt-in and status commands according to current bridge and explicit startup choices. No service or task starts by default; commands stay on one line even in narrow terminals.
+统一入口始终安装所选开发队（默认 DevSquad；reviewed 为 DevReviewSquad）与 BugfixSquad，与桥接开关无关；独立 `launch.py` 仍每次选择一个 Starter。成功后按当前模式给出日常说明：独立模式在同区建单分配，不需要桥接 / opt-in；关联模式优先复用 runtime，仅启动桥接、逐条接入任务，并提供状态 / 停止命令。原生 daemon 的登录与启动单独标为可选，检查与更新按需执行；不需每天重跑初始化，也不自动启动服务或接入任务。窄终端中的命令也保持单行。/ The unified entry always installs the selected development Squad (DevSquad by default, DevReviewSquad for reviewed) and BugfixSquad regardless of bridging; standalone launch still selects one Starter per invocation. Success prints mode-specific daily instructions: independent same-workspace intake without bridge/opt-in; linked-mode runtime reuse, bridge-only startup, per-task enrollment and status/stop. Separate native-daemon login/startup is optional; inspection/updates are on demand without daily setup or automatic services/intake. Commands stay on one line even in narrow terminals. See [daily use](../../QUICK-START.en.md#after-setup-daily-use).
 
-初始化成功不代表开工核验通过：项目草稿仍可能有必需待补项；平台连通性、daemon 是否监视目标区、模型授权与每个角色实际技能隔离仍为待核验。`StartDaemon` 只说明启动进程，不能由 running/online 推断真实执行能力；保留 G0/G4 和独立评审。完整过程与自动化边界见[中文快速上手](../../quick-start.md) / [English quick start](../../quick-start.en.md)。/ Initialization does not establish readiness. Context gaps, platform connectivity, daemon workspace monitoring, model authentication and per-role isolation need actual verification. Starting a process or seeing online does not prove execution capability; preserve normal gates.
+初始化成功不代表开工核验通过：项目草稿仍可能有必需待补项；平台连通性、daemon 是否监视目标区、模型授权与每个角色实际技能隔离仍为待核验。`StartDaemon` 只说明启动进程，不能由 running/online 推断真实执行能力；保留 G0/G4 和独立评审。完整过程与自动化边界见[中文快速上手](../../QUICK-START.md) / [English quick start](../../QUICK-START.en.md)。/ Initialization does not establish readiness. Context gaps, platform connectivity, daemon workspace monitoring, model authentication and per-role isolation need actual verification. Starting a process or seeing online does not prove execution capability; preserve normal gates.
 
 宿主预检自动核对所选工作区 / runtime / daemon 的准确身份、所选小队角色的必需技能与边界，并请求 runtime 用户级技能清单。区分清单完成、不支持、失败与超时；其覆盖不含仓库、插件、内置技能或实际任务全量证据。预检保留全部技能、日常 Codex 配置和 Agent 参数，不调用开关、不启动或切换服务。G0 等待实现前人工确认范围；G4 在交付后人工验收。/ Host preflight checks exact workspace/runtime/daemon identities, selected-role skills/boundaries and runtime user-skill inventory. Distinguish completion, unsupported, failure and timeout; inventory excludes repository/plugin/bundled/actual-task coverage. Preserve every skill, daily Codex configuration and Agent arguments; send no toggles and start/switch no services. G0 is human scope approval before implementation; G4 is human acceptance after delivery.
 
-结果保存到 Git 忽略的 `scripts/multica-sync/preflight.local.json`，仅含受控状态、计数和身份指纹，不保存原始 Agent、HTTP、宿主配置或凭据。预览不写报告，也不新建 inventory 请求；实际任务尚未观测时如实保留缺口。/ Save controlled statuses, counts and identity fingerprints in the git-ignored preflight.local.json, never raw Agent/HTTP/host configuration or credentials. Preview writes no report and creates no inventory request; unobserved actual tasks remain explicit evidence gaps.
+宿主技能清单的 `local-skills` 请求 ID 与 workspace/runtime 等实体 ID 分开校验：真实 API 返回 32 位无连字符 UUID，也兼容 36 位带连字符 UUID；轮询 URL 使用服务端返回的原始字符串，不能先格式化为另一种 UUID 表示。仅接受非零 UUID 的这两种形式；空值、URN、花括号、路径、query、fragment 和编码分隔符均拒绝。每次轮询仍须匹配原请求 ID 与目标 runtime，异常响应不得记为成功的空清单。 / Validate local-skills request IDs separately from workspace/runtime entity IDs. The live API returns compact 32-hex UUIDs; canonical 36-character UUIDs also remain supported. Preserve the exact server-returned string in the polling URL instead of formatting it into another UUID representation. Accept only these two nonzero UUID forms; reject empty values, URNs, braces, paths, queries, fragments and encoded separators. Every poll must still match the original request and target runtime; malformed responses must not become successful empty inventories.
+
+结果保存到 Git 忽略的 `.cache/preflight.local.json`，仅含受控状态、计数和身份指纹，不保存原始 Agent、HTTP、宿主配置或凭据。预览不写报告，也不新建 inventory 请求；实际任务尚未观测时如实保留缺口。/ Save controlled statuses, counts and identity fingerprints in the git-ignored preflight.local.json, never raw Agent/HTTP/host configuration or credentials. Preview writes no report and creates no inventory request; unobserved actual tasks remain explicit evidence gaps.
 
 `status/stop` 仅本地操作，不加载 API 凭据；`start` 复用已运行桥接。接入任务只接受未指派或已属于配置成员、处于 todo/in_progress 的团队任务；先核验配置成员和身份，再按需创建/复用标签、用 --no-start 指派，最后添加标签并回读，不改状态、不抢任务。远端调用无事务，失败报告已有完成阶段，不自动回滚或删状态。/ Status and stop stay local; start reuses a running bridge. Opt-in validates configured membership and active task ownership, ensures the label, assigns without starting, and labels last with read-back. No status changes or task stealing; completed stages remain on partial failure.
 
 为什么有效：统一入口只串联已经存在的脚本，固定一次选择并复用；常见失败是缺少工具或授权 runtime、过期 Token、歧义/失效身份、自定义参数冲突与旧版路由配置。预览不会为这些情况偷偷安装、登录或换目标。/ Why it works: compose existing scripts around one validated selection. Common failures are missing tools or authorized runtimes, expired Tokens, ambiguous/stale identities, custom argument conflicts and legacy routes; preview never installs, logs in or silently changes targets.
+
+## 清理参数 / Cleanup flags
+
+根入口支持 `--cleanup`（清理配置执行区中本入口创建的 Squad / Agent / Skill，含旧版本）与 `--cleancache`（重置本地连接凭据、选择 / 预检及桥接配置），默认只读；`--mode run` 执行，终端确认或非交互 `--yes`。可组合使用，远端失败保留连接配置与缓存。/ The root entry supports --cleanup for workspace resources created by this entry, including older versions, and --cleancache to reset saved connection credentials, selection/preflight and bridge configuration. Default read-only; execute with --mode run, terminal confirmation or unattended --yes. Combine flags; remote failure preserves local connection settings and caches.
+
+统一入口 run 在创建前保存 pending 记录，成功响应后立即把 ID 写入 Git 忽略的 `setup-owned.local.json`（按 API 来源 / 工作区分组）；更新和复用不登记新建，独立脚本默认不记录。缺记录时自动结合配置名称、模板正文、绑定、成员 / Leader 和受管标记恢复旧资源候选，含旧名称后缀与混合配置；只同名无佐证不入选。历史创建 / 复用无法完全还原，预览标注 `[legacy]`，正常确认即授权这些候选 ID；确认后先保存恢复记录与指纹，再清理。未知创建结果、依据变化、无关引用或桥接运行仍阻塞；逐项回读并保存失败进度。/ Unified run journals pending creations and returned IDs immediately by API/workspace; updates/reuse are not creations and standalone helpers do not track by default. Missing receipts trigger legacy candidate recovery using configured names, templates, bindings, membership/Leader links and ownership markers, including old suffixes and mixed journals. Names alone do not qualify. Historical creation/reuse remains uncertain: preview marks [legacy], normal confirmation authorizes those IDs, then saves recovered records/fingerprints before deletion. Uncertain creations, changed evidence, unrelated references or running bridges still block; read back and preserve per-item progress.
+
+全部默认本地配置与状态统一在根目录 `.cache/`：连接 `config.local.json`、桥接 `bridge.local.json`、创建记录 `setup-owned.local.json`、可选自定义 `squad-bootstrap.json`、`issue-intake/` 建单恢复与 `bridge.local.runtime/` 映射 / 日志。旧位置只读兼容，写入配置时迁移并核对冲突、并发和链接；活动旧桥接 / 建单阻止迁移，任务身份与进度保持不变。源码样例仍在 scripts；显式配置 / 输出路径按调用者指定。/ All default local config/state lives in root .cache/: connection config.local.json, bridge bridge.local.json, ownership setup-owned.local.json, optional custom squad-bootstrap.json, intake recovery issue-intake/ and bridge mappings/logs bridge.local.runtime/. Read legacy locations without writes and migrate during configuration with conflict/concurrency/link checks. Active legacy operations block migration, preserving task identity/progress. Source examples stay in scripts; explicit config/output paths follow caller choices.
+
+本地重置删除 `.cache/` 的连接 / 环境、自定义建队、选择 / 预检与桥接配置及旧位置残留，支持损坏 JSON；旧映射与桥接配置转存到 `.cache/config.reset-<id>.runtime/`。运行中的桥接须先 stop；保留创建记录、Issue 恢复、日志 / 历史备份、宿主 / 产品文件和原生 CLI 登录，不递归删除整个 `.cache`。父终端环境变量仍生效，下次 run 从头设置。见[中文快速上手](../../QUICK-START.md#清理设置资源与缓存) / [English quick start](../../QUICK-START.en.md#clean-setup-resources-and-caches)。/ Local reset removes .cache connection/environment, custom bootstrap, selection/preflight and bridge configuration plus legacy remnants, tolerating corrupt JSON. Archive old bridge mappings/config to .cache/config.reset-<id>.runtime/. Stop active bridging first. Keep receipts, intake recovery, logs/backups, host/product files and native CLI login; never recursively erase .cache. Parent-terminal variables still apply and the next run starts fresh; see quick starts.
 
 ## 项目初始化与开工检查 / Project setup and readiness
 
@@ -114,7 +130,7 @@ Python 3.11+ 使用内置 `tomllib` 校验 `pyproject.toml` 并读取真实 pyte
 
 先运行 `python scripts/multica-login.py --workspace "your-workspace-slug"` 选择 CLI 默认工作区。`scripts/multica-sync/launch.py` 启动时通过 `multica workspace get --output json` 读取当前工作区，将同一 UUID 固定用于 Python 建队和 CLI 参数设置，不再从本地 `workspace` 或 `MULTICA_WORKSPACE` 选择目标。CLI 自身的 `MULTICA_WORKSPACE_ID` 环境变量仍按其规则优先于 profile 默认值。未配置有效工作区时会在建队前停止。/ Select the default CLI workspace with the login script first. The launcher reads the current CLI workspace once and passes the same UUID to bootstrap and argument setup, ignoring the old local workspace selector. The CLI's own workspace-ID environment override retains precedence over its profile default. An unavailable or invalid workspace stops the launcher before bootstrap.
 
-API 认证仍通过 `MULTICA_API_TOKEN`、`MULTICA_API_URL`，或已被 Git 忽略的 `scripts/multica-sync/config.local.json` 提供。启动脚本可读取其中的 `api_token`，已有环境 Token 优先；Python 直接调用仍使用环境变量认证。/ Supply API connection settings through these environment variables or the git-ignored config below. The launcher reads `api_token` with environment-token precedence; direct Python calls still authenticate through environment variables.
+API 认证仍通过 `MULTICA_API_TOKEN`、`MULTICA_API_URL`，或已被 Git 忽略的 `.cache/config.local.json` 提供。启动脚本可读取其中的 `api_token`，已有环境 Token 优先；Python 直接调用仍使用环境变量认证。/ Supply API connection settings through these environment variables or the git-ignored config below. The launcher reads `api_token` with environment-token precedence; direct Python calls still authenticate through environment variables.
 
 Python 同步客户端按工作区参数选择请求头：UUID 使用 `X-Workspace-ID`，slug 使用 `X-Workspace-Slug`。将 UUID 放进 slug 请求头会导致工作区查询返回 404，即使原生 CLI 认证和工作区查询成功；修正后可重跑原命令，已有资源按名称复用。/ The Python sync client sends UUIDs in `X-Workspace-ID` and slugs in `X-Workspace-Slug`. A UUID in the slug header causes workspace lookup to return 404 even when native CLI authentication and discovery succeed; rerun the original command after the fix to reuse existing resources by name.
 
@@ -132,28 +148,28 @@ python scripts/multica-sync/launch.py --starter bug-fix                         
 python scripts/multica-sync/launch.py --starter software-development-reviewed --mode run  # 实际同步 / synchronize
 ```
 
-使用 Codex 时可增加 `--agent codex`：/ For Codex, add `--agent codex`:
+Codex 参数自动随建队设置，以下兼容命令仍可使用：/ Codex arguments are configured during bootstrap; these compatibility commands still work:
 
 ```sh
 python scripts/multica-sync/launch.py --agent codex           # 建队与参数预检查 / preview
 python scripts/multica-sync/launch.py --agent codex --mode run # 同步后设置参数 / sync and configure
 ```
 
-启动脚本使用相同的 API 地址、Token 和工作区配置，在建队成功后为该工作区中使用 Codex runtime 的 Agent 设置 `-c sandbox_mode="danger-full-access" -c approval_policy="never"`；Instructions 带 `MULTICA_BRIDGE_INTERFACE_V1` 标记的接口自动跳过并保留已有参数。其他 runtime 不修改；省略 `--agent` 时只建队。默认 `dry-run` 只预检查现有 Agent；`--mode run` 才备份、更新和回读验证，新建 Agent 在此时一起处理；全部被跳过时不写空备份。其他不同的非空参数会中止，避免覆盖。/ The launcher uses the same connection and workspace, then configures Codex-runtime agents while skipping marked owned interfaces and preserving their arguments. Other runtimes remain unchanged. Dry-run preflights; run backs up, updates and verifies eligible agents, without empty backups when all are skipped. Other conflicting nonempty arguments stop the update.
+建队的 `run` 会直接写入目标 Codex Agent 的 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`。新建时随创建请求发送；已有参数为 null / 空数组时补齐；已有非空自定义参数逐项保留。创建 / 补齐后读取 Agent，核对身份、runtime 和完整参数数组，失败即停止；不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。无需额外传 `--agent codex`，该参数仅保留命令兼容。宿主 Codex 配置、技能和只读预检不变。 / Bootstrap `run` writes the target Codex Agent field `custom_args` directly: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`. New Agents receive it in the create request; null/empty arguments are filled, while existing nonempty custom arguments are preserved token for token. Read back identity, runtime and the complete argument array after creation/filling and stop on failure. Other workspace Agents are never swept. Dry-run only previews. `--agent codex` is now a compatibility option, not a prerequisite. Host Codex settings, skills and read-only preflight remain unchanged.
 
-CLI 优先使用 `--cli-path` 或 `MULTICA_CLI_PATH`，否则查找 PATH；Windows 还查找 Desktop 附带 CLI。备份写入 `scripts/multica-sync/agent-args-backup-*.json`，已被 Git 忽略。/ CLI lookup uses the explicit path or environment setting first, then PATH and, on Windows, the Desktop bundle. Argument backups are git-ignored in the sync directory.
+CLI 优先使用 `--cli-path` 或 `MULTICA_CLI_PATH`，否则查找 PATH；Windows 还查找 Desktop 附带 CLI。新流程不覆盖非空参数，因此不再生成参数覆盖备份；历史 `agent-args-backup-*.json` 保留并继续 Git 忽略。/ CLI lookup uses the explicit path/environment first, then PATH and the Windows Desktop bundle. Nonempty arguments are never replaced, so new overwrite backups are unnecessary; historical argument backups remain preserved and git-ignored.
 
 `scripts/multica-sync/launch.py` 也支持 `--python-path` 选择 Python 可执行文件和 `--runtime` 显式传递 runtime ID，统一入口会自动传递两者；省略时保留原有默认行为。/ The launcher also accepts PythonPath and Runtime overrides; unified setup forwards both, while omission preserves existing defaults.
 
 | Starter | 默认小队名 / Default squad name | 成员 / Members |
 | --- | --- | --- |
-| `software-development` | `DevSquad [software-development]` | 9：常规角色 + 通用 Reviewer / regular roles + general Reviewer |
-| `software-development-reviewed` | `DevReviewSquad [software-development-reviewed]` | 15：上述角色 + 6 位专职 Reviewer / above + 6 dedicated Reviewers |
-| `bug-fix` | `BugfixSquad [bug-fix]` | 5：Leader / FrontendDev / BackendDev / Tester / Reviewer |
+| `software-development` | `DevSquad` | 9：常规角色 + 通用 Reviewer / regular roles + general Reviewer |
+| `software-development-reviewed` | `DevReviewSquad` | 15：上述角色 + 6 位专职 Reviewer / above + 6 dedicated Reviewers |
+| `bug-fix` | `BugfixSquad` | 5：Leader / FrontendDev / BackendDev / Tester / Reviewer |
 
-选择 Starter 会同时切换小队指令、成员和对应技能。默认配置按上表区分小队用途；自定义的配置名称仍使用 `<配置的小队名> [<starter>]`。已有 Agent 按名称复用，不会因切换 Starter 重复创建。/ Selecting a Starter switches instructions, members and their skills together. Default names distinguish each workflow as above; custom names retain the `<configured squad name> [<starter>]` format. Existing agents are reused by name across Starters.
+选择 Starter 会同时切换小队指令、成员和对应技能。默认配置按上表区分小队用途；自定义的配置名称保持原样，不再自动追加 Starter 后缀。已有 Agent 按名称复用，不会因切换 Starter 重复创建。/ Selecting a Starter switches instructions, members and their skills together. Default names distinguish each workflow as above; custom names are preserved without an automatic Starter suffix. Existing agents are reused by name across Starters.
 
-仅按当前完整名称创建或复用小队；不识别、迁移、重命名或删除旧名称的小队。/ Create or reuse squads by their current full names only; legacy names are not matched, migrated, renamed or deleted.
+建队仅按当前完整名称创建或复用，不迁移或重命名旧小队；显式 `--cleanup` 可核验并清理旧名称后缀的资源。/ Bootstrap creates/reuses current names without migrating or renaming old Squads; explicit --cleanup may corroborate and clean resources with historical suffixes.
 
 `scripts/multica-sync/launch.py` 使用示例配置；Python 入口也支持 `--starter`，可与自定义 `--config` 组合，配置须包含该 Starter 所需的成员定义。未传 `--starter` 时保留原配置及小队名称。/ The launcher uses the example config. Python also accepts `--starter` with a custom `--config` containing the required member definitions. Omitting `--starter` preserves the original config and squad name.
 
@@ -181,18 +197,19 @@ python bootstrap_squad.py --workspace <workspace-slug>             # 再执行
 想改角色或挂载时，复制一份配置再改：
 
 ```sh
-cp squad-bootstrap.example.json squad-bootstrap.json
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json
+mkdir -p ../../.cache
+cp squad-bootstrap.example.json ../../.cache/squad-bootstrap.json
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json
 ```
 
 常用变体 / variants：
 
 ```sh
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --sync-skills all
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json --sync-skills all
 python bootstrap_squad.py --workspace <workspace-slug> --starter bug-fix --dry-run
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --bind-mode replace
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --only tester
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json --write-mapping agent-mapping.json
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json --bind-mode replace
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json --only tester
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json --write-mapping ../../.cache/agent-mapping.json
 ```
 
 | 常用参数 | 说明 |
@@ -282,8 +299,11 @@ python clone_squad.py ... --update-skills --update-agents --update-squad
 | `sync_agents.py` | `templates/zh_CN/agents/*.md` → `PUT /api/agents/{id}`；`--squad` 按 role 自动映射 |
 | `list_squad_skills.py` | 列出小队 agent 及其已绑定 skills |
 | `squad_mapping.py` | role → 模板 stem 的映射（被 `sync_agents.py` 使用） |
+| `agent_args.py` | 目标 Agent 参数校验、默认值与回读 / scoped argument defaults, preservation and read-back |
 | `multica_client.py` | 极简 REST 客户端（仅标准库） |
 | `repo_paths.py` | 模板路径解析（`templates/zh_CN` 优先，兼容平铺布局） |
+
+技能打包排除 `.env*`、真实 `*.local.*`、runtime 目录、依赖目录和链接文件；保留非隐藏的 `*.example` 占位模板。Git 忽略和上传过滤独立执行，不能以 Git 忽略代替上传保护。配置引用的必需技能必须可从本地模板或有效远端包解析，否则 BLOCKED 并非成功跳过。显式 `--token` 在认证校验前生效，仍推荐环境变量以避免凭据进入命令历史。/ Packaging excludes real local credentials, runtime/dependency directories and symlinks while retaining nonhidden example placeholders. Git ignore and upload filtering are separate controls. Required skills must resolve from templates or valid remote packages; missing ones block rather than succeed with SKIP. Explicit --token is applied before authentication validation; prefer environment variables to keep credentials out of shell history.
 
 ## 路径与多语言 / Paths & i18n
 

@@ -151,6 +151,7 @@ class LaunchTests(unittest.TestCase):
         self.sync_dir = self.folder / "repo/scripts/multica-sync"
         self.sync_dir.mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/multica-sync/launch.py", self.sync_dir / "launch.py")
+        shutil.copyfile(ROOT / "scripts/multica-sync/local_state.py", self.sync_dir / "local_state.py")
         (self.sync_dir / "config.local.json").write_text(json.dumps({
             "base_url": "https://fixture.example.com", "api_token": "FIXTURE_TOKEN"
         }), encoding="utf-8")
@@ -214,26 +215,14 @@ finally:
     def updates(self):
         return [call for call in self.calls() if "update" in call]
 
-    def test_codex_quotes_workspace_filter_backup_and_idempotency(self):
+    def test_codex_setup_is_delegated_to_bootstrap_without_workspace_sweep(self):
         result = self.run_launch()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("设计师", result.stdout)
-        self.assertEqual(self.calls()[0], ["workspace", "get", "--output", "json"])
+        self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
         bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
         self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
-        self.assertEqual({call[4] for call in self.updates()}, {"a", "b"})
-        for call in self.updates():
-            self.assertEqual(call[:2], ["--workspace-id", WORKSPACE])
-            self.assertEqual(json.loads(call[call.index("--custom-args") + 1]), WANTED)
-        state = json.loads(self.state_path.read_text())
-        self.assertEqual(state["a"], WANTED)
-        self.assertEqual(state["b"], WANTED)
-        self.assertEqual(state["c"], ["--keep"])
-        backup = next(self.sync_dir.glob("agent-args-backup-*.json")).read_text(encoding="utf-8-sig")
-        self.assertNotIn("mcp_config", backup)
-        self.assertNotIn("DO_NOT_LEAK_RECORD", backup)
-        self.assertEqual(self.run_launch(reset=False).returncode, 0)
-        self.assertEqual(len(self.updates()), 2)
+        self.assertFalse(self.updates())
+        self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
 
     def test_plain_launch_and_other_agent_reuse_cli_workspace(self):
         for agent in (None, "claude"):
@@ -254,16 +243,15 @@ finally:
         self.assertEqual(Path(bootstrap['python']).resolve(), Path(sys.executable).resolve())
         self.assertEqual(bootstrap['argv'][bootstrap['argv'].index('--runtime') + 1], 'selected-runtime')
 
-    def test_owned_interface_arguments_are_preserved_and_empty_backup_is_avoided(self):
-        result = self.run_launch(mode='interface')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([call[4] for call in self.updates()], ['b'])
-        self.assertEqual(json.loads(self.state_path.read_text())['a'], [])
-        backup_count = len(list(self.sync_dir.glob('agent-args-backup-*.json')))
-        result = self.run_launch(mode='interface_only')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('No eligible', result.stdout)
-        self.assertEqual(len(list(self.sync_dir.glob('agent-args-backup-*.json'))), backup_count)
+    def test_launcher_does_not_touch_existing_or_interface_arguments(self):
+        for mode in ('interface', 'interface_only', 'conflict', 'concurrent'):
+            with self.subTest(mode=mode):
+                result = self.run_launch(mode=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(self.updates())
+                state = json.loads(self.state_path.read_text())
+                self.assertEqual(state['a'], [])
+                self.assertEqual(state['b'], ['--custom'] if mode == 'conflict' else None)
 
     def test_dry_run_only_preflights_and_never_changes_arguments(self):
         result = self.run_launch(launch_mode="dry-run")
@@ -287,17 +275,8 @@ finally:
         self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
         self.assertEqual(self.calls()[0], ["workspace", "get", "--output", "json"])
 
-    def test_empty_and_single_agent_arrays(self):
-        for mode, count in (("empty", 0), ("single", 1)):
-            with self.subTest(mode=mode):
-                (self.folder / "calls.jsonl").unlink(missing_ok=True)
-                result = self.run_launch(mode)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(self.updates()), count)
-
     def test_errors_stop_before_updates_and_do_not_dump_records(self):
-        for mode in ("bootstrap_failed", "invalid_workspace", "no_workspace",
-                     "invalid_json", "conflict", "concurrent", "runtime_changed", "backup_failed", "interface_race"):
+        for mode in ("bootstrap_failed", "invalid_workspace", "no_workspace"):
             with self.subTest(mode=mode):
                 (self.folder / "calls.jsonl").unlink(missing_ok=True)
                 result = self.run_launch(mode)
@@ -306,15 +285,6 @@ finally:
                 self.assertNotIn("DO_NOT_LEAK_RECORD", result.stdout + result.stderr)
                 if mode in ("invalid_workspace", "no_workspace"):
                     self.assertFalse((self.folder / "bootstrap.json").exists())
-
-    def test_write_and_readback_failures_stop_remaining_agents(self):
-        for mode in ("update_failed", "bad_readback"):
-            with self.subTest(mode=mode):
-                (self.folder / "calls.jsonl").unlink(missing_ok=True)
-                result = self.run_launch(mode)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(len(self.updates()), 1)
-                self.assertEqual(self.updates()[0][4], "a")
 
     def test_plain_python_entry_needs_no_shell(self):
         result = self.run_launch(agent=None)

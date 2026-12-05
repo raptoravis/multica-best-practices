@@ -22,9 +22,8 @@ STARTER_STEMS = {
 
 
 def squad_name(base_name=None, starter=None):
-    """Preserve plain configured names and existing Starter display names."""
+    """Select concise Starter names while preserving custom configured names."""
     base_name = base_name or DEFAULT_SQUAD_NAME
     if starter is None:
         return base_name
-    display_name = STARTER_NAMES[starter] if base_name == DEFAULT_SQUAD_NAME else base_name
-    return "%s [%s]" % (display_name, starter)
+    return STARTER_NAMES[starter] if base_name == DEFAULT_SQUAD_NAME else base_name

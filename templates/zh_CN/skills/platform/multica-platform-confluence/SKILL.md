@@ -5,7 +5,6 @@ metadata:
   credentials:
     priority:
       - JIRA_USERNAME / JIRA_PASSWORD
-      - JIRA_USERNAME / JIRA_PASSWORD
       - CONFLUENCE_USER / CONFLUENCE_PASS
   landing:
     prd_parent_page_id: config confluence.default_parent_page_id
@@ -116,7 +115,7 @@ Unix：`bash scripts/confluence.sh create-page ...`
 - 凭据见 frontmatter；禁止打印密码。
 - 外部写入前确认 space、父 pageId、标题。
 - 优先 `python scripts/`，不要裸调 REST。
-- 与 JIRA 联调时确保 `multica-platform-jira` 可解析（`MULTICA_SKILLS_ROOT` 或同级 `templates/skills/`）。
+- 与 JIRA 联调时确保 `multica-platform-jira` 可解析（`MULTICA_SKILLS_ROOT` 或同级已挂载技能目录；仓库源码按 `templates/<lang>/skills/platform/` 分组）。
 
 ## Adapting To A New Team
 

@@ -3,6 +3,164 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.83 - 2026-12-05 · 全部本地配置与恢复数据集中 / Centralize local configuration and recovery
+
+### Changed / 变更
+
+- 本机连接 / 环境、桥接配置、创建记录、自定义建队、建单恢复与桥接运行目录 / 日志 / 重置备份统一默认位于根目录 `.cache/`，同步统一入口、API 客户端、launcher、bootstrap、桥接与建单脚本。源码样例继续保留在 scripts，显式配置 / 输出路径保持调用者语义。/ Default connection/environment, bridge configuration, creation receipts, custom bootstrap, intake recovery, bridge runtime/logs and reset backups to root .cache across the unified entry, API client, launcher, bootstrap, bridge and intake helper. Keep source examples in scripts and honor explicit caller-selected paths.
+- 旧位置只读兼容，写入时迁移配置及映射 / 日志 / 任务进度；拒绝链接、配置冲突、双状态目录、并发改动及活动旧桥接 / 建单，不通过重建任务重置恢复身份。cleancache 覆盖新旧配置，保留创建记录和恢复备份。同步中英文说明、技能、配置样例与隔离回归；真实迁移验收仍列入 ROADMAP。/ Read legacy locations without writes and migrate configuration, mappings/logs and task progress during explicit writes. Refuse links, configuration/dual-directory conflicts, races and active legacy operations rather than resetting recovery identity. Cleancache covers both configuration locations while retaining receipts/backups. Align bilingual docs/skills, source examples and isolated regressions; track live migration separately.
+
+## v0.0.82 - 2026-12-05 · 缓存集中到 .cache / Centralize caches under .cache
+
+### Changed / 变更
+
+- 选择缓存与预检报告统一写入模板库根目录 `.cache/setup.local.json` / `.cache/preflight.local.json`，加入目录级 Git 忽略，与调用目录无关。旧同步目录缓存继续只读兼容，run 在安全写入新文件并核对并发修改后移除旧副本；选择冲突停止，预览不创建目录或迁移文件。`cleancache` 同时清理新旧路径，连接配置、资源创建记录和桥接恢复位置保持独立。/ Write selections/preflight reports to repository-root .cache/setup.local.json and .cache/preflight.local.json with directory-level Git ignore, independent of caller cwd. Read legacy sync-directory caches without writes; run safely saves replacements and checks concurrency before retiring old copies. Conflicting selections stop and preview creates/migrates nothing. Cleancache covers both locations while connection settings, creation receipts and bridge recovery remain separate.
+- 同步中英文指南、结构图、宿主 skill、验证快照与迁移 / 重置回归；真实旧环境迁移仍在 ROADMAP 跟踪。/ Align bilingual guides, structure diagrams, host skill, validation snapshots and migration/reset regressions; track real older-environment migration separately in ROADMAP.
+
+## v0.0.81 - 2026-12-05 · 本地配置重置 / Local configuration reset
+
+### Changed / 变更
+
+- `cleancache` 现在一并删除已保存 API 地址 / Token 的连接配置、选择缓存、预检报告与活动桥接配置，让下次初始化从头配置。旧桥接映射与配置在启动 / 进程锁保护下转存到忽略的备份目录，避免孤立映射阻挡重新设置；桥接运行时拒绝重置，损坏 JSON 仍可离线处理。保留资源创建记录、日志、Issue 恢复、产品 / 宿主文件和原生 CLI 登录；父终端环境变量不变且仍会生效。/ Extend cleancache to delete saved API URL/Token connection settings, selections, preflight reports and active bridge config for fresh setup next time. Archive old bridge mappings/config under startup/process locks to avoid orphaned-state setup blocks; refuse reset while bridging runs and support corrupt JSON offline. Preserve creation receipts, logs, Issue recovery, product/host files and native CLI login; unchanged parent-terminal variables still apply.
+- 同步中英文 skill、入口帮助与使用说明，增加离线重置、桥接备份 / 锁、并发新增配置保护和首次配置重入回归；本次未清理真实本地配置或远端资源。/ Align bilingual skills, entry help and guides; add offline reset, bridge archival/locking, concurrently created configuration protection and fresh-setup reentry regressions, without resetting real local settings or remote resources.
+
+## v0.0.80 - 2026-12-05 · 宿主技能清单请求 ID 兼容 / Host inventory request ID compatibility
+
+### Changed / 变更
+
+- 修复真实 API 返回 32 位无连字符 UUID 时被宿主清单预检误判 INVALID_DATA，以及轮询客户端将请求键改写为 36 位形式的问题。请求 ID 仅接受 32 / 36 位非零 UUID，校验后保留原值；workspace/runtime 等实体身份规则不变。/ Fix INVALID_DATA for compact 32-hex inventory UUIDs and polling-client rewrites into hyphenated keys. Accept only compact/canonical nonzero request UUIDs and preserve the returned representation; entity identity rules remain unchanged.
+- 隔离 API 改为模拟 pending → completed、32 位请求键并拒绝错误轮询路径；补充原值传递、格式兼容、恶意输入和轮询身份变化回归，同步双语文档。真实服务已直接读回 COMPLETED 与 8 项清单；完整初始化复验及回归按实际结果记录。/ Model pending-to-completed compact-key polling in the isolated API, reject rewritten paths and cover representations, malicious input and changed identities. Align bilingual docs. Direct live observation returned COMPLETED with eight skills; record full-entry revalidation/regression separately from those facts.
+
+### Validation / 验证
+
+- Python 完整回归 455 项通过（初始化 / 同步 256、桥接 173、辅助与原生 CLI 双语回放 26），文档一致性、diff 空白和修改实现的 Python 3.9 语法检查通过。真实统一入口退出 0，持久化 inventory=COMPLETED、count=8；11 名 Codex Agent 参数、产品上下文和本机 Codex 配置未变，未运行模型任务、提交或推送。/ All 455 Python regressions passed (256 onboarding/sync, 173 bridge, 26 helpers/native bilingual CLI replay), plus documentation/whitespace/Python 3.9 grammar checks. The live unified entry exited 0 with persisted inventory COMPLETED/count 8; eleven Agent argument arrays, product context and local Codex settings stayed unchanged. No model task, commit or push.
+
+## v0.0.79 - 2026-12-05 · 无创建记录的旧资源清理 / Cleanup for pre-receipt installations
+
+### Changed / 变更
+
+- `cleanup` 不再因旧设置缺少创建记录而拒绝：自动结合配置名称、模板正文、技能绑定、小队成员 / Leader 与桥接受管标记恢复旧资源候选，兼容旧名称后缀、有依据的旧版正文、孤立技能与新旧混合清单。预览区分 `[legacy]` 及历史创建 / 复用的不确定性，正常确认或 `--yes` 即可清理，无需手工登记；确认后先保存恢复 ID 和正文 / 成员指纹，保留写前核验、共享引用保护、逐项回读及失败恢复。/ Recover legacy cleanup candidates without creation receipts through configured names, templates, skill bindings, Squad membership/Leader links and bridge markers, including old suffixes/prompts, orphan skills and mixed journals. Preview marks [legacy] and historical creation/reuse uncertainty; normal confirmation or --yes authorizes those IDs without manual enrollment. Persist recovered IDs/content/membership fingerprints before deletion and retain reference protection, read-back and resumable progress.
+- 同步中英文 skill、入口帮助与使用说明，补充无记录清理的原生 CLI 隔离 API 回归；真实工作区验收继续在 ROADMAP 跟踪。/ Align bilingual skills, entry help and guides; add native-CLI loopback API regression for pre-receipt cleanup, with live-workspace acceptance still tracked in ROADMAP.
+
+## v0.0.78 - 2026-12-05 · 设置资源与缓存清理 / Setup resource and cache cleanup
+
+### Added / 新增
+
+- `multica-setup` 增加 `cleanup` / `cleancache` 分支及统一入口 `--cleanup` / `--cleancache`，默认预览、显式 run 与确认后执行，支持组合；资源清理按 API / 工作区 / 创建返回 ID 清单进行，Squad / Agent 原生归档、Skill 删除，复用资源与无关引用受保护，逐项回读并保留失败进度。/ Add cleanup/cleancache skill branches and root flags with preview defaults, explicit run/confirmation and combination support. Scope resource cleanup by API/workspace/returned creation IDs, archive Squads/Agents and delete Skills, protect reused/shared resources and retain per-item verified progress on failure.
+- 缓存清理仅移除选择和预检 JSON，支持损坏缓存离线清除；保留凭据、创建清单、桥接配置 / 映射、Issue 恢复和产品 / 宿主文件。同步中英文 skill 与指南、离线回归和 CI；真实清理验收列入 ROADMAP。旧设置没有创建记录时不按同名推断归属。/ Clear only selection/preflight JSON offline even when corrupt, preserving credentials, ownership receipts, bridge configuration/maps, Issue recovery and product/host files. Align bilingual skills/guides, regressions and CI; track live acceptance in ROADMAP without inferring legacy ownership from names.
+
+## v0.0.77 - 2026-12-05 · Codex Agent 参数闭环与审查修复 / Verified Codex Agent arguments and review fixes
+
+### Changed / 变更
+
+- 建队直接设置目标 Codex Agent 的 `custom_args`，新建请求携带默认执行参数，空参数补齐后回读身份、runtime 与完整参数数组；保留已有非空自定义参数，取消 launcher 的工作区批量覆盖。桥接 Codex 接口使用相同默认参数并固定 runtime；预览和宿主预检保持只读。/ Bootstrap writes target Codex custom_args directly, includes execution defaults at creation and verifies identity/runtime/full argument read-back after filling empty values. Preserve nonempty custom arguments and remove the launcher workspace sweep. Codex interfaces use the same defaults and pin runtime; preview and host preflight remain read-only.
+- 真实本地凭据、runtime 数据与依赖目录不进入技能上传包；补齐 config.local.env 的 Git 忽略。必需技能缺失保持 BLOCKED；显式 --token 在认证校验前生效。桥接每轮和写前核验接口受管标记、权限、参数、固定 runtime 与受管建单技能正文。同步双语指南与隔离回归。/ Exclude real local credentials, runtime data and dependencies from packages; ignore config.local.env. Block missing required skills and apply explicit --token before auth validation. Recheck interface ownership/permissions/arguments/pinned runtime and owned intake content each cycle and before writes, with bilingual guides and isolated regressions.
+
+### Validation / 验证
+
+- 完整离线回归通过：Python 初始化 / 同步 238 项、桥接 173 项、辅助与原生 CLI 双语回放 26 项；中英文 Node 回归 36 项；文档一致性、diff 空白检查及修改实现的 Python 3.9 语法检查通过。未执行真实服务写入、模型任务、提交或推送。/ Full offline regression passed: 238 onboarding/sync, 173 bridge and 26 helper/native bilingual CLI Python checks; 36 bilingual Node checks; documentation consistency, diff whitespace and Python 3.9 grammar checks passed. No live-service writes, model tasks, commits or pushes.
+
+## v0.0.76 - 2026-12-05 · 设置到日常的完整流程 / Complete setup-to-daily flows
+
+### Changed / 变更
+
+- 中英文 QUICK-START 各收敛为两张完整流程图，独立 / 关联模式分别串联首次设置、日常与重启入口、runtime 准备、任务交付和按需维护；工作区关系并入图内分区，命令直接标注到对应步骤。移除分散的设置 / 关系 / 日常图，保留命令速查并同步 README 章节链接。/ Consolidate each quick start into two complete independent/linked flows covering initial setup, daily/reboot entry, runtime preparation, task delivery and on-demand maintenance. Merge workspace relationships into subgraphs and label commands on their steps, retaining command references and updating README anchors.
+
+## v0.0.75 - 2026-12-05 · 日常使用流程图 / Daily usage flowcharts
+
+### Added / 新增
+
+- 在中英文 QUICK-START 的日常使用部分分别加入独立 / 关联模式流程图，标明 runtime 准备、可选原生登录与 daemon、桥接状态 / 按需启动 / 逐任务 opt-in / 暂停，以及只读检查和按需更新命令；首次设置图也使用完整入口命令，避免误当日常步骤。/ Add independent/linked daily flowcharts with runtime preparation, optional native login/daemon, bridge status/start/enrollment/stop and on-demand inspection/update commands. Use full entry commands in initial-setup diagrams to distinguish setup from daily use.
+
+## v0.0.74 - 2026-12-05 · 设置后的日常使用说明 / Post-setup daily usage
+
+### Changed / 变更
+
+- 设置成功提示按独立 / 关联模式给出日常步骤、实际小队名与可复制命令，明确无需每日重跑初始化；关联模式优先仅启动桥接，任务逐条接入，并说明重启、状态、停止与按需检查 / 更新。原生 daemon 登录和启动单独标为可选，使用已发现 CLI 与安全 API 地址且不输出 Token；不自动执行提示中的命令。/ Print mode-specific daily steps, actual Squad names and copyable commands after setup, without daily initialization. Prefer bridge-only startup, per-task enrollment, reboot recovery, status/stop and on-demand inspection/updates. Separate optional native-daemon login/startup uses the discovered CLI and safe API origin without Tokens or automatic execution.
+- 同步中英文 QUICK-START、GET-STARTED、宿主引导与生命周期参考，更新隔离输出检查及原生命令回放。/ Align bilingual quick-start/getting-started, host/lifecycle guidance and isolated output/native-command replay checks.
+
+## v0.0.73 - 2026-12-05 · 本地回归边界与正文传递 / Local regression and description transport
+
+### Changed / 变更
+
+- 明确纯库 / CLI 本地回归与部署型 T3 的区别：范围已批准为无部署时可独立执行本地回归，G2.5 / 部署型 T3 记录有理由的 N/A；需要真实部署的范围仍保留门禁。同步 Tester、Squad 与中英文指南，并要求核对实际任务可写根。/ Distinguish library/CLI local regression from deployed T3, retaining real deployment gates when required and reasoned N/A for approved non-deployment scope. Align Tester, Squad and bilingual guides with actual writable-root checks.
+- 接口建单协议明确 Windows 优先使用工作目录内的 UTF-8 description file，stdin 仅用于字节编码可靠的调用。/ Prefer a UTF-8 description file inside the current run directory on Windows; use stdin only with reliable byte encoding.
+
+### Validation status / 验证状态
+
+- 本次真实联调由用户要求停止，未完成两路端到端验收，也未将 ROADMAP 的待验证项标为通过。保留已有改动与本地证据；Windows helper 1223、运行工具边界与后续闭环仍不能宣称已全部解除。/ The user stopped live validation before both end-to-end routes completed. Keep changes and local evidence without marking roadmap validation passed; Windows helper 1223, tool-environment boundaries and the remaining round trip are not established as resolved.
+
+## v0.0.72 - 2026-12-05 · 接口子任务统一建单 / Interface child intake
+
+### Changed / 变更
+
+- 受管接口必须调用 `multica-create-issue` 的 task-scoped 专用分支恢复 / 创建唯一执行子任务、按模板填写完整契约、精确分配并回读；保留固定父子映射、桥接执行派发与人工 G0/G4。桥接配置安装受管 skill 及三份模板、增量绑定并更新受管接口 Instructions；缺技能、同名非受管包或回读失败保持 BLOCKED。同步双语流程图、指南与隔离测试，真实模型两路调用继续在 ROADMAP 跟踪。/ Require the interface's task-scoped intake branch for templated unique-child recovery/creation, exact assignment and read-back, retaining fixed mappings, bridge dispatch and human gates. Setup provisions the owned skill/templates, adds its binding and updates owned Instructions; missing skill, unowned collisions or failed verification block. Align bilingual diagrams/guides and isolated regressions; track live model invocation separately.
+
+## v0.0.71 - 2026-12-05 · 快速上手文件名大写 / Uppercase quick-start filenames
+
+### Changed / 变更
+
+- 将 `quick-start.md` / `quick-start.en.md` 改为 `QUICK-START.md` / `QUICK-START.en.md`，同步 README、Starter、宿主 skill、方法文档、ROADMAP 与一致性检查引用；保留历史更新日志中的旧名。/ Rename both quick-start files to uppercase and align current repository references/checks while retaining historical names in dated changelog entries.
+
+## v0.0.70 - 2026-12-05 · 工作区模式图解 / Workspace mode diagrams
+
+### Added / 新增
+
+- 在中英文 quick-start 增加独立工作区与关联工作区的模式对照、设置 / 任务流程图及关系图，说明双队路由、runtime 与产品仓库、接口父子任务、显式启动 / 接入、人工 G0/G4 与完成回传条件。/ Add independent/linked workspace comparisons, setup/task flows and relationship diagrams to both quick starts, covering Squad routing, runtime/repository context, interface parent/child tasks, explicit startup/enrollment, human G0/G4 and completion-return conditions.
+
+## v0.0.69 - 2026-12-05 · 文档与配置一致性刷新 / Documentation and configuration refresh
+
+### Changed / 变更
+
+- 按当前模板、名册和建队实现刷新双语入口、Starter、技能索引、挂载矩阵与 ROADMAP：统一 29 个共享技能、9 / 15 / 5 角色、Leader Agent 要求和 G2.5 流程；明确英文附件缺口、辅助脚本配置默认与统一入口默认的区别。/ Refresh bilingual entry points, Starters, skill inventories, binding matrices and roadmap against current templates/rosters/bootstrap: align 29 shared skills, 9/15/5 roles, Leader Agent requirements and G2.5; disclose English attachment gaps and distinguish helper configuration from unified-entry defaults.
+- 修复失效章节锚点、重复更新日志版本号及平台凭据说明，历史迁移与验收记录明确保留其时间和范围。/ Fix a broken section anchor, duplicate changelog version and platform credential guidance; retain the dated scope of historical migration and acceptance records.
+
+- 修复技能脚本中被误译的模块 / shell 路径与缺失共享解析器依赖；解析器随各技能打包，支持平铺安装和按角色分组目录，明确根目录与歧义时报错。修正文档中的 Jira 子命令、Confluence 参数及环境变量示例。/ Repair mistranslated Python/shell imports and missing shared-resolver dependencies. Package resolvers with each calling skill, support flat/grouped layouts and fail on ambiguous names or invalid explicit roots. Correct Jira subcommands, Confluence arguments and environment examples.
+
+### Added / 新增
+
+- 增加离线文档一致性检查与 CI，核对本地链接和章节、双语入口、技能索引、配置绑定、Starter 名册与更新日志版本；仅检查仓库文件，不读取本地凭据或调用真实平台。/ Add offline documentation consistency checks and CI for local links/anchors, bilingual entry points, skill inventories, configured bindings, Starter rosters and changelog versions; inspect repository files without reading local credentials or contacting live platforms.
+
+### Pending / 待完成
+
+- 英文 skill 附件仍有历史差异（详见 ROADMAP），本次明确其可用范围，未将接口示例宣称为已随包提供的实现。实验性宿主 skills 与真实业务交付验证继续按 ROADMAP 跟踪。/ English skill attachments retain historical gaps tracked in ROADMAP. This change clarifies their scope rather than presenting interface examples as shipped implementations. Experimental host skills and live business-delivery validation remain tracked separately.
+
+## v0.0.68 - 2026-12-05 · 清理 BMAD 遗留 / Remove BMAD remnants
+
+### Removed / 移除
+
+- 移除版本控制中不再使用的 `_bmad/` 运行时、配置与桥接初始化的旧技能禁用参数兼容逻辑；受管接口仅接受空 runtime args，并同步中英文说明与回归。保留历史产物，本地旧渲染缓存加入忽略规则。/ Remove the unused tracked `_bmad/` runtime, configuration and legacy skill-disabling argument compatibility in interface setup. Owned interfaces now require empty runtime args; align bilingual docs and regressions, preserve historical output and ignore local legacy render caches.
+
+### Changed / 变更
+
+- 宿主预检与引导测试使用通用外部技能示例，保留所有现有技能和用户配置的只读保护。/ Use generic external-skill fixtures in host-preflight and onboarding tests while preserving read-only protection for existing skills and user configuration.
+
+## v0.0.67 - 2026-12-05 · 入门指南按语言拆分 / Separate getting-started guides
+
+### Changed / 变更
+
+- 将混排的入门指南拆为中文版 `GET-STARTED.md` 和英文版 `GET-STARTED.en.md`，保留设置与需求建单说明，增加文件间语言切换，并同步 README、Starter、快速上手、文档与路线图引用。/ Split the mixed-language guide into Chinese `GET-STARTED.md` and English `GET-STARTED.en.md`, preserving setup and Issue-intake instructions, adding language switchers and aligning README, Starter, quick-start, documentation and roadmap references.
+
+## v0.0.66 - 2026-12-05 · 自然语言需求建单 / Natural-language Issue intake
+
+### Added / 新增
+
+- 新增实验性宿主 skill `multica-create-issue`：从自然语言需求选择功能 / 评审 / Bug 模板，依据仓库事实整理范围与验收条件，仅询问关键未决事项，并创建 Issue、精确分配小队；同步英文、入门和文档入口。/ Add experimental host skill `multica-create-issue` for template-based natural-language feature/reviewed/Bug intake, evidenced scope/acceptance, minimal essential questions, Issue creation and exact Squad assignment, with English and documentation entry points.
+- 配套标准库脚本默认只读，复用初始化凭据，使用 UTF-8 正文、请求标记、忽略的恢复记录和写前回读；同区分配使用 `--no-start`，团队模式复用 v2 桥接 opt-in 并区分源任务接入与子任务分配。附隔离回归，真实建单列入 ROADMAP，不自动代签门禁、启动服务或执行模型。/ Add a read-only-by-default stdlib helper reusing setup credentials, UTF-8 bodies, request markers, ignored recovery state and fresh read-back. Direct assignment uses `--no-start`; team mode reuses v2 opt-in and distinguishes source enrollment from child assignment. Include isolated regressions and track live validation in ROADMAP without approving gates, starting services or executing models automatically.
+- Ubuntu / macOS 引导工作流覆盖宿主 skill 路径变更并执行需求建单隔离回归，不访问真实账号。/ Cover host-skill path changes and run isolated Issue-intake regressions in the Ubuntu/macOS guidance workflow without live accounts.
+
+## v0.0.65 - 2026-12-05 · 精简小队名称 / Shorter Squad names
+
+### Changed / 变更
+
+- 默认小队名简化为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`，不再自动追加 Starter 方括号后缀；自定义名称保持原样。同步安装、桥接查找、双语文档与测试；已有小队仍仅按当前名称精确匹配，不自动改名或迁移。/ Simplify default Squad names to `DevSquad`, `DevReviewSquad` and `BugfixSquad` without automatic bracketed Starter suffixes; preserve custom names. Align setup, bridge lookup, bilingual docs and tests; existing Squads still match current names exactly without automatic renaming or migration.
+
+## v0.0.64 - 2026-12-05 · 初始化后询问工作区关联 / Offer workspace association after setup
+
+### Changed / 变更
+
+- `multica-setup` 初始化完成后主动询问是否配置团队区到个人执行区的桥接；确认后发现目标并复用已有选择，暂不关联或已有经核验关联时避免重复询问。实际开工阻塞继续报告，关联不隐式启动服务或接入任务；同步英文、生命周期参考与用户入门说明。/ Have `multica-setup` offer team-to-private workspace association after initialization, discovering targets and reusing selections on confirmation, without repeated prompts after deferral or verified association. Retain execution blockers and separate service/task authorization; align English, lifecycle and user guides.
+
 ## v0.0.63 - 2026-12-05 · 最简用法前置 / Simplest usage first
 
 ### Changed / 变更

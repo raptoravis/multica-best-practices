@@ -7,9 +7,9 @@
 
 ## 流程
 
-首次完整配置可用[统一入口](../../../../quick-start.md#推荐统一入口) `python multica-setup.py --mode run`，默认建立开发/修复双队和产品上下文；需要共享工作区同步时按安装后的终端提示加 `--bridge` 配置接口。只同步本修复队则使用下面的独立命令。
+首次完整配置可用[统一入口](../../../../QUICK-START.md#推荐统一入口) `python multica-setup.py --mode run`，默认建立开发/修复双队和产品上下文；需要共享工作区同步时按安装后的终端提示加 `--bridge` 配置接口。只同步本修复队则使用下面的独立命令。
 
-需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill；它不加入本小队绑定，统一入口仍默认建立双队。见[使用入门](../../../../GET-STARTED.md#中文)。
+需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill；它不加入本小队绑定，统一入口仍默认建立双队。见[使用入门](../../../../GET-STARTED.md)。
 
 自动化首次配置与重复运行验收的范围见[统一入口验证](../../../../docs/zh_CN/onboarding-validation.md)。
 
@@ -17,9 +17,9 @@
 
 可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/bridge.py interface-setup` 预览，加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/bridge.py` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
 
-默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../quick-start.md#推荐统一入口)。
+默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 
-默认小队名：`BugfixSquad [bug-fix]`。
+默认小队名：`BugfixSquad`。
 
 ```text
 Bug Issue
@@ -74,6 +74,8 @@ Bug 的目标是「恢复正确行为」，不是「引入新能力」。多一�
 3. 把本目录 [`squad.md`](./squad.md) 复制到 Squad Instructions（覆盖默认编排）。
 4. 用 [`issue.md`](./issue.md) 创建 Bug Issue。
 5. 分配给 Squad。
+
+也可在模板库使用实验性宿主 skill `multica-create-issue`，描述异常、复现条件与期望行为，自动按 Bug 模板创建并分配修复队；默认不启动模型，保留 G0/G4。见[需求建单](../../../../GET-STARTED.md#4-描述需求自动创建任务)。
 
 ## 重要提醒
 

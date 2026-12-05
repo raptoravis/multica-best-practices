@@ -7,9 +7,11 @@ Template: [`templates/en_US/MULTICA.md`](../../templates/en_US/MULTICA.md) (unif
 
 Run `python multica-setup.py --mode run --output-lang en --language en_US` at this library's root to discover root and nested projects by manifests/configuration, fill reliable facts and ask only unresolved required fields. Discovery is not limited to directory names and excludes dependencies, build artifacts and links; it never executes product code or tests. Explicitly deferred facts remain PENDING without invented commands. Preserve valid declarations/notes; complete required context repeats without questions and stays byte-identical without new facts. New configuration can fill placeholders without an extra switch. The standalone helper retains read-only inspection/create-only defaults.
 
-Initialization may produce a pending draft; **actual execution must not treat PENDING as usable configuration**. Missing test paths/commands or necessary project facts keep Tester/Leader BLOCKED until completion and independent verification. Default identifiers and branch conventions also do not verify existing CI/deployment mappings. See [unified setup](../../quick-start.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
+Initialization may produce a pending draft; **actual execution must not treat PENDING as usable configuration**. Missing test paths/commands or necessary project facts keep Tester/Leader BLOCKED until completion and independent verification. Default identifiers and branch conventions also do not verify existing CI/deployment mappings. See [unified setup](../../QUICK-START.en.md#recommended-unified-setup) and [parameters](../../scripts/multica-sync/README.md#项目初始化与开工检查--project-setup-and-readiness).
 
 ---
+
+The actual run's writable roots must cover the product directory; path existence or bindings do not prove write access. An isolated integration may create an identical baseline inside the existing child's allowed working directory and explicitly update task context. Preserve originals and verify hashes/role access, without changing host sandbox settings, Agent arguments or daily configuration.
 
 ## 0. Path resolution (mandatory)
 

@@ -2,7 +2,9 @@
 
 English | [中文](../zh_CN/onboarding-validation.md)
 
-See the [quick start](../../quick-start.en.md) for normal onboarding. This page explains maintainer verification of first setup and repeated runs; it adds no user installation or configuration steps.
+See the [quick start](../../QUICK-START.en.md) for normal onboarding. This page explains maintainer verification of first setup and repeated runs; it adds no user installation or configuration steps.
+
+All default local configuration/state lives in root `.cache/`, covered by validation snapshots. Preview preserves legacy files without creating directories. Writes migrate connection settings, creation receipts, bridge mappings/logs and intake progress without changing task identities. Active legacy operations, configuration conflicts, dual state directories, concurrent edits or links stop migration; clearing mappings/recreating Issues is not a migration strategy. Explicit cleancache covers both configuration locations while retaining receipts and recovery backups.
 
 ## Automatic guidance regression (14 stages per language)
 
@@ -60,11 +62,15 @@ The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME
 
 Host-preflight regressions must cover exact identities, completed/empty/unsupported/timed-out inventories, member boundaries and skill gaps. Daily Codex configuration, skill switches and existing Agent arguments must stay unchanged. Preview creates no inventory request; user-level inventory cannot substitute for actual-task coverage, and G0/G4 are never approved automatically.
 
+Validate local-skills request IDs separately from workspace/runtime entity IDs. The live API returns compact 32-hex UUIDs; canonical 36-character UUIDs also remain supported. Preserve the exact server-returned string in the polling URL instead of formatting it into another UUID representation. Accept only these two nonzero UUID forms; reject empty values, URNs, braces, paths, queries, fragments and encoded separators. Every poll must still match the original request and target runtime; malformed responses must not become successful empty inventories.
+
+Live revalidation on 2026-12-05: unified --mode run exited 0 and the persisted inventory reported COMPLETED with eight observed skills. Arguments of the eleven observed Codex Agents, product MULTICA.md and local Codex configuration stayed unchanged. Actual-task evidence remains UNOBSERVED: this verifies requesting/polling/parsing and host inventory observation, without approving G0/G4 or proving task isolation.
+
 The masked Token must never appear in terminal output. Temporary API servers and subprocesses close on success or failure, and temporary files are removed. Successful jobs upload `macos-onboarding-evidence`, containing only actual platform, Python / CLI versions, verified revision, counts and file digests. It excludes credentials, real identities and local absolute paths.
 
 ## Evidence and scope
 
-### 2026-12-05: current quick-start replay
+### 2026-12-05: current QUICK-START replay
 
 This run tested the current uncommitted worktree using native CLI0.14.1, temporary repos/profiles and a loopback API. No production team task or daily configuration was changed.
 
@@ -73,7 +79,7 @@ This run tested the current uncommitted worktree using native CLI0.14.1, tempora
 | First initialization | Regular/bridge and known/pending POSIX terminal cases passed; two Squads, honest unknowns and write-free preview |
 | Cached repeat | Complete context required no input and preserved config/context bytes, identities and bindings; unresolved required facts still prompted |
 | Printed commands | Fourteen native-CLI stages passed in each output language, extracting actual commands; that runner intercepts daemon/bridge startup for preflight |
-| Native daemon prerequisite | An isolated profile with environment credentials but no saved native login failed startup with exit1; quick-start and hints now explain this prerequisite |
+| Native daemon prerequisite | An isolated profile with environment credentials but no saved native login failed startup with exit1; QUICK-START and hints now explain this prerequisite |
 | Dedicated service case | Actual daemon and bridge processes started, reused their processes on repeat, reported status and stopped in a disposable profile; saved login/provider availability were fixtures, and model operations were refused |
 | Task entry | Actual bridge lifecycle and native Issue creation/Squad-assignment requests passed; opt-in made exactly three required writes, repeated with zero writes and preserved todo status |
 

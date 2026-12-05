@@ -46,11 +46,13 @@ from repo_paths import agents_dir, resolve_template_file
 from sync_agents import extract_instructions
 from sync_skills import build_payload, collect_skill_dirs, index_skills_by_name
 from starter_names import DEVELOPMENT_STEMS, STARTER_NAMES, STARTER_STEMS, squad_name
+from agent_args import CODEX_ARGS, arguments, codex_runtime, read_agent, runtime_index, verify_or_fill
+import local_state
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = agents_dir()
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG = SCRIPT_DIR / "squad-bootstrap.json"
+DEFAULT_CONFIG = REPO_ROOT / '.cache/squad-bootstrap.json'
 EXAMPLE_CONFIG = SCRIPT_DIR / "squad-bootstrap.example.json"
 
 # A list endpoint may answer with a bare array or an envelope; accept both.
@@ -105,8 +107,9 @@ def resolve_config_path(requested: str | None) -> Path:
         if not path.is_file():
             raise MulticaError(f"Config not found: {path}")
         return path
-    if DEFAULT_CONFIG.is_file():
-        return DEFAULT_CONFIG
+    path = local_state.read_path(DEFAULT_CONFIG, SCRIPT_DIR / 'squad-bootstrap.json', REPO_ROOT)
+    if path.is_file():
+        return path
     if EXAMPLE_CONFIG.is_file():
         print(f"[INFO] {DEFAULT_CONFIG.name} not found; using {EXAMPLE_CONFIG.name}")
         return EXAMPLE_CONFIG
@@ -197,10 +200,16 @@ def ensure_skills(
     """Create/update the requested skills. Returns name -> skill id."""
     remote = index_skills_by_name(as_list(client.list_skills(workspace)))
     resolved: dict[str, str] = {}
+    missing = set(names) - templates.keys() - remote.keys()
+    if missing:
+        raise MulticaError('BLOCKED: required skill templates/remote skills are missing: ' + ', '.join(sorted(missing)))
     for name in sorted(set(names)):
         payload = templates.get(name)
         if payload is None:
-            print(f"[SKIP] skill {name}: no SKILL.md under templates/skills")
+            if not remote[name].get('id') or remote[name].get('archived_at'):
+                raise MulticaError(f'BLOCKED: required remote skill {name} is unavailable.')
+            resolved[name] = remote[name]['id']
+            print(f"[REUSE] skill {name}: remote package (no local template)")
             continue
         file_count = len(payload["files"])
         if dry_run:
@@ -228,6 +237,8 @@ def ensure_skills(
                 print(f"[CREATE] skill {name} ({skill_id or '?'} , {file_count} files)")
             if skill_id:
                 resolved[name] = skill_id
+            else:
+                raise MulticaError(f'BLOCKED: skill {name} creation returned no id.')
         except MulticaError as e:
             raise MulticaError(f"skill {name}: {e}") from e
     return resolved
@@ -245,16 +256,25 @@ def ensure_agents(
     """Create/update agents. Returns stem -> agent id."""
     defaults = config.get("defaults") or {}
     specs = [a for a in config["agents"] if not only or a["stem"] in only]
-    existing = {a.get("name", ""): a for a in as_list(client.list_agents(workspace))}
+    records = as_list(client.list_agents(workspace))
+    target_names = [spec.get('name') or spec['stem'] for spec in specs]
+    if len(set(target_names)) != len(target_names) or any(
+            sum(item.get('name') == name for item in records) > 1 for name in target_names):
+        raise MulticaError('BLOCKED: ambiguous target Agent names; no Agent arguments changed.')
+    existing = {a.get("name", ""): a for a in records}
     resolved: dict[str, str] = {}
+    for spec in specs:
+        missing = set(spec.get('skills', [])) - skill_ids.keys()
+        if missing:
+            raise MulticaError('BLOCKED: unresolved required skills: ' + ', '.join(sorted(missing)))
+    runtimes = runtime_index(client, workspace)
 
     for spec in specs:
         stem = spec["stem"]
         name = spec.get("name") or stem
         template_path = AGENTS_DIR / f"{stem}.md"
         if not template_path.is_file():
-            print(f"[SKIP] agent {stem}: template missing at {template_path}")
-            continue
+            raise MulticaError(f'BLOCKED: required Agent template missing: {stem}')
 
         try:
             instructions = read_instructions(template_path)
@@ -265,11 +285,17 @@ def ensure_agents(
 
         if name in existing:
             agent_id = existing[name]["id"]
+            snapshot = read_agent(client, workspace, agent_id, name)
+            is_codex = codex_runtime(runtimes, snapshot.get('runtime_id'), workspace)
             if dry_run:
                 print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
+                print(f"[DRY-RUN] custom_args {name}: " + ('preserve existing' if arguments(snapshot['custom_args'])
+                      else 'fill Codex defaults' if is_codex else 'preserve non-Codex arguments'))
             else:
                 try:
                     client.update_agent_instructions(workspace, agent_id, instructions)
+                    verify_or_fill(client, workspace, snapshot, CODEX_ARGS if is_codex else None)
+                    print(f"[VERIFIED] custom_args {name}: read-back verified; existing nonempty arguments preserved")
                     print(f"[UPDATE] agent {name} ({agent_id})")
                 except MulticaError as e:
                     raise MulticaError(f"agent {name}: {e}") from e
@@ -283,6 +309,12 @@ def ensure_agents(
                 "visibility": spec.get("visibility", defaults.get("visibility", "workspace")),
                 "skill_ids": desired,
             }
+            is_codex = codex_runtime(runtimes, body['runtime_id'], workspace)
+            desired_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
+            if not desired_args and is_codex:
+                desired_args = list(CODEX_ARGS)
+            if desired_args or is_codex:
+                body['custom_args'] = desired_args
             if dry_run:
                 print(
                     f"[DRY-RUN] agent {name}: create "
@@ -295,6 +327,13 @@ def ensure_agents(
                 try:
                     created = client.create_agent(workspace, body) or {}
                     agent_id = created.get("id") or ""
+                    if not agent_id:
+                        raise MulticaError('Agent creation returned no id; rediscover before retrying.')
+                    snapshot = read_agent(client, workspace, agent_id, name, body['runtime_id'])
+                    if arguments(snapshot['custom_args']) not in ([], desired_args):
+                        raise MulticaError('Created Agent custom_args differ; current arguments preserved.')
+                    verify_or_fill(client, workspace, snapshot, desired_args)
+                    print(f"[VERIFIED] custom_args {name}: create/fill read-back verified")
                     print(f"[CREATE] agent {name} ({agent_id or '?'})")
                 except MulticaError as e:
                     raise MulticaError(f"agent {name}: {e}") from e
@@ -472,7 +511,7 @@ def _bootstrap() -> int:
     parser.add_argument("--url", help="Multica base URL (or MULTICA_API_URL)")
     parser.add_argument(
         "--starter", choices=tuple(STARTER_STEMS),
-        help="Select workflow and members; append [starter] to the squad name (default: use config unchanged)",
+        help="Select workflow, members and default squad name; preserve custom names (default: use config unchanged)",
     )
     parser.add_argument("--token", help="API token (or MULTICA_API_TOKEN)")
     parser.add_argument("--runtime", help="Agent runtime_id for created agents (auto-detected)")
@@ -498,9 +537,7 @@ def _bootstrap() -> int:
         if args.starter:
             config = select_starter(config, args.starter)
         workspace = resolve_workspace(args.workspace)
-        client = MulticaClient.from_env(args.url)
-        if args.token:
-            client.token = args.token
+        client = MulticaClient.from_env(args.url, token=args.token)
     except (MulticaError, OSError, ValueError) as e:
         print(str(e), file=sys.stderr)
         return 1
@@ -541,7 +578,8 @@ def _bootstrap() -> int:
             print(f"[WARN] cannot list remote skills: {e}")
             remote = {}
         for name, skill in remote.items():
-            skill_ids.setdefault(name, skill["id"])
+            if skill.get('id') and not skill.get('archived_at'):
+                skill_ids.setdefault(name, skill["id"])
 
     # 2. Runtime (only needed when creating agents)
     runtime_id = ""

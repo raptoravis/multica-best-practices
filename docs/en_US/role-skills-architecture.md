@@ -3,7 +3,7 @@
 > This page answers one question: **should a capability be a Skill, part of Agent Instructions, or part of the Squad?**
 > And why platform URLs, credentials, and REST details **never appear in a role prompt**.
 
-It is the full argument behind the "three-layer model" in [artifact-conventions](./artifact-conventions.md), and the design rationale for the index in `templates/en_US/skills/README.md`.
+It extends the three artifact-landing layers in [artifact-conventions](./artifact-conventions.md) with independent review to explain the complete four-layer model and the rationale for the skill inventory.
 
 ---
 
@@ -14,6 +14,8 @@ These Squads may use only skills whose names start with `multica-` (`multica-*`)
 **Verify workflow boundaries separately from actual host evidence.** Squad Instructions reach only the Leader and cannot replace each member's boundary. Every shared role, including dedicated Reviewers and the optional interface agent, declares the restriction inside its copyable block; the Leader carries it into assignments. Missing required `multica-*` skills mean BLOCKED without installing skills or switching frameworks.
 
 Host preflight in unified setup is read-only: preserve daily Codex configuration, Agent arguments, skill switches and daemon state. All host skills remain available. Availability is not invocation and does not itself fail the check. Report higher-priority instructions that force another framework instead of bypassing them.
+
+The optional bridge interface must also bind and invoke the interface-child branch of `multica-create-issue`. Explicit bridge setup installs that package/templates; read-only host preflight checks its binding without installing or proving real invocation. It stays outside default development/fix Squads and the 29 shared skills below.
 
 Check scope and evidence:
 
@@ -96,7 +98,6 @@ Layering follows one principle: **things that change at different rates do not b
 | `multica-test-t2-coverage` | Tester | T2 coverage assessment (against T1 and the implementation diff) |
 | `multica-test-t3-ui-automation` | Tester | T3 UI automation (1 CASE = 1 test) |
 | `multica-test-t3-api-automation` | Tester | T3 API automation batch run |
-| `multica-verification` | Leader | Gatekeeping: is the evidence complete, do the ACs line up |
 
 
 ### Orchestration
@@ -135,6 +136,8 @@ Layering follows one principle: **things that change at different rates do not b
 | `multica-review-backend` | BackendReviewer | contract, error handling, compatibility |
 | `multica-review-test` | TestReviewer | case executability and coverage honesty |
 
+| `multica-verification` | Leader | Independent generic gate: complete evidence and AC alignment |
+
 ### Tooling
 
 | Skill | Purpose |
@@ -145,19 +148,19 @@ Layering follows one principle: **things that change at different rates do not b
 
 ## 4. Role → skill mounting matrix
 
-| Role | Content | Orchestration | Platform (only the orchestration layer calls it) |
+| Role | Content / generic verification | Orchestration | Direct platform bindings (bundled config) |
 | --- | --- | --- | --- |
-| ProductManager | `multica-pm-requirement-spec` | `multica-pm-artifact-publish` | via orchestration |
-| Architect | `multica-technical-design` | `multica-artifact-architect` | via orchestration |
-| Designer | — | `multica-design-ui-impl` | via orchestration |
-| BackendDev | `multica-backend-impl` | `multica-artifact-backend` | via orchestration |
-| FrontendDev | `multica-frontend-impl` | `multica-artifact-frontend` | via orchestration |
-| Tester | `multica-test-orchestration` → T1/T2/T3 | case prose published by T1/T2 itself | via orchestration |
+| ProductManager | `multica-pm-requirement-spec` | `multica-pm-artifact-publish` | `multica-platform-confluence` / `multica-platform-jira` |
+| Architect | `multica-technical-design` | `multica-artifact-architect` | — |
+| Designer | — | `multica-design-ui-impl` | `multica-platform-figma` |
+| BackendDev | `multica-backend-impl` + `multica-verification` | `multica-artifact-backend` | — |
+| FrontendDev | `multica-frontend-impl` + `multica-verification` | `multica-artifact-frontend` | — |
+| Tester | `multica-test-t1-design` / `multica-test-t2-coverage` / `multica-test-t3-ui-automation` / `multica-test-t3-api-automation` | `multica-test-orchestration` | `multica-platform-apifox` |
 | DevOps | — | `multica-artifact-cicd-sync` | `multica-platform-jenkins` |
-| Leader | `multica-verification` | — | — |
+| Leader | `multica-verification` + `multica-manage-skills` (tooling) | — | `multica-platform-knowledge-base` |
 | Reviewer | `multica-review-*` | — | — |
 
-**Read the last two columns carefully**: only DevOps mounts a platform skill directly (operating CI *is* its job). Every other role mounts **content / orchestration skills only**; the platform is called by name from the orchestration layer.
+This table follows direct bindings in `squad-bootstrap.example.json`. FrontendDev and BackendDev also bind `multica-verification` for self-checks, which never replace independent Leader/CI gates. The general Reviewer binds all six `multica-review-*` skills; each dedicated Reviewer binds its matching skill. Platform implementations remain in platform skills; direct binding makes name-based calls available without expanding role responsibilities.
 
 ---
 

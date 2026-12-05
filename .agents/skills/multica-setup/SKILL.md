@@ -1,6 +1,6 @@
 ---
 name: multica-setup
-description: 'Adapts product repositories for guided Multica onboarding. Use when the user says "按 quick-start 配置目标仓库", "帮我完成 Multica 设置", "补齐 Multica 接入缺口" or "set up this repo for Multica".'
+description: 'Adapts product repositories for guided Multica onboarding and handles requested cleanup/cleancache. Use when the user says "按 QUICK-START 配置目标仓库", "帮我完成 Multica 设置", "补齐 Multica 接入缺口", "清理 Multica 设置或缓存" or "set up this repo for Multica".'
 ---
 
 # Multica 仓库自适应设置
@@ -11,11 +11,34 @@ description: 'Adapts product repositories for guided Multica onboarding. Use whe
 
 这是依赖本模板库源码的项目级 skill，尚待真实接入验证；不加入产品小队的技能绑定，不在 Squad 任务里自举配置。
 
+## cleanup / cleancache 清理分支
+
+用户传入 `cleanup` / `--cleanup` 时，清理已配置个人执行工作区中本入口创建的 Squad、Agent、Skill（含旧版本与显式桥接接口资源）；传入 `cleancache` / `--cleancache` 时，重置本地连接、选择、预检与桥接配置，供下次从头设置。两个参数可组合。此分支只需定位模板库并读取入口 `--help`，不调查产品仓、不重新初始化、不进入设置完成后的关联问答。
+
+```sh
+python multica-setup.py --cleanup
+python multica-setup.py --cleancache
+# 核对预览后，按用户已授权的范围执行；可只保留其中一个清理参数
+python multica-setup.py --cleanup --cleancache --mode run --yes
+```
+
+默认 `dry-run` 展示范围，`--mode run` 才执行；终端需确认，非交互执行用 `--yes`。先给出工作区、资源 ID 和缓存文件预览；破坏性清理范围未获授权时，展示具体结果后请求确认，已有明确授权则继续。`cleanup` 先要求桥接已停止；若仍在运行，报告需要 `--mode stop`，不擅自停止 runtime 或取消任务。
+
+创建清单保存在 Git 忽略的 `.cache/setup-owned.local.json`，按 API 来源、工作区与创建返回 ID 记录；新版本的更新 / 复用不登记为新建。旧版本没有记录时仍支持清理：入口自动结合配置名称、模板 Instructions、实际技能绑定、小队成员 / Leader 关系及桥接受管标记发现候选，兼容旧 Starter 名称后缀和有依据的旧版正文；也会补充混合配置中尚无记录的旧资源，不要求用户手工补写清单。
+
+预览单独标注 `[legacy]` 候选；明确历史创建 / 复用无法完全还原，终端确认或 `--yes` 即授权清理展示的候选 ID，不再要求额外登记步骤。确认后、删除前保存恢复 ID 与正文 / 成员指纹；读回发现依据变化、创建结果未知或存在无关引用时停止。只同名而无佐证的资源不加入候选。Squad / Agent 按原生命令归档，Skill 删除；逐项回读并保存进度，失败后按保存的 ID 继续。执行区可复用选择缓存或桥接个人区；两者均无时用 `--workspace` 明确选择。
+
+全部默认本地数据统一在根目录 `.cache/`：`config.local.json` 保存连接，`bridge.local.json` 保存桥接路线，`setup-owned.local.json` 保存创建记录，`issue-intake/` 和 `bridge.local.runtime/` 保存恢复状态与日志，自定义建队配置为 `squad-bootstrap.json`。源码样例留在 scripts，显式配置 / 输出参数仍尊重调用者路径。旧位置只读兼容，执行配置时迁移；桥接配置与映射 / 日志一起迁移，活动旧桥接或建单会阻止迁移，冲突保留双方并停止，不清空任务状态。
+
+`cleancache` 离线重置 `.cache` 下的连接 / 环境文件、自定义建队配置、选择 / 预检与桥接配置，并覆盖旧位置残留；JSON 损坏也可处理。旧桥接映射和配置转存到 `.cache/config.reset-<id>.runtime/`，不递归清空 `.cache`，保留创建记录、建单恢复和历史备份；运行中的桥接须先 `--mode stop`。预览不创建目录或移动文件。
+
+保留创建清单、桥接日志、Issue 恢复记录、宿主配置与产品 `MULTICA.md`；不删除远端资源、不重置原生 CLI 登录或模型授权。调用终端仍导出的 `MULTICA_API_*` 等环境变量会继续生效；只说明这一事实，不输出变量值或擅自修改父进程环境。与 `cleanup` 同用时，先完成远端清理再删除连接设置，远端失败保留本地配置。下次 `--mode run` 按首次流程重新配置；备份不会自动恢复旧路线。
+
 ## 找准两个仓库
 
-从本 skill 所在目录向上找到同时含 `multica-setup.py` 和 `quick-start.md` 的模板库根目录；后续入口命令在这里运行。产品仓库来自用户指定的路径或仓库链接，不把当前模板库当产品，也不擅自采用指向其他产品的旧缓存。
+从本 skill 所在目录向上找到同时含 `multica-setup.py` 和 `QUICK-START.md` 的模板库根目录；后续入口命令在这里运行。产品仓库来自用户指定的路径或仓库链接，不把当前模板库当产品，也不擅自采用指向其他产品的旧缓存。
 
-先读模板库 `quick-start.md`、两边适用的 `AGENTS.md` 和入口 `--help`，用当前源码核对参数，不另造安装流程。只有遇到上下文适配、认证或桥接分支时，再读相应的[同步说明](../../../scripts/multica-sync/README.md)、`project_setup.py` 或[桥接指南](../../../docs/zh_CN/workspace-bridge.md)。
+先读模板库 `QUICK-START.md`、两边适用的 `AGENTS.md` 和入口 `--help`，用当前源码核对参数，不另造安装流程。只有遇到上下文适配、认证或桥接分支时，再读相应的[同步说明](../../../scripts/multica-sync/README.md)、`project_setup.py` 或[桥接指南](../../../docs/zh_CN/workspace-bridge.md)。
 
 已提供路径就直接调查；多仓分别调查并重复传 `--repo`。仅有远端链接时，先找已存在且匹配的本地 checkout；没有时，在用户授权范围内克隆到未占用的目录，不覆盖已有目录。无法确定产品身份或落盘位置时，只问这个缺口。
 
@@ -57,15 +80,21 @@ python multica-setup.py --mode run --repo '<PRODUCT_REPO>'
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常配置、Agent 参数和 daemon 状态，不附加会改权限的 legacy `--agent` 参数。
+认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接为新建 / 空参数 Codex Agent 设置 `custom_args` 并回读；不需附加 `--agent`，不手工修改无关 Agent。宿主预检仍只读。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
 ## 交付与开工分开核验
 
-初始化完成后运行只读入口复查，核对实际选中的仓库 / 工作区 / runtime、双队、绑定和本地预检报告；检查每仓 `MULTICA.md` 的必需字段及未决项。无新证据且上下文已完整时，重复操作应保留文件字节，不重复询问。辅助脚本 `--mode check` 退出 `2` 会保留整体 `BLOCKED`，需读取 `context.status` 与具体缺口，不能把它笼统当作初始化失败；统一入口退出码按 quick-start 解释。
+初始化完成后运行只读入口复查，核对实际选中的仓库 / 工作区 / runtime、双队、绑定和本地预检报告；检查每仓 `MULTICA.md` 的必需字段及未决项。无新证据且上下文已完整时，重复操作应保留文件字节，不重复询问。辅助脚本 `--mode check` 退出 `2` 会保留整体 `BLOCKED`，需读取 `context.status` 与具体缺口，不能把它笼统当作初始化失败；统一入口退出码按 QUICK-START 解释。
 
 对用户只报告：完成了什么、上下文尚缺什么、是否存在执行阻塞、下一步最少要做什么。分别列出上下文 `STATIC_OK/PENDING`、runtime 身份 / 本机归属、技能清单、角色必需绑定与边界声明、实际任务证据 `UNOBSERVED` 等真实状态；`run=0`、online、技能可用或模板声明都不等于真实任务通过。
+
+**设置后的日常使用说明必须交付**：读取[生命周期与日常使用](references/lifecycle.md)，按已核验的独立 / 关联模式给出小队名称、需要保持在线的 runtime、可复制命令及执行目录。明确不用每天重跑 --mode run；独立模式无需桥接 / opt-in，关联模式优先复用 runtime、仅启动桥接并逐条接入任务。单独标注另启原生 daemon 所需登录前提、停止桥接不会取消已派发任务，以及检查 / 更新只在需要时执行。提供命令不代表已执行；未经明确请求，不自动启动服务或接入任务。
+
+**初始化完成后主动询问工作区关联**：报告结果后，如果团队区到个人执行区的桥接尚未配置，且用户本次没有明确选择关联或暂不关联，向用户提问：「现在要将团队工作区关联到当前个人执行工作区，以同步团队任务吗？」提供“现在关联 / 暂不关联”两个选择，使用宿主可用的提问工具；没有提问工具时直接提问并等待答复。不能仅列一条可选后续命令就结束。即使实际开工仍因宿主证据或流程冲突保持 `BLOCKED`，也应在说明阻塞后提出此选择；关联不会消除这些阻塞。只读预览、初始化失败或取消不进入这个完成后问答。
+
+用户选择“现在关联”后，读取[桥接启动与任务接入](references/lifecycle.md)，发现可访问的团队工作区，复用当前个人执行区、runtime 与双队；只有多个合理候选时再让用户选名称，并使用统一入口配置桥接。用户选择“暂不关联”则给出独立模式的日常说明后结束本次引导，不写桥接配置、不在同次流程重复询问；以后用户可主动继续。已有经核验的关联则报告团队区与个人区，不重复提问或重配；只有配置文件存在但尚未核验时先核对原路线，不当作已关联成功。
 
 需要给出桥接 / 服务 / 任务的下一步，或遇到 daemon `not logged in` 时，按需读取[桥接启动与任务接入](references/lifecycle.md)。区分初始化 API Token、原生 CLI profile 登录和模型 runtime 授权；已有可用 runtime 时优先仅启动桥接，opt-in 不直接启动模型。隔离 CLI / 进程回放不代表此 skill 的真实接入或模型业务执行已验证。
 

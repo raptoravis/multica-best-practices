@@ -35,9 +35,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        client = MulticaClient.from_env(args.url)
-        if args.token:
-            client.token = args.token
+        client = MulticaClient.from_env(args.url, token=args.token)
     except MulticaError as e:
         print(str(e), file=sys.stderr)
         return 1

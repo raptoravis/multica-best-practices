@@ -22,9 +22,9 @@ class StarterTests(unittest.TestCase):
 
     def test_shared_names_preserve_all_plain_starter_and_custom_results(self):
         source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
-        expected = {"software-development": "DevSquad [software-development]",
-                    "software-development-reviewed": "DevReviewSquad [software-development-reviewed]",
-                    "bug-fix": "BugfixSquad [bug-fix]"}
+        expected = {"software-development": "DevSquad",
+                    "software-development-reviewed": "DevReviewSquad",
+                    "bug-fix": "BugfixSquad"}
         self.assertEqual(squad_name(), "DevSquad")
         self.assertEqual(squad_name("My Project"), "My Project")
         for starter, name in expected.items():
@@ -32,7 +32,7 @@ class StarterTests(unittest.TestCase):
                 self.assertEqual(squad_name(starter=starter), name)
                 self.assertEqual(bootstrap.select_starter(source, starter)["squad"]["name"], name)
                 custom = dict(source, squad=dict(source["squad"], name="My Project"))
-                self.assertEqual(squad_name("My Project", starter), "My Project [%s]" % starter)
+                self.assertEqual(squad_name("My Project", starter), "My Project")
                 self.assertEqual(bootstrap.select_starter(custom, starter)["squad"]["name"],
                                  squad_name("My Project", starter))
 
@@ -50,23 +50,23 @@ class StarterTests(unittest.TestCase):
     def test_old_names_are_not_reused_or_renamed(self):
         config = bootstrap.select_starter(bootstrap.load_config(bootstrap.EXAMPLE_CONFIG), "bug-fix")
         client = Mock()
-        client.list_squads.return_value = [{"id": "old-id", "name": "LegacySquad [bug-fix]"}]
+        client.list_squads.return_value = [{"id": "old-id", "name": "BugfixSquad [bug-fix]"}]
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(bootstrap.ensure_squad(client, "test", config, {}, True), "dry-run")
-        self.assertIn("BugfixSquad [bug-fix]: create", output.getvalue())
+        self.assertIn("BugfixSquad: create", output.getvalue())
         client.update_squad.assert_not_called()
         client.create_squad.assert_not_called()
         client.create_squad.return_value = {"id": "new-id"}
         with redirect_stdout(io.StringIO()):
             self.assertEqual(bootstrap.ensure_squad(client, "test", config, {"leader": "leader-id"}, False), "new-id")
-        self.assertEqual(client.create_squad.call_args.args[1]["name"], "BugfixSquad [bug-fix]")
+        self.assertEqual(client.create_squad.call_args.args[1]["name"], "BugfixSquad")
         self.assertTrue(all(call.args[1] != "old-id" for call in client.update_squad.call_args_list))
 
     def test_custom_squad_names_remain_unchanged(self):
         config = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)
         config["squad"]["name"] = "My Project"
         selected = bootstrap.select_starter(config, "bug-fix")
-        self.assertEqual(selected["squad"]["name"], "My Project [bug-fix]")
+        self.assertEqual(selected["squad"]["name"], "My Project")
 
     def test_partial_sync_failures_return_nonzero(self):
         methods = ("create_skill", "update_skill", "create_agent", "update_agent_instructions",
@@ -87,7 +87,8 @@ class StarterTests(unittest.TestCase):
                 client.create_skill.return_value = {"id": "skill"}
                 client.list_agents.return_value = [] if method == "create_agent" else [{"name": "Leader", "id": "agent"}]
                 client.create_agent.return_value = {"id": "agent"}
-                client.list_runtimes.return_value = [{"id": "runtime"}]
+                client.get_agent.return_value = dict(id="agent", name="Leader", workspace_id="test-workspace", runtime_id="runtime", custom_args=[])
+                client.list_runtimes.return_value = [{"id": "runtime", "provider": "claude"}]
                 client.list_squads.return_value = [{"name": "test-squad", "id": "squad"}]
                 client.list_squad_members.return_value = []
                 client.list_agent_skills.return_value = []
@@ -111,11 +112,11 @@ class StarterTests(unittest.TestCase):
                 client.list_skills.return_value = []
                 client.list_agents.return_value = []
                 client.list_squads.return_value = []
-                client.list_runtimes.return_value = [{"id": "test-runtime"}]
+                client.list_runtimes.return_value = [{"id": "test-runtime", "provider": "claude"}]
                 self.assertEqual(bootstrap.main(), 0)
                 self.assertEqual(output.getvalue().count("[DRY-RUN] agent "), count)
                 if starter:
-                    self.assertIn(f"[{starter}]: create", output.getvalue())
+                    self.assertIn(f"squad {squad_name(starter=starter)}: create", output.getvalue())
                 else:
                     self.assertNotIn("Starter:", output.getvalue())
                 self.assertTrue(all(call[0].startswith("list_") for call in client.method_calls))
@@ -132,9 +133,8 @@ class StarterTests(unittest.TestCase):
                 selected = bootstrap.select_starter(source, starter)
                 self.assertEqual({a["name"] for a in selected["agents"]}, names)
                 self.assertEqual(selected["squad"]["instructions_file"], f"squad/{starter}/squad.md")
-                self.assertTrue(selected["squad"]["name"].endswith(f"[{starter}]"))
                 labels = {"software-development": "DevSquad", "software-development-reviewed": "DevReviewSquad", "bug-fix": "BugfixSquad"}
-                self.assertEqual(selected["squad"]["name"], f"{labels[starter]} [{starter}]")
+                self.assertEqual(selected["squad"]["name"], labels[starter])
                 self.assertEqual(selected["agents"][0]["skills"], source["agents"][0]["skills"])
         self.assertEqual(len(source["agents"]), 15)
         self.assertEqual(source["squad"]["instructions_file"], "squad/software-development-reviewed/squad.md")

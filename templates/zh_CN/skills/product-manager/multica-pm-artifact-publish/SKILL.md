@@ -10,7 +10,6 @@ metadata:
   credentials:
     priority:
       - JIRA_USERNAME / JIRA_PASSWORD
-      - JIRA_USERNAME / JIRA_PASSWORD
 version: 2.0.0
 ---
 

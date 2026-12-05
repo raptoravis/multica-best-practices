@@ -1,0 +1,340 @@
+# 快速上手：一个入口完成 Multica 配置
+
+[English](./QUICK-START.en.md) | 中文
+
+> **语言资源状态**：共享技能两种语言各 29 项，但部分英文脚本、配置和参考附件尚未补齐。`--output-lang en` 仅改变终端显示；`--language en_US` 才切换导入资源，且不会自动合并中文附件。需要现有完整脚本时保留默认 `zh_CN` 模板语言；待办见 [ROADMAP](./ROADMAP.md)。
+
+使用统一入口即可自动导入 Skills、创建或更新 Agents、默认建立 DevSquad 和 BugfixSquad、加入成员、绑定技能并初始化产品上下文；需要跨工作区接单时开启可选桥接。所有命令都在**本仓库根目录的终端（Windows、macOS 或 Linux）**执行。
+
+首次提供 API Token、选择执行工作区与产品仓库后，统一入口会自动发现项目配置、补齐可靠事实、建立开发与修复小队，并执行宿主只读预检。只有无法确定的必需事实才询问；已确认的选择会缓存复用。宿主保留所有现有技能和日常 Codex 配置，G0/G4 继续由人工确认。
+
+设置完成后直接看[日常使用说明](#设置完成后日常怎么用)：独立模式通常不用终端命令，关联模式按需启动桥接、逐条接入任务，不必每天重新设置。
+
+## 先选工作区模式
+
+| 模式 | 任务在哪创建与执行 | 适用情况 |
+| --- | --- | --- |
+| 独立工作区 | 在同一个选定工作区创建 Issue、分配小队并验收 | 直接在个人或团队工作区完成任务，无需跨区回传 |
+| 关联工作区 | 团队区保留源 Issue，个人区通过接口父任务与执行子任务完成工作 | 团队协作入口与个人执行环境分开，需要受控回传 |
+
+两种模式都建立开发队与修复队，任务按类型选择其中一队；选择评审版时，开发队由 `DevSquad` 换为 `DevReviewSquad`。初始化、启动服务、接入任务和人工验收是不同步骤。 下方每种模式只保留一张完整流程图；已设置用户从“日常 / 重启后入口”继续。图中的 `API_URL` 和 `APP-123` 分别替换为实际 API 地址、任务 key / UUID，`--token` 后不追加密钥。
+
+### 独立工作区：从首次设置到日常使用
+
+```mermaid
+flowchart TB
+    ENTRY{"是否已完成独立模式设置？"} -->|否| SETUP["首次设置<br/>python multica-setup.py --mode run --no-bridge"]
+    SETUP --> CONFIG["选择执行工作区、runtime 和产品仓库<br/>建立双队、补齐 MULTICA.md 并执行只读预检"]
+    CONFIG --> DAY["日常 / 重启后入口<br/>不必每天重新初始化"]
+    ENTRY -->|是| DAY
+    DAY --> RUNTIME{"如何准备 runtime？"}
+    RUNTIME -->|已有可用 runtime| READY["确认授权、在线与工作区监视<br/>核对产品目录权限和必需上下文；缺项先处理"]
+    RUNTIME -->|使用 Desktop| DESKTOP["打开 Desktop 并完成模型授权<br/>确认监视选定执行工作区"]
+    DESKTOP --> READY
+    RUNTIME -->|另启原生 CLI daemon| LOGIN["先完成模型授权；仅缺原生登录时执行<br/>multica --server-url API_URL login --token"]
+    LOGIN --> DAEMON["只启动 daemon，不启动桥接<br/>python multica-setup.py --mode start --start-daemon"]
+    DAEMON --> READY
+    READY --> TASK
+    subgraph WORKSPACE["同一个执行工作区：独立模式"]
+        TASK["创建 Issue，按类型分配开发队或修复队<br/>无需桥接 / opt-in；普通宿主建单不直接启动模型"] --> G0["按正常工作流开始任务<br/>G0：人类确认范围"]
+        G0 --> WORK["在产品仓库交付、测试与独立验证<br/>按范围执行评审和部署"]
+        WORK --> G4["G4：人类验收<br/>等待时保持 in_review，需修改则退回产出者"]
+        G4 -->|通过| DONE["原 Issue 完成"]
+        DONE -. 下一条任务 .-> TASK
+    end
+    DAY -. 按需只读检查 .-> CHECK["python multica-setup.py --mode dry-run"]
+    DAY -. 仅模板或产品事实变更时 .-> UPDATE["python multica-setup.py --mode run"]
+    UPDATE --> DAY
+```
+
+首次设置用 `python multica-setup.py --mode run --no-bridge`，之后直接在该工作区建单和分配；此模式不需要桥接服务或 `opt-in`。模型执行仍需可用的 Desktop / daemon runtime。若此前已有桥接在运行，先用 `--mode stop` 停止；`--no-bridge` 控制本次初始化，不删除已有桥接配置。
+
+### 关联工作区：从首次设置到日常使用
+
+```mermaid
+flowchart TB
+    ENTRY{"是否已完成工作区关联？"} -->|否| SETUP["首次关联或为已有设置补开桥接<br/>python multica-setup.py --mode run --bridge"]
+    SETUP --> CONFIG["选择不同的团队区与个人区、runtime 和产品仓库<br/>安装双队、受管接口及 multica-create-issue / 模板；保存固定路线"]
+    CONFIG --> DAY["日常 / 重启后入口<br/>不重复建队或配置接口"]
+    ENTRY -->|是| DAY
+    DAY --> RUNTIME{"如何准备个人区 runtime？"}
+    RUNTIME -->|已有可用 runtime| READY["确认授权、在线并监视个人区<br/>核对产品权限与必需上下文；缺项先处理"]
+    RUNTIME -->|使用 Desktop| DESKTOP["打开 Desktop 并完成模型授权<br/>确认监视个人执行区"]
+    DESKTOP --> READY
+    RUNTIME -->|另启原生 CLI daemon| LOGIN["先完成模型授权；仅缺原生登录时执行<br/>multica --server-url API_URL login --token"]
+    LOGIN --> BOTH["启动原生 daemon 和桥接<br/>python multica-setup.py --mode start --start-daemon --start-bridge"]
+    BOTH --> READY
+    READY --> STATUS["查看桥接进程状态<br/>python multica-setup.py --mode status"]
+    STATUS --> RUNNING{"桥接是否运行中？"}
+    RUNNING -->|否| START["复用已有 runtime，仅启动桥接<br/>python multica-setup.py --mode start --start-bridge"]
+    RUNNING -->|是| SOURCE
+    START --> SOURCE
+    subgraph TEAM["团队工作区：需求与沟通入口"]
+        SOURCE["创建本人可接入的活动 Issue"] --> OPT["每条任务单独接入：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
+        RETURN["桥接核验父子任务均 done、接口摘要与源任务资格<br/>公开回传并完成团队源 Issue"]
+    end
+    OPT -->|桥接持久化映射后指派接口| PARENT
+    subgraph PRIVATE["个人执行区：固定接口与小队"]
+        PARENT["父镜像始终由受管接口 Agent 持有"] --> INTAKE["接口分诊并调用 multica-create-issue<br/>按模板恢复 / 创建唯一执行子任务并回读"]
+        INTAKE --> CHILD["仅子任务分配给固定小队<br/>功能 / 需求 → 开发队；Bug → 修复队"]
+        CHILD --> G0["G0：人类在团队源 Issue 确认范围<br/>接口传递后由小队推进"]
+        G0 --> WORK["在产品仓库交付、测试、独立验证与所需评审"]
+        WORK --> G4["G4：人类在团队源 Issue 验收<br/>回复由接口转入；等待时保持 in_review"]
+        G4 -->|通过| DONE["子任务 done；接口核验后父任务 done<br/>接口发布合格 BRIDGE_RESULT 摘要"]
+    end
+    DONE --> RETURN
+    RETURN -. 下一条任务：不重复设置或启动 .-> SOURCE
+    DAY -. 按需暂停接单 .-> STOP["python multica-setup.py --mode stop<br/>不停止 runtime，也不取消已派发任务"]
+    STOP -. 以后接单时从日常入口恢复 .-> DAY
+    DAY -. 按需只读检查 .-> CHECK["python multica-setup.py --mode dry-run"]
+    DAY -. 仅模板或产品事实变更时 .-> UPDATE["python multica-setup.py --mode run"]
+    UPDATE --> DAY
+```
+
+已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/workspace-bridge.md)。
+
+桥接配置会从本库安装 `multica-create-issue` 的接口专用包及三份 Issue 模板，仅绑定接口 Agent，不加入默认开发 / 修复小队。接口必须调用该 skill 处理子任务建单与恢复；缺技能或模板时 BLOCKED。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。已有受管接口通过重新运行 `--mode run --bridge` 更新指令与绑定，原父子映射不迁移。
+
+父任务始终由接口 Agent 持有，只有执行子任务分配给小队。源任务与父 / 子任务通过固定映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
+
+## 可选：让 Agent 引导完成
+
+首次使用 skill 可先看 [GET-STARTED](./GET-STARTED.md)，了解打开仓库、调用方式、必要授权与常用提示词。
+
+在支持项目级 skills 的 Agent 中打开本模板库，调用实验性 `multica-setup`，提供产品仓库路径即可：
+
+```text
+用 multica-setup 按 QUICK-START 帮我设置 <PRODUCT_REPO>。先分析仓库，自动补齐有依据的配置，只问必须由我决定的事项，并执行设置。
+```
+
+它会代读项目与测试配置、分析上下文缺口并调用下方统一入口，保留已有声明与缓存；未知事实保留 `PENDING`，Token 仍由本机隐藏输入，G0/G4 仍由人类确认。此 skill 用于宿主引导，不绑定到产品小队；真实接入验证待完成，范围见 [ROADMAP](./ROADMAP.md)。
+
+skill 完成初始化后，若尚未关联团队工作区且本次未明确选择，会主动询问“现在关联 / 暂不关联”；确认后才继续配置团队区到个人执行区的桥接，不自动启动服务或接入任务。已有经核验的关联不重复询问。
+
+## 推荐：统一入口
+
+根目录仅保留 `multica-setup.py` 这一入口；被调用的辅助脚本位于 `scripts/multica-sync/`、`scripts/multica-bridge/`，独立登录辅助位于 `scripts/multica-login.py`。
+
+已安装 Python 3.9+ 和原生 Multica CLI >=0.14.0（可由 Desktop 附带）后，在本仓库根目录运行；保存本地选择与凭据还需要 Git 可用，并保留本仓库的 Git 元数据以核验忽略规则：
+
+```sh
+python multica-setup.py --mode run
+```
+
+同一条命令适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机使用 `python3`，将命令中的 `python` 替换为 `python3`；后续子进程默认复用当前解释器。
+
+使用 uv 时也可运行 `uv run multica-setup.py --mode run`。需要先了解参数时，运行 `python multica-setup.py --help` 或 `uv run multica-setup.py --help`：帮助包含参数含义、缺省行为、完整命令示例和交互字段说明；不会读取本地凭据或启动配置流程。
+
+终端输出默认使用中文（`--output-lang chs`）；英文用 `--output-lang en`。输出按阶段分组，建议、待确认项和错误分行展示，并按终端宽度换行。此选项只影响本次显示，与生成模板 / 上下文所用的 `--language zh_CN/en_US` 独立，也不改变已缓存的模板语言。
+
+```sh
+uv run multica-setup.py --mode run --output-lang en
+uv run multica-setup.py --output-lang en --help
+```
+
+`run` 在交互式终端中会自动询问缺失信息。已有配置直接复用；重定向输入、CI 等非终端环境不自动提问，缺少认证或目标选择时退出并报告，项目未知事实可保留待确认。
+
+这一条命令完成首次设置：复用当前 Python，并从 PATH 查找 CLI（Windows 也查找 Desktop 附带 CLI），收集缺失信息，自动建队、初始化项目并保存选择。按终端提示操作即可。
+
+首次缺少配置时，提示依次包括：
+
+1. **产品仓库路径**：输入实际产品仓库的位置，不能填写本模板库。
+2. **项目事实补齐**：按项目标识与配置发现根目录和子项目，不限定目录名称；可靠结论直接补齐，只对仍缺少依据或有歧义的必需项提问。
+3. **API Token**：隐藏输入 Multica 个人访问 Token；已有环境变量或本地 Token 时直接验证。认证失败会说明步骤与原因，终端中可重输有效 Token 继续，无需重答项目建议。
+4. **执行工作区**：按编号选择；启用桥接时选择个人执行区。
+5. **runtime**：有多个候选且未指定时按编号选择。
+6. **团队工作区**：仅启用 `--bridge` 且未指定时选择，与个人执行区不同。
+
+已有明确选择或只有一个可用候选时会自动复用或选择，不重复询问。上下文答案直接写入对应产品仓库的 `MULTICA.md`；路径、命令和不适用声明在终端校验，输入无效时重新询问。
+
+完成选择校验并保存项目与连接设置后，入口会在建队前缓存这些选择。后续建队或桥接接口失败，重跑仍复用仓库、工作区和 runtime，并重新验证目标；只有尚未解决的必需项目事实会继续询问。缓存不代表初始化成功；旧版失败时未保存过的选择需要再选一次。
+
+默认流程复用已有声明，并在有界目录扫描中寻找项目标识、测试配置与实际测试目录，跳过依赖、构建产物和链接。可靠事实自动补齐；多个候选或未知事实才进入精简编号问答。项目标识和分支约定仍只是初始化提案，不代表已有 CI / 部署映射已核验。
+
+只有无法确定的必需事实才需要回答；明确暂缓后保留为 `PENDING`，不伪造事实。目录不存在不等于“不适用”，单测尚未配置也不会被写成虚假的命令或已通过。检测出的命令仅记录，不在初始化时执行。
+
+补齐已并入默认流程，首次与后续完善都使用同一个命令，无需额外参数：
+
+```sh
+uv run multica-setup.py --mode run
+```
+
+问题使用“仓库主要做什么”“测试由哪个项目承担”等业务语言；只有选择自定义时才输入具体值。明确选择“不由本仓库承担”后才记录带原因的 `N/A`。高级可选字段不加入默认问答，凭据只记录环境变量名。
+
+必需上下文完整后，重复运行不再提问；仍有必需缺口时只询问这些缺口。后续真实配置可自动补齐待确认项；已有有效声明与用户说明保留，无新事实时文件字节不变。字段解释与示例继续通过 `--help` 查看。
+
+模型 runtime 需要由 Desktop / daemon 提供，并完成模型账号授权、在目标工作区可见；入口负责发现和选择，缺失时会报告，不代替安装模型工具或完成账号授权。
+
+如需先预览，可单独运行 `python multica-setup.py`，无需把预览当作必跑步骤。预览只读，缺少工具、Token 或首次选择时报告待补项（退出码 2），不会弹出登录、输入 Token、写文件或启动后台。
+
+预览缺少必要信息或选择时，直接复制终端给出的 `--mode run` 命令继续；命令保留本次桥接开关、语言及显式目标参数，带空格的参数会按当前系统 shell 引用。缺少的仓库、Token 或工作区选择由终端继续询问，无需手工替换可选参数标记。
+
+之后更新配置仍用 `python multica-setup.py --mode run`，无需重复输入路径、Token 或 UUID。默认流程继续发现新证据并补齐必需缺口；已有有效上下文与说明保留。`run` 成功仅代表初始化完成，不替代实际执行证据与人工门禁。
+
+普通安装与 `--no-bridge` 都会安装开发和修复两个 Squad；`--starter software-development-reviewed` 将开发队换为 DevReviewSquad，仍同时安装 BugfixSquad。需要共享（团队）区 → 个人区任务同步时，首次或安装后运行加 `--bridge`，复用已选两队并配置接口：
+
+```sh
+python multica-setup.py --mode run --bridge
+```
+
+成功安装后会输出桥接配置、服务启动、任务接入和状态命令。先配置桥接，并确认目标 runtime 已授权且监视相应工作区；若已有可用的 Desktop / daemon runtime，只启动桥接即可：
+
+```sh
+python multica-setup.py --mode start --start-bridge
+```
+
+只有需要另行启动本机原生 CLI daemon 时，才使用 `python multica-setup.py --mode start --start-daemon --start-bridge`。**该 CLI profile 须先完成原生登录**；统一入口保存的 API Token 不会写入原生 CLI 登录配置，环境变量也不能替代当前原生 daemon 所需的已保存登录。未登录时，在对应 API 服务完成 `multica --server-url '<API_URL>' login --token`，按隐藏提示输入 Token；这会保存 Multica CLI 登录，不修改 Codex 配置。
+
+最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式 opt-in。
+
+后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或逐角色技能隔离检查。
+
+自建环境可加 `--api-url 'https://your-api.example.com'`；用 `--repo '<PRODUCT_REPO>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'` 明确选择，或交互选择一次。分仓可重复传 `--repo '<FRONTEND_REPO>' --repo '<BACKEND_REPO>'`。不要把 Token 写进命令参数；已有环境变量与本地配置可直接复用。完整参数见[统一初始化](./scripts/multica-sync/README.md#统一初始化--unified-setup)。
+
+入口会按需补齐以下 Git 忽略的本地文件并保留已有设置；显式环境变量仍优先用于本次运行：
+
+| 文件 | 保存内容 |
+| --- | --- |
+| `.cache/config.local.json` | API 地址和 Token，凭据仅留本机 |
+| `.cache/setup.local.json` | 已确认的产品路径、工作区、runtime 和初始化选项 |
+| `.cache/preflight.local.json` | 本次上下文与宿主预检的状态、计数和证据缺口，不含原始配置或凭据 |
+| `.cache/bridge.local.json` | 启用桥接后固定的接口与两条路线 |
+| `.cache/setup-owned.local.json` | 资源创建与清理恢复记录 |
+| `.cache/squad-bootstrap.json` | 可选的本机自定义建队配置，缺省仍用源码样例 |
+| `.cache/issue-intake/` | 按请求保存建单恢复与幂等状态 |
+| `.cache/bridge.local.runtime/` | 桥接任务映射、锁、停止信号与日志 |
+
+所有默认本地配置、缓存、创建记录和恢复数据统一放在模板库根目录 `.cache/`，与调用目录无关，源码样例仍在 `scripts/`。旧位置只读兼容，执行配置时安全迁移；桥接配置与映射 / 日志一起搬迁，保留任务身份，不清空恢复记录。运行中的旧桥接或建单会阻止迁移，先停止 / 等待结束；新旧配置或状态目录冲突时保留双方并停止。预览不创建目录或移动文件，显式 `--config` / 输出路径仍按调用者指定处理。
+
+终端运行会在写入配置和同步小队前收集并校验各仓库的必要答案。未知可以明确暂缓，但实际开发 / 测试前仍须补齐必需事实。并发改动、字段冲突或不安全路径会停止；取消不留下半填写的上下文。非终端仅采用可靠事实与建议，缺项如实报告；预览始终不提问、不写入。
+
+初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 由人类在实现前确认范围，G4 在交付后人工验收；初始化不代签。
+
+建队的 `run` 会直接写入目标 Codex Agent 的 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`。新建时随创建请求发送；已有参数为 null / 空数组时补齐；已有非空自定义参数逐项保留。创建 / 补齐后读取 Agent，核对身份、runtime 和完整参数数组，失败即停止；不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。无需额外传 `--agent codex`，该参数仅保留命令兼容。宿主 Codex 配置、技能和只读预检不变。
+
+运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
+
+| 结果 | 如何理解与继续 |
+| --- | --- |
+| 上下文 `STATIC_OK` / `PENDING` | 分别表示必需元信息已齐全或仍有缺口；检测到的命令尚未执行，缺口在下次 `--mode run` 中继续补齐 |
+| 技能清单 `COMPLETED` | 当前 runtime 的用户级清单已读取；仓库、插件和实际任务的覆盖范围另看报告 |
+| 选中角色 `DECLARED` / `BLOCKED` | 分别表示逐队名册、必需技能与边界声明已核对，或存在缺项 / 冲突；实际执行证据另行核验 |
+| 实际任务 `UNOBSERVED` | 初始化尚未执行模型任务；后续依据实际调用、测试与评审证据推进 |
+
+### 开始第一条任务
+
+不想手填模板时，在本模板库调用实验性 `multica-create-issue`，直接描述需求即可自动选择模板、创建任务并分配小队；默认仅记录归属，不启动模型。见[需求建单入门](./GET-STARTED.md#4-描述需求自动创建任务)。
+
+在 Multica 用[开发 Issue 模板](./templates/zh_CN/squad/software-development/issue.md)创建任务，写明产品仓库、目标、范围和可测试的验收标准，再分配给相应的开发队或修复队。Leader 汇总范围与未决项后，由你确认 **G0**，再派发实现；完成独立验证和评审后，由你做 **G4** 交付验收。初始化不会代签这两个门禁。
+
+上下文补齐不执行产品命令；模型授权、平台连接和实际任务证据按项目流程核验。凭据相关字段只填写环境变量名，密钥值由本机或平台的秘密配置提供。
+
+| 退出码 | 含义与处理 |
+| --- | --- |
+| `0` | 本次操作成功；初始化完成后仍需核验实际开工条件 |
+| `2` | 只读预览发现前提条件、首次选择或项目待确认项；`--mode run` 可先完成初始化，执行前再核实项目事实 |
+| `1` | 配置、身份或执行错误；按已完成阶段排查，保留已有数据后重试 |
+| `130` | 用户取消；已完成的阶段保留 |
+
+## 设置完成后，日常怎么用
+
+**初始化完成后，不需要每天重跑 `--mode run`。** 设置成功时，终端会按本次模式列出小队名称、日常步骤及可复制命令。以下命令均在**本模板库根目录**执行，不是产品仓库；若本机使用 `python3`，相应替换 `python`。
+
+完整流程见上方的[独立工作区流程图](#独立工作区从首次设置到日常使用)与[关联工作区流程图](#关联工作区从首次设置到日常使用)；下方保留日常操作和可复制命令速查。
+
+### 独立工作区：通常无需终端命令
+
+保持设置时选定的 Desktop / daemon runtime 已授权、在线并监视执行工作区，然后在 Multica 的**同一执行工作区**创建 Issue：功能 / 需求分配给 `DevSquad`（评审模式为 `DevReviewSquad`），Bug 分配给 `BugfixSquad`；自定义名称以安装结果为准。G0 / G4 和后续沟通都在该 Issue 中完成。
+
+此模式**不需要启动桥接，也不需要 opt-in**。可在本模板库的 Agent 对话中说“用 `multica-create-issue` 为当前产品创建任务并分配小队：<需求>”；该宿主建单默认不启动模型，随后仍需通过正常 Multica 工作流开始执行，不能把“已建单”当作“已运行”。
+
+### 关联工作区：服务按需启动，任务逐条接入
+
+先保持个人执行区的 runtime 已授权、在线并监视该区，再按下表操作。已经运行的桥接不必每条任务重复启动；电脑重启或进程停止后，需要接单时再恢复。
+
+图中的 `API_URL` 替换为设置时使用的 API 地址，`APP-123` 替换为真实任务 key / UUID；`--token` 后不填密钥，按隐藏提示输入。`status` 只显示桥接进程与映射状态，不代表任务已经执行通过。
+
+| 什么时候 | 命令 | 作用 |
+| --- | --- | --- |
+| 接单前检查 | `python multica-setup.py --mode status` | 只查看桥接进程与本地映射状态，不证明 runtime 或任务执行成功 |
+| 桥接未运行，需要接单 | `python multica-setup.py --mode start --start-bridge` | 复用已有 runtime，仅启动桥接 |
+| 每条新团队任务 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与标签，保留任务状态 |
+| 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
+
+任务在**团队工作区**创建，逐条接入后由接口调用 `multica-create-issue` 创建 / 恢复个人区执行子任务。在团队源 Issue 回复澄清、确认 G0 和交付 G4；不必为同一任务重复建单或反复 opt-in。opt-in 不直接启动模型，仍需接口与小队按正常流程推进。
+
+### 只有另行管理原生 CLI daemon 时，才执行这些命令
+
+已有可用 Desktop / daemon runtime 时，**跳过本节**。若确实需要自行启动本机原生 daemon，先完成模型账号授权及同一 CLI profile 的原生登录。缺登录时，在本机终端执行；将 `<API_URL>` 替换为设置时使用的 API 地址，`--token` 后不追加密钥，按隐藏提示输入：
+
+```sh
+multica --server-url '<API_URL>' login --token
+```
+
+若 `multica` 不在 PATH，使用设置完成提示中输出的已发现 CLI 路径；该提示也会使用本次安全核验的 API 地址。初始化保存的 API Token 不会自动完成原生 profile 登录。
+
+登录与模型授权就绪后，按当前模式**选择一条**启动命令：
+
+```sh
+# 独立工作区：只启动本机 daemon
+python multica-setup.py --mode start --start-daemon
+
+# 已关联工作区：启动本机 daemon 和桥接
+python multica-setup.py --mode start --start-daemon --start-bridge
+```
+
+### 检查、更新和以后再关联：均按需执行
+
+| 什么时候 | 命令 |
+| --- | --- |
+| 只读复查项目上下文、身份与绑定 | `python multica-setup.py --mode dry-run` |
+| 模板 / 产品事实变更后同步或补齐 | `python multica-setup.py --mode run` |
+| 原先独立，以后需要关联团队工作区 | `python multica-setup.py --mode run --bridge` |
+| 只预览某条团队任务是否可接入 | `python multica-setup.py --issue APP-123` |
+
+已有选择会复用，不需每天重复输入 Token、路径或工作区。保留的旧桥接配置不等于本次已核验；启用前先核对固定路线，不把 `--no-bridge` 当作停止旧进程的命令。
+
+## 清理设置资源与缓存
+
+```sh
+# 只读预览，可单独使用任一参数
+python multica-setup.py --cleanup
+python multica-setup.py --cleancache
+# 核对范围后执行；可组合，也可只保留其中一个参数
+python multica-setup.py --cleanup --cleancache --mode run --yes
+```
+
+`--cleanup` 清理已配置个人执行区中本入口创建的 Squad、Agent 和 Skill，包含旧版本及桥接接口资源；Squad / Agent 使用原生归档，Skill 删除，任务与 runtime 保留。已有创建记录按 ID 清理；缺记录时自动核对配置名称、模板正文、技能绑定、小队成员 / Leader 关系与桥接受管标记，展示 `[legacy]` 候选，支持旧 Starter 名称后缀，无需手工补清单。仅同名但无佐证的资源不会加入。
+
+旧记录缺失时无法完整还原历史创建 / 复用；正常终端确认或 `--yes` 表示授权清理展示的候选 ID。入口先保存恢复 ID 和校验指纹，再逐项清理、回读并保存进度；混合配置中的旧资源也会识别。先停止桥接（`--mode stop`）；身份 / 正文 / 成员关系变化、无关引用或创建结果未知时停止，失败后按已保存 ID 继续。
+
+`--cleancache` 重置本地配置，让下次 `--mode run` 从头设置，支持离线及损坏 JSON。会删除 `.cache/config.local.json`（含已保存 API 地址 / Token）、`.cache/setup.local.json`、`.cache/preflight.local.json` 和 `.cache/bridge.local.json`，同时清除旧缓存路径的残留。旧的 `.cache/bridge.local.runtime/state.json` 与桥接配置先转存到同目录下 Git 忽略的 `config.reset-<id>.runtime/`，避免旧映射阻挡重新配置；如桥接仍运行，先执行 `--mode stop`。
+
+保留 `setup-owned.local.json` 创建记录、桥接日志、Issue 恢复、宿主配置和产品 `MULTICA.md`，不删除远端资源。原生 CLI 登录、模型授权及调用终端导出的环境变量不受影响；若终端仍导出 `MULTICA_API_*`，下次依然会采用它们。清理远端资源与重置本地配置可组合；重置后单独 `cleanup` 可从创建记录定位目标，或用 `--workspace` 明确选择并重新提供认证。转存的桥接备份不会自动启用。
+
+默认仍为预览；`--mode run` 才清理，终端要求确认，非交互执行需 `--yes`。两项组合时先完成资源清理再清缓存，远端失败不清缓存。
+
+## 常见卡点
+
+| 现象 | 处理 |
+| --- | --- |
+| 统一入口预览退出 2 | 表示尚缺首次设置信息或工具；按缺口提示准备后运行 `--mode run`，预览不会自行登录或写配置 |
+| 本地选择失效、名称歧义或配置损坏 | 不会自动换目标或清空数据；用统一入口的明确 selector 修正目标，保留原文件与桥接状态排查 |
+| `python` / `multica` 找不到 | 先安装 Python 3.9+，再运行入口；CLI 可通过 PATH 或 `--cli-path` 指定。macOS / Linux 若命令名为 `python3`，将示例中的 `python` 替换为 `python3` |
+| 工作区查询失败，CLI 退出码 3 | 原生 CLI 的 3 表示认证 / 权限被拒绝（401 / 403），不表示项目上下文填写失败。核对 API 服务来源，输入新的有效 Multica 个人访问 Token 并确认账号有工作区权限；自建环境用 `--api-url` 指定对应地址。初始工作区发现阶段可当场重输；选择身份后失败会停止并要求重新验证，预览 / CI 不提问 |
+| 网络、地址或输入错误 | 错误指出失败操作和类别。CLI 2 为网络问题，4 为目标不存在，5 为输入校验失败；按对应提示检查 API 地址、代理、目标或参数 |
+| daemon 启动提示 `not logged in` | API Token 验证与原生 daemon 登录是两项前提；在对应 CLI profile / API 服务完成原生登录后再启动。已有可用目标 runtime 时可仅用 `--mode start --start-bridge` 启动桥接 |
+| 找不到 runtime，或没有 Codex Agent | 在 Desktop / daemon 准备已授权且目标区可见的 runtime，再用统一入口 `--runtime` 指定准确名称或 ID；`--agent codex` 不切换 runtime |
+| 需要更换执行工作区 | 用统一入口 `--mode run --workspace '<workspace-slug>'` 明确选择；已有桥接路线不自动改派，需先核对原映射 |
+| `Agent custom_args read-back verification failed` | 保留原 Agent 与现有参数，核对 API 实际返回后重跑；不会自动覆盖非空自定义参数或重复建人 |
+| 缺少桥接路线、同名接口不受管 | 首次桥接使用统一入口 `--mode run --bridge` 自动补齐两队；同名接口冲突按桥接指南选择独立接口，不覆盖无关 Agent |
+| 提示已有不同路由配置 | 用统一入口 `--mode stop` 停止旧桥接并核对映射；需要独立 `--config` 时按桥接指南操作，保留原状态 |
+| 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、技能隔离及门禁；按桥接指南检查已脱敏的本地日志 |
+
+详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/workspace-bridge.md)。
+
+首次配置、重复运行和 macOS 自动验收的范围与证据见[统一入口验证](./docs/zh_CN/onboarding-validation.md)。
+
+认证通过前不会写入产品上下文或同步小队。明确重输并验证成功的新 Token 会在正常安全保存阶段成对更新已验证 API 地址和凭据，保留其他配置；取消或再次失败不清空旧文件。若父终端仍导出了旧 `MULTICA_API_TOKEN`，需更新该环境变量供下次使用；入口不会修改父终端环境或 CLI 登录 profile。
+
+上述 2 / 3 / 4 / 5 是原生 CLI 的退出码；统一入口自身的退出码仍按上表 0 / 1 / 2 / 130 处理。

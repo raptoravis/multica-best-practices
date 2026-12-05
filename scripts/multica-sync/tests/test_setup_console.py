@@ -57,12 +57,21 @@ class ConsoleTests(unittest.TestCase):
                         obj.next_steps({'dev': 'DevSquad', 'fix': 'BugfixSquad'}, bridge)
                     lines = output.getvalue().splitlines()
                     commands = [line for line in lines if line.startswith('python multica-setup.py ')]
-                    self.assertEqual(any('--mode run --bridge' in line for line in commands), not (bridge or retained))
-                    if retained:
-                        self.assertIn('--mode status', commands[0])
-                    self.assertEqual(any('--mode start ' in line for line in commands), len(services) != 2)
-                    self.assertTrue(any('--mode opt-in --issue APP-123' in line for line in commands))
-                    self.assertTrue(any('--mode status' in line for line in commands))
+                    self.assertEqual(any('--mode run --bridge' in line for line in commands), not bridge)
+                    starts = [line for line in commands if '--mode start ' in line]
+                    self.assertEqual(len(starts), 2 if bridge else 1)
+                    self.assertEqual(any('--mode opt-in --issue APP-123' in line for line in commands), bridge)
+                    self.assertEqual(any('--mode status' in line for line in commands), bridge or retained)
+                    self.assertTrue(any('--mode dry-run' in line for line in commands))
+                    if bridge:
+                        self.assertIn('--start-bridge', starts[0])
+                        self.assertNotIn('--start-daemon', starts[0])
+                        self.assertIn('--start-daemon --start-bridge', starts[1])
+                        if '--start-bridge' in services:
+                            self.assertIn('explicitly started' if language == 'en' else '本次已显式启动', output.getvalue())
+                    else:
+                        self.assertIn('--start-daemon', starts[0])
+                        self.assertNotIn('--start-bridge', starts[0])
                     for command in commands:
                         parsed = wizard.parser(output_lang=language).parse_args(command.split()[2:])
                         wizard.validate_args(parsed)
@@ -71,6 +80,43 @@ class ConsoleTests(unittest.TestCase):
                         self.assertFalse(any('\u4e00' <= char <= '\u9fff' for char in output.getvalue()))
                     else:
                         self.assertIn('安装完成', output.getvalue())
+
+    def test_independent_daily_handoff_uses_actual_squads_without_service_actions(self):
+        args = wizard.parser(output_lang='en').parse_args(['--mode', 'run'])
+        obj = wizard.Wizard(args)
+        output = io.StringIO()
+        with patch.object(obj, 'bridge_path') as path, patch.object(obj, 'services') as services, \
+                patch.object(wizard, 'run_child') as child, contextlib.redirect_stdout(output):
+            path.exists.return_value = False
+            obj.next_steps({'software-development-reviewed':'CustomReview', 'bug-fix':'CustomFix'}, False)
+        text = output.getvalue()
+        self.assertIn('CustomReview', text)
+        self.assertIn('CustomFix', text)
+        self.assertIn('independent workspace', text)
+        self.assertIn('does not require --mode run', text)
+        self.assertNotIn(' --start-bridge', text)
+        self.assertIn('native CLI daemon (optional)', text)
+        self.assertNotIn(' --mode opt-in ', text)
+        services.assert_not_called()
+        child.assert_not_called()
+
+    def test_optional_login_uses_discovered_cli_and_safe_api_origin_without_token(self):
+        obj = wizard.Wizard(wizard.parser(output_lang='en').parse_args(['--mode','run']))
+        obj.cli = type('CLI', (), {'path': '/fixture/native tools/multica'})()
+        obj.used_tokens = [SECRET]
+        obj.env = {'MULTICA_API_URL':'https://api.example.invalid', 'MULTICA_API_TOKEN':SECRET}
+        for url in ('https://api.example.invalid', 'https://api.example.invalid?token=' + SECRET):
+            obj.env['MULTICA_API_URL'] = url
+            output = io.StringIO()
+            with patch.object(obj, 'bridge_path') as path, contextlib.redirect_stdout(output):
+                path.exists.return_value = False
+                obj.next_steps({'software-development':'DevSquad','bug-fix':'BugfixSquad'}, False)
+            lines = [line for line in output.getvalue().splitlines()
+                     if '/fixture/native tools/multica' in line and '--token' in line]
+            self.assertEqual(len(lines), 1)
+            self.assertIn('/fixture/native tools/multica', lines[0])
+            self.assertNotIn(SECRET, output.getvalue())
+            self.assertIn('API_URL' if '?' in url else 'https://api.example.invalid', lines[0])
 
     def test_cjk_paths_and_combining_marks_wrap_at_display_width(self):
         for width in (48, 60, 80):

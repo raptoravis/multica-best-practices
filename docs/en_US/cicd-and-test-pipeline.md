@@ -47,8 +47,8 @@ T1 / T2 only write cases and assess; **T3 is the only execution phase** and bind
 
 ## 5. Degradation path without @DevOps / no CI
 
-- When no triggerable CI/CD exists, **skip G2.5**; T3 degrades to local / manual verification + explicit "no CI/CD deploy" labeling. Evidence requirements are unchanged — still give env / execution method / output.
-- This does not conflict with the gate system: G2.5 is a "hard gate when CI exists", not a mandatory step. See `gates-and-evidence.md`.
+- For library/CLI scope explicitly excluding deployment at G0, record reasoned N/A for G2.5 and deployed T3. Tester independently runs local regression with commands, outputs and uncovered scope; this is not deployed T3 PASS. Work requiring deployment remains BLOCKED without CI/a real environment; missing DevOps alone does not waive the gate or permit local mocks.
+- Trim gates by approved scope: absent CI does not mean deployment is unnecessary or automatically N/A. Retain independent verification, required review and human G4; see `gates-and-evidence.md`.
 
 ## 6. Why it works
 

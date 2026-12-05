@@ -14,6 +14,19 @@ import verify_guidance as guidance
 
 
 class ServiceGuardTests(unittest.TestCase):
+    def test_daily_commands_distinguish_optional_setup_and_daemon(self):
+        output = '\n'.join([
+            'python multica-setup.py --mode run --bridge',
+            'python multica-setup.py --mode start --start-bridge',
+            'python multica-setup.py --mode start --start-daemon --start-bridge',
+            'python multica-setup.py --mode run',
+        ])
+        self.assertEqual(guidance.printed_command(output, 'run', 'chs', bridge=True),
+                         ['--mode','run','--bridge'])
+        self.assertEqual(guidance.printed_command(output, 'start', 'chs'),
+                         ['--mode','start','--start-bridge'])
+        self.assertIn('--start-daemon', guidance.printed_command(output, 'start', 'chs', daemon=True))
+
     def test_windows_and_posix_services_are_intercepted(self):
         for cli, script, spelling in (
                 ('C:/fixture/bin/multica.exe', 'C:/fixture/scripts/multica-bridge/bridge.py',

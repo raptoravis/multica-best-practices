@@ -169,7 +169,7 @@ def state_digest(state):
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode('utf-8')).hexdigest()
 
 
-def printed_command(output, mode, language, bridge=False):
+def printed_command(output, mode, language, bridge=False, daemon=False):
     """Extract the command actually printed; never construct replacement args."""
     candidates = []
     for line in output.splitlines():
@@ -180,7 +180,12 @@ def printed_command(output, mode, language, bridge=False):
         except ValueError:
             raise GuidanceError('Printed command has invalid shell quoting.') from None
         if '--mode' in argv and argv[argv.index('--mode') + 1:][:1] == [mode]:
+            if mode == 'start' and ('--start-daemon' in argv) != daemon:
+                continue
             candidates.append(argv[2:])
+    if bridge:
+        candidates = [argv for argv in candidates if '--bridge' in argv and '--no-bridge' not in argv]
+        require(bool(candidates), 'Printed recovery lost --bridge.')
     require(len(candidates) == 1, 'Missing or ambiguous printed %s command.' % mode)
     args = candidates[0]
     if bridge:
@@ -225,6 +230,9 @@ def run_entry(root, args):
         return wizard.main(*positional, **kwargs)
 
     proxy.main = delegated_main
+    # Shared helpers lazily import setup_wizard for persistence/validation too.
+    # Keep them on the same isolated, patched implementation as the public entry.
+    proxy.__getattr__ = lambda name: getattr(wizard, name)
     # Remove the harness's library path so resolution reflects a standalone
     # entry, rather than accidentally finding the already imported source tree.
     library = (ROOT / 'scripts/multica-sync').resolve()
@@ -337,16 +345,18 @@ def verify_case(folder, cli, language, output_filter=None):
             require(('v2 interface preview' if language == 'en' else 'v2 接口预览') in selected,
                     'Selected-team preview omitted the interface plan.')
             existing = json.loads(json.dumps(api.data))
-            settings = (root / 'scripts/multica-sync/config.local.json').read_bytes()
+            settings = (root / '.cache/config.local.json').read_bytes()
             product_files = fingerprint(product)
             configured = run(STAGES[5], recovery, interactive=True, prompts=1)
             require(rows[-1]['prompts'] == ['selection'], 'Bridge setup repeated cached questions.')
             require(set(api.data['squads']) == set(existing['squads']) and
-                    set(api.data['skills']) == set(existing['skills']) and
+                    set(existing['skills']) < set(api.data['skills']) and
+                    len(api.data['skills']) == len(existing['skills']) + 1 and
+                    any(x.get('name') == 'multica-create-issue' for x in api.data['skills'].values()) and
                     set(existing['agents']) < set(api.data['agents']) and len(api.data['agents']) == 10 and
                     all(api.data[kind].get(key) == record for kind, records in existing.items()
                         for key, record in records.items()) and
-                    settings == (root / 'scripts/multica-sync/config.local.json').read_bytes() and
+                    settings == (root / '.cache/config.local.json').read_bytes() and
                     product_files == fingerprint(product),
                     'Bridge setup failed to reuse roles, skills and both Squads.')
             cached_bridge = run(STAGES[6], fixed(['--mode', 'dry-run']), readonly=True)
@@ -356,8 +366,8 @@ def verify_case(folder, cli, language, output_filter=None):
             require(('Bridge: stopped' if language == 'en' else '桥接: 已停止') in stopped,
                     'Actual local bridge status was not stopped.')
             run(STAGES[8], printed_command(configured, 'start', language), readonly=True)
-            require(guard.daemon and guard.bridge and 'bridge-start-as-dry-run' in guard.actions,
-                    'Printed startup omitted daemon or read-only bridge preflight.')
+            require(not guard.daemon and guard.bridge and 'bridge-start-as-dry-run' in guard.actions,
+                    'Preferred printed startup must reuse runtime and start only the bridge preflight.')
             opt_in = printed_command(configured, 'opt-in', language)
             require('--issue' in opt_in and opt_in[opt_in.index('--issue') + 1:][:1] == ['APP-123'],
                     'Printed opt-in command omitted the fixture issue.')
@@ -381,7 +391,7 @@ def verify_case(folder, cli, language, output_filter=None):
             before = snapshot(root, product, api)
             writes = api.counts()['writes']
             preview = guard([sys.executable, root / 'scripts/multica-bridge/bridge.py', 'dry-run',
-                             '--config', root / 'scripts/multica-bridge/config.local.json', '--cli-path', cli],
+                             '--config', root / '.cache/bridge.local.json', '--cli-path', cli],
                             env=dict(env, MULTICA_TOKEN=fixture.TOKEN, MULTICA_API_TOKEN=fixture.TOKEN))
             require('would create an unassigned fixed-interface parent' in preview,
                     'Bridge dry-run did not find the eligible source/fixed interface parent.')

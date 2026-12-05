@@ -13,7 +13,7 @@ platform skill          怎么读 / 怎么写 JIRA、Confluence、Apifox、Figma
 ```
 
 - **Agent Instructions 不写平台 URL、不写 REST 细节**；只写 skill 名称。
-- **凭据优先级统一**：环境变量（`ATLASSIAN_USER` / `ATLASSIAN_PASS` 等）→ 角色 skill `.env` → 平台 skill `config.yaml`（见 `SECURITY.md`）。平台 skill 里**只留占位符**，真实值由使用方填。
+- **凭据由平台入口解析**：Jira / Confluence 优先 `JIRA_USERNAME` / `JIRA_PASSWORD`，分别回退到 `JIRA_USER` / `JIRA_PASS` 与 `CONFLUENCE_USER` / `CONFLUENCE_PASS`（Confluence 还可回退 Jira 变量）；Jenkins 优先 `ATLASSIAN_USER` / `ATLASSIAN_PASS`，回退 `JENKINS_USER` / `JENKINS_PASSWORD`。`.env` 是否加载、是否保留已有环境值取决于具体 Python / shell 入口，不能假定所有脚本共享加载顺序。真实凭据只留本机或运行时；提交的配置只留占位符。
 - 每个会碰平台的 skill 在 frontmatter 声明 `metadata.orchestrates`（或 `metadata.uses_platform`），并在正文含 **「Platform 协作」** 一节。
 
 ## 2. 平台 skill 一览
@@ -25,6 +25,7 @@ platform skill          怎么读 / 怎么写 JIRA、Confluence、Apifox、Figma
 | `multica-platform-figma` | fetch_file.py | — |
 | `multica-platform-apifox` | 场景 / 契约查询 | sync_openapi.js、场景补充、run_apifox.py |
 | `multica-platform-jenkins` | 状态 / 日志 | trigger_env.py |
+| `multica-platform-knowledge-base` | `kb_ask.py` 知识库查询 | — |
 
 ## 3. 角色 / 阶段 skill → 平台（标准矩阵）
 

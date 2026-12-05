@@ -18,6 +18,8 @@ V2 = dict(CONFIG, version=2, routes={"development": {"squad_id": SQUAD, "leader_
 class InterfaceCLI(FakeCLI):
     def __init__(self):
         super().__init__()
+        self.agents[0].update(instructions='MULTICA_BRIDGE_INTERFACE_V1', permission_mode='private',
+                              custom_args=[], runtime_id=str(bridge.uuid.UUID(int=31)))
         self.agents += [dict(id=DEV_LEADER, name="DevLeader", workspace_id=PRIVATE),
                         dict(id=FIX_LEADER, name="FixLeader", workspace_id=PRIVATE)]
         self.squads[0]["leader_id"] = DEV_LEADER
@@ -27,8 +29,17 @@ class InterfaceCLI(FakeCLI):
         self.next_comment = 100
         self.now = "2026-12-04T12:00:00Z"
         self.private_workspace_record = dict(id=PRIVATE)
+        self.intake_skill = dict(id=str(bridge.uuid.UUID(int=32)), name='multica-create-issue',
+            workspace_id=PRIVATE, content='MULTICA_CREATE_ISSUE_INTERFACE_V1')
+        self.intake_bindings = [self.intake_skill]
 
     def call(self, workspace, args, body=None, raw=False):
+        if args[:2] == ['skill', 'get']:
+            self.calls.append((workspace, args, body))
+            return copy.deepcopy(self.intake_skill)
+        if args[:3] == ['agent', 'skills', 'list']:
+            self.calls.append((workspace, args, body))
+            return copy.deepcopy(self.intake_bindings)
         if workspace == PRIVATE and args[:2] == ["workspace", "get"]:
             self.calls.append((workspace, args, body))
             return copy.deepcopy(self.private_workspace_record)
@@ -70,6 +81,36 @@ class InterfaceCLI(FakeCLI):
 
 
 class InterfaceBridgeTests(unittest.TestCase):
+    def test_changed_interface_contract_blocks_dispatch_without_overwriting_arguments(self):
+        for change in (dict(instructions='unowned'), dict(permission_mode='workspace'),
+                       dict(custom_args=['--preserve']), dict(custom_args='malformed'),
+                       dict(runtime_id=str(bridge.uuid.UUID(int=33)))):
+            with self.subTest(change=change):
+                self.cli = InterfaceCLI()
+                worker = self.make()
+                worker.config['interface_runtime_id'] = self.cli.agents[0]['runtime_id']
+                self.cli.agents[0].update(change)
+                with self.assertRaises(bridge.BridgeError):
+                    worker.cycle()
+                self.assertEqual(self.cli.records[PRIVATE], [])
+                for key, value in change.items():
+                    self.assertEqual(self.cli.agents[0][key], value)
+
+    def test_changed_owned_skill_content_blocks_all_bridge_writes(self):
+        self.cli.intake_skill['content'] = 'unowned replacement'
+        with self.assertRaises(bridge.BridgeError):
+            self.make().cycle()
+        self.assertEqual(self.cli.records[PRIVATE], [])
+
+    def test_missing_disabled_or_foreign_intake_skill_holds_all_bridge_writes(self):
+        for bindings in ([], [dict(name='multica-create-issue', enabled=False)],
+                         [dict(name='multica-create-issue', workspace_id=TEAM)]):
+            with self.subTest(bindings=bindings):
+                self.cli.intake_bindings = bindings
+                with self.assertRaises(bridge.BridgeError):
+                    self.make().cycle()
+                self.assertEqual(self.cli.records[PRIVATE], [])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.runtime = Path(self.temp.name) / "fixture.runtime"

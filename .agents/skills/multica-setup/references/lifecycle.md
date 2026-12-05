@@ -1,8 +1,38 @@
 # 桥接启动与任务接入 / Bridge startup and task enrollment
 
-仅在需要给出安装后的下一步、用户要求启动服务 / 接入任务，或出现 `not logged in` 时读取。以当前[快速上手](../../../../quick-start.md) / [English quick start](../../../../quick-start.en.md) 和入口 `--help` 为准。提供下一步命令不等于执行授权；本次只要求初始化时，不启动后台、不登录其他 profile、不接入任务。
+仅在需要给出安装后的下一步、用户要求启动服务 / 接入任务，或出现 `not logged in` 时读取。以当前[快速上手](../../../../QUICK-START.md) / [English quick start](../../../../QUICK-START.en.md) 和入口 `--help` 为准。提供下一步命令不等于执行授权；本次只要求初始化时，不启动后台、不登录其他 profile、不接入任务。
 
 Read this when giving post-installation next steps, starting services/enrolling tasks at the user's request, or diagnosing `not logged in`. Follow the current quick start and entry-point help linked above. Providing commands does not authorize execution: initialization alone does not authorize service startup, login to another profile or task enrollment.
+
+## 设置完成后的日常交付 / Post-setup daily handoff
+
+设置成功后，不能只说“安装完成”或泛列桥接命令。先说明实际模式与安装的小队名，再给出最少日常步骤：独立模式保持已授权 runtime 在线，在同区创建 / 分配任务，无需桥接和 opt-in；关联模式保持个人区 runtime 在线，按需启动桥接、每条团队任务单独 opt-in，并在团队源 Issue 继续沟通。`--mode run` 仅用于模板或产品事实更新，不是每日启动命令。
+
+After successful setup, do not stop at “installation complete” or a generic bridge command list. State the actual mode/Squads and minimal daily steps: independent mode keeps the authenticated runtime online and creates/assigns tasks in the same workspace without bridge/opt-in. Linked mode keeps the private runtime online, starts bridging as needed, enrolls each team task and continues discussion on the team source. Run mode synchronizes changed templates/product facts; it is not a daily startup command.
+
+| 场景 / Scenario | 命令 / Command |
+| --- | --- |
+| 关联模式，桥接停止 / Linked mode, stopped bridge | `python multica-setup.py --mode start --start-bridge` |
+| 每条新团队任务 / Each new team task | `python multica-setup.py --mode opt-in --issue APP-123` |
+| 查看桥接 / Inspect bridge | `python multica-setup.py --mode status` |
+| 暂停桥接接单 / Pause bridging | `python multica-setup.py --mode stop` |
+| 独立模式，仅需另启原生 daemon / Independent mode, separate native daemon needed | `python multica-setup.py --mode start --start-daemon` |
+| 只读检查 / Read-only inspection | `python multica-setup.py --mode dry-run` |
+| 更新模板 / 产品事实 / Update templates/product facts | `python multica-setup.py --mode run` |
+
+命令在模板库根目录执行，`APP-123` 换为真实任务 key / UUID；英文终端可加 `--output-lang en`。已在运行的服务不必每个任务重启，重启电脑后按实际状态恢复。停止桥接不会停止 runtime 或取消已派发任务；`status` 只证明桥接进程状态。原生 daemon 仅为可选分支，先核对下方原生登录与模型授权；已有 Desktop / daemon runtime 时优先复用。完整说明见[中文日常使用](../../../../QUICK-START.md#设置完成后日常怎么用) / [English daily use](../../../../QUICK-START.en.md#after-setup-daily-use)。
+
+Run from the template-library root, replace APP-123 with the real task key/UUID and add --output-lang en for English output. Leave running services alone and resume them as needed after reboot. Bridge stop does not stop runtimes or cancel dispatched tasks; status proves only bridge process state. The separate native daemon is optional and requires the native login/model authorization below; prefer an existing Desktop/daemon runtime. See the linked daily guides.
+
+## 关联选择的后续动作 / Follow up on the association choice
+
+初始化后的“现在关联”答复仅授权配置团队区到当前个人执行区的桥接，不同时授权启动服务、原生登录或任务 opt-in。保留已有仓库、个人区和 runtime 选择；发现并核对不同于个人区的团队来源工作区，再通过 `--mode run --bridge` 配置。已有固定路线不悄悄改派，用户若要更换须明确指出目标并处理原映射。配置完成后报告实际关联的两区和服务状态，按需询问下一步，不自动启动。
+
+The post-initialization “Associate now” answer authorizes team-to-current-private bridge configuration only, not service startup, native login or task opt-in. Preserve existing repository, private-workspace and runtime selections; discover and validate a team source workspace distinct from the private one, then configure through `--mode run --bridge`. Do not silently retarget fixed routes; a requested change needs an explicit target and handling of the existing mapping. Report the actual workspace pair and service state afterward, asking about a next step when needed rather than starting services automatically.
+
+此处“关联工作区”是跨工作区桥接，不是 `MULTICA.md` 的 `related_repos`（关联产品仓库）字段；不要为关联工作区改写该字段。用户暂不关联时保留现状，未知事实仍按原规则报告。
+
+Workspace association here means cross-workspace bridging, not the `MULTICA.md` `related_repos` field for linked product repositories; do not rewrite that field to associate workspaces. Preserve the existing state when the user defers and report unknown facts under the usual rules.
 
 ## 先区分认证范围 / Distinguish authentication scopes
 

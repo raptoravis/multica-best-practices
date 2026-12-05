@@ -22,7 +22,7 @@ metadata:
 
 | 层 | Skill | 职责 |
 | --- | --- | --- |
-| 编排 | `multica-test-orchestration` | 跨阶段路由；自动化入仓见 `references/automation-assets-lifecycle.md` |
+| 编排 | `multica-test-orchestration` | 跨阶段路由；自动化入仓见该编排 skill 内的 `references/automation-assets-lifecycle.md` |
 | **T1** | **本 skill** | 内容 + Confluence + 口令后 XMind/JIRA |
 | 平台 | `multica-platform-*` | 读上游；Apifox 写场景 |
 | 审核 | `multica-review-test` | 审 Confluence；只审不 import |

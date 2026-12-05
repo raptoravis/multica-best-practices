@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap a Starter and optionally preflight/update Codex runtime arguments."""
+"""Bootstrap a Starter with scoped, verified Codex custom_args defaults."""
 import sys
 
 if __name__ == '__main__':
@@ -9,7 +9,6 @@ if __name__ == '__main__':
             stream.reconfigure(encoding='utf-8', errors='replace')
 
 import argparse
-from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -18,7 +17,8 @@ import subprocess
 import uuid
 
 HERE = Path(__file__).resolve().parent
-WANTED = ['-c', 'sandbox_mode="danger-full-access"', '-c', 'approval_policy="never"']
+sys.path.insert(0, str(HERE))
+import local_state
 
 
 class LaunchError(Exception):
@@ -66,7 +66,7 @@ def launch(args):
     env['PYTHONUTF8'] = '1'
     env['PYTHONIOENCODING'] = 'utf-8'
     config = {}
-    path = HERE / 'config.local.json'
+    path = local_state.read_path(HERE.parents[1] / '.cache/config.local.json', HERE / 'config.local.json', HERE.parents[1])
     if path.exists():
         try:
             config = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -76,9 +76,6 @@ def launch(args):
             raise LaunchError('Invalid local config; existing data was preserved.') from None
     token = env.get('MULTICA_API_TOKEN') or config.get('api_token')
     url = env.get('MULTICA_API_URL') or config.get('base_url')
-    if args.agent == 'codex' and (not isinstance(token, str) or not token.strip()
-                                 or not isinstance(url, str) or not url.strip()):
-        raise LaunchError('Codex setup requires API URL and API token from environment or config.local.json.')
     if token:
         env['MULTICA_API_TOKEN'] = env['MULTICA_TOKEN'] = token
     if url:
@@ -109,63 +106,6 @@ def launch(args):
     if args.mode == 'dry-run':
         command.append('--dry-run')
     child(command, env)
-    if args.agent != 'codex':
-        return
-    runtimes = call(['runtime', 'list', '--output', 'json'])
-    agents = call(['agent', 'list', '--output', 'json'])
-    if (not isinstance(runtimes, list) or not isinstance(agents, list)
-            or any(not isinstance(x, dict) for x in runtimes + agents)):
-        raise LaunchError('Expected runtime and agent lists as JSON arrays.')
-    runtime_ids = {x['id'] for x in runtimes if x.get('provider') == 'codex'}
-    agent_ids = list(dict.fromkeys(x['id'] for x in agents if x.get('runtime_id') in runtime_ids))
-
-    def get(agent_id):
-        value = call(['agent', 'get', agent_id, '--output', 'json'])
-        if (not isinstance(value, dict) or not all(k in value for k in
-                ('id', 'name', 'custom_args', 'workspace_id', 'runtime_id'))
-                or value['id'] != agent_id or value['workspace_id'] != workspace
-                or value['runtime_id'] not in runtime_ids):
-            raise LaunchError('Agent identity, workspace or Codex runtime changed.')
-        argv = value['custom_args']
-        if argv is not None and (not isinstance(argv, list) or any(not isinstance(x, str) for x in argv)):
-            raise LaunchError('Agent custom_args must be an array of strings or null.')
-        return value
-
-    snapshots = []
-    for agent_id in agent_ids:
-        value = get(agent_id)
-        if 'MULTICA_BRIDGE_INTERFACE_V1' in (value.get('instructions') or ''):
-            print('Preserved owned bridge interface runtime arguments.')
-            continue
-        if (value['custom_args'] or []) not in ([], WANTED):
-            raise LaunchError('Existing custom args need manual merging. No argument writes started.')
-        snapshots.append({key: value[key] for key in ('id', 'name', 'custom_args')})
-        print('Checked: ' + value['name'])
-    if args.mode == 'dry-run':
-        print('Preflight passed: %d Codex agents. Dry-run: no arguments or backups written.' % len(snapshots))
-        return
-    if not snapshots:
-        print('No eligible Codex agent arguments to change.')
-        return
-    backup = HERE / ('agent-args-backup-%s-%s.json' % (datetime.now().strftime('%Y%m%d-%H%M%S'), uuid.uuid4().hex))
-    with backup.open('x', encoding='utf-8', newline='\n') as stream:
-        json.dump(snapshots, stream, ensure_ascii=False, indent=2)
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    print('Backup: ' + str(backup))
-    for snapshot in snapshots:
-        fresh = get(snapshot['id'])
-        if 'MULTICA_BRIDGE_INTERFACE_V1' in (fresh.get('instructions') or ''):
-            raise LaunchError('Agent became an owned bridge interface; later updates stopped.')
-        current = fresh['custom_args'] or []
-        if current != (snapshot['custom_args'] or []) and current != WANTED:
-            raise LaunchError('Concurrent argument change detected; later updates stopped.')
-        if current != WANTED:
-            call(['agent', 'update', snapshot['id'], '--custom-args', json.dumps(WANTED), '--output', 'json'])
-        if get(snapshot['id'])['custom_args'] != WANTED:
-            raise LaunchError('Read-back verification failed; later updates stopped.')
-        print('Saved and verified: ' + snapshot['name'])
 
 
 def main(argv=None):
@@ -178,7 +118,7 @@ def main(argv=None):
     try:
         launch(parser.parse_args(argv))
         return 0
-    except LaunchError as error:
+    except (LaunchError, local_state.LocalStateError) as error:
         print('launch: ' + str(error), file=sys.stderr)
     except (OSError, ValueError, TypeError, KeyError):
         print('launch: Invalid data or I/O failure; raw details suppressed.', file=sys.stderr)

@@ -8,6 +8,7 @@ import re
 import time
 from urllib.parse import urlsplit
 import uuid
+from multica_client import MulticaError, runtime_skills_request_id
 
 
 def fingerprint(value):
@@ -42,7 +43,9 @@ def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, 
     try:
         record = client.request_runtime_skills(workspace, runtime)
         request_id = record.get('id') if isinstance(record, dict) else None
-        if not identity(request_id):
+        try:
+            request_id = runtime_skills_request_id(request_id)
+        except MulticaError:
             result['status'] = 'INVALID_DATA'
             return result
         for index in range(attempts + 1):
@@ -175,7 +178,7 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
             if any(item.get('workspace_id', workspace) != workspace for item in bindings):
                 result['identity_mismatches'] += 1
             available = {item.get('name') for item in bindings if item.get('enabled') is not False}
-            required = spec.get('skills', []) if spec else []
+            required = spec.get('skills', []) if spec else ['multica-create-issue'] if agent_id == interface_id else []
             missing = set(required) - available
             result['missing_skills'] += len(missing)
             if missing:

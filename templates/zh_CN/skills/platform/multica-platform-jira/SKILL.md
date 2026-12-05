@@ -5,7 +5,6 @@ metadata:
   credentials:
     priority:
       - JIRA_USERNAME / JIRA_PASSWORD
-      - JIRA_USERNAME / JIRA_PASSWORD
       - JIRA_USER / JIRA_PASS
 ---
 
@@ -89,7 +88,7 @@ python scripts/jira_cli.py append-artifact-link <ISSUE-KEY> \
 | `multica-pm-artifact-publish` | create-story / transition / … |
 | `multica-artifact-architect` | get-confluence-url、append-artifact-link（发布由 confluence skill） |
 | `multica-artifact-backend` / `-frontend` | append-artifact-link |
-| `multica-test-t1-design` | `get_issue.py` / `get-issue`；`import_to_tracker.py` 仍在本 skill | 读已迁入 platform |
+| `multica-test-t1-design` | `get_issue.py` / `get-issue`；测试管理导入适配器由团队另行提供，不随公开模板交付 |
 
 完整矩阵见 [`docs/platform-collaboration.md`](../../../../../docs/zh_CN/platform-collaboration.md)。
 

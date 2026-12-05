@@ -4,7 +4,7 @@ PRD 落地编排 skill：调用 **`multica-platform-confluence`** + **`multica-p
 
 ## 快速开始
 
-1. 复制本目录 + 两个 platform skill 到 Multica Skills（或设置 `MULTICA_SKILLS_ROOT` 指向 `templates/skills/`）。
+1. 复制本目录 + 两个 platform skill 到 Multica Skills（或设置 `MULTICA_SKILLS_ROOT` 指向技能安装根目录或 `templates/<lang>/skills/`（支持按角色分组））。
 2. 配置凭据（workspace 域账号优先）：
 
 ```bash
@@ -19,7 +19,7 @@ cp ../multica-platform-jira/.env.example ../multica-platform-jira/.env
 ## 编排脚本
 
 ```bash
-export MULTICA_SKILLS_ROOT="/path/to/templates/skills"
+export MULTICA_SKILLS_ROOT="<SKILLS_ROOT>"
 bash scripts/publish-prd.sh --project PROJ --summary "标题" --html-file prd.html \
   -- --need-user user --background "..."
 ```

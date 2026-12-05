@@ -10,6 +10,8 @@ metadata:
 
 # Platform · Jenkins (placeholder shell)
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 > This is a **platform-layer placeholder shell**. The public multica-best-practices binds to no specific company's internal URLs or credentials.
 > To onboard your own CI/CD system, only edit this skill's `config.yaml` and `scripts/`; all upstream orchestration skills stay untouched.
 
@@ -19,7 +21,7 @@ CI/CD system **read + write**: trigger Jobs, poll builds, fetch `consoleText`, r
 
 > **Parameter auto-discovery**: connect to the CI system API to read each Job's required parameters; Agents must not hardcode parameter names.
 
-Default CI URL configured in `config.yaml` → `cicd.base_url` (placeholder: `http://<your-cicd-host>`).
+Default CI URL configured in `config.yaml` → `jenkins.base_url` (placeholder: `http://<your-cicd-host>`).
 
 ## Agent standard flow (required)
 
@@ -43,7 +45,7 @@ multica-platform-jenkins/
 └── scripts/
     ├── trigger_env.py    # trigger by env + service
     ├── list_jobs.py      # list / query Jobs
-    ├── cicd_cli.py       # low-level API
+    ├── jenkins_cli.py       # low-level API
     └── lib/
 ```
 
@@ -63,7 +65,7 @@ python scripts/list_jobs.py --env sit --service <service>
 ## Discover parameters (live from CI, per Job)
 
 ```bash
-python scripts/cicd_cli.py discover-params --env sit --service <service> --branch release/<ISSUE>-<slug> --json
+python scripts/jenkins_cli.py discover-params --env sit --service <service> --branch release/<ISSUE>-<slug> --json
 ```
 
 ## Trigger build (auto-params by default)
@@ -77,8 +79,8 @@ python scripts/trigger_env.py --env sit --service <service> --branch release/<IS
 
 | Variable | Description |
 | --- | --- |
-| `CICD_USER` / `CICD_PASSWORD` | CI account (runtime env, never in role prompts) |
-| `CICD_TOKEN` | optional token |
+| `ATLASSIAN_USER` / `ATLASSIAN_PASS` | Preferred account variables in the Chinese-source adapter |
+| `JENKINS_USER` / `JENKINS_PASSWORD` | Fallback account variables |
 
 ## Success criteria
 

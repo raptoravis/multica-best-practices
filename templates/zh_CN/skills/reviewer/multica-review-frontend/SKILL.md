@@ -32,7 +32,7 @@ version: 1.1.0
 | **FAIL** | 存在 Must Fix | 指派 @FrontendDev 修改后复审 |
 | **BLOCKED** | 材料不足或上下文冲突，无法可靠审查 | 补材料后再派；**不计入** 3 轮 FAIL 计数 |
 
-BLOCKED 条件见 [`references/review-workflow.md`](references/review-workflow.md#blocked-先停再判)。
+BLOCKED 条件见 [`references/review-workflow.md`](references/review-workflow.md#blocked先停再判)。
 
 ## 问题分级
 

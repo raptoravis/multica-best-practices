@@ -38,8 +38,46 @@ class SetupCLI(test_bridge.FakeCLI):
         self.runtimes = [dict(id=RUNTIME, provider="fake", status="online")]
         self.bad_create = False
         self.create_lost = False
+        self.drop_args = False
+        self.skills, self.bindings = {}, {}
 
     def call(self, workspace, args, body=None, raw=False):
+        if args[:1] == ['skill'] or args[:2] == ['agent', 'skills']:
+            self.calls.append((workspace, list(args), body))
+            assert workspace == PRIVATE
+            if args[:2] == ['skill', 'list']:
+                return copy.deepcopy(list(self.skills.values()))
+            if args[:2] == ['skill', 'create']:
+                identifier = str(bridge.uuid.UUID(int=25))
+                self.skills[identifier] = dict(id=identifier, workspace_id=PRIVATE,
+                    name=args[args.index('--name') + 1], content=args[args.index('--content') + 1], files=[])
+                return copy.deepcopy(self.skills[identifier])
+            if args[:2] == ['skill', 'get']:
+                return copy.deepcopy(self.skills[args[2]])
+            if args[:2] == ['skill', 'update']:
+                self.skills[args[2]]['content'] = args[args.index('--content') + 1]
+                return copy.deepcopy(self.skills[args[2]])
+            if args[:3] == ['skill', 'files', 'upsert']:
+                files = self.skills[args[3]]['files']
+                path = args[args.index('--path') + 1]
+                files[:] = [x for x in files if x['path'] != path]
+                files.append(dict(path=path, content=args[args.index('--content') + 1]))
+                return files[-1]
+            if args[:3] == ['agent', 'skills', 'list']:
+                return copy.deepcopy([self.skills[key] for key in self.bindings.get(args[3], [])])
+            if args[:3] == ['agent', 'skills', 'add']:
+                self.bindings.setdefault(args[3], []).append(args[args.index('--skill-ids') + 1])
+                return {}
+            raise AssertionError(args)
+        if args[:2] == ['agent', 'update']:
+            self.calls.append((workspace, list(args), body))
+            record = next(x for x in self.agents if x['id'] == args[2])
+            if '--instructions' in args:
+                record['instructions'] = args[args.index('--instructions') + 1]
+            if '--custom-args' in args:
+                if not self.drop_args:
+                    record['custom_args'] = json.loads(args[args.index('--custom-args') + 1])
+            return copy.deepcopy(record)
         if args[:2] in (["agent", "get"], ["runtime", "list"], ["agent", "create"]):
             self.calls.append((workspace, list(args), body))
             assert workspace == PRIVATE
@@ -50,9 +88,12 @@ class SetupCLI(test_bridge.FakeCLI):
             created = dict(id=INTERFACE, name=args[args.index("--name") + 1], workspace_id=PRIVATE,
                            runtime_id=args[args.index("--runtime-id") + 1],
                            instructions=args[args.index("--instructions") + 1],
-                           permission_mode=args[args.index("--permission-mode") + 1], custom_args=[])
+                           permission_mode=args[args.index("--permission-mode") + 1],
+                           custom_args=json.loads(args[args.index('--custom-args') + 1]))
             if self.bad_create:
                 created["workspace_id"] = TEAM
+            if self.drop_args:
+                created['custom_args'] = []
             self.agents.append(created)
             if self.create_lost:
                 self.create_lost = False
@@ -62,6 +103,24 @@ class SetupCLI(test_bridge.FakeCLI):
 
 
 class InterfaceSetupTests(unittest.TestCase):
+    def test_codex_interface_sets_custom_args_and_pins_runtime_with_verified_readback(self):
+        self.args.setup_mode = 'run'
+        self.cli.runtimes[0]['provider'] = 'codex'
+        self.run_setup()
+        created = next(x for x in self.cli.agents if x['id'] == INTERFACE)
+        self.assertEqual(created['custom_args'], bridge.CODEX_ARGS)
+        self.assertEqual(bridge.config_load(self.path)['interface_runtime_id'], RUNTIME)
+        self.run_setup()
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_codex_interface_failed_argument_readback_never_saves_config(self):
+        self.args.setup_mode = 'run'
+        self.cli.runtimes[0]['provider'] = 'codex'
+        self.cli.drop_args = True
+        with self.assertRaisesRegex(bridge.BridgeError, 'custom_args read-back'):
+            self.run_setup()
+        self.assertFalse(self.path.exists())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="interface-setup-")
         self.path = Path(self.temp.name) / "config.local.json"
@@ -146,6 +205,8 @@ class InterfaceSetupTests(unittest.TestCase):
 
     def test_existing_unowned_or_custom_agent_is_never_modified(self):
         cases = [dict(instructions="not our agent"), dict(custom_args=["--unsafe"]),
+                 dict(custom_args=["-c", 'skills.config=[{name="example-skill",enabled=false}]',
+                                   "-c", "skills.bundled.enabled=false"]),
                  dict(custom_args={"not": "an array"}), dict(runtime_id=FIX),
                  dict(permission_mode="default"), dict(archived_at="now"), dict(workspace_id=TEAM)]
         for changed in cases:
@@ -157,68 +218,22 @@ class InterfaceSetupTests(unittest.TestCase):
                 self.assertEqual(self.writes(), [])
                 self.assertFalse(self.path.exists())
 
-    def test_owned_agent_managed_disabling_args_reused_and_preserved(self):
-        managed = ["-c", 'skills.config=[{name="bmad",enabled=false},{name="documents:documents",enabled=false}]',
-                   "-c", "skills.bundled.enabled=false"]
-        selected = self.add_interface(custom_args=copy.deepcopy(managed))
-        before = copy.deepcopy(self.cli.agents)
-        self.run_setup()
-        self.assertFalse(self.path.exists())
-        self.args.setup_mode = "run"
-        self.run_setup()
-        self.run_setup()
-        self.assertEqual(bridge.config_load(self.path)["agent_id"], INTERFACE)
-        self.assertEqual(selected["custom_args"], managed)
-        self.assertEqual(self.cli.agents, before)
-        self.assertFalse(any(args[:2] in (["agent", "create"], ["agent", "update"])
-                             for _, args, _ in self.cli.calls))
-
-    def test_managed_disabling_args_reject_changes_and_injected_options(self):
-        def managed(body):
-            return ["-c", "skills.config=[" + body + "]", "-c", "skills.bundled.enabled=false"]
-        valid = managed('{name="bmad",enabled=false}')
-        invalid = [
-            managed(""), managed('{name="",enabled=false}'),
-            managed('{name="bmad",enabled=true}'), managed('{name="multica-verification",enabled=false}'),
-            managed('{name="MULTICA-verification",enabled=false}'),
-            managed('{name="bmad",enabled=false},{name="bmad",enabled=false}'),
-            managed('{name="bmad",enabled=false},{name="BMAD",enabled=false}'),
-            managed('{name="bmad",enabled=false,path="other"}'),
-            managed('{enabled=false,name="bmad"}'), managed('{name="bmad",enabled=false},'),
-            managed('{name="bmad",enabled=false}\n'), managed('{name=" bmad",enabled=false}'),
-            managed('{name="../bmad",enabled=false}'), managed('{name="bmad\\"",enabled=false}'),
-            managed('{name="bmad",enabled=false}],model="other",skills.config=['),
-            valid + ["--unsafe"], ["--config", valid[1], "-c", valid[3]],
-            ["-c", valid[1], "-c", "skills.bundled.enabled=true"],
-            ["-c", valid[1], "-c", "skills.bundled.enabled=false -c model=other"],
-            ["-c", valid[3], "-c", valid[1]], tuple(valid), ["-c", 42, "-c", valid[3]],
-            managed('{name="' + "a" * 129 + '",enabled=false}'),
-            managed(",".join('{name="skill-%d",enabled=false}' % n for n in range(257))),
-        ]
-        for args in invalid:
+    def test_owned_agent_empty_args_reused_without_modification(self):
+        for args in (None, []):
             with self.subTest(args=args):
                 self.cli.agents = self.cli.agents[:2]
-                self.add_interface(custom_args=args)
+                selected = self.add_interface(custom_args=args)
                 before = copy.deepcopy(self.cli.agents)
+                self.args.setup_mode = "dry-run"
+                self.run_setup()
                 self.args.setup_mode = "run"
-                with self.assertRaises(bridge.BridgeError):
-                    self.run_setup()
+                self.run_setup()
+                self.run_setup()
+                self.assertEqual(bridge.config_load(self.path)["agent_id"], INTERFACE)
+                self.assertEqual(selected["custom_args"], args)
                 self.assertEqual(self.cli.agents, before)
-                self.assertFalse(self.path.exists())
-                self.assertEqual(self.writes(), [])
-
-    def test_managed_isolation_parser_bounds_and_owned_marker(self):
-        def managed(names):
-            return ["-c", "skills.config=[" + ",".join('{name="%s",enabled=false}' % name for name in names) + "]",
-                    "-c", "skills.bundled.enabled=false"]
-        for args in (None, [], managed(["a" * 128]), managed(["skill-%d" % n for n in range(256)])):
-            self.assertTrue(setup_module.reusable_runtime_args(args))
-        self.assertFalse(setup_module.reusable_runtime_args(managed([("a" * 120) + str(n) for n in range(256)])))
-        self.add_interface(instructions="unrelated agent", custom_args=managed(["bmad"]))
-        with self.assertRaises(bridge.BridgeError):
-            self.run_setup()
-        self.assertFalse(self.path.exists())
-        self.assertEqual(self.writes(), [])
+                self.assertFalse(any(call_args[:2] in (["agent", "create"], ["agent", "update"])
+                                     for _, call_args, _ in self.cli.calls))
 
     def test_duplicate_names_need_explicit_selector(self):
         self.add_interface()
@@ -273,10 +288,84 @@ class InterfaceSetupTests(unittest.TestCase):
                 for required in (setup_module.OWNED_MARKER, "development", "bug_fix", "bridge_route_reason",
                                  "bridge_child_id", "parent_issue_id", "multica-interface:v1:",
                                  "BRIDGE_UPDATE:", "BRIDGE_RESULT:", "G0/G4", "in_review", "reply", "PAT",
-                                 "task-scoped comment reply threading"):
+                                 "task-scoped comment reply threading", "multica-create-issue",
+                                 "MULTICA_CREATE_ISSUE_INTERFACE_V1"):
                     self.assertIn(required, text)
                 for private_id in (PRIVATE, AGENT, SQUAD, FIX, INTERFACE):
                     self.assertNotIn(private_id, text)
+
+    def test_interface_skill_installed_bound_and_reused_with_templates(self):
+        self.run_setup()
+        self.assertEqual(self.cli.skills, {})
+        self.args.setup_mode = 'run'
+        self.run_setup()
+        self.assertEqual(len(self.cli.skills), 1)
+        skill = next(iter(self.cli.skills.values()))
+        self.assertEqual(skill['name'], 'multica-create-issue')
+        self.assertIn('MULTICA_CREATE_ISSUE_INTERFACE_V1', skill['content'])
+        self.assertEqual(len(skill['files']), 3)
+        self.assertEqual(self.cli.bindings[INTERFACE], [skill['id']])
+        before = copy.deepcopy((self.cli.skills, self.cli.bindings))
+        self.run_setup()
+        self.assertEqual(before, (self.cli.skills, self.cli.bindings))
+
+    def test_same_name_unowned_skill_blocks_before_interface_creation(self):
+        identifier = str(bridge.uuid.UUID(int=25))
+        self.cli.skills[identifier] = dict(id=identifier, workspace_id=PRIVATE,
+                                          name='multica-create-issue', content='custom skill', files=[])
+        for mode in ('dry-run', 'run'):
+            self.args.setup_mode = mode
+            with self.assertRaises(bridge.BridgeError):
+                self.run_setup()
+            self.assertEqual(self.writes(), [])
+            self.assertFalse(self.path.exists())
+
+    def test_existing_owned_interface_instructions_upgrade_retains_identity(self):
+        self.add_interface(instructions=setup_module.OWNED_MARKER + '\nold instructions')
+        self.args.setup_mode = 'run'
+        self.run_setup()
+        self.assertEqual(bridge.config_load(self.path)['agent_id'], INTERFACE)
+        self.assertIn('multica-create-issue', self.cli.agents[-1]['instructions'])
+        self.assertEqual(self.writes(), [])
+
+    def test_partial_skill_upload_recovers_without_duplicate_skill_or_agent(self):
+        self.args.setup_mode = 'run'
+        original = self.cli.call
+        def fail_file(workspace, args, *rest, **kwargs):
+            if args[:3] == ['skill', 'files', 'upsert']:
+                raise bridge.BridgeError('Simulated file failure')
+            return original(workspace, args, *rest, **kwargs)
+        with patch.object(self.cli, 'call', side_effect=fail_file):
+            with self.assertRaises(bridge.BridgeError):
+                self.run_setup()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(len(self.cli.skills), 1)
+        self.assertEqual(self.writes(), [])
+        self.run_setup()
+        self.assertEqual(len(self.cli.skills), 1)
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_missing_binding_readback_never_saves_config(self):
+        self.args.setup_mode = 'run'
+        original = self.cli.call
+        def missing(workspace, args, *rest, **kwargs):
+            if args[:3] == ['agent', 'skills', 'list']:
+                return []
+            return original(workspace, args, *rest, **kwargs)
+        with patch.object(self.cli, 'call', side_effect=missing):
+            with self.assertRaises(bridge.BridgeError):
+                self.run_setup()
+        self.assertFalse(self.path.exists())
+
+    def test_portable_child_skill_retains_recovery_and_task_credential_contract(self):
+        for language in ('zh_CN', 'en_US'):
+            content, files = setup_module.interface_skill.payload(language, bridge)
+            for required in ('bridge_child_intake', 'creating', 'assigned', 'parent_issue_id',
+                             'multica-interface:v1:', 'bridge_child_id', '--no-start', 'PAT', 'G0/G4'):
+                self.assertIn(required, content)
+            self.assertEqual(set(files), {'templates/' + starter + '.issue.md'
+                                          for starter in ('software-development','software-development-reviewed','bug-fix')})
+            self.assertTrue(files['templates/bug-fix.issue.md'].startswith('# Bug'))
 
 
 NATIVE_FAKE = r'''
@@ -291,13 +380,38 @@ if '--version' in args: print('multica 0.14.0'); sys.exit(0)
 team, private, member, agent = os.environ['BRIDGE_TEST_IDS'].split(',')
 squad = os.environ['BRIDGE_TEST_SQUAD_ID']
 fix, leader, runtime, interface = [str(__import__('uuid').UUID(int=n)) for n in range(20,24)]
-squads = [dict(id=squad,name='DevSquad [software-development]',workspace_id=private,leader_id=agent),
-          dict(id=fix,name='BugfixSquad [bug-fix]',workspace_id=private,leader_id=leader)]
+squads = [dict(id=squad,name='DevSquad',workspace_id=private,leader_id=agent),
+          dict(id=fix,name='BugfixSquad',workspace_id=private,leader_id=leader)]
 agents = [dict(id=x,name=n,workspace_id=private,runtime_id=runtime,permission_mode='private',custom_args=[],instructions='Leader')
           for x,n in [(agent,'DevelopmentLeader'),(leader,'FixLeader')]]
 stored = root/'agents.json'
 if stored.exists(): agents = json.loads(stored.read_text(encoding='utf-8'))
-if args[:2] == ['workspace','list']: value=[dict(id=team,name='Team'),dict(id=private,name='Personal')]
+skill_file = root/'skills.json'
+skills = json.loads(skill_file.read_text(encoding='utf-8')) if skill_file.exists() else {}
+binding_file = root/'bindings.json'
+bindings = json.loads(binding_file.read_text(encoding='utf-8')) if binding_file.exists() else {}
+if args[:2] == ['skill','list']: value=list(skills.values())
+elif args[:2] == ['skill','get']: value=skills[args[2]]
+elif args[:2] == ['skill','create']:
+ key=str(__import__('uuid').UUID(int=25))
+ value=dict(id=key,name=args[args.index('--name')+1],workspace_id=private,content=args[args.index('--content')+1],files=[])
+ skills[key]=value; skill_file.write_text(json.dumps(skills,ensure_ascii=False),encoding='utf-8')
+elif args[:2] == ['skill','update']:
+ value=skills[args[2]]; value['content']=args[args.index('--content')+1]
+ skill_file.write_text(json.dumps(skills,ensure_ascii=False),encoding='utf-8')
+elif args[:3] == ['skill','files','upsert']:
+ files=skills[args[3]]['files']; path=args[args.index('--path')+1]
+ files[:]=[x for x in files if x['path']!=path]
+ value=dict(path=path,content=args[args.index('--content')+1]); files.append(value)
+ skill_file.write_text(json.dumps(skills,ensure_ascii=False),encoding='utf-8')
+elif args[:3] == ['agent','skills','list']: value=[skills[key] for key in bindings.get(args[3],[])]
+elif args[:3] == ['agent','skills','add']:
+ bindings.setdefault(args[3],[]).append(args[args.index('--skill-ids')+1]); value={}
+ binding_file.write_text(json.dumps(bindings),encoding='utf-8')
+elif args[:2] == ['agent','update']:
+ value=next(x for x in agents if x['id']==args[2]); value['instructions']=args[args.index('--instructions')+1]
+ stored.write_text(json.dumps(agents,ensure_ascii=False),encoding='utf-8')
+elif args[:2] == ['workspace','list']: value=[dict(id=team,name='Team'),dict(id=private,name='Personal')]
 elif args[:2] == ['workspace','get']: value=dict(id=workspace)
 elif args[:3] == ['workspace','member','list']: value=[dict(user_id=member,name='团队成员')]
 elif args[:3] == ['user','profile','get']: value=dict(id=member)

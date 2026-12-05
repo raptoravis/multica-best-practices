@@ -131,7 +131,7 @@ Using "add a CSV export feature" as an example:
 2. **G1**: Architect gives a minimal-change plan (reuse the existing export middleware). The Leader uses the multica-verification skill to confirm the plan covers the acceptance criteria, and the Reviewer checks business acceptability.
 3. **Implementation**: Frontend / BackendDev (per the Issue scope) submit code + unit tests + changed-file list + verification command output (self-claimed).
 4. **G2**: The Leader prefers the CI verdict (or reruns the verification commands if there's no CI) and checks that the diff only touches this requirement. PASS.
-5. **G2.5**: @DevOps, after G2 PASS and code pushed, triggers CI/CD, builds & deploys to the test env and returns the env URL; the Leader gates G2.5 PASS from the CI evidence. (Skip when no @DevOps / no triggerable CI; T3 degrades to local/manual verification with explicit labeling.)
+5. **G2.5**: @DevOps, after G2 PASS and code pushed, triggers CI/CD, builds & deploys to the test env and returns the env URL; the Leader gates G2.5 PASS from the CI evidence. (When G0 excludes deployment, record reasoned N/A for G2.5/deployed T3 and report independent local regression. Required deployment without its environment remains BLOCKED, without local-mock substitution.)
 6. **G3**: The Tester produces and executes feature / API cases per the multica-test-t1-design skill; after G2.5, runs automation via multica-test-t3-ui-automation against the deploy env, verifies "filter → export → inspect CSV content" against the acceptance criteria, and produces a test report; the Leader reviews whether the report covers every criterion.
 7. **G4**: A human reviews the evidence and decides whether to merge / ship.
 

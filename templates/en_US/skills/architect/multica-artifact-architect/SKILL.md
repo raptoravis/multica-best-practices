@@ -5,6 +5,8 @@ description: Land technical design artifacts to the code repo or knowledge platf
 
 # Artifact · Technical Design Sync
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 ## Purpose
 
 Land technical design docs to the team's unified technical-doc location and let downstream retrieve them via a stable reference.

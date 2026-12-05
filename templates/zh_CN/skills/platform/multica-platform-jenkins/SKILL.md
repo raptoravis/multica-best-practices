@@ -5,7 +5,6 @@ metadata:
   credentials:
     priority:
       - ATLASSIAN_USER / ATLASSIAN_PASS
-      - ATLASSIAN_USER / ATLASSIAN_PASS
       - JENKINS_USER / JENKINS_PASSWORD
   runtime:
     python: ">=3.10"
@@ -68,7 +67,7 @@ python scripts/list_jobs.py --env sit --service <service>
 ## 发现参数（连 Jenkins，按 Job 实时拉取）
 
 ```bash
-python scripts/jenkins_cli.py discover-params --env sit --service <service> --branch feature/<ISSUE_KEY>-foo --json
+python scripts/jenkins_cli.py discover-params --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --json
 ```
 
 返回示例（节选）：
@@ -82,7 +81,7 @@ python scripts/jenkins_cli.py discover-params --env sit --service <service> --br
     "params": { "env": "sit", "deployVersion": "1.75.0_795", "branchName": "release/20260826" }
   },
   "parameters": [
-    { "name": "branchName", "last_success_value": "release/20260826", "resolved": "feature/<ISSUE_KEY>-foo", "source": "hint:branch" },
+    { "name": "branchName", "last_success_value": "release/20260826", "resolved": "release/<ISSUE-KEY>-<slug>", "source": "hint:branch" },
     { "name": "deployVersion", "last_success_value": "1.75.0_795", "resolved": "1.75.0_795", "source": "last_success" }
   ]
 }
@@ -91,10 +90,10 @@ python scripts/jenkins_cli.py discover-params --env sit --service <service> --br
 ## 触发构建（默认 auto-params）
 
 ```bash
-python scripts/trigger_env.py --env sit --service <service> --branch feature/<ISSUE_KEY>-foo --json
+python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --json
 
 # 补缺失参数
-python scripts/trigger_env.py --env sit --service <service> --branch feature/... --param deployVersion=1.75.0_795 --json
+python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --param deployVersion=1.75.0_795 --json
 ```
 
 ## 凭据

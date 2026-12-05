@@ -112,7 +112,7 @@ Issue: {id}
 1. 锁定 Issue + AC- 原文
 2. `multica-test-t1-design` — Confluence **全文** t1-cases（**不 XMind**）+ 并行 Apifox（契约就绪后）
 3. `multica-review-test` — 审 Confluence
-4. 👤 口令后：XMind → `import_to_tracker.py`（阶段 C）
+4. 👤 口令后：XMind → 团队自备 `import_to_tracker.py`（阶段 C；先核验 T1 导入契约与适配器）
 5. 规划 e2e / API manifest 路径（**MULTICA.md §2**；T2 落库）
 
 Leader 判 T1 门（Confluence 链接 + Apifox 摘要）。

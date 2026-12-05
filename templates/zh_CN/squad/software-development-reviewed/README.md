@@ -6,9 +6,9 @@
 
 ## 什么时候用
 
-首次可用[统一入口](../../../../quick-start.md#推荐统一入口) `python multica-setup.py --mode run --starter software-development-reviewed`，自动发现工具、复用认证与选择、建立评审开发队及修复队并初始化产品上下文；可选 `--bridge` 配置共享工作区同步接口，成功后按终端提示继续。以下保留独立脚本操作。
+首次可用[统一入口](../../../../QUICK-START.md#推荐统一入口) `python multica-setup.py --mode run --starter software-development-reviewed`，自动发现工具、复用认证与选择、建立评审开发队及修复队并初始化产品上下文；可选 `--bridge` 配置共享工作区同步接口，成功后按终端提示继续。以下保留独立脚本操作。
 
-需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill，并说明使用本评审 Starter；它不加入本小队绑定。见[使用入门](../../../../GET-STARTED.md#中文)。
+需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill，并说明使用本评审 Starter；它不加入本小队绑定。见[使用入门](../../../../GET-STARTED.md)。
 
 自动化首次配置与重复运行验收的范围见[统一入口验证](../../../../docs/zh_CN/onboarding-validation.md)。
 
@@ -16,9 +16,9 @@
 
 可选团队区 → 个人区接口 Agent 流转：先建立开发与修复两个 Squad，再运行 `scripts/multica-bridge/bridge.py interface-setup` 预览，加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择两区及路线；可选 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`，常规无需手查 Agent UUID。接口 Agent 保持父任务所有权，把唯一执行子任务派给开发或修复 Squad，本 Starter 的成员数不变。`scripts/multica-bridge/bridge.py` 默认预览；只有选定子任务与父任务均 `done`、接口 Agent 提供有效公开摘要才回传完成，保留 G0/G4、独立评审及 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 保留 v1 固定 Squad / 显式 `--agent` 模式，不自动迁移。参见[桥接指南](../../../../docs/zh_CN/workspace-bridge.md)。
 
-默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../quick-start.md#推荐统一入口)。
+默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 
-默认小队名：`DevReviewSquad [software-development-reviewed]`。
+默认小队名：`DevReviewSquad`。
 
 内置 `squad-bootstrap.example.json` 同样配套本 Starter 的指令和 15 人名单；直接调用 Python 入口且未使用本地配置时也会使用这套组合。
 
@@ -75,6 +75,8 @@
 - 其余路由 / 阶段门禁 / 证据 / 失败处理 / 升级人类规则，与 `software-development` 完全一致。
 
 ## 配套文件
+
+可用实验性宿主 skill `multica-create-issue` 描述需求并指定本评审 Starter，自动创建和分配任务；默认不启动模型，保留 G0/G4。见[需求建单](../../../../GET-STARTED.md#4-描述需求自动创建任务)。
 
 - `squad.md`：完整 Squad 指令（含两层门禁与专业评审子循环）。
 - `issue.md`：Issue 模板（同 software-development，无需为评审额外增填字段）。

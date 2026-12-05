@@ -6,6 +6,8 @@
 
 分层模型（详见 `docs/zh_CN/role-skills-architecture.md`）：**内容**（怎么写好）+ **编排**（落地到团队平台）+ **平台**（唯一连外部系统）+ **评审**（由非产出者执行）。
 
+当前共 **29 个共享技能**：8 个内容、7 个编排、6 个平台、7 个评审 / 独立门禁，另有 1 个工具。宿主 `multica-setup` / `multica-create-issue` 不计入，也不加入默认小队绑定；`multica-create-issue` 另有显式桥接时仅绑定接口 Agent 的专用子任务分支。英文技能名称已齐全，但部分脚本、配置与参考附件仍待补齐，导入不会跨语言合并；进度见 [ROADMAP](../../../ROADMAP.md)。
+
 ## 一、平台层（Platform，含占位外壳；真实 URL / 凭据由使用方在 `.env` 提供）
 
 | Skill | 用途 | 主要入口 |
@@ -13,7 +15,7 @@
 | `multica-platform-confluence` | 读写 Confluence 页面（URL / pageId → Markdown + 图片） | `scripts/confluence.sh`、`scripts/publish_design.py`、`scripts/fetch_page_by_url.py` |
 | `multica-platform-jira` | 读写 JIRA issue、评论、状态流转、关联 issue | `scripts/jira.sh`、`scripts/get_issue.py` |
 | `multica-platform-jenkins` | 触发 Jenkins 构建 / 发布 / 晋级 | `scripts/trigger_env.py`、`scripts/build_sit.py`、`scripts/promote_prod.py` |
-| `multica-platform-apifox` | 同步 OpenAPI、补场景、跑批 | `lib/apifox.js`、`scripts/run_apifox.py` |
+| `multica-platform-apifox` | 同步 OpenAPI、补场景、跑批 | `scripts/lib/apifox.js`、`scripts/run_apifox.py` |
 | `multica-platform-figma` | 读取 Figma 文件元数据 / 设计摘要 | `scripts/fetch_file.py` |
 | `multica-platform-knowledge-base` | 通过 Bridge HTTP 查询团队 Wiki 知识库（问答 / 入口路径 / 术语） | `scripts/kb_ask.py` |
 
@@ -27,6 +29,7 @@
 | `multica-design-ui-impl` | UI 规范 → 团队设计平台（默认 Figma） | （纯编排） |
 | `multica-artifact-frontend` | 前端实现说明 → 文档平台 | （纯编排） |
 | `multica-artifact-cicd-sync` | 代码评审结论 → 触发 CI（默认 Jenkins），回传部署 URL | `scripts/trigger_cicd.py` |
+| `multica-test-orchestration` | 测试跨阶段路由（T1/T2/T3）、报告汇总与裁决 | （编排与参考资料） |
 
 ## 三、内容层（Content，定义"写好"的标准）
 
@@ -36,8 +39,6 @@
 | `multica-technical-design` | 技术设计草稿（含元数据与修订记录） |
 | `multica-backend-impl` | 后端实现：契约先行 + TDD |
 | `multica-frontend-impl` | 前端实现：体验与状态完整 |
-| `multica-verification` | Leader 通用门禁：证据齐不齐、AC 对不对 |
-| `multica-test-orchestration` | 测试跨阶段路由（T1/T2/T3）与裁决 |
 | `multica-test-t1-design` | T1 功能用例：追溯矩阵 + 覆盖维度 |
 | `multica-test-t2-coverage` | T2 覆盖率评估（对照 T1 与实现 diff） |
 | `multica-test-t3-ui-automation` | T3 UI 自动化（1 CASE = 1 test） |
@@ -53,17 +54,18 @@
 | `multica-review-frontend` | 前端评审 |
 | `multica-review-backend` | 后端评审 |
 | `multica-review-test` | 测试评审 |
+| `multica-verification` | Leader 独立通用门禁：证据齐不齐、AC 对不对；实现者自检不能代替独立判门 |
 
 ## 五、工具（Tooling）
 
 | Skill | 用途 |
 |---|---|
-| `multica-manage-skills` | 通过 Multica API 管理 Skill |
+| `multica-manage-skills` | 通过 Multica API 查询工作区 / Agent 活动与统计 |
 
 ## 六、怎么挂载到 Multica
 
 1. 把需要的 Skill 目录整体拷到你的 Multica workspace 的 `skills/` 下（目录名即 Skill 名，需与 `SKILL.md` 里的 `name` 字段一致）。
-2. 含脚本的 Skill：先 `cp .env.example .env` 并填入你自己的 `JENKINS_URL` / `JIRA_URL` / `CONFLUENCE_URL` / `ATLASSIAN_USER` / `ATLASSIAN_PASS` 等，再按该 Skill 的 `README.md` 安装依赖、运行示例。
+2. 含脚本的 Skill：按实际入口的 `README.md` 安装依赖并提供平台环境变量；仅在提供 `.env.example` 且入口支持加载时复制为 `.env`。Jira / Confluence 优先 `JIRA_USERNAME` / `JIRA_PASSWORD`，Jenkins 优先 `ATLASSIAN_USER` / `ATLASSIAN_PASS`，具体回退以对应平台实现为准；同步脚本的 Python 3.9+ / 仅标准库要求不代表所有 Skill 都无额外依赖。
 3. 平台层的 URL / 凭据**永远不要提交真实值**——保留 `.env.example` 占位即可。
 
 ## 七、命名约定

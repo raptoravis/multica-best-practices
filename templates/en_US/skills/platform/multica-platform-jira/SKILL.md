@@ -8,6 +8,8 @@ metadata:
 
 # Platform · JIRA (placeholder shell)
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 > This is a **platform-layer placeholder shell**. The public multica-best-practices binds to no specific company's internal URLs or credentials.
 > To onboard your own Issue system, only edit this skill's `config.yaml` and `scripts/`; all upstream roles and orchestration skills stay untouched.
 
@@ -29,29 +31,29 @@ multica-platform-jira/
 ├── .env.example
 └── scripts/
     ├── credentials.sh
-    ├── issue.sh
+    ├── jira.sh
     └── validate.sh
 ```
 
 ## Read (pull Issue / locate upstream Wiki)
 
 ```bash
-bash scripts/issue.sh get-issue <ISSUE-KEY>
-bash scripts/issue.sh get-wiki-url <ISSUE-KEY> [text|json]
-bash scripts/issue.sh search "<JQL>" [max_results]
+bash scripts/jira.sh get-issue <ISSUE-KEY>
+bash scripts/jira.sh get-confluence-url <ISSUE-KEY> [text|json]
+bash scripts/jira.sh search "<JQL>" [max_results]
 ```
 
-**Typical chain**: `get-issue` reads acceptance criteria → `get-wiki-url` gets PRD pageId → `multica-platform-confluence` `fetch-page` pulls body.
+**Typical chain**: `get-issue` reads acceptance criteria → `get-confluence-url` gets PRD pageId → `multica-platform-confluence` `fetch-page` pulls body.
 
 ## Write (artifact / workflow write-back)
 
 ```bash
-bash scripts/issue.sh create-story --project <PREFIX> --summary "..." ...
-bash scripts/issue.sh get-transitions <ISSUE-KEY>
-bash scripts/issue.sh transition <ISSUE-KEY> <state_name>
-bash scripts/issue.sh schedule <ISSUE-KEY> <owner> <start> <end>
-bash scripts/issue.sh append-description <ISSUE-KEY> "<wiki_link_block>"
-bash scripts/issue.sh notify <ISSUE-KEY> <wiki_page_id>
+bash scripts/jira.sh create-story --project <PREFIX> --summary "..." ...
+bash scripts/jira.sh get-transitions <ISSUE-KEY>
+bash scripts/jira.sh transition <ISSUE-KEY> <state_name>
+bash scripts/jira.sh schedule <ISSUE-KEY> <owner> <start> <end>
+bash scripts/jira.sh append-description <ISSUE-KEY> "<wiki_link_block>"
+bash scripts/jira.sh notify <ISSUE-KEY> <wiki_page_id>
 ```
 
 ## Wiki description format

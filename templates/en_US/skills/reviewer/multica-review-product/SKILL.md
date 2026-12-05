@@ -5,6 +5,8 @@ description: Requirements/PRD dedicated review framework. Called by ProductRevie
 
 # Requirements (PRD) Professional Review (ProductReviewer)
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 Structured professional review framework for **PRD / requirement artifacts**. Called by `ProductReviewer`; reviews the PRD link `ProductManager` returns via `multica-pm-artifact-publish`.
 
 ## When to use

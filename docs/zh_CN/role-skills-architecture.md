@@ -3,7 +3,7 @@
 > 回答一个问题：**一条能力该写成 Skill、写进 Agent Instructions，还是写进 Squad？**
 > 以及：为什么平台 URL、凭据、REST 细节**永远不出现在角色提示词里**。
 
-本文是 [artifact-conventions](./artifact-conventions.md) 中「三层架构」的完整论证，也是 `templates/zh_CN/skills/README.md` 索引的设计依据。
+本文在 [artifact-conventions](./artifact-conventions.md) 的产物落地三层之上补充独立评审，说明完整四层模型，也是 `templates/zh_CN/skills/README.md` 索引的设计依据。
 
 ---
 
@@ -14,6 +14,8 @@
 **分别核验流程边界与实际宿主证据。** Squad Instructions 只注入 Leader，不能替代每个成员自己的边界。全部共享角色（含专职 Reviewer、可选接口 Agent）都在可复制代码块中声明同一限制；Leader 派发时也须携带该限制。缺少所需 `multica-*` skill 时报告 BLOCKED，不得自行安装技能或切换框架。
 
 统一初始化中的宿主预检只读，不修改日常 Codex 配置、Agent 参数、技能开关或 daemon 状态。保留所有宿主技能；某个技能存在或启用，不等于小队调用了它，也不单独构成失败。若高优先级指令强制另启框架，报告冲突，不尝试绕过。
+
+可选桥接接口还必须绑定并调用 `multica-create-issue` 的接口子任务分支；显式桥接配置负责安装该专用包和模板，宿主只读预检只核对绑定，不代替安装或真实调用证据。它不加入默认开发 / 修复小队，也不改变下方 29 个共享技能清单。
 
 检查范围与证据：
 
@@ -96,7 +98,6 @@
 | `multica-test-t2-coverage` | Tester | T2 覆盖率评估（对照 T1 与实现 diff） |
 | `multica-test-t3-ui-automation` | Tester | T3 UI 自动化（1 CASE = 1 test） |
 | `multica-test-t3-api-automation` | Tester | T3 接口自动化跑批 |
-| `multica-verification` | Leader | 门禁判定：证据齐不齐、AC 对不对 |
 
 
 ### 编排层
@@ -135,6 +136,8 @@
 | `multica-review-backend` | BackendReviewer | 契约、错误处理、兼容性 |
 | `multica-review-test` | TestReviewer | 用例可执行性与覆盖真实性 |
 
+| `multica-verification` | Leader | 独立通用门禁：证据齐不齐、AC 对不对 |
+
 ### 工具
 
 | Skill | 用途 |
@@ -145,19 +148,19 @@
 
 ## 4. 角色 → Skill 挂载矩阵
 
-| 角色 | 内容 | 编排 | 平台（仅编排层调用） |
+| 角色 | 内容 / 通用门禁 | 编排 | 直接平台绑定（内置配置） |
 | --- | --- | --- | --- |
-| ProductManager | `multica-pm-requirement-spec` | `multica-pm-artifact-publish` | 经编排层 |
-| Architect | `multica-technical-design` | `multica-artifact-architect` | 经编排层 |
-| Designer | — | `multica-design-ui-impl` | 经编排层 |
-| BackendDev | `multica-backend-impl` | `multica-artifact-backend` | 经编排层 |
-| FrontendDev | `multica-frontend-impl` | `multica-artifact-frontend` | 经编排层 |
-| Tester | `multica-test-orchestration` → T1/T2/T3 | 用例正文由 T1/T2 自发布 | 经编排层 |
+| ProductManager | `multica-pm-requirement-spec` | `multica-pm-artifact-publish` | `multica-platform-confluence` / `multica-platform-jira` |
+| Architect | `multica-technical-design` | `multica-artifact-architect` | — |
+| Designer | — | `multica-design-ui-impl` | `multica-platform-figma` |
+| BackendDev | `multica-backend-impl` + `multica-verification` | `multica-artifact-backend` | — |
+| FrontendDev | `multica-frontend-impl` + `multica-verification` | `multica-artifact-frontend` | — |
+| Tester | `multica-test-t1-design` / `multica-test-t2-coverage` / `multica-test-t3-ui-automation` / `multica-test-t3-api-automation` | `multica-test-orchestration` | `multica-platform-apifox` |
 | DevOps | — | `multica-artifact-cicd-sync` | `multica-platform-jenkins` |
-| Leader | `multica-verification` | — | — |
+| Leader | `multica-verification` + `multica-manage-skills`（工具） | — | `multica-platform-knowledge-base` |
 | Reviewer | `multica-review-*` | — | — |
 
-**注意最后两列**：只有 DevOps 直接挂平台 skill（因为它的工作就是操作 CI），其余角色一律**只挂内容 / 编排 skill**，平台由编排层按名调用。
+表格与 `squad-bootstrap.example.json` 的直接绑定一致；FrontendDev / BackendDev 同时绑定 `multica-verification` 做自检，但自检不替代 Leader / CI 的独立门禁。Reviewer 绑定六个 `multica-review-*`；专职 Reviewer 各绑定对应的一项。平台能力仍只在平台 skill 实现，直接绑定只保证按名调用时可用，不授权越过角色职责。
 
 ---
 

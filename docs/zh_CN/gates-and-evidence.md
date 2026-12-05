@@ -131,7 +131,7 @@ Tests / Lint / Build / CI / 分支保护 / PR 审批
 2. **G1**：Architect 给出最小改动方案（复用现有导出中间件）。Leader 用 multica-verification skill 确认方案覆盖验收标准，Reviewer 评审业务上可接受。
 3. **实现**：Frontend / BackendDev（按 Issue 范围）提交代码 + 单元测试 + 变更文件列表 + 验证命令输出（自证）。
 4. **G2**：Leader 优先引用 CI 结论（未配 CI 则自己复跑验证命令），并检查 diff 是否只涉及本次需求。PASS。
-5. **G2.5**：@DevOps 在 G2 PASS 且代码已 push 后触发 CI/CD，构建部署到测试环境并回传环境 URL；Leader 核对 CI 证据判 G2.5 PASS。（无 @DevOps / 无 CI 时可略过，T3 退化为本地或手动验证并显式标注。）
+5. **G2.5**：@DevOps 在 G2 PASS 且代码已 push 后触发 CI/CD，构建部署到测试环境并回传环境 URL；Leader 核对 CI 证据判 G2.5 PASS。（G0 明确无需部署时，将 G2.5 / 部署型 T3 标为有理由的 N/A，并独立报告本地回归；需要部署但缺环境时保持 BLOCKED，不能用本地 mock 替代。）
 6. **G3**：Tester 按 multica-test-t1-design skill 出功能 / 接口用例；在 G2.5 部署环境就绪后，用 multica-test-t3-ui-automation 执行，按验收标准验证「筛选 → 导出 → 检查 CSV 内容」出测试报告，Leader 复核报告是否逐条覆盖验收标准。
 7. **G4**：人类查看证据后决定是否合并 / 上线。
 

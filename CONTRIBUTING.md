@@ -27,6 +27,22 @@
    - 如何验证（即使只是「文档审查」）/ how it was verified (even "doc review")
    - 是否有 Multica 版本假设 / any Multica version assumptions
 
+## 一致性检查 / Consistency checks
+
+文档、模板或示例配置变更后，在仓库根目录运行：/ After documentation, template or example-config edits, run at the repository root:
+
+```sh
+python -B scripts/check_docs.py
+python -B -m unittest discover -s scripts/tests -p test_check_docs.py
+python -B -m unittest discover -s scripts/tests -p test_skill_packages.py
+```
+
+检查使用本地公开文件，覆盖链接 / 章节、双语入口、技能索引、配置绑定、Starter 名册和版本顺序，不读取本地凭据或联网；CI 会执行相同检查。流程与配置变更还应运行对应的同步 / 桥接离线回归。/ Checks cover local links/anchors, bilingual entry points, inventories, bindings, Starter rosters and version ordering without local credentials or network access; CI runs the same checks. Run relevant offline sync/bridge regressions for workflow/config changes.
+
+检查同时解析 Python 语法，并测试技能依赖在平铺安装、按角色分组、带空格路径和导入包中的解析；不执行真实发布。/ Checks also parse Python syntax and test dependency resolution in flat/grouped layouts, paths containing spaces and import payloads without live publishing.
+
+当前事实源为模板 `SKILL.md`、`starter_names.py`、示例配置与实际 CLI 实现；同步更新中英文说明。历史 CHANGELOG 保留当时行为，未完成的英文附件与真实验证写入 ROADMAP，不以模板或测试数量冒充业务验证。/ Current sources are SKILL.md templates, starter_names.py, example configuration and implemented CLI behavior. Update both languages; preserve dated changelog history and track English asset/live-validation gaps in ROADMAP.
+
 ## 模板风格 / Template style
 
 - 优先提供可直接复制的 Markdown 代码块 / prefer directly copyable Markdown code blocks.

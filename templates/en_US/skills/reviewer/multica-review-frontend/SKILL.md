@@ -5,6 +5,8 @@ description: Frontend-implementation dedicated review framework. Called by Front
 
 # Frontend Implementation Professional Review (FrontendReviewer)
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 Structured professional review framework for **frontend implementation artifacts**. Called by `FrontendReviewer`; reviews the changed-file list / repo ref `FrontendDev` returns via code-class skill, plus the UI link + API contract link Leader passes.
 
 ## When to use

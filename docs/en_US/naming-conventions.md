@@ -38,7 +38,7 @@ Squad Instructions refer to members by the **role prefix** (`@Architect` / `@Fro
 
 ## Display names in automatic squad setup
 
-`scripts/multica-sync/launch.py` defaults to `DevSquad [software-development]`, `DevReviewSquad [software-development-reviewed]`, and `BugfixSquad [bug-fix]`. Custom config names remain `<configured name> [<starter>]`; agents continue to be reused by name across squads.
+`scripts/multica-sync/launch.py` defaults to `DevSquad`, `DevReviewSquad`, and `BugfixSquad`. Custom config names are preserved without an automatic Starter suffix; agents continue to be reused by name across squads.
 
 Create or reuse squads by their current full names only, without legacy-name compatibility. See [sync instructions](../../scripts/multica-sync/README.md).
 

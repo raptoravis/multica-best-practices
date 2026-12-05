@@ -7,8 +7,9 @@
 | 我想告诉 Agent…… | 放这里 |
 | --- | --- |
 | 「这次要做什么」 | Issue |
+| 「直接描述需求，自动建单并分配小队」 | 宿主 skill `multica-create-issue`（实验性，创建 / 分配不代签 G0；见[需求建单](../../GET-STARTED.md#4-描述需求自动创建任务)） |
 | 「这个项目有哪些背景」 | Project Instructions |
-| 「让 Agent 分析产品仓库并完成初始设置」 | 宿主引导 skill `multica-setup`（实验性，不绑定产品小队；见[使用入门](../../GET-STARTED.md#中文)） |
+| 「让 Agent 分析产品仓库并完成初始设置」 | 宿主引导 skill `multica-setup`（实验性，不绑定产品小队；见[使用入门](../../GET-STARTED.md)） |
 | 「你是什么角色」 | Agent Instructions |
 | 「谁负责什么」 | Squad Instructions |
 | 「各阶段产物放哪 / 下游怎么读」 | 由 `multica-artifact-*` skill 落地到团队平台并回传稳定链接（见 [artifact-conventions](./artifact-conventions.md)） |

@@ -33,6 +33,7 @@ from starter_names import STARTER_STEMS, squad_name
 import project_setup as project_context
 import runtime_preflight
 from multica_client import MulticaClient
+import local_state
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,8 @@ STAGES = {
 
 
 OPERATION_NAMES = {
+    'cleanup resource lookup': '清理资源查询', 'cleanup deletion': '资源清理',
+    'cleanup reference lookup': '清理引用检查',
     'workspace discovery': '工作区发现', 'CLI version check': 'CLI 版本检查',
     'runtime discovery': '运行时发现', 'workspace lookup': '工作区查询',
     'agent discovery': 'Agent 发现', 'agent lookup': 'Agent 查询',
@@ -73,6 +76,11 @@ NATIVE_OPERATIONS = {
     ('agent', 'list'): 'agent discovery', ('agent', 'get'): 'agent lookup',
     ('agent', 'update'): 'agent update', ('agent', 'create'): 'agent creation',
     ('squad', 'list'): 'squad discovery', ('squad', 'get'): 'squad lookup',
+    ('skill', 'get'): 'cleanup resource lookup', ('skill', 'delete'): 'cleanup deletion',
+    ('skill', 'list'): 'cleanup resource lookup',
+    ('agent', 'archive'): 'cleanup deletion', ('squad', 'delete'): 'cleanup deletion',
+    ('squad', 'member', 'list'): 'cleanup reference lookup',
+    ('agent', 'skills', 'list'): 'cleanup reference lookup',
     ('user', 'profile', 'get'): 'user profile lookup',
     ('workspace', 'member', 'list'): 'workspace membership lookup',
     ('auth', 'status'): 'authentication status', ('daemon', 'status'): 'daemon status',
@@ -205,6 +213,7 @@ def save_object(path, value, root, expected):
     current = path.read_bytes() if path.exists() else None
     if current != expected:
         raise SetupError('Local settings changed concurrently; retry without resetting existing data.')
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.stem + '.tmp-' + uuid.uuid4().hex + '.local.json')
     try:
         # The temp file also contains credentials; verify it before writing any bytes.
@@ -354,12 +363,20 @@ class Wizard:
         self.used_tokens = []
         self.discovery_complete = False
         self.sync = root / 'scripts/multica-sync'
-        self.settings_path = self.sync / 'config.local.json'
-        self.cache_path = self.sync / 'setup.local.json'
-        self.bridge_path = root / 'scripts/multica-bridge/config.local.json'
+        self.cache_dir = root / '.cache'
+        self.settings_path = self.cache_dir / 'config.local.json'
+        self.legacy_settings_path = self.sync / 'config.local.json'
+        self.cache_path = self.cache_dir / 'setup.local.json'
+        self.preflight_path = self.cache_dir / 'preflight.local.json'
+        self.legacy_cache_path = self.sync / 'setup.local.json'
+        self.legacy_preflight_path = self.sync / 'preflight.local.json'
+        self.bridge_path = self.cache_dir / 'bridge.local.json'
+        self.legacy_bridge_path = root / 'scripts/multica-bridge/config.local.json'
         self.bridge_script = root / 'scripts/multica-bridge/bridge.py'
         self.completed = []
         self.env = os.environ.copy()
+        # Only this invocation's explicit setup run may collect creation receipts.
+        self.env.pop('MULTICA_SETUP_TRACK_CREATES', None)
         self.env['PYTHONDONTWRITEBYTECODE'] = '1'
         self.env['PYTHONUTF8'] = '1'
         self.env['PYTHONIOENCODING'] = 'utf-8'
@@ -372,10 +389,17 @@ class Wizard:
 
     def cache(self):
         safe_target(self.cache_path, self.root)
+        safe_target(self.legacy_cache_path, self.root)
         self.cache_bytes = self.cache_path.read_bytes() if self.cache_path.exists() else None
-        if self.cache_bytes is None:
+        self.legacy_cache_bytes = self.legacy_cache_path.read_bytes() if self.legacy_cache_path.exists() else None
+        if (self.cache_bytes is not None and self.legacy_cache_bytes is not None
+                and self.cache_bytes != self.legacy_cache_bytes
+                and read_object(self.cache_path) != read_object(self.legacy_cache_path)):
+            raise SetupError('Current and legacy setup caches differ; reconcile them or use --cleancache.')
+        source = self.cache_path if self.cache_bytes is not None else self.legacy_cache_path
+        if self.cache_bytes is None and self.legacy_cache_bytes is None:
             return {}
-        data = read_object(self.cache_path)
+        data = read_object(source)
         keys = {'version', 'workspace_id', 'team_workspace_id', 'runtime_id', 'repos', 'starter',
                 'bridge', 'agent', 'language', 'cli_path', 'python_path'}
         if (set(data) != keys or type(data['version']) is not int or data['version'] != 1
@@ -393,12 +417,22 @@ class Wizard:
             raise SetupError('Invalid cached bridge workspace pair.')
         return data
 
+    def retire_cache(self, path, original):
+        """Remove a legacy cache only after its replacement has been saved."""
+        safe_target(path, self.root)
+        if (path.read_bytes() if path.exists() else None) != original:
+            raise SetupError('Legacy cache changed concurrently; existing data was preserved.')
+        if original is not None:
+            path.unlink()
+
     def connection(self, prompt=False):
         safe_target(self.settings_path, self.root)
+        source = local_state.read_path(self.settings_path, self.legacy_settings_path, self.root)
         self.settings_bytes = self.settings_path.read_bytes() if self.settings_path.exists() else None
+        self.legacy_settings_bytes = self.legacy_settings_path.read_bytes() if self.legacy_settings_path.exists() else None
         settings = {}
-        if self.settings_bytes is not None:
-            settings = read_object(self.settings_path)
+        if source.exists():
+            settings = read_object(source)
         for field in ('api_token', 'base_url'):
             if field in settings and (not isinstance(settings[field], str) or not settings[field].strip()):
                 raise SetupError('Invalid local connection setting; existing data was preserved.')
@@ -425,6 +459,19 @@ class Wizard:
             self.env.update(MULTICA_API_TOKEN=token, MULTICA_TOKEN=token,
                             MULTICA_API_URL=url.rstrip('/'), MULTICA_SERVER_URL=url.rstrip('/'))
         return settings, token, url.rstrip('/')
+
+    def migrate_local(self):
+        """Explicit run only: preserve and relocate all repo-owned local data."""
+        for path, original in ((self.settings_path, self.settings_bytes), (self.legacy_settings_path, self.legacy_settings_bytes)):
+            if (path.read_bytes() if path.exists() else None) != original:
+                raise SetupError('Local settings changed concurrently; retry without resetting existing data.')
+        for name in ('config.local.json', 'config.local.env', 'squad-bootstrap.json', 'setup-owned.local.json'):
+            local_state.migrate_file(self.cache_dir / name, self.sync / name, self.root)
+        local_state.migrate_bridge(self.bridge_path, self.legacy_bridge_path, self.root)
+        local_state.migrate_intake(self.cache_dir / 'issue-intake', self.sync / 'issue-intake', self.root)
+        for path in self.legacy_bridge_path.parent.glob('config.reset-*.runtime'):
+            local_state.migrate_directory(self.cache_dir / 'backups' / path.name, path, self.root)
+        self.settings_bytes = self.settings_path.read_bytes() if self.settings_path.exists() else None
 
     def read_token(self, replacement=False):
         while True:
@@ -465,20 +512,22 @@ class Wizard:
 
     def bridge_config(self, required=False):
         api = load_bridge_module(self.root)
-        safe_target(self.bridge_path, self.root)
-        if not self.bridge_path.exists():
-            if required or (api.runtime_path(self.bridge_path) / 'state.json').exists():
+        path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+        safe_target(path, self.root)
+        if not path.exists():
+            if required or any((api.runtime_path(p) / 'state.json').exists() for p in (self.bridge_path, self.legacy_bridge_path)):
                 raise SetupError('Bridge config is missing; existing state was preserved. Run explicit setup first.')
             return api, None
-        config = api.config_load(self.bridge_path)
+        config = api.config_load(path)
         if config['version'] != 2:
             raise SetupError('Existing legacy bridge config is preserved; automatic v1 migration is refused.')
-        api.Bridge(config, api.runtime_path(self.bridge_path), None)
+        api.Bridge(config, api.runtime_path(path), None)
         return api, config
 
     def bridge_status(self):
-        safe_target(self.bridge_path, self.root)
-        value = run_child([self.python, self.bridge_script, 'status', '--config', self.bridge_path,
+        path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+        safe_target(path, self.root)
+        value = run_child([self.python, self.bridge_script, 'status', '--config', path,
                            '--output', 'json'], json_output=True, env=self.env, operation='bridge status')
         if not isinstance(value, dict) or type(value.get('running')) is not bool:
             raise SetupError('Invalid local bridge status; no service was started.')
@@ -500,6 +549,7 @@ class Wizard:
             self.console.say('仅 daemon 进程已就绪；工作区监控、模型认证和执行仍 UNVERIFIED。', 'Daemon process only: selected-workspace monitoring, model authentication and execution remain UNVERIFIED.')
         if bridge:
             if not status['running']:
+                local_state.migrate_bridge(self.bridge_path, self.legacy_bridge_path, self.root)
                 run_child([self.python, self.bridge_script, 'start', '--config', self.bridge_path,
                            '--cli-path', self.cli.path], env=self.env, timeout=600, operation='bridge service start')
             self.stage('bridge running')
@@ -532,8 +582,9 @@ class Wizard:
                 status = self.bridge_status()
                 self.console.say('桥接: ' + ('运行中' if status['running'] else '已停止'), 'Bridge: ' + ('running' if status['running'] else 'stopped'))
             else:
-                safe_target(self.bridge_path, self.root)
-                run_child([self.python, self.bridge_script, 'stop', '--config', self.bridge_path], env=self.env, operation='bridge service stop')
+                path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+                safe_target(path, self.root)
+                run_child([self.python, self.bridge_script, 'stop', '--config', path], env=self.env, operation='bridge service stop')
                 self.console.say('已请求停止桥接。', 'Bridge stop requested.')
             return 0
         bridge = args.start_bridge or not args.start_daemon
@@ -563,6 +614,7 @@ class Wizard:
             raise SetupError('API Token missing; use --mode run in a terminal or MULTICA_API_TOKEN.')
         self.cli = CLI(native_cli(args.cli_path or cached.get('cli_path') or config.get('cli_path')), self.env)
         c, cli = config, self.cli
+        bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
         workspace = c['team_workspace_id']
         cli.check_version(workspace)
 
@@ -576,7 +628,7 @@ class Wizard:
                 raise SetupError('Current member differs from configured bridge member.')
             api.select_record(cli.call(workspace, ['workspace', 'member', 'list', workspace]), c['member_id'], 'user_id')
             # Validate the owned interface and both routes before exposing any task.
-            api.Bridge(c, api.runtime_path(self.bridge_path), cli).validate_interface()
+            api.Bridge(c, api.runtime_path(bridge_path), cli).validate_interface()
 
         identity()
         initial = cli.call(workspace, ['issue', 'get', args.issue])
@@ -592,7 +644,7 @@ class Wizard:
 
         def fresh():
             # Revalidate local routing and user authorization at every task write boundary.
-            if api.identity(api.config_load(self.bridge_path)) != api.identity(c):
+            if api.identity(api.config_load(bridge_path)) != api.identity(c):
                 raise SetupError('Bridge routing changed concurrently; opt-in stopped.')
             identity()
             record = api.issue_record(cli.call(workspace, ['issue', 'get', issue_id]), workspace, issue_id)
@@ -676,33 +728,86 @@ class Wizard:
     def next_steps(self, names, bridge):
         command = 'python multica-setup.py'
         locale = ' --output-lang en' if self.console.language == 'en' else ''
+        def show(options):
+            self.console.command(command + ' ' + options + locale)
         self.console.section('安装完成', 'Installation complete')
         for name in names.values():
             self.console.print('  ' + name)
         self.console.section('下一步（在本模板库根目录执行）', 'Next steps (run from the template library root)')
+        self.console.say('设置只需完成一次；日常不必重复运行 --mode run。以下是操作说明，不会自动启动服务或接入任务。',
+                         'Setup is done once; daily use does not require --mode run. The instructions below do not start services or enroll tasks automatically.')
+        self.console.say('若上方仍有 PENDING / BLOCKED，先处理具体缺口；安装完成不等于任务开工条件已全部验证。',
+                         'Resolve any PENDING / BLOCKED items above first; installation does not establish verified execution readiness.')
+        dev = next(name for key, name in names.items() if key != 'bug-fix')
+        fix = names.get('bug-fix', 'BugfixSquad')
         if bridge:
             self.console.say('共享工作区桥接已配置。', 'Shared workspace bridging is configured.')
-        elif self.bridge_path.exists():
-            self.console.say('已有桥接配置已保留；本次未验证，请先检查状态并核对原路由。',
-                             'Existing bridge configuration retained; not validated this run. Check status and the saved routes first.')
-            self.console.command(command + ' --mode status' + locale)
+            self.console.say('日常使用：保持已授权的 Desktop / daemon runtime 在线，并监视个人执行工作区。已有可用 runtime 无需再启动另一个 daemon。',
+                             'Daily use: keep the authenticated Desktop / daemon runtime online and watching the private workspace. An existing usable runtime needs no second daemon.')
+            self.console.say('1. 查看桥接进程状态；它不等于模型或任务执行已通过：',
+                             '1. Inspect bridge process status; this does not prove model readiness or task execution:')
+            show('--mode status')
+            self.console.say('2. 需要接单或重启电脑后，桥接未运行时启动；已运行时无需重复操作：',
+                             '2. Before intake or after a reboot, start the bridge if stopped; leave an already running bridge alone:')
+            if self.args.start_bridge:
+                self.console.say('本次已显式启动桥接；以下命令供后续恢复使用。',
+                                 'Bridging was explicitly started this run; keep this command for later recovery.')
+            show('--mode start --start-bridge')
+            self.console.say('3. 在团队工作区创建本人可接入的活动任务；每条需要同步的任务分别接入，将 APP-123 换为真实任务 key / UUID：',
+                             '3. Create an eligible active team task for this member and enroll each task you want synced; replace APP-123 with its actual key / UUID:')
+            show('--mode opt-in --issue APP-123')
+            self.console.say('opt-in 只设置成员与标签，不直接启动模型；之后由接口调用 multica-create-issue 分配执行子任务。继续在团队源 Issue 回复问题和确认 G0/G4。',
+                             'Opt-in sets membership and a label without directly starting a model. The interface then uses multica-create-issue to assign the execution child. Reply to questions and confirm G0/G4 on the team source Issue.')
+            self.console.say('4. 暂不接单时可停止本机桥接；不停止 Desktop / daemon，也不取消已派发的任务：',
+                             '4. Stop local bridging when intake is not needed; this does not stop Desktop / daemon or cancel dispatched tasks:')
+            show('--mode stop')
         else:
-            self.console.say('如需与共享（团队）工作区同步任务，请先配置桥接。',
-                             'To sync tasks with a shared (team) workspace, configure bridging first.')
-            self.console.say('选择个人执行工作区，再选择不同的共享来源工作区；已有选择会复用。',
-                             'Select the private execution workspace and a different shared source workspace; saved choices are reused.')
-            self.console.command(command + ' --mode run --bridge' + locale)
-        if not (self.args.start_daemon and self.args.start_bridge):
-            self.console.say('桥接配置成功且完成上述执行条件核验后，启动 daemon 和桥接：',
-                             'After bridge setup and the execution checks above, start daemon and bridge:')
-            self.console.say('本机 CLI daemon 还要求该 CLI profile 已原生登录；初始化 API Token 不会写入 CLI 登录配置。已有可用 runtime 时可仅启动桥接。',
-                             'A local CLI daemon also requires a saved native login for its profile; setup does not save the API Token there. An existing usable runtime needs only bridge startup.')
-            self.console.command(command + ' --mode start --start-daemon --start-bridge' + locale)
-        self.console.say('接入需要同步的共享区任务：将 APP-123 替换为已有任务 ID。每个任务需显式接入。',
-                         'Enroll a shared task to sync: replace APP-123 with an existing task ID. Each task needs explicit opt-in.')
-        self.console.command(command + ' --mode opt-in --issue APP-123' + locale)
-        self.console.say('查看桥接状态：', 'Check bridge status:')
-        self.console.command(command + ' --mode status' + locale)
+            self.console.say('当前使用独立工作区：日常无需运行桥接命令，也不需要 opt-in。',
+                             'Current mode: independent workspace. Daily use needs neither bridge commands nor opt-in.')
+            self.console.say('保持设置时选定的 Desktop / daemon runtime 已授权并在线，在同一执行工作区创建 Issue，按任务类型分配小队：',
+                             'Keep the selected Desktop / daemon runtime authenticated and online. Create an Issue in that execution workspace and select the Squad by task type:')
+            self.console.item('功能 / 需求' if self.console.language != 'en' else 'Feature / requirement', dev)
+            self.console.item('Bug 修复' if self.console.language != 'en' else 'Bug fix', fix)
+            self.console.say('也可在本模板库调用 multica-create-issue 整理并分配需求；其普通建单默认不启动模型。之后在 Multica 按正常流程开始任务，G0/G4 在该 Issue 确认。',
+                             'You can also invoke multica-create-issue in this library to prepare/assign the request; ordinary intake does not start a model by default. Start the task through normal Multica workflow and confirm G0/G4 on that Issue.')
+            self.console.section('以后需要关联团队工作区时（可选）', 'If you later need a linked team workspace (optional)')
+            if self.bridge_path.exists():
+                self.console.say('旧桥接配置已保留，本次未验证，也未替你停止其进程。先检查状态和固定路线；需要暂停旧桥接时显式停止：',
+                                 'Saved bridging was retained but not validated or stopped this run. Inspect status/fixed routes first; explicitly stop old bridging if needed:')
+                show('--mode status')
+                show('--mode stop')
+            self.console.say('确定要关联后再运行以下命令；复用已确认选择，核对不同的团队来源区与个人执行区。配置成功后才按关联模式的提示启动和接入任务：',
+                             'Run this only when you choose to link workspaces. Reuse confirmed choices and verify distinct team/private targets. After configuration, follow linked-mode startup and enrollment instructions:')
+            show('--mode run --bridge')
+        self.console.section('仅自行管理原生 CLI daemon 时（可选）', 'Only for a separately managed native CLI daemon (optional)')
+        self.console.say('已有可用 Desktop / daemon runtime 时跳过本节。若需要另启本机 daemon，先完成模型授权，并确保同一 CLI profile 已登录；缺原生登录时在本机终端执行（替换 API_URL；--token 后不填密钥）：',
+                         'Skip this section with a usable Desktop / daemon runtime. For a separate local daemon, complete model authorization and native login for the same CLI profile; for missing login run locally (replace API_URL; append no secret after --token):')
+        native = getattr(getattr(self, 'cli', None), 'path', 'multica')
+        api_url = self.env.get('MULTICA_API_URL', '')
+        origin = urlsplit(api_url)
+        if (origin.scheme not in ('http', 'https') or not origin.hostname or origin.username
+                or origin.password or origin.query or origin.fragment
+                or any(token in api_url for token in self.used_tokens if token)):
+            api_url = '<API_URL>'
+        quote = ((lambda value: "'" + value.replace("'", "''") + "'") if os.name == 'nt' else shlex.quote)
+        login = ('& ' if os.name == 'nt' else '') + ' '.join(
+            quote(str(value)) for value in (native, '--server-url', api_url, 'login', '--token'))
+        self.console.command(login)
+        self.console.say('初始化保存的 API Token 不替代原生 profile 登录。登录与模型授权就绪后，按当前模式启动：',
+                         'The setup API Token does not replace native profile login. Once login and model authorization are ready, start services for the current mode:')
+        if self.args.start_daemon:
+            self.console.say('本次已显式启动 daemon；仅在后续停止或重启电脑后需要恢复时使用。',
+                             'The daemon was explicitly started this run; use this later only if stopped or after a reboot.')
+        show('--mode start --start-daemon --start-bridge' if bridge else '--mode start --start-daemon')
+        self.console.section('仅在需要检查或更新时', 'Only when inspection or updates are needed')
+        self.console.say('只读复查项目上下文、身份和技能绑定（不是每天必跑）：',
+                         'Read-only inspection of context, identities and bindings (not required every day):')
+        show('--mode dry-run')
+        self.console.say('模板或产品事实变更时再同步 / 补齐配置；会复用缓存：',
+                         'Synchronize templates or complete changed product facts only when needed; saved choices are reused:')
+        show('--mode run')
+        self.console.say('操作说明：QUICK-START.md；英文版：QUICK-START.en.md。',
+                         'Usage guide: QUICK-START.en.md (Chinese: QUICK-START.md).')
 
     def setup(self):
         args = self.args
@@ -827,7 +932,8 @@ class Wizard:
             if old_config and member != old_config['member_id']:
                 raise SetupError('Current member differs from the saved bridge member.')
             if old_config:
-                api.Bridge(old_config, api.runtime_path(self.bridge_path), self.cli).validate_interface()
+                old_bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+                api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate_interface()
         self.env['MULTICA_WORKSPACE_ID'] = workspace
         bootstrap = read_object(self.sync / 'squad-bootstrap.example.json')
         names = {key: squad_name(bootstrap['squad'].get('name'), key) for key in (starter, 'bug-fix')}
@@ -863,10 +969,14 @@ class Wizard:
         # Validate every persistence boundary before the first remote mutation.
         report_bytes = None
         if args.mode == 'run':
-            for target in (self.settings_path, self.cache_path, self.sync / 'preflight.local.json') + ((self.bridge_path,) if bridge else ()):
+            self.migrate_local()
+            from setup_cleanup import Journal
+            Journal(self.root)  # Validate recovery data before any setup writes.
+            for target in (self.settings_path, self.cache_path, self.preflight_path, self.legacy_preflight_path) + ((self.bridge_path,) if bridge else ()):
                 safe_target(target, self.root)
-            report_path = self.sync / 'preflight.local.json'
+            report_path = self.preflight_path
             report_bytes = report_path.read_bytes() if report_path.exists() else None
+            legacy_report_bytes = self.legacy_preflight_path.read_bytes() if self.legacy_preflight_path.exists() else None
             for command in ('scripts/multica-sync/launch.py', 'scripts/multica-sync/project_setup.py'):
                 if not (self.root / command).is_file():
                     raise SetupError('Required existing setup entry point is missing.')
@@ -891,13 +1001,15 @@ class Wizard:
             # Choices are resumable input, not a claim that remote setup succeeded.
             # Persist before bootstrap/interface writes so failures do not lose them.
             save_object(self.cache_path, state, self.root, self.cache_bytes)
+            self.retire_cache(self.legacy_cache_path, self.legacy_cache_bytes)
             self.stage('validated selections saved')
         mode = args.mode
+        if mode == 'run':
+            self.env['MULTICA_SETUP_TRACK_CREATES'] = '1'
         for key in selected_starters:
             command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
                        '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime]
-            # Runtime argument mutation is a separate, explicit legacy action.
-            # A cached preference must never turn read-only host preflight into it.
+            # Kept for command compatibility; bootstrap owns scoped argument setup.
             if args.agent:
                 command += ['--agent', args.agent]
             run_child(command, env=self.env, timeout=600, operation='Starter preview' if mode == 'dry-run' else 'Starter bootstrap')
@@ -936,8 +1048,9 @@ class Wizard:
         required_gaps = sum(key in project_context.REQUIRED_CONTEXT for plan in context_plans for key in plan['missing'])
         report['context'] = dict(status='PENDING' if required_gaps else 'STATIC_OK', required_gaps=required_gaps)
         if mode == 'run':
-            report_path = self.sync / 'preflight.local.json'
+            report_path = self.preflight_path
             save_object(report_path, report, self.root, report_bytes)
+            self.retire_cache(self.legacy_preflight_path, legacy_report_bytes)
         self.console.section('初始化与主机预检结果', 'Initialization and host preflight results')
         self.console.print(self.console.text('上下文: ', 'Context: ') + report['context']['status'])
         self.console.print(self.console.text('运行时: ', 'Runtime: ') + report['runtime_status'] +
@@ -974,6 +1087,8 @@ def parser(default_api_url=None, output_lang='chs'):
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
+        '  python multica-setup.py --cleanup',
+        '  python multica-setup.py --cleanup --cleancache --mode run --yes',
         '  python multica-setup.py --mode opt-in --issue APP-123'])
     safety = t('输入与安全\nrun 自动采用静态证据与既定建议，仅对剩余必需事实提供编号选择；Enter 暂缓未知事实。\n缓存仓库仅询问未解决的必需项；dry-run 从不提问，缺少必要信息退出 2。\n--help 不读本地配置、不发现 CLI、不联网、不写文件。\nToken 来源：MULTICA_API_TOKEN -> config.local.json api_token -> run 终端隐藏输入。\n只读预检认证被拒绝时可隐藏输入替换 Token 或 q 取消；写入阶段不自动重试。\n不执行产品命令；只读主机预检不改技能开关或日常配置；实际任务证据与人工 G0/G4 独立。',
                'Inputs and safety\nIn run, static evidence and established defaults apply automatically; concise choices resolve only remaining required gaps. Unknowns may defer with Enter.\nCached repos ask only unresolved required facts; dry-run never prompts and missing prerequisites exit 2.\n--help reads no local config, discovers no CLI, accesses no network and writes no files.\nToken: MULTICA_API_TOKEN -> config.local.json api_token -> masked terminal input in run.\nRead-only preflight authentication rejection allows a masked replacement or q to cancel; write stages never automatically retry.\nProduct commands are never executed. Read-only host preflight preserves skills and daily settings; actual task evidence and human G0/G4 remain separate.')
@@ -988,6 +1103,9 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--mode', choices=MODES, default='dry-run',
                         help=t('默认 dry-run：只读预览；run：初始化并缓存；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue。',
                                'Mode, default dry-run: read-only preview; run: initialize and cache; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in.'))
+    result.add_argument('--cleanup', action='store_true', help=t('预览配置执行区的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系。--mode run 确认后清理 Squad / Agent / Skill。', 'Preview creation receipts and corroborated legacy candidates in the configured execution workspace. Recover older resources through templates, bindings and memberships; --mode run cleans confirmed Squads/Agents/Skills.'))
+    result.add_argument('--cleancache', action='store_true', help=t('预览本地重置；--mode run 清除连接凭据、.cache 中的选择 / 预检、旧缓存和桥接配置，转存旧映射，让下次从头配置。保留创建记录；可与 --cleanup 同用。', 'Preview local reset; --mode run clears saved connection credentials, .cache selections/preflight, legacy caches and bridge config, archiving old mappings for fresh setup. Keep creation receipts; may combine with --cleanup.'))
+    result.add_argument('--yes', action='store_true', help=t('仅清理且 --mode run 时使用；确认已展示的清理范围，非交互执行必需。', 'Cleanup with --mode run only: confirm the displayed scope; required for unattended execution.'))
     result.add_argument('--repo', action='append', metavar='DIRECTORY', help=t('已有产品仓库，可重复指定。默认缓存仓库；首次 run 终端询问。相对路径以调用目录为准。', 'Existing product repo directory, repeatable. Default: cached repos, otherwise terminal run prompt. Relative to the caller directory.'))
     for name, zh, en in (
             ('workspace', '同步模板和建队的执行工作区；桥接时为个人区', 'Execution workspace for template sync and Squad setup; private when bridging'),
@@ -999,7 +1117,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--api-url', metavar='URL', help=t('默认顺序：--api-url -> MULTICA_API_URL -> config.local.json base_url -> 入口回退：', 'Fallback: --api-url -> MULTICA_API_URL -> config.local.json base_url -> entry fallback: ') + (default_api_url or t('未设置，须显式提供。', 'unset; must be supplied.')) + t(' 仅接受无用户凭据、query 或 fragment 的 http(s) URL。', ' Only http(s) URLs without userinfo, query or fragment.'))
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
     result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('开发队默认缓存 -> software-development；reviewed 增加独立 Reviewer。始终同时安装 bug-fix 修复队。', 'Development Squad: cache -> software-development; reviewed adds dedicated Reviewers. Always installs the bug-fix Squad too.'))
-    result.add_argument('--agent', choices=('codex',), help=t('显式 legacy 操作（不复用缓存）；独立于只读预检。为所选工作区 Codex Agents 设置 sandbox_mode=danger-full-access、approval_policy=never，备份并回读；不切换 runtime。', 'Explicit legacy action (never from cache), separate from read-only preflight. Configure selected-workspace Codex Agents: sandbox_mode=danger-full-access, approval_policy=never, with backup and read-back; does not switch runtime.'))
+    result.add_argument('--agent', choices=('codex',), help=t('兼容选项，无需额外指定。建队自动为目标 Codex Agent 写入 custom_args 并回读；保留已有非空参数，不遍历其他 Agent，不切换 runtime。', 'Compatibility option; no longer required. Bootstrap sets and reads back target Codex custom_args automatically, preserves nonempty arguments and never sweeps unrelated Agents or switches runtimes.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
     group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置共享工作区 v2 桥接接口；两队始终安装。默认缓存 -> false；不自动启动服务。', 'Configure the shared workspace v2 bridge interface; both Squads always install. Default: cache -> false; no automatic service start.'))
@@ -1012,6 +1130,18 @@ def parser(default_api_url=None, output_lang='chs'):
 
 
 def validate_args(args):
+    if args.cleanup or args.cleancache:
+        if (args.mode not in ('dry-run', 'run') or any((args.repo, args.team_workspace, args.runtime,
+                args.starter, args.agent, args.language, args.bridge is not None, args.issue,
+                args.start_daemon, args.start_bridge, args.python_path))):
+            raise SetupError('Cleanup accepts dry-run/run and connection selectors only; omit setup/lifecycle flags.')
+        if not args.cleanup and any((args.workspace, args.cli_path, args.api_url)):
+            raise SetupError('Cache cleanup is local and rejects connection selectors.')
+        if args.yes and args.mode != 'run':
+            raise SetupError('--yes requires cleanup with --mode run.')
+        return
+    if args.yes:
+        raise SetupError('--yes requires cleanup with --mode run.')
     setup_flags = any((args.repo, args.workspace, args.team_workspace, args.runtime, args.starter,
                        args.agent, args.language, args.bridge is not None))
     if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
@@ -1046,6 +1176,9 @@ def main(argv=None, root=ROOT, default_api_url=None):
         args.default_api_url = args.default_api_url or default_api_url
         validate_args(args)
         wizard = Wizard(args, root)
+        if args.cleanup or args.cleancache:
+            import setup_cleanup
+            return setup_cleanup.run(wizard)
         if args.mode in ('status', 'start', 'stop'):
             return wizard.lifecycle()
         if args.issue:
@@ -1066,7 +1199,7 @@ def main(argv=None, root=ROOT, default_api_url=None):
         if error.category == 'authentication':
             ui.say('仅初始工作区发现可在终端替换 Token。请检查凭据与账户权限，重新运行设置以重新验证全部身份与选择。',
                    'Only initial workspace discovery can replace the Token in a terminal. Check credentials and account permissions, then rerun setup to revalidate all identities and selections.', file=sys.stderr)
-    except (SetupError, project_context.SetupError) as error:
+    except (SetupError, project_context.SetupError, local_state.LocalStateError) as error:
         ui.print('setup: ' + ui.error(str(error)), file=sys.stderr)
     except Exception:
         ui.say('setup: 本地或远程数据、I/O 无效；原始信息已隐藏，原有数据已保留。',

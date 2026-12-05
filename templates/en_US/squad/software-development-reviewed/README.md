@@ -6,9 +6,9 @@ Extends `software-development` by giving **every regular producing role except L
 
 ## When to use
 
-For first setup, use the [unified entry point](../../../../quick-start.en.md#recommended-unified-setup): `python multica-setup.py --mode run --starter software-development-reviewed --language en_US`. It discovers tools, reuses auth/selections, installs reviewed development and fix Squads and initializes context; add `--bridge` for the shared workspace sync interface, then follow the terminal's next steps. Standalone operations remain below.
+For first setup, use the [unified entry point](../../../../QUICK-START.en.md#recommended-unified-setup): `python multica-setup.py --mode run --starter software-development-reviewed --output-lang en --language en_US`. It discovers tools, reuses auth/selections, installs reviewed development and fix Squads and initializes context; add `--bridge` for the shared workspace sync interface, then follow the terminal's next steps. Standalone operations remain below.
 
-For Agent-assisted initial setup, invoke the experimental `multica-setup` host skill in the template repository and request this reviewed Starter; it stays outside this Squad's bindings. See [getting started](../../../../GET-STARTED.md#english).
+For Agent-assisted initial setup, invoke the experimental `multica-setup` host skill in the template repository and request this reviewed Starter; it stays outside this Squad's bindings. See [getting started](../../../../GET-STARTED.en.md).
 
 See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) for automated cold-setup and repeat acceptance scope.
 
@@ -16,9 +16,9 @@ Automatic setup: run `python scripts/multica-sync/launch.py --starter software-d
 
 Optional team → private interface-agent execution: bootstrap development and fix Squads, preview with `scripts/multica-bridge/bridge.py interface-setup`, and add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively; optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`, with no routine Agent UUID lookup. The interface agent keeps parent ownership and assigns one execution child to the development or fix Squad; this Starter roster stays unchanged. `scripts/multica-bridge/bridge.py` previews by default. Complete the source only after both selected child and parent are `done` and the interface agent provides a valid public summary; preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad / explicit `--agent` modes without migration. See the [bridge guide](../../../../docs/en_US/workspace-bridge.md).
 
-Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../quick-start.en.md#recommended-unified-setup).
+Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
-Default squad name: `DevReviewSquad [software-development-reviewed]`.
+Default squad name: `DevReviewSquad`.
 
 The bundled `squad-bootstrap.example.json` also pairs this Starter's instructions with 15 agents; direct Python calls use this combination when no local config is present.
 
@@ -75,6 +75,8 @@ Either layer FAIL returns; **rounds counted independently but share the "3-strik
 - All other routing / stage-gate / evidence / failure / escalation rules are identical to `software-development`.
 
 ## Companion files
+
+Use experimental host skill `multica-create-issue` with this reviewed Starter to create and assign a task from a requirement without starting a model by default, retaining G0/G4. See [requirement intake](../../../../GET-STARTED.en.md#4-describe-a-requirement-and-create-the-task).
 
 - `squad.md`: full Squad instructions (incl. two-layer gate and professional review sub-loop).
 - `issue.md`: Issue template (same as software-development; no extra fields needed for review).

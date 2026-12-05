@@ -5,6 +5,8 @@ description: Land product requirement / PRD artifacts to the requirement knowled
 
 # Artifact · Requirement Sync
 
+> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+
 ## Purpose
 
 Land product requirement artifacts to the team's unified requirement platform and let downstream retrieve them via a stable reference.

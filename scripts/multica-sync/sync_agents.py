@@ -95,9 +95,7 @@ def main() -> int:
 
     need_auth = not args.dry_run or bool(args.squad) or bool(args.print_mapping)
     try:
-        client = MulticaClient.from_env(args.url, require_auth=need_auth)
-        if args.token:
-            client.token = args.token
+        client = MulticaClient.from_env(args.url, require_auth=need_auth, token=args.token)
     except MulticaError as e:
         print(str(e), file=sys.stderr)
         return 1

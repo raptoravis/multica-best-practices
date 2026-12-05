@@ -1,33 +1,12 @@
-"""Private interface-agent provisioning, using only the pinned CLI (Python 3.9+)."""
-import re
+"""Owned interface-agent and intake-skill provisioning via native CLI (Python 3.9+)."""
+import json
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import interface_skill
 
 
 OWNED_MARKER = "MULTICA_BRIDGE_INTERFACE_V1"
-
-
-def reusable_runtime_args(value):
-    """Accept empty args or only the canonical, disabling-only isolation pair.
-
-    This validates existing args without parsing general TOML, executing it, or
-    rewriting it. Bounds keep this exception limited to a managed skill list.
-    """
-    if value is None or value == []:
-        return True
-    if (not isinstance(value, list) or len(value) != 4 or any(not isinstance(x, str) for x in value)
-            or value[0] != "-c" or value[2:] != ["-c", "skills.bundled.enabled=false"]):
-        return False
-    expression = value[1]
-    prefix = "skills.config=["
-    if len(expression) > 32768 or not expression.startswith(prefix) or not expression.endswith("]"):
-        return False
-    body = expression[len(prefix):-1]
-    rules = list(re.finditer(r'\{name="([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})",enabled=false\}', body))
-    if not 1 <= len(rules) <= 256 or ",".join(rule.group(0) for rule in rules) != body:
-        return False
-    names = [rule.group(1).casefold() for rule in rules]
-    return len(set(names)) == len(names) and all(not name.startswith("multica-") for name in names)
 
 
 def template_instructions(language, api):
@@ -88,7 +67,7 @@ def interface_setup(args, path, api=None):
     squads = {}
     for route, starter in (("development", "software-development"), ("bug_fix", "bug-fix")):
         # The existing resolver is the single source of Starter naming. Development
-        # also accepts its pre-Starter, unsuffixed repository Squad.
+        # also accepts the plain configured repository Squad name.
         if route == "development" and not selectors[route]:
             records = cli.call(private, ["squad", "list"])
             if not isinstance(records, list) or any(not isinstance(x, dict) for x in records):
@@ -137,11 +116,12 @@ def interface_setup(args, path, api=None):
     runtime_record = api.select_record(runtimes, runtime, "id")
     if runtime_record.get("archived_at") or (runtime_record.get("workspace_id") not in (None, private)):
         raise api.BridgeError("Runtime is archived or outside the private workspace.")
+    desired_args = list(api.CODEX_ARGS) if runtime_record.get('provider') == 'codex' else []
     def validate_owned(candidate):
         instructions = candidate.get("instructions")
         if not isinstance(instructions, str) or OWNED_MARKER not in instructions:
             raise api.BridgeError("Existing interface agent is not owned by this template; choose a different name.")
-        if not reusable_runtime_args(candidate.get("custom_args")):
+        if candidate.get("custom_args") not in (None, [], desired_args):
             raise api.BridgeError("Existing interface agent has unmanaged runtime args; choose a separate agent.")
         if candidate.get("permission_mode") != "private" or api.uid(candidate.get("runtime_id")) != runtime:
             raise api.BridgeError("Owned interface agent has different runtime or permission mode; choose a separate agent.")
@@ -154,12 +134,14 @@ def interface_setup(args, path, api=None):
                  member_id=api.uid(member["user_id"]), agent_id=selected["id"] if selected else None,
                  routes=routes, label=args.label, poll_seconds=args.poll_seconds,
                  timeout_seconds=60, cli_path=cli.path)
+    value['interface_runtime_id'] = runtime
     # Check before creating anything: a different config must never orphan its mappings.
     if path.exists():
         current = api.config_load(path)
         if not selected or api.identity(current) != api.identity(value):
             raise api.BridgeError("Config exists with different routing. Use a separate config path; reconcile old mappings manually.")
     if args.setup_mode == "dry-run":
+        interface_skill.provision(cli, private, args.language, api, dry_run=True)
         print("Dry-run: would %s the private interface agent, fix both Squad routes and save v2 config. No writes performed."
               % ("reuse" if selected else "create"))
         return
@@ -178,9 +160,11 @@ def interface_setup(args, path, api=None):
                 value["agent_id"] = selected["id"]
         if path.exists() and (not selected or api.identity(api.config_load(path)) != api.identity(value)):
             raise api.BridgeError("Config changed during provisioning. Use a separate config path.")
+        skill_id = interface_skill.provision(cli, private, args.language, api)
         if not selected:
             created = cli.call(private, ["agent", "create", "--name", name, "--runtime-id", runtime,
-                                        "--instructions", instructions, "--permission-mode", "private"])
+                                        "--instructions", instructions, "--permission-mode", "private",
+                                        '--custom-args', json.dumps(desired_args)])
             if not isinstance(created, dict):
                 raise api.BridgeError("Invalid interface-agent creation response; retry discovery before writing config.")
             agent_id = api.uid(created.get("id"))
@@ -189,9 +173,25 @@ def interface_setup(args, path, api=None):
             selected = details(agent_id)
             if (selected.get("name") != name or selected.get("instructions") != instructions
                     or selected.get("runtime_id") != runtime or selected.get("permission_mode") != "private"
-                    or selected.get("custom_args") not in (None, [])):
+                    or selected.get("custom_args") not in (None, [], desired_args)):
                 raise api.BridgeError("Created interface agent does not match the owned template; no config saved.")
             value["agent_id"] = agent_id
+        selected = details(api.uid(selected['id']))
+        validate_owned(selected)
+        if not selected.get('custom_args') and desired_args:
+            cli.call(private, ['agent', 'update', selected['id'], '--custom-args', json.dumps(desired_args)])
+        selected = details(selected['id'])
+        validate_owned(selected)
+        if api.arguments(selected.get('custom_args')) != desired_args:
+            raise api.BridgeError('Interface custom_args read-back failed; no bridge config saved.')
+        if selected.get('instructions') != instructions:
+            selected = details(api.uid(selected['id']))
+            validate_owned(selected)
+            cli.call(private, ['agent', 'update', selected['id'], '--instructions', instructions])
+            selected = details(selected['id'])
+            if selected.get('instructions') != instructions:
+                raise api.BridgeError('Owned interface Instructions update failed read-back; no config saved.')
+        interface_skill.bind(cli, private, value['agent_id'], skill_id, api)
         # Revalidate both fixed routes after creation before saving local config.
         for route, squad in squads.items():
             fresh = api.squad_record(cli.call(private, ["squad", "get", squad["id"]]), private, squad["id"])
@@ -200,4 +200,5 @@ def interface_setup(args, path, api=None):
         if path.exists() and api.identity(api.config_load(path)) != api.identity(value):
             raise api.BridgeError("Config changed during provisioning. Use a separate config path.")
         api.atomic_json(path, value)
-    print("Local v2 interface bridge config saved. No task or Squad was created; no default workspace was changed.")
+    print("Local v2 interface bridge config saved; multica-create-issue installed and bound. "
+          "No task or Squad was created; no default workspace was changed.")

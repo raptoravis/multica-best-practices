@@ -1,23 +1,35 @@
 # Roadmap / 路线图
 
-## v0.1（当前 / Current）
+## 当前状态 / Current state
+
+当前条目版本见 [CHANGELOG](./CHANGELOG.md)；`v0.1` 是待验证的里程碑，不是当前已发布版本。数量以共享模板和 `starter_names.py` 为准，初始化完成不代表真实交付验证通过。/ See CHANGELOG for the current entry version. `v0.1` is a validation milestone, not the current released version. Counts follow shared templates and `starter_names.py`; setup completion does not establish live delivery validation.
+
+2026-12-05 已在真实服务核对宿主清单的 32 位 UUID 请求与原值轮询，读取 8 项 provider/universal 范围内技能；该观察不证明仓库 / 插件技能全量覆盖或实际任务隔离，宿主初始化 skill 与业务执行验证仍保持原有实验性边界。/ Live service validation on 2026-12-05 confirmed compact UUID requests and exact-key polling, observing eight provider/universal skills without establishing repository/plugin coverage, actual-task isolation or broader onboarding maturity.
 
 ```text
-Software Development Starter
-├── 7 角色（Leader / Architect / Designer / FrontendDev / BackendDev / Tester / Reviewer）
-├── 1 Squad（条件路由：任意角色可缺失）
-├── 6 Skills
-├── 1 Issue 模板（含「涉及端」范围声明）
-└── 1 Workflow
+Shared templates
+├── 29 Skills / language (host skills excluded)
+├── 15 Squad roles + optional bridge-interface / language
+├── 3 Starters, each with squad.md / issue.md / README.md
+└── 2 experimental host skills: multica-setup / multica-create-issue
+    (create-issue also has an opt-in portable interface branch)
 ```
 
-## 内部版回流迁移 / Internal-edition back-migration
+| Starter | 默认小队名 / Default Squad | 角色数（含 Leader）/ Roles including Leader |
+| --- | --- | --- |
+| `software-development` | `DevSquad` | 9 |
+| `software-development-reviewed` | `DevReviewSquad` | 15 |
+| `bug-fix` | `BugfixSquad` | 5 |
 
-> 本仓库与一份内部版（CORP）同源分叉。以下为把内部版已验证能力回流到公开版的批次计划 / Batched plan for back-porting validated capabilities from the internal fork.
+统一入口默认建立开发队与修复队；独立 `launch.py` 每次选择一个 Starter。`bootstrap_squad.py` 不带 `--starter` 则原样使用配置，内置示例仍为 15 人评审版；不要将它当作统一入口的默认配置。/ Unified setup installs development and fix Squads; standalone launch selects one Starter. Bootstrap without `--starter` uses its configuration unchanged; the bundled example remains the 15-role reviewed workflow and is not the unified-entry default.
+
+## 内部版回流迁移记录 / Internal-edition back-migration record
+
+> 本仓库与一份内部版（CORP）同源分叉。下表保留迁移批次背景，现有能力与名称以当前模板索引为准，剩余英文资源差异见下方待办；表内旧名称仅为历史记录。/ This table records migration batches from the internal fork. Current capabilities and names follow the template inventory; remaining English asset gaps are tracked below. Old names in this table are historical only.
 
 | 批次 | 内容 | i18n |
 | --- | --- | --- |
-| **B1** | 5 篇方法论文档（`FLOW` / `role-skills-architecture` / `test-automation-in-repo` / `multi-repo-and-issue-links` / `platform-collaboration`）+ `templates/MULTICA.md` | 双语同步 |
+| **B1** | 5 篇方法论文档（`FLOW` / `role-skills-architecture` / `test-automation-in-repo` / `multi-repo-and-issue-links` / `platform-collaboration`）+ `templates/<lang>/MULTICA.md` | 双语同步 |
 | **B2** | 新增 9 个 skill：`multica-backend-impl`、`multica-frontend-impl`、`multica-test-orchestration`、`multica-test-t1-design`、`multica-test-t2-coverage`、`multica-test-t3-ui-automation`、`multica-test-t3-api-automation`、`multica-platform-apifox`、`multica-platform-figma` | zh_CN 先行 |
 | **B3** | 升级现有 skill（6 个 `multica-review-*`、`multica-technical-design`、`multica-pm-requirement-spec`、3 个 `multica-artifact-*-sync`、`multica-platform-jira` / `-confluence` 脚本增强、`multica-manage-skills`） | zh_CN 先行 |
 | **B4** | agents / squad 同步；移除被取代的 `multica-test-design` / `multica-test-automation` / `multica-artifact-test-sync`；README / AGENTS / CHANGELOG 收尾 | 双语同步 |
@@ -31,7 +43,20 @@ Software Development Starter
 
 ## 近期 / Near term
 
-- [x] 提供中英同页 [GET-STARTED](./GET-STARTED.md)，说明 `multica-setup` skill 的调用与必要人类步骤；真实接入验证仍单独跟踪 / provide a bilingual guide to invoking the host skill and required human actions; real onboarding validation remains separate
+- [ ] 在真实旧配置上验证全部本地数据迁移到根目录 `.cache/`：连接 / 桥接配置、创建记录、建单进度、映射 / 日志、只读预览、活动操作阻塞、冲突保护与新旧配置重置；离线与隔离终端回归不替代真实环境迁移验收 / validate moving all local connection/bridge configuration, creation receipts, intake progress and mappings/logs into root .cache on real older setups, with read-only preview, active-operation blocking, conflict protection and both-location reset; isolated regressions do not establish live migration acceptance
+
+- [ ] 真实个人执行区验证 `multica-setup` 的 `cleanup` / `cleancache`：新建归属、旧资源候选恢复、无关引用保护、归档 / 删除回读与失败恢复，以及本地凭据 / 配置重置、桥接映射转存与首次配置重入。已提供自动核验、进程锁保护和隔离测试；离线与原生 CLI 隔离 API 证据不替代真实工作区验收 / validate cleanup/cleancache in a real private workspace, including creation/legacy candidate recovery, unrelated-reference protection, archive/delete read-back and failure recovery, local credential/config reset, bridge mapping archival and fresh setup reentry; automatic corroboration, process locks and isolated tests do not establish live acceptance
+
+- [ ] 验证接口 Agent 实际调用 `multica-create-issue` 子任务分支的开发 / 修复两路：模板正文、创建结果未知恢复、唯一子任务、固定路由与 G0/G4；离线安装、绑定、预检和协议检查不替代真实模型调用证据 / validate live development/fix runs invoking the interface child-intake branch, including templates, uncertain creation recovery, uniqueness, fixed routes and human gates; offline provisioning/binding/preflight/protocol checks do not establish actual model invocation
+
+
+已勾选条目保留交付当时的范围与测试数量，不表示当前总量；现状以上方状态表及最新检查为准。/ Completed items retain their delivery-time scope and test counts, not current totals; use the state table above and current checks for present behavior.
+
+- [ ] 补齐英文 skill 的脚本、配置和参考资料：两种语言均已有 29 个 `SKILL.md`，但部分英文内容仍是接口壳，不具备中文源目录的完整附件。优先 Jira / Confluence / Jenkins、PRD 发布、CI/CD 编排及评审参考；当前英文目录不自动混入中文附件，不能以名称齐全宣称可执行资源已双语同步 / complete English skill scripts, config and references, especially Jira/Confluence/Jenkins, PRD publication, CI/CD and review references. Both languages contain 29 SKILL.md files, but some English entries remain interface shells. Import does not automatically merge Chinese attachments; name parity does not prove executable-asset parity
+
+- [ ] 实验性宿主 skill `multica-create-issue` 的真实建单验证：自然语言功能 / Bug、最少必要提问、普通 / 评审 / 修复队路由、创建结果未知后的恢复、并发接手保护，以及团队桥接接入与真实子任务分配的证据区分。已提供中英文指令、配套脚本和隔离测试；真实模型 / 工作区未验证前不纳入默认小队绑定 / validate natural-language feature/Bug intake, minimal questions, regular/reviewed/fix routing, uncertain creation recovery, concurrent-owner protection and bridge enrollment versus actual child assignment; bilingual instructions/helper and isolated tests exist, with default Squad binding deferred until real validation
+
+- [x] 提供独立的 [GET-STARTED 中文版](./GET-STARTED.md)与[英文版](./GET-STARTED.en.md)，说明宿主 skills 的调用与必要人类步骤；真实接入验证仍单独跟踪 / provide separate Chinese and English guides to invoking host skills and required human actions; real onboarding validation remains separate
 
 - [ ] 实验性宿主引导 skill `multica-setup` 的真实接入验证：单仓 / 多仓、探测器未识别的配置、缺认证 / 非终端、失败恢复与完整上下文零提问重跑；已提供中英文指令，验证前不纳入产品小队或宣称 Copy. Paste. Run. / Validate the experimental host onboarding skill on real single/multi-repo setup, detector gaps, missing auth/nonterminal operation, failure recovery and prompt-free complete repeats; bilingual instructions exist, but promotion into product Squads or proven Copy. Paste. Run. awaits evidence.
 
@@ -59,7 +84,7 @@ Software Development Starter
 
 - [x] 统一默认与推荐 Starter 为 `software-development`，同步双语入口、快速上手与桥接示例；专职评审版按需显式选择 / align the default and recommended Starter as `software-development` across bilingual entry points, quick start and bridge examples; dedicated review is an explicit option
 
-- [x] 脚本分步快速上手：登录、一次性 API 配置、自动建队、可选 Codex 参数与 v2 后台桥接，附双语检查与排障；不代表 v2 真实联调已通过 / bilingual script quick start covering login, one-time API settings, bootstrap, optional Codex arguments and v2 background bridging, with checks and troubleshooting; this does not establish live v2 validation (quick-start.md / quick-start.en.md)
+- [x] 脚本分步快速上手：登录、一次性 API 配置、自动建队、可选 Codex 参数与 v2 后台桥接，附双语检查与排障；不代表 v2 真实联调已通过 / bilingual script quick start covering login, one-time API settings, bootstrap, optional Codex arguments and v2 background bridging, with checks and troubleshooting; this does not establish live v2 validation (QUICK-START.md / QUICK-START.en.md)
 
 - [x] 接口 Agent v2 真实双路联调（2026-12-04）：开发 pretty 功能与参数大小写缺陷分别进入正确小队，实际实现、独立测试/评审及共享区 G4 回复后由接口汇总自动回传；主仓桥接 197 项通过，两次均核验唯一父子任务/最终回传、全部成员回复无回声、重复单轮去重与专用后台停止。仅验证本地 CLI 范围，业务与部署试点仍待完成 / real v2 development/fix integrations passed with distinct roles, shared-source acceptance and interface return; 197 bridge tests passed in main, with unique parents/children/final returns, full member-reply delivery, no echoes, deduplication and worker stop; local CLI scope only, business/deployment pilot remains pending
 
@@ -72,9 +97,9 @@ Software Development Starter
 - [ ] 真实业务需求交付试点：跨端接口、CI/CD部署和人类业务验收；本地CLI小功能按范围将这些阶段标为N/A / business-delivery pilot with cross-service contracts, CI/CD deployment and human business acceptance; those stages were N/A for the local CLI feature
 - [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5--agent squads by Starter
 - [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15--agent roster
-- [x] 启动入口通过 `--agent codex` 合并 Codex Agent 参数预检查、备份和验证 / consolidate Codex argument preflight, backup and verification in the launcher
+- [x] 建队直接设置新建 / 空参数 Codex Agent 的 custom_args 并回读；保留非空自定义参数与其他 Agent，不再依赖 --agent 开关或工作区批量覆盖 / bootstrap directly writes and verifies new/empty target Codex custom_args while preserving nonempty values and unrelated Agents; no flag or workspace sweep needed
 - [x] 启动入口复用 CLI 默认工作区，建队与参数设置使用同一 UUID / reuse the current CLI workspace consistently across bootstrap and argument setup
-- [x] 按 Starter 使用英文小队名 `DevSquad` / `DevReviewSquad` / `BugfixSquad`，保留 Starter 后缀，仅按当前名称创建或复用 / use English Starter display names with Starter suffixes and create or reuse by current names only
+- [x] 按 Starter 使用英文小队名 `DevSquad` / `DevReviewSquad` / `BugfixSquad`，不再自动追加 Starter 后缀，仅按当前名称创建或复用 / use English Starter display names without automatic Starter suffixes and create or reuse by current names only
 - [x] Starter-first 结构：`templates/` 为唯一入口 / Starter-first structure with `templates/` as the only entry
 - [x] Bug Fix Starter（跳过 Architect 的最小组合示范）/ minimal combo that skips Architect
 - [x] 前后端拆分 + 条件路由（任意角色可缺失，Issue 声明「涉及端」）/ frontend/backend split with conditional routing

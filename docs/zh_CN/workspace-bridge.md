@@ -8,7 +8,7 @@
 
 ## v2 推荐配置与运行
 
-如需减少手工配置，在本模板库根目录运行 `python multica-setup.py --mode run --bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `--mode status|start|stop`，任务用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../quick-start.md#推荐统一入口)。
+如需减少手工配置，在本模板库根目录运行 `python multica-setup.py --mode run --bridge`。统一入口会复用同一 Token 和一次确认的目标，显式串联开发/修复建队与接口配置；下面的接口 setup 自身仍不会补建小队。日常用统一 `--mode status|start|stop`，任务用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入。接入前核验本人和活动任务所有权，不改状态；标记最后添加，调用间无事务。`StartDaemon` 只启动进程，不证明目标区监视、模型授权或实际宿主隔离。见[统一入口使用说明](../../QUICK-START.md#推荐统一入口)。
 
 需要 Python 3.9+（仅标准库）、已登录的原生 Multica CLI **>=0.14.0**、两个不同工作区和个人区中预先建立的两个不同 Squad。开发可用普通或专职评审 Starter，修复使用 Bug Fix；setup 不会偷偷创建缺失小队。本地 daemon / Desktop runtime 须在线并监视个人区，具有可用 runtime、仓库权限和环境；桥接器不会启动 daemon。
 
@@ -33,11 +33,11 @@ Python 参数区分大小写；使用文档所示小写模式和 `zh_CN` / `en_U
 
 省略工作区参数的终端运行会提供编号菜单，`--interactive` 显式开启交互；指定两区 UUID 可无人值守。省略 `--member` 时使用当前用户 profile 的 `id` 精确匹配团队 `user_id`，不猜首个成员。可分别用 `--development-squad` / `--fix-squad` 选择准确 Squad 名或完整 UUID；名称沿用建队的 `starter_names.py`，不按前缀或列表顺序猜。开发普通名称有歧义、目标归档/跨区或 Leader 无效时失败，请明确选择。
 
-`--interface-name` 指定受管接口名称；`--interface-agent` 可选择已有接口 Agent；`--runtime` 可显式选 runtime，省略时从开发 Squad Leader 推断。正常 setup 不需要手查 Agent UUID。run 仅复用 Instructions 含 `MULTICA_BRIDGE_INTERFACE_V1` 的受管 Agent；同名无标记 Agent、重名或任意自定义 runtime args 不会被覆盖。唯一允许的非空参数形式是两组 `-c`：第一组为规范的 `skills.config=[{name="<non-multica-skill>",enabled=false},...]`，第二组为 `skills.bundled.enabled=false`；只接受禁用非 `multica-*` 技能的规则，逐字保留已有参数。该检查不证明技能已经隔离，也不替用户配置隔离。接口使用[可选双语角色模板](../../templates/zh_CN/agents/bridge-interface.md)，不加入任何 Starter 默认名单，不持有用户 PAT，也无需跨区 CLI 权限。具体路线 ID 只注入私有父任务 brief，不写入共享模板。
+`--interface-name` 指定受管接口名称；`--interface-agent` 可选择已有接口 Agent；`--runtime` 可显式选 runtime，省略时从开发 Squad Leader 推断。正常 setup 不需要手查 Agent UUID。run 仅复用 Instructions 含 `MULTICA_BRIDGE_INTERFACE_V1` 的受管 Agent；同名无标记 Agent、重名或任意自定义 runtime args 不会被覆盖。Codex 接口新建时写入 `custom_args` 默认执行参数（`sandbox_mode="danger-full-access"`、`approval_policy="never"`），已有空参数补齐并回读；仅接受空参数或这一受管默认数组，其他非空参数不覆盖，须另选接口。其他 provider 保持空参数。该检查不证明技能隔离。接口使用[可选双语角色模板](../../templates/zh_CN/agents/bridge-interface.md)，不加入任何 Starter 默认名单，不持有用户 PAT，也无需跨区 CLI 权限。具体路线 ID 只注入私有父任务 brief，不写入共享模板。
 
 其余参数：`--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`。默认配置见[无凭据 v2 样例](../../scripts/multica-bridge/config.example.json)。`version: 2` 的 `agent_id` 固定为接口 Agent，`routes.development` / `routes.bug_fix` 各含 `squad_id`、`leader_id`，两 Squad 不同，顶层没有 `squad_id`。保存前完成查找和创建回读校验；已有不同路由配置不能覆盖，请使用独立 `--config` 并人工处理旧映射。v1 不会自动升级，原身份指纹不变。
 
-默认配置为 `scripts/multica-bridge/config.local.json`；状态、锁、停止信号和脱敏 `bridge.log` 在相邻 `config.local.runtime/`。本地配置、真实身份、状态及日志均须 Git 忽略；自定义路径先检查 `git check-ignore`。环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 映射到 CLI 对应变量，否则复用已有登录，不保存凭据。只有工作区发现不指定 UUID，后续所有调用固定工作区，不修改 CLI 默认区。
+默认配置为 `.cache/bridge.local.json`；状态、锁、停止信号和脱敏 `bridge.log` 在相邻 `.cache/bridge.local.runtime/`。本地配置、真实身份、状态及日志均须 Git 忽略；自定义路径先检查 `git check-ignore`。环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 映射到 CLI 对应变量，否则复用已有登录，不保存凭据。只有工作区发现不指定 UUID，后续所有调用固定工作区，不修改 CLI 默认区。
 
 `status --output json` 的公共键与五阶段计数不变（`running`、`total`、`pending`、`synced`、`phases`）；v2 同样不创建 CLI 客户端、不联网、不输出身份或正文。损坏状态报错并保留原数据，不重置为零。五阶段形状及停止行为见下方兼容操作说明。
 
@@ -54,6 +54,14 @@ Python 参数区分大小写；使用文档所示小写模式和 `zh_CN` / `en_U
 | `bridge_route_reason` | 简短私有分诊理由 |
 
 桥接器验证真实子任务记录、工作区、父链接、Squad 和固定 Leader，而非只信 metadata；首次持久化后路线或子任务不能静默更换。每轮及相关写入前校验接口 Agent 和两个 Squad/Leader。子任务 `in_review` / `blocked` / `cancelled` 状态转换通过私有幂等通知唤醒父任务；取消不是成功。子任务 done 通常由平台唤醒父 assignee，无需让 Agent 常驻轮询。
+
+## 接口子任务必须使用建单 skill
+
+`interface-setup --setup-mode run` 安装 / 更新含 `MULTICA_CREATE_ISSUE_INTERFACE_V1` 标记的 `multica-create-issue` 接口包与开发 / 评审 / Bug 三份模板，增量绑定接口 Agent；不加入默认产品 Squad，也不改变 29 个共享模板技能的清单。普通宿主入口仍依赖完整库，接口包只包含 task-scoped 子任务协议，不携带宿主凭据或初始化脚本。预览只读；同名非受管 skill、上传 / 绑定回读失败会阻止保存配置。
+
+接口负责分诊，必须调用该 skill 填写模板、发现标记、恢复或创建唯一执行子任务、核验 parent_issue_id，并精确分配固定 Squad。`bridge_child_intake` 保存 creating / assigned 与固定路线的恢复阶段；结果未知时先恢复，不能重复创建。保留原有桥接执行派发语义，不继承普通宿主的 `--no-start`；Leader 仍先取得 G0 确认再推进。接口指令由重复配置更新，父任务不改派、既有映射不迁移。运行桥接与宿主预检都要求接口启用该 skill，否则 BLOCKED。
+
+以上为离线协议、安装与绑定验证；真实模型调用该分支的两路联调尚待 ROADMAP 验证，不能沿用旧 v2 联调记录宣称已通过。
 
 ## v2 公开反馈与成员回复
 
@@ -82,7 +90,7 @@ BRIDGE_RESULT:
 
 ## v2 失败处理与验证范围
 
-重名 Agent、无受管标记、不符合上述禁用规则的自定义 runtime args、无效路由、变更后的 Leader/所有权/父子链接均失败或暂停写入；不覆盖、不抢回任务。源被取消、改派或去标签也保留映射待人工处理。损坏配置/state 保持原样，重复标记须停止后人工核对，不删除状态强迫重建。跨区调用无事务，仍存在调用之间的竞态；不同配置的源范围不可重叠。日志尚无自动轮转。
+重名 Agent、无受管标记、不符合上述受管参数规则的 runtime args、无效路由、变更后的 Leader/所有权/父子链接均失败或暂停写入；不覆盖、不抢回任务。源被取消、改派或去标签也保留映射待人工处理。损坏配置/state 保持原样，重复标记须停止后人工核对，不删除状态强迫重建。跨区调用无事务，仍存在调用之间的竞态；不同配置的源范围不可重叠。日志尚无自动轮转。 每轮与相关写入前重新读取接口详情及建单技能正文，核验受管标记、private 权限、参数和 `interface_runtime_id`；新配置固定该 runtime，旧 v2 缺此字段时重跑 interface-setup 补齐，身份指纹与映射不迁移。
 
 离线检查：`python -m unittest discover -s scripts/multica-bridge/tests -v`，以及 `python -m unittest discover -s scripts/multica-sync/tests -v`。覆盖以实际测试结果为准；没有 `read_lints` 工具，使用语法、链接和测试检查替代。v2 的真实验证记录如下；后文历史记录仍单独标为 v1。见 [ROADMAP](../../ROADMAP.md)。
 
@@ -97,7 +105,7 @@ BRIDGE_RESULT:
 
 两条路线均先停在 `in_review`，由接口公开请求验收；发起方独立核对并集成补丁后，只从共享源任务回复本场景 G4。桥接将回复交给接口，再由接口转给原子任务负责人；负责人核对后完成子任务，接口核对证据、发布新摘要并完成父任务，后台自动回传并关闭源任务。最终 API/state 核验确认每次只有一个接口父任务、一个正确 Squad 子任务、一条最终回传，全部成员回复送达且无回声。停止各自专用后台后再运行一轮，没有重复建单、执行或回传。
 
-联调实际暴露了动态技能目录隔离不完整、实现角色缺少必需验证绑定的配置问题。任务保持 BLOCKED，问题及修复事实经共享区往返后才恢复；已补齐现有批准技能、核验修复会话实际清单，并增加 setup 对规范禁用技能参数的保留与拒绝回归。该记录不保证未来宿主目录变化后仍满足隔离。真实身份、评论、运行轨迹及验收证据保存在 Git 忽略的 `interface-live.runtime/`，不进入共享模板。
+联调实际暴露了动态技能目录隔离不完整、实现角色缺少必需验证绑定的配置问题。任务保持 BLOCKED，问题及修复事实经共享区往返后才恢复；当时已补齐现有批准技能、核验修复会话实际清单，并增加 setup 对规范禁用技能参数的保留与拒绝回归；该参数兼容现已移除，历史测试数仅代表当时快照。该记录不保证未来宿主目录变化后仍满足隔离。真实身份、评论、运行轨迹及验收证据保存在 Git 忽略的 `interface-live.runtime/`，不进入共享模板。
 
 验证范围是本地 CLI 功能和缺陷，不代表跨端业务、UI/API 契约或生产部署验收；相关阶段按范围 N/A。参数兼容修复中的 setup run 用例只验证离线 argv 转发；接口创建、任务往返和日常默认配置保存则使用真实服务。Python 3.9 仅做语法检查；没有 commit、push、merge 或部署。日常默认 v2 配置已复用既有接口及路线保存，标签为 `private-agent`，默认成员为当前用户；联调后台已停，日常持续运行须显式 `start`。
 
@@ -126,7 +134,7 @@ multica --workspace-id '<PRIVATE_WORKSPACE_UUID>' agent list --output json
 
 以上是可选只读诊断命令，常规 setup 只需要查询两区 UUID。桥接器的每次 CLI 调用都显式传入工作区 UUID，配置与运行都不会 `workspace switch` 或更改 CLI 默认区。人类 assignee ID 使用 `user_id`，不是成员关系行的 `id`。显式成员/Squad 选择支持准确名称或 UUID；名称歧义会失败。
 
-省略 `--member` 时，setup 用 `user profile get` 的有效 `id` 精确匹配团队成员 `user_id`，不按姓名或首个成员降级。默认目标来自 `scripts/multica-sync/squad-bootstrap.json`，不存在才用随附 `squad-bootstrap.example.json`；Squad 名称与建队共用命名函数。优先普通开发的 `DevSquad [software-development]`；不存在时，仅有一个匹配本仓库名称（含无 Starter 的原始配置名）的有效 Squad 才可回退选择。其余歧义用 `--starter software-development-reviewed` / `--starter bug-fix` 或 `--squad '准确名称'` 明确。自定义 `squad.name` 同样按建队规则保留名称及 Starter 后缀。显式 `--squad` 优先于自动名称/Starter 选择。Squad list 后还会 get 校验，结果作者从其 `leader_id` 解析，不按 Leader 名称反推小队。
+省略 `--member` 时，setup 用 `user profile get` 的有效 `id` 精确匹配团队成员 `user_id`，不按姓名或首个成员降级。默认目标来自 `.cache/squad-bootstrap.json`，不存在才用随附 `squad-bootstrap.example.json`；Squad 名称与建队共用命名函数。优先普通开发的 `DevSquad`；不存在时，仅有一个匹配本仓库名称（含无 Starter 的原始配置名）的有效 Squad 才可回退选择。其余歧义用 `--starter software-development-reviewed` / `--starter bug-fix` 或 `--squad '准确名称'` 明确。自定义 `squad.name` 同样按建队规则保留原名，不再自动追加 Starter 后缀。显式 `--squad` 优先于自动名称/Starter 选择。Squad list 后还会 get 校验，结果作者从其 `leader_id` 解析，不按 Leader 名称反推小队。
 
 本地配置损坏不会回退示例，也不会按前缀或列表顺序猜目标。Squad 缺失、重名、归档、跨区或 Leader 无效时返回非零、不生成或覆盖配置；先在个人区完成建队或使用显式选择。
 
@@ -156,7 +164,7 @@ python scripts/multica-bridge/bridge.py stop         # 文件信号请求停止�
 
 setup 的 `--member`、`--squad`（准确名或 UUID）和 `--starter` 均可选，只自动解析省略项；成员也可用准确邮箱。旧 `--agent` 保留为显式单 Agent 兼容模式，与 `--squad` / `--starter` 互斥；v1 的整任务入口为固定 Squad 模式；新配置推荐前述 v2 接口模式。也支持 `--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`；运行入口支持 `--cli-path`、`--config`、位置参数模式和 `--output text|json`。缺工作区参数时打印查询方式并返回非零。CLI 查找顺序是显式路径 / `MULTICA_CLI_PATH`、PATH、Desktop 附带原生 CLI。API 环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 兼容映射为 CLI 的 `MULTICA_TOKEN` / `MULTICA_SERVER_URL`；否则复用 CLI 登录配置。桥接器不读取建队脚本的本地 Token 配置，也不保存凭据。
 
-默认配置为 [`scripts/multica-bridge/config.local.json`](../../scripts/multica-bridge/config.legacy.example.json)（链接展示无凭据的 v1 样例）。状态、锁、停止信号与 `bridge.log` 在同目录的 `config.local.runtime/`，均被 Git 忽略。自定义配置使用 `*.local.json`、状态目录使用 `*.runtime/`；放到仓库外或确认 `git check-ignore` 生效后使用。不要提交真实身份、配置、状态、日志。已有配置不能直接换成员、Squad、结果作者、模式、工作区或标签；先停旧配置、人工处理旧映射，再使用独立配置路径。
+默认配置为 [`.cache/bridge.local.json`](../../scripts/multica-bridge/config.legacy.example.json)（链接展示无凭据的 v1 样例）。状态、锁、停止信号与 `bridge.log` 在同目录的 `.cache/bridge.local.runtime/`，均被 Git 忽略。自定义配置使用 `*.local.json`、状态目录使用 `*.runtime/`；放到仓库外或确认 `git check-ignore` 生效后使用。不要提交真实身份、配置、状态、日志。已有配置不能直接换成员、Squad、结果作者、模式、工作区或标签；先停旧配置、人工处理旧映射，再使用独立配置路径。
 
 配置仍为 version 1：默认保存具体 `member_id` / `squad_id` / `agent_id`，其中 `agent_id` 是 Squad 的固定 `leader_id`，只用于结果作者校验，不是任务指派目标。无 `squad_id` 的旧配置仍按单 Agent 模式运行，原 state fingerprint 不变；Squad 模式 fingerprint 增加 `squad_id`。轮询不重新选择目标；每轮及远端写入前校验固定 Squad 与 Leader，后续改 Leader、归档或跨区会暂停写入，需人工重配。
 

@@ -1,0 +1,114 @@
+"""Provision only the interface branch of multica-create-issue using native CLI."""
+from pathlib import Path
+
+NAME = 'multica-create-issue'
+MARKER = 'MULTICA_CREATE_ISSUE_INTERFACE_V1'
+
+
+def payload(language, api):
+    root = Path(__file__).resolve().parents[2]
+    suffix = {'zh_CN': 'zh_CN', 'en_US': 'en'}[language]
+    try:
+        content = (root / '.agents/skills' / NAME / 'references' /
+                   ('interface-child.' + suffix + '.md')).read_text(encoding='utf-8-sig')
+        files = {}
+        for starter in ('software-development', 'software-development-reviewed', 'bug-fix'):
+            source = (root / 'templates' / language / 'squad' / starter / 'issue.md').read_text(encoding='utf-8-sig')
+            template = source.split('```markdown\n', 1)[1].split('\n```', 1)[0]
+            files['templates/' + starter + '.issue.md'] = template
+    except (OSError, UnicodeError, IndexError):
+        raise api.BridgeError('Cannot load the interface Issue-intake skill and templates.') from None
+    if MARKER not in content or ('name: ' + NAME) not in content:
+        raise api.BridgeError('Invalid interface Issue-intake skill source.')
+    return content, files
+
+
+def inspect(cli, workspace, api):
+    skills = cli.call(workspace, ['skill', 'list'])
+    if not isinstance(skills, list) or any(not isinstance(x, dict) for x in skills):
+        raise api.BridgeError('Malformed workspace skill list.')
+    matches = [x for x in skills if x.get('name') == NAME]
+    if len(matches) > 1:
+        raise api.BridgeError('Interface Issue-intake skill name is ambiguous.')
+    if not matches:
+        return None
+    identifier = api.uid(matches[0].get('id'))
+    current = cli.call(workspace, ['skill', 'get', identifier, '--with-content'])
+    validate(current, workspace, identifier, api)
+    return current
+
+
+def validate(current, workspace, identifier, api):
+    if (not isinstance(current, dict) or current.get('id') != identifier
+            or current.get('workspace_id') != workspace or current.get('name') != NAME
+            or current.get('archived_at') or not isinstance(current.get('content'), str)
+            or MARKER not in current['content']):
+        raise api.BridgeError('Same-name Issue-intake skill is not an owned interface package; no overwrite allowed.')
+
+
+def contents(current, api):
+    files = current.get('files', [])
+    if not isinstance(files, list) or any(not isinstance(x, dict) for x in files):
+        raise api.BridgeError('Malformed interface skill file list.')
+    result = {}
+    for item in files:
+        name = item.get('path')
+        if name in result or not isinstance(name, str):
+            raise api.BridgeError('Ambiguous interface skill file paths.')
+        result[name] = item.get('content')
+    return result
+
+
+def provision(cli, workspace, language, api, dry_run=False):
+    content, files = payload(language, api)
+    current = inspect(cli, workspace, api)
+    if dry_run:
+        return current['id'] if current else None
+    if not current:
+        # Re-discover immediately before writing so a concurrent setup is reusable.
+        current = inspect(cli, workspace, api)
+    if not current:
+        created = cli.call(workspace, ['skill', 'create', '--name', NAME, '--content', content,
+                                      '--description', 'Owned bridge interface Issue intake'])
+        if not isinstance(created, dict):
+            raise api.BridgeError('Interface skill creation outcome is uncertain; rediscover before retrying.')
+        identifier = api.uid(created.get('id'))
+        current = cli.call(workspace, ['skill', 'get', identifier, '--with-content'])
+        validate(current, workspace, identifier, api)
+    identifier = current['id']
+    if current.get('content') != content:
+        command = ['skill', 'update', identifier, '--content', content]
+        if type(current.get('revision')) is int:
+            command += ['--base-revision', str(current['revision'])]
+        cli.call(workspace, command)
+    for name, body in files.items():
+        # Read fresh revision before each conditional file write.
+        current = cli.call(workspace, ['skill', 'get', identifier, '--with-content'])
+        validate(current, workspace, identifier, api)
+        if contents(current, api).get(name) == body:
+            continue
+        command = ['skill', 'files', 'upsert', identifier, '--path', name, '--content', body]
+        if type(current.get('revision')) is int:
+            command += ['--base-revision', str(current['revision'])]
+        cli.call(workspace, command)
+    current = cli.call(workspace, ['skill', 'get', identifier, '--with-content'])
+    validate(current, workspace, identifier, api)
+    if current.get('content') != content or any(contents(current, api).get(name) != body for name, body in files.items()):
+        raise api.BridgeError('Interface Issue-intake skill read-back differs; no bridge config saved.')
+    return identifier
+
+
+def bind(cli, workspace, agent_id, skill_id, api):
+    def read():
+        values = cli.call(workspace, ['agent', 'skills', 'list', agent_id])
+        if not isinstance(values, list) or any(not isinstance(x, dict) for x in values):
+            raise api.BridgeError('Malformed interface skill bindings.')
+        return values
+    def enabled(values):
+        return any(item.get('skill_id', item.get('id')) == skill_id and item.get('enabled') is not False
+                   and item.get('name') == NAME and item.get('workspace_id', workspace) == workspace
+                   for item in values)
+    if not enabled(read()):
+        cli.call(workspace, ['agent', 'skills', 'add', agent_id, '--skill-ids', skill_id])
+    if not enabled(read()):
+        raise api.BridgeError('Interface Issue-intake binding read-back failed; no bridge config saved.')

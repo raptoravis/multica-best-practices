@@ -65,6 +65,8 @@ class FakeCLI:
             return copy.deepcopy(self.profile)
         if args[:2] == ["agent", "list"]:
             return copy.deepcopy(self.agents)
+        if args[:2] == ['agent', 'get']:
+            return copy.deepcopy(next(x for x in self.agents if x['id'] == args[2]))
         if args[:2] == ["squad", "list"]:
             return copy.deepcopy(self.squads)
         if args[:2] == ["squad", "get"]:
@@ -846,7 +848,7 @@ if os.environ.get('BRIDGE_TEST_BAD'):
  print('DO_NOT_LEAK_PRIVATE_TOKEN', file=sys.stderr); print('{bad'); sys.exit(0)
 team, private, member, agent = os.environ['BRIDGE_TEST_IDS'].split(',')
 squad = os.environ['BRIDGE_TEST_SQUAD_ID']
-squad_record = dict(id=squad, name='DevSquad [software-development]', workspace_id=private, leader_id=agent)
+squad_record = dict(id=squad, name='DevSquad', workspace_id=private, leader_id=agent)
 if args[:2] == ['workspace','list']: value=[{'id':team,'name':'Team','slug':'team'}, {'id':private,'name':'Personal','slug':'personal'}]
 elif args[:2] == ['workspace','get']: value={'id':workspace}
 elif args[:3] == ['workspace','member','list']: value=[{'user_id':member,'name':'团队成员'}]
@@ -945,6 +947,8 @@ class ProcessTests(unittest.TestCase):
         bootstrap_dir.mkdir(parents=True)
         shutil.copyfile(SCRIPT, bridge_dir / "bridge.py")
         shutil.copyfile(ROOT / "scripts/multica-sync/starter_names.py", bootstrap_dir / "starter_names.py")
+        for name in ('agent_args.py', 'multica_client.py', 'local_state.py'):
+            shutil.copyfile(ROOT / 'scripts/multica-sync' / name, bootstrap_dir / name)
         bridge.atomic_json(bootstrap_dir / "squad-bootstrap.example.json",
                            dict(squad={"leader": "leader"}, agents=[dict(stem="leader", name="Leader")]))
         result = self.entry("setup", "--team-workspace", TEAM, "--private-workspace", PRIVATE,

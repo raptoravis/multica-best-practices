@@ -144,10 +144,12 @@ def prepare(folder, known=True):
     root, product, caller = (folder / name for name in ('模板 repo', '产品 repo', '调用目录'))
     for path in (root, product, caller):
         path.mkdir(parents=True)
-    files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
+    files = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                                    cwd=ROOT).decode('utf-8').split('\0')
     # Source-only checks must include the new helper before it is committed.
-    files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py'])
-    for name in filter(None, files):
+    files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py',
+                  'scripts/multica-sync/setup_cleanup.py'])
+    for name in sorted(set(filter(None, files))):
         source = ROOT / name
         if source.is_file():
             target = root / name
@@ -165,8 +167,8 @@ def prepare(folder, known=True):
 
 def hashes(root, product):
     paths = {'product/MULTICA.md': product / 'MULTICA.md'}
-    for name in ('scripts/multica-sync/config.local.json', 'scripts/multica-sync/setup.local.json',
-                 'scripts/multica-bridge/config.local.json', 'scripts/multica-sync/preflight.local.json'):
+    for name in ('.cache/config.local.json', '.cache/setup.local.json',
+                 '.cache/bridge.local.json', '.cache/preflight.local.json'):
         if (root / name).exists():
             paths[name] = root / name
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
@@ -188,7 +190,7 @@ def isolated_env(folder, cli, url):
 def verify_case(folder, cli, bridge, known=True):
     root, product, caller = prepare(folder, known)
     def verify_host_report():
-        report = json.loads((root / 'scripts/multica-sync/preflight.local.json').read_text(encoding='utf-8'))
+        report = json.loads((root / '.cache/preflight.local.json').read_text(encoding='utf-8'))
         if (report.get('inventory', {}).get('status') != 'COMPLETED'
                 or report.get('inventory', {}).get('non_multica_count') != 1
                 or report.get('roles', {}).get('status') != 'DECLARED'
@@ -251,7 +253,7 @@ def verify_auth_recovery(folder, cli, origin):
     root, product, caller = prepare(folder)
     with Fixture() as fixture:
         env = isolated_env(folder, cli, fixture.url)
-        settings_path = root / 'scripts/multica-sync/config.local.json'
+        settings_path = root / '.cache/config.local.json'
         if origin == 'saved':
             settings_path.write_text(json.dumps(dict(api_token=REJECTED_TOKEN, base_url=fixture.url,
                                                     unrelated={'keep': True})), encoding='utf-8')

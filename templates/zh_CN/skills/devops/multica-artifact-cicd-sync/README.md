@@ -17,17 +17,16 @@ cp .env.example .env
 ## 3. 安装依赖
 
 ```bash
-cd scripts
-pip install -r requirements.txt   # 仅 requests
+pip install -r scripts/requirements.txt   # PyYAML；平台依赖另按平台说明安装
 ```
 
 ## 4. 主要脚本
 
 | 脚本 | 作用 | 示例 |
 |---|---|---|
-| `trigger_cicd.py` | 根据评审结论触发对应 service 的 CICD | `python scripts/trigger_cicd.py --issue <ISSUE_KEY> --env sit --service <service>` |
-| `按 skill 名.py` | 解析依赖的 platform skill 路径 | `python scripts/按 skill 名.py` |
-| `validate.py` | 校验入参 / 配置 | `python scripts/validate.py --issue <ISSUE_KEY>` |
+| `trigger_cicd.py` | 根据评审结论触发对应 service 的 CICD | `python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --discover-only --json` |
+| `resolve_skills.py` | 内部模块：解析平铺或按角色分组的 platform skill 路径 | 由编排脚本导入，无独立 CLI |
+| `validate.py` | 校验入参 / 配置 | `python scripts/validate.py` |
 
 ## 5. 注意事项
 

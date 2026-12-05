@@ -23,6 +23,7 @@ class Fixture:
         self.requests = []
         self.external_attempts = 0
         self.inventory_requests = 0
+        self.inventory_request_id = uuid.UUID(int=500).hex
 
     def snapshot(self):
         with self.lock:
@@ -60,9 +61,13 @@ class Fixture:
                 self.inventory_requests += 1
             elif method != 'GET' or len(pieces) != 5:
                 raise KeyError(path)
-            return dict(id=str(uuid.UUID(int=500)), runtime_id=RUNTIME, status='completed', supported=True,
-                        skills=[dict(key='fixture-bmad', name='bmad-build', root='provider', provider='codex',
-                                     source_path='fixture/skills/bmad-build', can_disable=True, file_count=1)])
+            elif pieces[4] != self.inventory_request_id:
+                raise KeyError(path)
+            if method == 'POST':
+                return dict(id=self.inventory_request_id, runtime_id=RUNTIME, status='pending', supported=True)
+            return dict(id=self.inventory_request_id, runtime_id=RUNTIME, status='completed', supported=True,
+                        skills=[dict(key='fixture-example', name='example-skill', root='provider', provider='codex',
+                                     source_path='fixture/skills/example-skill', can_disable=True, file_count=1)])
         if len(pieces) < 2 or pieces[1] not in ('skills', 'agents', 'squads') or scope != PRIVATE:
             raise KeyError(path)
         kind = pieces[1]
@@ -77,17 +82,38 @@ class Fixture:
                     entity.setdefault('custom_args', [])
                     entity.setdefault('permission_mode', 'private' if body.get('visibility') == 'private' else 'workspace')
                     self.data['bindings'][entity['id']] = list(body.get('skill_ids', []))
+                if kind == 'skills':
+                    entity.setdefault('files', [])
                 if kind == 'squads':
                     self.data['members'][entity['id']] = []
                 store[entity['id']] = entity
                 return entity
         entity = store[pieces[2]]
+        if kind == 'skills' and pieces[3:] == ['files']:
+            if method == 'GET':
+                return entity.get('files', [])
+            if method in ('POST', 'PUT'):
+                files = entity.setdefault('files', [])
+                files[:] = [x for x in files if x['path'] != body['path']]
+                self.counter += 1
+                value = dict(body, id=str(uuid.UUID(int=self.counter)))
+                files.append(value)
+                return value
         if len(pieces) == 3:
             if method == 'GET':
                 return entity
             if method == 'PUT':
                 entity.update(body)
                 return entity
+            if method == 'DELETE':
+                if kind == 'skills':
+                    del store[entity['id']]
+                else:
+                    entity['archived_at'] = 'fixture-archived'
+                return {}
+        if kind == 'agents' and pieces[3:] == ['archive'] and method == 'POST':
+            entity['archived_at'] = 'fixture-archived'
+            return entity
         if kind == 'agents' and pieces[3] == 'skills':
             bindings = self.data['bindings'][entity['id']]
             if method == 'PUT':
@@ -152,7 +178,7 @@ class Fixture:
                         return
                     self.reply(value)
 
-            do_GET = do_POST = do_PUT = dispatch
+            do_GET = do_POST = do_PUT = do_DELETE = dispatch
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.url = 'http://127.0.0.1:' + str(self.server.server_port)

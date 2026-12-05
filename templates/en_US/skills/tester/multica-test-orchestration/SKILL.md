@@ -112,7 +112,7 @@ Reply "continue T2" or "continue T3" once completed.
 1. Lock Issue + AC- original text.
 2. `multica-test-t1-design` — full Confluence **t1-cases** (**no XMind**) + parallel Apifox (once contract ready).
 3. `multica-review-test` — review Confluence.
-4. After 👤 passphrase: XMind → `import_to_tracker.py` (phase C).
+4. After 👤 passphrase: XMind → the team-supplied `import_to_tracker.py` (phase C; verify the T1 import contract and adapter first).
 5. Plan e2e / API manifest path (**MULTICA.md §2**; lands in T2).
 
 Leader judges the T1 gate (Confluence link + Apifox summary).

@@ -21,7 +21,7 @@ class HostFixture:
         self.daemon = dict(status='running', daemon_id=DAEMON, server_url='https://api.example.invalid/api',
                            workspaces=[dict(id=WORKSPACE, runtimes=[RUNTIME])])
         self.record = dict(id=REQUEST, runtime_id=RUNTIME, status='completed', supported=True,
-                           skills=[dict(name='bmad-build', root='provider', source_path='SECRET_PATH'),
+                           skills=[dict(name='example-skill', root='provider', source_path='SECRET_PATH'),
                                    dict(name='multica-verification', root='universal')])
         self.squad = dict(id=SQUAD, name='Selected', workspace_id=WORKSPACE, leader_agent_id=AGENT,
                           instructions=BOUNDARY)
@@ -36,7 +36,7 @@ class HostFixture:
         self.client.list_squad_members.return_value = [dict(member_type='agent', member_id=AGENT)]
         self.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(self.agent)
         self.client.list_agent_skills.return_value = [dict(name='multica-verification', workspace_id=WORKSPACE),
-                                                     dict(name='bmad-build', workspace_id=WORKSPACE)]
+                                                     dict(name='example-skill', workspace_id=WORKSPACE)]
 
     def native(self, workspace, args):
         if args == ['runtime', 'list']:
@@ -51,6 +51,45 @@ class HostFixture:
 
 
 class InventoryTests(unittest.TestCase):
+    def test_compact_and_canonical_request_ids_poll_the_original_identifier(self):
+        request_uuid = uuid.UUID('12345678-9abc-4def-8abc-123456789abc')
+        for identifier in (str(request_uuid), request_uuid.hex, request_uuid.hex.upper()):
+            with self.subTest(identifier=identifier):
+                fixture = HostFixture()
+                completed = dict(fixture.record, id=identifier)
+                fixture.record.update(id=identifier, status='pending')
+                fixture.client.get_runtime_skills_request.side_effect = [
+                    dict(completed, status='running'), completed]
+                result = host.inventory(fixture.client, WORKSPACE, RUNTIME, sleep=lambda _: None)
+                self.assertEqual(result['status'], 'COMPLETED')
+                self.assertEqual(result['count'], 2)
+                self.assertEqual(fixture.client.get_runtime_skills_request.call_count, 2)
+                self.assertTrue(all(call.args == (WORKSPACE, RUNTIME, identifier)
+                                    for call in fixture.client.get_runtime_skills_request.call_args_list))
+        # Request representation support does not relax entity identity checks.
+        self.assertFalse(host.identity(uuid.UUID(REQUEST).hex))
+
+    def test_changed_request_or_runtime_identity_is_rejected_during_polling(self):
+        identifier = uuid.UUID(REQUEST).hex
+        for update in (dict(id=uuid.UUID(OTHER).hex), dict(id=REQUEST), dict(runtime_id=OTHER)):
+            fixture = HostFixture()
+            fixture.record.update(id=identifier, status='pending')
+            fixture.client.get_runtime_skills_request.side_effect = [dict(fixture.record, **update)]
+            result = host.inventory(fixture.client, WORKSPACE, RUNTIME, sleep=lambda _: None)
+            self.assertEqual(result['status'], 'IDENTITY_MISMATCH')
+            self.assertNotIn('count', result)
+
+    def test_malformed_request_ids_stop_before_polling_without_exposing_input(self):
+        for identifier in (None, '', '0' * 32, str(uuid.UUID(int=0)), '../../SECRET',
+                           '{' + REQUEST + '}', 'urn:uuid:' + REQUEST, ' ' + REQUEST,
+                           REQUEST + '?SECRET', REQUEST + '%2fSECRET', 123):
+            fixture = HostFixture()
+            fixture.record['id'] = identifier
+            result = host.inventory(fixture.client, WORKSPACE, RUNTIME)
+            self.assertEqual(result['status'], 'INVALID_DATA')
+            fixture.client.get_runtime_skills_request.assert_not_called()
+            self.assertNotIn('SECRET', json.dumps(result))
+
     def test_completed_inventory_including_empty_is_distinct_from_unknown(self):
         fixture = HostFixture()
         for skills in (fixture.record['skills'], [], None):
@@ -102,7 +141,21 @@ class InventoryTests(unittest.TestCase):
 
 
 class SelectedHostTests(unittest.TestCase):
-    def test_exact_identity_and_enabled_bmad_preserve_args_and_never_prove_task_isolation(self):
+    def test_interface_requires_create_issue_binding_without_changing_other_roles(self):
+        fixture = HostFixture()
+        interface = dict(fixture.agent, id=OTHER, name='BridgeInterface',
+                         instructions=BOUNDARY + '\nMULTICA_BRIDGE_INTERFACE_V1')
+        fixture.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(
+            interface if ident == OTHER else fixture.agent)
+        for enabled in (False, True):
+            fixture.client.list_agent_skills.side_effect = lambda workspace, ident: (
+                [dict(name='multica-create-issue', enabled=enabled, workspace_id=WORKSPACE)]
+                if ident == OTHER else [dict(name='multica-verification', workspace_id=WORKSPACE)])
+            result = fixture.collect(interface_id=OTHER)
+            self.assertEqual(result['roles']['status'], 'DECLARED' if enabled else 'BLOCKED')
+            self.assertEqual(result['roles']['missing_skills'], 0 if enabled else 1)
+
+    def test_exact_identity_and_enabled_external_skills_preserve_args_and_never_prove_task_isolation(self):
         fixture = HostFixture()
         original = copy.deepcopy((fixture.agent, fixture.runtime, fixture.daemon, fixture.record))
         for _ in range(2):
@@ -156,7 +209,7 @@ class SelectedHostTests(unittest.TestCase):
                               (lambda f: f.agent.update(instructions='No boundary'), 'missing_boundaries'),
                               (lambda f: f.agent.update(workspace_id=OTHER), 'identity_mismatches'),
                               (lambda f: f.agent.update(runtime_id=OTHER), 'identity_mismatches'),
-                              (lambda f: f.agent.update(instructions=BOUNDARY + '\nMust use bmad-build'), 'instruction_conflicts'),
+                              (lambda f: f.agent.update(instructions=BOUNDARY + '\nMust use example-skill'), 'instruction_conflicts'),
                               (lambda f: f.specs.append(dict(name='Backend', stem='backend', skills=[])), 'missing_roles')]:
             with self.subTest(field=field):
                 fixture = HostFixture(); change(fixture)

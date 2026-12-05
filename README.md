@@ -31,10 +31,12 @@
 
 | Agent | 该做 | 不该做 |
 | --- | --- | --- |
+| ProductManager | 需求与 PRD（需求未就绪时） | 代签人类范围确认 |
+| Designer | UI / 交互方案 | 实现业务代码 / 代签验收 |
 | Architect | 设计方案 | 大量写代码 |
 | FrontendDev | 前端实现（对接 UI 设计） | 修改需求 / 自审自放行 / 发明 API |
 | BackendDev | 后端实现 + API 契约 | 修改需求 / 自审自放行 / 处理 UI |
-| Tester | T1/T2 用例与覆盖率 / T3 部署后自动化验证 | 修改需求 / 在 G2.5 前跑自动化 |
+| Tester | T1/T2 用例与覆盖率 / T3 部署后自动化验证 | 修改需求 / 在 G2.5 前跑部署型 T3 |
 | DevOps | G2 后触发 CI/CD、回传部署 URL | 写业务代码 / 自宣部署成功 |
 | Reviewer | 业务评审（设计 / 关键改动） | 替代客观验证 / 替代人类验收 |
 | Leader | 编排与门禁（用 multica-verification skill） | 亲自实现 / 给自己盖章 |
@@ -55,10 +57,11 @@
 
 ```text
 AGENTS.md     ⭐ Agent 入口：项目约定与改动规范
-GET-STARTED.md  使用 multica-setup skill 的中英入门指南
-quick-start.md / quick-start.en.md  脚本分步配置：登录、建队、可选跨区桥接
+GET-STARTED.md / GET-STARTED.en.md  使用宿主 skills 完成设置与需求建单的中文 / 英文指南
+QUICK-START.md / QUICK-START.en.md  脚本分步配置：登录、建队、可选跨区桥接
 multica-setup.py  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
-.agents/skills/  宿主引导 skill（实验性 multica-setup；不属于小队共享技能）
+.cache/  本地配置、缓存、创建记录与桥接 / 建单恢复数据（Git 忽略）
+.agents/skills/  宿主设置与需求建单（实验性；不属于小队共享技能）
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
 │   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface 接口角色）
@@ -67,7 +70,7 @@ templates/  ⭐ 从这里开始：可直接复制的全部配置
 │       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
 │       ├── software-development-reviewed/ 可选评审流程：每角色专属 Reviewer + 两层门禁
 │       └── bug-fix/             最小修复组合（只换编排）
-└── en_US/              英文模板（与 zh_CN/ 结构一致）
+└── en_US/              英文模板（角色 / Starter / 技能名对应；部分技能附件待补齐）
 docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 / 裁剪扩展
 ├── zh_CN/              中文方法论
 └── en_US/              英文方法论
@@ -218,9 +221,13 @@ flowchart TB
 
 ## 5 分钟快速开始
 
-希望尽量少手动配置？按[脚本快速上手](./quick-start.md)逐步完成环境检查、登录、一次性 API 配置、自动建队与可选后台桥接；包含可复制命令、成功检查和常见卡点。
+希望尽量少手动配置？按[脚本快速上手](./QUICK-START.md)逐步完成环境检查、登录、一次性 API 配置、自动建队与可选后台桥接；包含可复制命令、成功检查和常见卡点。
 
-也可在本模板库调用实验性 `multica-setup` skill，提供产品仓库，让 Agent 代读配置、补齐有依据的上下文并执行统一入口；只询问必需决策。见 [GET-STARTED](./GET-STARTED.md#中文) 的使用方法与可复制提示词。
+也可在本模板库调用实验性 `multica-setup` skill，提供产品仓库，让 Agent 代读配置、补齐有依据的上下文并执行统一入口；只询问必需决策。见 [GET-STARTED](./GET-STARTED.md) 的使用方法与可复制提示词。
+
+设置后按[日常使用说明](./QUICK-START.md#设置完成后日常怎么用)操作：独立模式通常无需终端命令；关联模式按需启动桥接、逐条接入任务，不用每天重新初始化。
+
+按需用 `multica-setup cleanup` 清理本入口创建的工作区资源（支持无创建记录的旧版本，自动核对并展示候选），或用 `multica-setup cleancache` 重置本地连接凭据、缓存和桥接配置，供下次从头设置；范围、预览和确认命令见[清理说明](./QUICK-START.md#清理设置资源与缓存)。
 
 ### 前置条件
 
@@ -240,21 +247,21 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
-首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，默认安装 DevSquad 和 BugfixSquad 并初始化项目；加 `--bridge` 配置共享工作区同步接口。安装完成后直接提示桥接配置、服务启动与指定任务接入的后续命令。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./quick-start.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
+首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，默认安装 DevSquad 和 BugfixSquad 并初始化项目；加 `--bridge` 配置共享工作区同步接口。安装完成后直接提示桥接配置、服务启动与指定任务接入的后续命令。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./QUICK-START.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
 
 根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；已有配置和桥接状态无需迁移。 终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
 
-统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有现有 Codex 技能和配置，分别报告可验证项与证据缺口；G0/G4 保留人工确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./quick-start.md#推荐统一入口)。
+统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有现有 Codex 技能和配置，分别报告可验证项与证据缺口；G0/G4 保留人工确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./QUICK-START.md#推荐统一入口)。
 
 可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) 预览（默认 `dry-run`），加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/bridge.py` 默认预览，支持单次、持续与隐藏后台，仅接固定成员带配置标签的活动任务。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 仍提供 v1 固定 Squad / 显式 `--agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
 
-在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名带 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
-使用 Codex 时运行 `python scripts/multica-sync/launch.py --agent codex --mode run`，在建队成功后设置工作区内 Codex Agent 的执行参数；省略 `--mode run` 只预检查。登录脚本仍只负责登录与 `--workspace` 工作区切换。
+建队的 `run` 会直接写入目标 Codex Agent 的 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`。新建时随创建请求发送；已有参数为 null / 空数组时补齐；已有非空自定义参数逐项保留。创建 / 补齐后读取 Agent，核对身份、runtime 和完整参数数组，失败即停止；不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。无需额外传 `--agent codex`，该参数仅保留命令兼容。宿主 Codex 配置、技能和只读预检不变。
 
 启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
 
-三个 Starter 的默认小队名分别为 `DevSquad [software-development]`、`DevReviewSquad [software-development-reviewed]`、`BugfixSquad [bug-fix]`。仅按当前名称创建或复用，不做旧名兼容。
+三个 Starter 的默认小队名分别为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`。建队仅按当前名称创建或复用；显式清理支持核验旧名称后缀的资源。
 
 [`scripts/multica-sync`](./scripts/multica-sync) 把本仓库模板一次性推到你的 workspace：
 **导入 skills → 创建/更新 agents → 创建小队 → 加成员 → 绑定 skills**。
@@ -274,8 +281,9 @@ python bootstrap_squad.py --workspace <workspace-slug>             # 一条命�
 想改角色或挂载时，复制一份再改：
 
 ```sh
-cp squad-bootstrap.example.json squad-bootstrap.json
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json
+mkdir -p ../../.cache
+cp squad-bootstrap.example.json ../../.cache/squad-bootstrap.json
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json
 ```
 
 > 只想同步部分角色 / 精确覆盖绑定 / 指定 runtime：见 [`scripts/multica-sync/README.md`](./scripts/multica-sync/README.md)。
@@ -290,7 +298,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 你将得到：
 
 - 1 个 Squad Leader（编排 + 门禁）
-- 9 个 Agent：默认 `software-development` 使用通用 `Reviewer`；可选 `software-development-reviewed` 为 15 个，增加 6 个专属 `*-reviewer`
+- 9 个 Agent：默认 `software-development` 使用通用 `Reviewer`（含 Leader 共 9 人）；可选 `software-development-reviewed` 为 15 个，增加 6 个专属 `*-reviewer`
 - 29 个 Skill（按需复制；其中 multica-verification 是必备门禁 Skill，推荐起步集见下表）
 - 1 个 Issue 模板（含「涉及端」范围声明；来源支持「链接型 / 全量自包含」二选一）
 - 1 个软件开发工作流（任意角色可缺失的条件路由，含 G2.5 CI/CD）
@@ -301,7 +309,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 
 | Agent | 复制 |
 | --- | --- |
-| Leader | `leader.md`（Squad Instructions 注入，通常不需单独建 Agent） |
+| Leader | `leader.md`（创建或复用 Agent，并设为 Squad Leader） |
 | ProductManager | `product-manager.md` |
 | Architect | `architect.md` |
 | Designer | `designer.md` |
@@ -311,7 +319,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 | Reviewer | `reviewer.md` |
 | DevOps | `devops.md` |
 
-> `leader.md` 不需要单独建 Agent：Squad Instructions 只注入 Leader，`squad.md` 就是它的行为配置。ProductManager 为可选角色，仅当需求无就绪范围标识时由 Leader 派发。
+> 先创建或复用 Leader Agent，再设为 Squad 的 `leader_id`；`leader.md` 定义角色职责，`squad.md` 定义注入该 Leader 的小队编排。9 人包含 Leader，不需再额外创建一个。ProductManager 按范围启用。
 
 #### Step 2 — 创建 Skills
 
@@ -320,7 +328,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 | Skill | 来源 | 挂给谁 |
 | --- | --- | --- |
 | `multica-verification`（门禁，必备） | [`templates/zh_CN/skills/leader/multica-verification/SKILL.md`](./templates/zh_CN/skills/leader/multica-verification/SKILL.md) | **Leader** |
-| `multica-pm-requirement-spec` | [`templates/zh_CN/skills/product-manager/multica-pm-requirement-spec/SKILL.md`](./templates/zh_CN/skills/product-manager/multica-pm-requirement-spec/SKILL.md) | Leader / Architect |
+| `multica-pm-requirement-spec` | [`templates/zh_CN/skills/product-manager/multica-pm-requirement-spec/SKILL.md`](./templates/zh_CN/skills/product-manager/multica-pm-requirement-spec/SKILL.md) | ProductManager |
 | `multica-technical-design` | [`templates/zh_CN/skills/architect/multica-technical-design/SKILL.md`](./templates/zh_CN/skills/architect/multica-technical-design/SKILL.md) | Architect |
 | `multica-backend-impl` | [`templates/zh_CN/skills/backend/multica-backend-impl/SKILL.md`](./templates/zh_CN/skills/backend/multica-backend-impl/SKILL.md) | BackendDev |
 | `multica-frontend-impl` | [`templates/zh_CN/skills/frontend/multica-frontend-impl/SKILL.md`](./templates/zh_CN/skills/frontend/multica-frontend-impl/SKILL.md) | FrontendDev |
@@ -339,15 +347,19 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 | `multica-platform-figma` | [`templates/zh_CN/skills/platform/multica-platform-figma/SKILL.md`](./templates/zh_CN/skills/platform/multica-platform-figma/SKILL.md) | 平台层占位壳（设计平台） |
 | `multica-review-*`（×6） | [`templates/zh_CN/skills/reviewer/multica-review-product/SKILL.md`](./templates/zh_CN/skills/reviewer/multica-review-product/SKILL.md) 等 | 对应 Reviewer |
 
-> 所有 Skill 共享放在 `templates/zh_CN/skills/`，统一 `multica-` 前缀命名空间，分四类（详见 `skills/README.md` 与 `docs/zh_CN/role-skills-architecture.md`）：**内容层**（requirement-analysis / technical-design / backend-impl / frontend-impl / test-t1·t2·t3 / verification）；**编排层**（`multica-artifact-architect` / `multica-artifact-backend` / `multica-artifact-frontend` / `multica-artifact-cicd-sync` + `multica-pm-artifact-publish` + `multica-design-ui-impl` + `multica-test-orchestration`，负责把产物落地到团队平台，平台在 skill 内实现、可替换）；**平台层占位壳**（multica-platform-* 五个，唯一允许出现公司基建地址/凭据**占位**的地方，公开仓库只给占位壳）；**评审层**（multica-review-* 六个）。角色提示词只说"用哪个 skill"，不写平台名；换公司只填平台壳。Skill 靠**名称**挂载，谁需要就在自己的 Instructions 里写「用 xxx skill」，与仓库路径无关。
+> 共享技能统一使用 `multica-` 前缀，按内容 / 编排 / 平台 / 评审四层组织，另有统计工具。完整清单见[技能索引](./templates/zh_CN/skills/README.md)，挂载以[角色矩阵](./docs/zh_CN/role-skills-architecture.md)和配置为准。6 个平台技能维护连接与凭据变量；`multica-verification` 是独立门禁，实现者自检不能代替 Leader / CI 判门。英文目录的部分附件仍待补齐，详见 [ROADMAP](./ROADMAP.md)。
 
 #### Step 3 — 创建 Squad
 
 创建 Squad，把 `templates/zh_CN/squad/software-development/squad.md` 复制到 Squad Instructions（可选专职评审版使用 `software-development-reviewed/squad.md`）。
 
+桥接接口创建个人区执行子任务时必须调用 `multica-create-issue` 的专用分支；桥接初始化安装并仅绑定接口 Agent。普通宿主建单和子任务派发的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
+
 ### Step 4 — 创建 Issue
 
 把 `templates/zh_CN/squad/software-development/issue.md` 复制到新 Issue：若需求已在 Jira/Tapd，选「外部系统链接」只填链接 + 涉及端即可；否则选「全量自包含」完整填写。
+
+也可用实验性宿主 skill `multica-create-issue` 直接描述需求，由 Agent 选择功能 / Bug 模板、补齐信息并创建和分配任务，只询问无法推断的关键事项。默认分配不启动模型，G0/G4 仍保留。见 [GET-STARTED](./GET-STARTED.md#4-描述需求自动创建任务)。
 
 ### Step 5 — 分配
 

@@ -11,11 +11,13 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+import local_state
 
 # No host is baked in on purpose — keep this repo shareable. Supply the base URL
 # through --url, MULTICA_API_URL, or a git-ignored config.local.json.
 DEFAULT_BASE_URL = ""
-CONFIG_FILE = Path(__file__).resolve().parent / "config.local.json"
+CONFIG_FILE = local_state.ROOT / '.cache/config.local.json'
+LEGACY_CONFIG_FILE = Path(__file__).resolve().parent / 'config.local.json'
 TIMEOUT = 120
 
 
@@ -28,12 +30,28 @@ class MulticaError(Exception):
         self.category = category
 
 
+def runtime_skills_request_id(value: str) -> str:
+    """Validate compact/canonical UUID request IDs without rewriting the URL key."""
+    try:
+        if not isinstance(value, str):
+            raise ValueError()
+        parsed = uuid.UUID(value)
+        if not parsed.int or value.lower() not in (parsed.hex, str(parsed)):
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise MulticaError('Invalid runtime skill-inventory request ID.') from None
+    return value
+
+
 def load_local_config() -> dict:
     """Read the optional git-ignored config.local.json. Never commit real values."""
     try:
-        if CONFIG_FILE.is_file():
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        path = local_state.read_path(CONFIG_FILE, LEGACY_CONFIG_FILE)
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             return data if isinstance(data, dict) else {}
+    except local_state.LocalStateError as error:
+        raise MulticaError(str(error)) from None
     except (OSError, ValueError):
         pass
     return {}
@@ -49,7 +67,7 @@ def resolve_base_url(base_url: str | None = None) -> str:
     if not url:
         raise MulticaError(
             "Missing Multica base URL: pass --url, set MULTICA_API_URL, or create "
-            f'{CONFIG_FILE.name} with {{"base_url": "https://multica.example.com"}}'
+            '.cache/config.local.json with {"base_url": "https://multica.example.com"}'
         )
     return url.rstrip("/")
 
@@ -71,9 +89,9 @@ class MulticaClient:
         }
 
     @classmethod
-    def from_env(cls, base_url: str | None = None, *, require_auth: bool = True) -> "MulticaClient":
+    def from_env(cls, base_url: str | None = None, *, require_auth: bool = True, token: str | None = None) -> "MulticaClient":
         url = resolve_base_url(base_url)
-        token = os.environ.get("MULTICA_API_TOKEN", "")
+        token = token if token is not None else os.environ.get("MULTICA_API_TOKEN", "")
         cookie = os.environ.get("MULTICA_COOKIE", "")
         csrf = os.environ.get("MULTICA_CSRF", "")
         if require_auth:
@@ -86,6 +104,18 @@ class MulticaClient:
         return cls(url, token=token, cookie=cookie, csrf=csrf)
 
     def _request(
+        self, method, path, *, workspace=None, params=None, body=None,
+    ):
+        kinds = {'/api/agents': 'agent', '/api/squads': 'squad', '/api/skills': 'skill'}
+        if method == 'POST' and path in kinds and os.environ.get('MULTICA_SETUP_TRACK_CREATES') == '1':
+            from setup_cleanup import creation
+            with creation(kinds[path], workspace, self.base_url, (body or {}).get('name')) as finish:
+                result = self._send_request(method, path, workspace=workspace, params=params, body=body)
+                finish(result[0])
+                return result
+        return self._send_request(method, path, workspace=workspace, params=params, body=body)
+
+    def _send_request(
         self,
         method: str,
         path: str,
@@ -168,6 +198,11 @@ class MulticaClient:
         data, _ = self._request("GET", f"/api/agents/{agent_id}/skills", workspace=workspace)
         return data or []
 
+    def update_agent_args(self, workspace: str, agent_id: str, custom_args: list):
+        data, _ = self._request("PUT", f"/api/agents/{agent_id}", workspace=workspace,
+                                body={"custom_args": list(custom_args)})
+        return data
+
     # --- Skills ---
     def list_skills(self, workspace: str):
         data, _ = self._request("GET", "/api/skills", workspace=workspace)
@@ -227,7 +262,8 @@ class MulticaClient:
         return data
 
     def get_runtime_skills_request(self, workspace: str, runtime_id: str, request_id: str):
-        runtime_id, request_id = str(uuid.UUID(runtime_id)), str(uuid.UUID(request_id))
+        runtime_id = str(uuid.UUID(runtime_id))
+        request_id = runtime_skills_request_id(request_id)
         data, _ = self._request("GET", f"/api/runtimes/{runtime_id}/local-skills/{request_id}", workspace=workspace)
         return data
 

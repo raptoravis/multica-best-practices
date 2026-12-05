@@ -4,18 +4,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SKILL_DIR="$(dirname "$SCRIPT_DIR")"
-SKILLS_ROOT="$(dirname "$SKILL_DIR")"
+source "$SCRIPT_DIR/resolve_skills.sh"
 
 cd "$SKILL_DIR"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-for required in SKILL.md config.yaml .env.example scripts/credentials.sh scripts/publish-prd.sh; do
+for required in SKILL.md config.yaml .env.example scripts/credentials.sh scripts/publish-prd.sh scripts/resolve_skills.sh; do
   [ -f "$required" ] || fail "missing required file: $required"
 done
 
 for platform in multica-platform-confluence multica-platform-jira; do
-  [ -f "$SKILLS_ROOT/$platform/SKILL.md" ] || fail "missing platform skill: $platform"
+  resolve_skill_dir "$platform" "$SKILL_DIR" >/dev/null || fail "missing platform skill: $platform"
 done
 
 bash -n scripts/credentials.sh

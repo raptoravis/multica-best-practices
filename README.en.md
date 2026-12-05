@@ -31,10 +31,12 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    | Agent | Should do | Should NOT do |
    | --- | --- | --- |
+   | ProductManager | Requirements and PRD when scope is not ready | Approve human scope decisions |
+   | Designer | UI and interaction design | Implement business code / approve acceptance |
    | Architect | Design the solution | Write lots of code |
    | FrontendDev | Frontend implementation (works with the UI design) | Change requirements / self-approve / invent APIs |
    | BackendDev | Backend implementation + API contract | Change requirements / self-approve / touch UI |
-   | Tester | T1/T2 cases & coverage / T3 post-deploy automation | Change requirements / run automation before G2.5 |
+   | Tester | T1/T2 cases & coverage / T3 post-deploy automation | Change requirements / run deployed T3 before G2.5 |
    | DevOps | Trigger CI/CD after G2, return deploy URL | Write business code / self-claim deploy success |
    | Reviewer | Business review (design / critical changes) | Replace objective verification / replace human acceptance |
    | Leader | Orchestration and gatekeeping (multica-verification skill) | Implement personally / rubber-stamp itself |
@@ -55,10 +57,11 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
 
    ```text
    AGENTS.md     ⭐ Agent entry: project conventions & change rules
-   GET-STARTED.md  Bilingual guide to using the multica-setup skill
-   quick-start.md / quick-start.en.md  Script setup: login, bootstrap, optional workspace bridge
+   GET-STARTED.md / GET-STARTED.en.md  Chinese / English guides to host setup and requirement-intake skills
+   QUICK-START.md / QUICK-START.en.md  Script setup: login, bootstrap, optional workspace bridge
    multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
-   .agents/skills/  Host onboarding skill (experimental multica-setup; outside shared Squad skills)
+   .cache/  Local config, caches, ownership and bridge/Issue recovery (Git-ignored)
+   .agents/skills/  Host setup and Issue intake (experimental; outside shared Squad skills)
    templates/  ⭐ Start here: all copy-ready config
    ├── zh_CN/              Chinese templates (default; copy the whole subdir)
    │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-interface role)
@@ -67,7 +70,7 @@ You create: Agents (roles) + Squad (orchestration) + Skills (practices) + Issue 
    │       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
    │       ├── software-development-reviewed/  Optional reviewed flow: dedicated Reviewer per role + two-layer gate
    │       └── bug-fix/              Minimal fix combination (only the orchestration changes)
-   └── en_US/              English templates (mirrors zh_CN/)
+   └── en_US/              English templates (matching roles/Starters/skill names; some attachments pending)
    docs/          ⭐ Read this first: where instructions go / gates & evidence / common mistakes / adapt & scale
    ├── zh_CN/              Chinese methodology
    └── en_US/              English methodology
@@ -218,9 +221,13 @@ flowchart TB
 
 ## 5-minute quick start
 
-For minimal manual setup, follow the [script quick start](./quick-start.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
+For minimal manual setup, follow the [script quick start](./QUICK-START.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
 
-Alternatively, invoke the experimental `multica-setup` skill in this template repository with your product path. The Agent investigates configuration, fills evidenced context and runs unified setup, asking only for required decisions. See [GET-STARTED](./GET-STARTED.md#english) for instructions and copyable prompts.
+Alternatively, invoke the experimental `multica-setup` skill in this template repository with your product path. The Agent investigates configuration, fills evidenced context and runs unified setup, asking only for required decisions. See [GET-STARTED](./GET-STARTED.en.md) for instructions and copyable prompts.
+
+After setup, follow [daily use](./QUICK-START.en.md#after-setup-daily-use): independent mode normally needs no terminal commands; linked mode starts bridging as needed and enrolls tasks individually, without daily initialization.
+
+Use `multica-setup cleanup` to clean workspace resources created by this entry, including older installations without receipts through corroborated candidate previews, or `multica-setup cleancache` to reset saved connection credentials, caches and bridge configuration for fresh setup next time. See [scope, previews and confirmation commands](./QUICK-START.en.md#clean-setup-resources-and-caches).
 
 ### Prerequisites
 
@@ -240,21 +247,21 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./quick-start.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
+Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./QUICK-START.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
 
 Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Existing configuration and bridge state require no migration. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
 
-Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all current Codex skills/configuration and distinguishes checked facts from evidence gaps. G0/G4 remain human decisions. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./quick-start.en.md#recommended-unified-setup).
+Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all current Codex skills/configuration and distinguishes checked facts from evidence gaps. G0/G4 remain human decisions. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./QUICK-START.en.md#recommended-unified-setup).
 
 Optional workspace bridge: bootstrap development and fix Squads in the private workspace, then preview with [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) (default `dry-run`); add `--setup-mode run` to create or reuse an owned interface agent and save v2 config. Select workspaces and routes interactively, use the current member automatically, and require no routine Agent UUID lookup. Optional selectors are `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime`. The fixed interface agent owns the parent mirror, classifies work and assigns one execution child to the development or fix Squad; parent ownership stays fixed. `scripts/multica-bridge/bridge.py` previews by default, with once, polling and hidden background modes for opted-in active tasks of the fixed member. Only explicit interface-authored public updates/questions and final summaries return; both the selected child and parent must be `done` before source completion. Preserve G0/G4, independent review and `in_review`. Legacy `scripts/multica-bridge/bridge.py setup` retains v1 fixed-squad and explicit `--agent` direct modes without migration. See the [guide and validation limits](./docs/en_US/workspace-bridge.md).
 
-From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Instructions and members switch together, and squad names include the Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Instructions and members switch together, and squad names no longer receive an automatic Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
 
-For Codex, run `python scripts/multica-sync/launch.py --agent codex --mode run` to configure the workspace's Codex agents after successful bootstrap; omit `--mode run` for preflight only. The login script continues to handle login and `--workspace` workspace switching.
+Bootstrap `run` writes the target Codex Agent field `custom_args` directly: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`. New Agents receive it in the create request; null/empty arguments are filled, while existing nonempty custom arguments are preserved token for token. Read back identity, runtime and the complete argument array after creation/filling and stop on failure. Other workspace Agents are never swept. Dry-run only previews. `--agent codex` is now a compatibility option, not a prerequisite. Host Codex settings, skills and read-only preflight remain unchanged.
 
 The launcher reuses the CLI workspace selected by the login script and passes its UUID to both bootstrap and Codex argument setup; no duplicate workspace setting is needed in `config.local.json`.
 
-The default names are `DevSquad [software-development]`, `DevReviewSquad [software-development-reviewed]`, and `BugfixSquad [bug-fix]`. Squads are created or reused by current names only, without legacy-name compatibility.
+The default names are `DevSquad`, `DevReviewSquad`, and `BugfixSquad`. Bootstrap creates/reuses current names only; explicit cleanup can corroborate resources with historical name suffixes.
 
 [`scripts/multica-sync`](./scripts/multica-sync) pushes this repo's templates to your workspace in one shot:
 **import skills → create/update agents → create squad → add members → bind skills**.
@@ -274,11 +281,12 @@ Without a local `squad-bootstrap.json`, these commands use the bundled `squad-bo
 To customise roles or mounts, copy it first:
 
 ```sh
-cp squad-bootstrap.example.json squad-bootstrap.json
-python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.json
+mkdir -p ../../.cache
+cp squad-bootstrap.example.json ../../.cache/squad-bootstrap.json
+python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json
 ```
 
-> Reading English templates? Add `$env:MULTICA_TEMPLATE_LANG = "en_US"` (default is `zh_CN`, which is the most complete tree).
+> Reading English templates? Add `$env:MULTICA_TEMPLATE_LANG = "en_US"` (default is `zh_CN`; some English supporting assets remain pending).
 > Mode A already covers Steps 1–3; jump straight to **Step 4 — Create the Issue**.
 > For partial syncs, exact binding replacement or a specific runtime, see [`scripts/multica-sync/README.md`](./scripts/multica-sync/README.md).
 
@@ -291,7 +299,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config squad-bootstrap.
 You get:
 
 - 1 Squad Leader (orchestration + gatekeeping)
-- 9 Agents: the default `software-development` uses a general `Reviewer`; optional `software-development-reviewed` has 15 Agents, adding 6 dedicated `*-reviewer` agents
+- 9 Agents: the default `software-development` uses a general `Reviewer` (9 including the Leader); optional `software-development-reviewed` has 15 Agents, adding 6 dedicated `*-reviewer` agents
 - 29 Skills (copy as needed; `multica-verification` is the mandatory gatekeeping Skill, minimum set in the table below)
 - 1 Issue template (with the "affected ends" scope declaration; source supports "linked / fully self-contained" — pick one)
 - 1 squad workflow (`software-development`, with conditional routing where any role can be missing, including G2.5 CI/CD)
@@ -302,7 +310,7 @@ In Multica, create 9 Agents (naming follows [`docs/en_US/naming-conventions.md`]
 
 | Agent | Copy |
 | --- | --- |
-| Leader | `leader.md` (injected by Squad Instructions, usually no separate Agent needed) |
+| Leader | `leader.md` (create/reuse an Agent and select it as Squad Leader) |
 | ProductManager | `product-manager.md` |
 | Architect | `architect.md` |
 | Designer | `designer.md` |
@@ -312,7 +320,7 @@ In Multica, create 9 Agents (naming follows [`docs/en_US/naming-conventions.md`]
 | Reviewer | `reviewer.md` |
 | DevOps | `devops.md` |
 
-> `leader.md` does not need a separate Agent: Squad Instructions only inject the Leader, and `squad.md` is its behavior config. ProductManager is optional — dispatched by the Leader only when the requirement has no ready-scope marker.
+> Create or reuse a Leader Agent and set it as the Squad `leader_id`. `leader.md` defines its role; `squad.md` defines orchestration injected into that Leader. The 9-agent roster includes the Leader. Enable ProductManager according to scope.
 
 #### Step 2 — Create Skills
 
@@ -321,26 +329,38 @@ In Multica, create the Skills below, copying the code block from the matching `S
 | Skill | Source | Mount to |
 | --- | --- | --- |
 | `multica-verification` (gatekeeping, required) | [`templates/en_US/skills/leader/multica-verification/SKILL.md`](./templates/en_US/skills/leader/multica-verification/SKILL.md) | **Leader** |
-| `multica-pm-requirement-spec` | [`templates/en_US/skills/product-manager/multica-pm-requirement-spec/SKILL.md`](./templates/en_US/skills/product-manager/multica-pm-requirement-spec/SKILL.md) | Leader / Architect |
+| `multica-pm-requirement-spec` | [`templates/en_US/skills/product-manager/multica-pm-requirement-spec/SKILL.md`](./templates/en_US/skills/product-manager/multica-pm-requirement-spec/SKILL.md) | ProductManager |
 | `multica-technical-design` | [`templates/en_US/skills/architect/multica-technical-design/SKILL.md`](./templates/en_US/skills/architect/multica-technical-design/SKILL.md) | Architect |
-| `multica-pm-artifact-publish` | [`templates/en_US/skills/product-manager/multica-pm-artifact-publish/SKILL.md`](./templates/en_US/skills/product-manager/multica-pm-artifact-publish/SKILL.md) | ProductManager (lands artifacts to the requirement platform) |
-| `multica-design-ui-impl` | [`templates/en_US/skills/designer/multica-design-ui-impl/SKILL.md`](./templates/en_US/skills/designer/multica-design-ui-impl/SKILL.md) | Designer (lands artifacts to the design platform) |
-| `multica-artifact-architect` | [`templates/en_US/skills/architect/multica-artifact-architect/SKILL.md`](./templates/en_US/skills/architect/multica-artifact-architect/SKILL.md) | Architect (lands artifacts to Git / knowledge platform) |
-| `multica-artifact-backend` | [`templates/en_US/skills/backend/multica-artifact-backend/SKILL.md`](./templates/en_US/skills/backend/multica-artifact-backend/SKILL.md) | BackendDev (lands artifacts to the API platform) |
-| `multica-artifact-cicd-sync` | [`templates/en_US/skills/devops/multica-artifact-cicd-sync/SKILL.md`](./templates/en_US/skills/devops/multica-artifact-cicd-sync/SKILL.md) | DevOps (triggers CI/CD deploy) |
-| `multica-platform-jenkins` | [`templates/en_US/skills/platform/multica-platform-jenkins/SKILL.md`](./templates/en_US/skills/platform/multica-platform-jenkins/SKILL.md) | platform-layer shell (CI/CD system) |
-| `multica-platform-jira` | [`templates/en_US/skills/platform/multica-platform-jira/SKILL.md`](./templates/en_US/skills/platform/multica-platform-jira/SKILL.md) | platform-layer shell (Issue system) |
-| `multica-platform-confluence` | [`templates/en_US/skills/platform/multica-platform-confluence/SKILL.md`](./templates/en_US/skills/platform/multica-platform-confluence/SKILL.md) | platform-layer shell (knowledge base / Wiki) |
+| `multica-backend-impl` | [`templates/en_US/skills/backend/multica-backend-impl/SKILL.md`](./templates/en_US/skills/backend/multica-backend-impl/SKILL.md) | BackendDev |
+| `multica-frontend-impl` | [`templates/en_US/skills/frontend/multica-frontend-impl/SKILL.md`](./templates/en_US/skills/frontend/multica-frontend-impl/SKILL.md) | FrontendDev |
+| `multica-test-orchestration` | [`templates/en_US/skills/tester/multica-test-orchestration/SKILL.md`](./templates/en_US/skills/tester/multica-test-orchestration/SKILL.md) | Tester |
+| `multica-test-t1-design` | [`templates/en_US/skills/tester/multica-test-t1-design/SKILL.md`](./templates/en_US/skills/tester/multica-test-t1-design/SKILL.md) | Tester |
+| `multica-pm-artifact-publish` | [`templates/en_US/skills/product-manager/multica-pm-artifact-publish/SKILL.md`](./templates/en_US/skills/product-manager/multica-pm-artifact-publish/SKILL.md) | ProductManager |
+| `multica-artifact-architect` | [`templates/en_US/skills/architect/multica-artifact-architect/SKILL.md`](./templates/en_US/skills/architect/multica-artifact-architect/SKILL.md) | Architect |
+| `multica-artifact-backend` | [`templates/en_US/skills/backend/multica-artifact-backend/SKILL.md`](./templates/en_US/skills/backend/multica-artifact-backend/SKILL.md) | BackendDev |
+| `multica-design-ui-impl` | [`templates/en_US/skills/designer/multica-design-ui-impl/SKILL.md`](./templates/en_US/skills/designer/multica-design-ui-impl/SKILL.md) | Designer |
+| `multica-artifact-frontend` | [`templates/en_US/skills/frontend/multica-artifact-frontend/SKILL.md`](./templates/en_US/skills/frontend/multica-artifact-frontend/SKILL.md) | FrontendDev |
+| `multica-artifact-cicd-sync` | [`templates/en_US/skills/devops/multica-artifact-cicd-sync/SKILL.md`](./templates/en_US/skills/devops/multica-artifact-cicd-sync/SKILL.md) | DevOps |
+| `multica-platform-jenkins` | [`templates/en_US/skills/platform/multica-platform-jenkins/SKILL.md`](./templates/en_US/skills/platform/multica-platform-jenkins/SKILL.md) | Platform shell (CI/CD) |
+| `multica-platform-jira` | [`templates/en_US/skills/platform/multica-platform-jira/SKILL.md`](./templates/en_US/skills/platform/multica-platform-jira/SKILL.md) | Platform shell (Issue) |
+| `multica-platform-confluence` | [`templates/en_US/skills/platform/multica-platform-confluence/SKILL.md`](./templates/en_US/skills/platform/multica-platform-confluence/SKILL.md) | Platform shell (Wiki) |
+| `multica-platform-apifox` | [`templates/en_US/skills/platform/multica-platform-apifox/SKILL.md`](./templates/en_US/skills/platform/multica-platform-apifox/SKILL.md) | Platform shell (API platform) |
+| `multica-platform-figma` | [`templates/en_US/skills/platform/multica-platform-figma/SKILL.md`](./templates/en_US/skills/platform/multica-platform-figma/SKILL.md) | Platform shell (design platform) |
+| `multica-review-*` (×6) | [`templates/en_US/skills/reviewer/multica-review-product/SKILL.md`](./templates/en_US/skills/reviewer/multica-review-product/SKILL.md) and others | Matching Reviewer |
 
-> The 13 Skills above are shared under `templates/en_US/skills/` with the unified `multica-` prefix, in three classes: **gatekeeping/design** (multica-verification / multica-artifact-cicd-sync / multica-pm-requirement-spec / multica-technical-design); **artifact-orchestration** (`multica-artifact-architect` / `multica-artifact-backend` / `multica-artifact-frontend` / `multica-artifact-cicd-sync` + `multica-pm-artifact-publish` + `multica-design-ui-impl` + `multica-test-orchestration`, landing artifacts to team platforms — the platform is implemented inside the skill and is swappable); **platform-layer shell** (multica-platform-* three, the only place allowed to hold company-internal URL/credential *placeholders* — the public repo ships placeholder shells only). The expanded 29-skill set (incl. test/impl/platform additions and the `multica-review-*` set) lives in `templates/zh_CN/skills/` — see `skills/README.md`. Role prompts only say "which skill to use", never a platform name; switch companies by filling the platform shell. See `docs/en_US/role-skills-architecture.md` for the four-layer model. Skills mount **by name**.
+> Both language trees contain 29 shared skill names in four layers: content, orchestration, platform and review, plus `multica-manage-skills` tooling. See the [English inventory](./templates/en_US/skills/README.md) and [architecture](./docs/en_US/role-skills-architecture.md). There are six platform skills; only that layer implements platform connections and credential handling. Some English scripts/config/references remain pending; English import does not merge Chinese attachments. Track these gaps in [ROADMAP](./ROADMAP.md). Skills mount by name.
 
 #### Step 3 — Create the Squad
 
 Create a Squad and copy `templates/en_US/squad/software-development/squad.md` into the Squad Instructions (use `software-development-reviewed/squad.md` for optional dedicated review).
 
+The bridge interface must invoke the dedicated `multica-create-issue` branch for private execution children; bridge setup installs/binds it only to the interface Agent. Host intake and child dispatch retain separate credentials/startup semantics; see [QUICK-START](./QUICK-START.en.md#linked-workspaces-from-setup-to-daily-use).
+
 ### Step 4 — Create the Issue
 
 Copy `templates/en_US/squad/software-development/issue.md` into a new Issue: if requirements already live in Jira/Tapd, pick "External link" and fill only the link + affected ends; otherwise pick "Fully self-contained" and fill everything.
+
+Alternatively, describe the requirement to experimental host skill `multica-create-issue`: the Agent selects a feature/Bug template, fills evidenced details, creates the Issue and assigns the Squad, asking only essential unresolved questions. Default assignment does not start a model; G0/G4 remain. See [GET-STARTED](./GET-STARTED.en.md#4-describe-a-requirement-and-create-the-task).
 
 ### Step 5 — Assign
 

@@ -61,7 +61,7 @@ S0 Requirements @ProductManager (PRD, `multica-pm-artifact-publish`) → G0 Scop
 → parallel: S3a Frontend @FrontendDev (needs UI link + API contract link) / S3b Backend @BackendDev / S3c API cases @Tester (`multica-test-orchestration`) → G2 Merge gate (all three PASS)
 → G2.5 CI/CD @DevOps (scope has CI/CD; G2 PASS & code pushed to deploy branch, `multica-artifact-cicd-sync` deploys to test env & returns URL) → G2.5 Deploy gate
 → S4 Test report @Tester (T3; after G2.5 PASS, `multica-test-t3-ui-automation` + `multica-test-orchestration`) → G3 Test gate → Human acceptance Done
-(No @ProductManager = Issue is already ready scope, skip S0, G0 from Issue; no design = skip S1a/G1 design part; no UI = skip S1b, frontend uses design doc or mock; no frontend = skip S3a; no backend = skip S2a/S3b; no @Tester = skip S2b/S3c/S4; no @DevOps or no triggerable CI = skip G2.5, T3 degrades to local/manual with explicit note)
+(No @ProductManager = Issue is already ready scope, skip S0, G0 from Issue; no design = skip S1a/G1 design part; no UI = skip S1b, frontend uses design doc or mock; no frontend = skip S3a; no backend = skip S2a/S3b; no @Tester = skip S2b/S3c/S4; G0 excludes deployment = record reasoned N/A for G2.5/deployed T3 and report local regression separately; deployment required but DevOps/CI/real environment missing = BLOCKED, without local substitution)
 Note: @Architect is technical architecture; @Designer is UI design—different expertise, different artifacts. Frontend depends on both (via skill-returned links).
 
 【Two-layer gate (core difference of this Starter)】

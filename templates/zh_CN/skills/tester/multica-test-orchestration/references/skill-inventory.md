@@ -1,6 +1,6 @@
 # Tester Skill 交叉引用
 
-> 整合自 `acceptance-verifier-squad/INVENTORY.md`。Multica **按 skill 名称挂载**，路径见 `templates/skills/` 分类目录。  
+> 整合自 `acceptance-verifier-squad/INVENTORY.md`。Multica **按 skill 名称挂载**，源码路径见 `templates/zh_CN/skills/` 分类目录；旧 squad 名仅用于历史映射。
 > **禁止**在 Agent 指令中写死 `*-squad` 旧名或本机绝对路径；只引用 `multica-*` skill 名。
 
 ## 挂载顺序（@Tester）
@@ -58,10 +58,10 @@
 
 ## 禁止混用
 
-- T1 导入：**仅** `multica-test-t1-design/scripts/import_to_tracker.py`（Tester 执行）
+- T1 导入：由 Tester 在人工口令后执行团队自备的 `import_to_tracker.py`；公开仓库只提供 `multica-test-t1-design` 的导入契约，不提供平台专用导入实现
 - T1 审核：**仅** `multica-review-test`（TestReviewer；永不 import）
 - T3 UI：**禁止** xmind-ui-automation / playwright.git
-- Apifox 基址：企业私有化（见 platform-apifox config），非 app.apifox.com
+- Apifox 基址：以 `multica-platform-apifox` 的配置和环境变量为准；公开模板不绑定企业私有实例或公共服务
 - **禁止**挂载无 `multica-` 前缀的旧 squad 名（`test-case-generator-squad` 等）
 
 ## Agent 指令入口

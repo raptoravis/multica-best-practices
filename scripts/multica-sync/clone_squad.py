@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from bootstrap_squad import as_list, resolve_runtime, roles_match
 from multica_client import MulticaClient, MulticaError, utf8_stdio
 from sync_skills import index_skills_by_name
+from agent_args import CODEX_ARGS, arguments, codex_runtime, read_agent, runtime_index, verify_or_fill
 
 
 @dataclass
@@ -209,6 +210,7 @@ def ensure_target_agents(
     """Returns agent name -> target agent id."""
     remote = {a.get("name", ""): a for a in as_list(client.list_agents(workspace))}
     resolved: dict[str, str] = {}
+    runtimes = runtime_index(client, workspace)
 
     for agent in source.agents:
         desired_skill_ids = [skill_ids[n] for n in agent.skill_names if n in skill_ids]
@@ -237,6 +239,9 @@ def ensure_target_agents(
             "visibility": "workspace",
             "skill_ids": desired_skill_ids,
         }
+        desired_args = list(CODEX_ARGS) if codex_runtime(runtimes, runtime_id, workspace) else []
+        if desired_args:
+            body['custom_args'] = desired_args
         if dry_run:
             print(
                 f"[DRY-RUN] agent {agent.name}: create "
@@ -250,11 +255,17 @@ def ensure_target_agents(
         try:
             created = client.create_agent(workspace, body) or {}
             agent_id = created.get("id") or ""
+            if not agent_id:
+                raise MulticaError('Agent creation returned no id; rediscover before retrying.')
+            snapshot = read_agent(client, workspace, agent_id, agent.name, runtime_id)
+            if arguments(snapshot['custom_args']) not in ([], desired_args):
+                raise MulticaError('Created Agent custom_args differ; current arguments preserved.')
+            verify_or_fill(client, workspace, snapshot, desired_args)
             print(f"[CREATE] agent {agent.name} ({agent_id or '?'})")
             if agent_id:
                 resolved[agent.name] = agent_id
         except MulticaError as e:
-            print(f"[FAIL] agent {agent.name}: {e}")
+            raise MulticaError(f'agent {agent.name}: {e}') from e
     return resolved
 
 
@@ -426,9 +437,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        client = MulticaClient.from_env(args.url)
-        if args.token:
-            client.token = args.token
+        client = MulticaClient.from_env(args.url, token=args.token)
     except MulticaError as e:
         print(str(e), file=sys.stderr)
         return 1
@@ -450,23 +459,18 @@ def main() -> int:
     )
 
     runtime_id = ""
-    if not args.dry_run:
-        try:
-            runtime_id = resolve_runtime(client, args.to_workspace, args.runtime or "")
-        except MulticaError as e:
-            print(f"[WARN] {e}")
-    elif args.runtime:
-        runtime_id = args.runtime
+    try:
+        runtime_id = resolve_runtime(client, args.to_workspace, args.runtime or "")
+    except MulticaError as e:
+        print(f"[WARN] {e}")
 
-    agent_ids = ensure_target_agents(
-        client,
-        args.to_workspace,
-        source,
-        skill_ids,
-        runtime_id,
-        args.dry_run,
-        args.update_agents,
-    )
+    try:
+        agent_ids = ensure_target_agents(
+            client, args.to_workspace, source, skill_ids, runtime_id, args.dry_run, args.update_agents,
+        )
+    except MulticaError as e:
+        print(str(e), file=sys.stderr)
+        return 1
 
     try:
         squad_id = ensure_target_squad(

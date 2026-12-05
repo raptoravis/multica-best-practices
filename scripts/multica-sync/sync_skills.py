@@ -59,6 +59,10 @@ def is_ignored_relative(rel: str) -> bool:
     for seg in parts:
         if not seg or seg.startswith(".") or seg in ("__MACOSX", "__pycache__"):
             return True
+        lowered = seg.lower()
+        if (lowered in SKIP_DIR_NAMES or lowered.endswith('.runtime')
+                or re.search(r'\.local(?:\.|$)', lowered) and not lowered.endswith('.example')):
+            return True
     if parts[-1].endswith(".pyc"):
         return True
     base = parts[-1].lower()
@@ -72,7 +76,9 @@ def is_ignored_relative(rel: str) -> bool:
 def collect_skill_dirs() -> list[Path]:
     dirs: list[Path] = []
     for skill_md in sorted(SKILLS_ROOT.rglob("SKILL.md")):
-        if any(part in SKIP_DIR_NAMES for part in skill_md.parts):
+        if (any(part in SKIP_DIR_NAMES for part in skill_md.parts)
+                or is_ignored_relative(skill_md.relative_to(SKILLS_ROOT).as_posix())
+                or skill_md.is_symlink() or skill_md.parent.is_symlink()):
             continue
         dirs.append(skill_md.parent)
     return dirs
@@ -81,6 +87,8 @@ def collect_skill_dirs() -> list[Path]:
 def collect_files(skill_dir: Path) -> list[dict[str, str]]:
     files: list[dict[str, str]] = []
     for path in sorted(skill_dir.rglob("*")):
+        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != skill_dir.parent):
+            continue
         if not path.is_file():
             continue
         rel = path.relative_to(skill_dir).as_posix()
@@ -125,9 +133,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        client = MulticaClient.from_env(args.url, require_auth=not args.dry_run)
-        if args.token:
-            client.token = args.token
+        client = MulticaClient.from_env(args.url, require_auth=not args.dry_run, token=args.token)
     except MulticaError as e:
         print(str(e), file=sys.stderr)
         return 1

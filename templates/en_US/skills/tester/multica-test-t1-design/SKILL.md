@@ -22,7 +22,7 @@ metadata:
 
 | Layer | Skill | Responsibility |
 | --- | --- | --- |
-| Orchestration | `multica-test-orchestration` | Cross-phase routing; automation into repo see `references/automation-assets-lifecycle.md` |
+| Orchestration | `multica-test-orchestration` | Cross-phase routing; automation lifecycle is in that orchestration skill's `references/automation-assets-lifecycle.md` |
 | **T1** | **This skill** | Content + Confluence + XMind/JIRA after passphrase |
 | Platform | `multica-platform-*` | Read upstream; Apifox writes scenarios |
 | Review | `multica-review-test` | Review Confluence; review only, no import |

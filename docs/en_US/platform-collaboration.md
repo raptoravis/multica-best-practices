@@ -13,18 +13,19 @@ team platform API         tracker / wiki / API platform / design tool / CI …
 ```
 
 - **Agent Instructions never contain platform URLs or REST details** — only skill names.
-- **One credential priority everywhere**: environment variables (`ATLASSIAN_USER` / `ATLASSIAN_PASS`, …) → the role skill's `.env` → the platform skill's `config.yaml` (see `SECURITY.md`). Platform skills ship **placeholders only**; teams fill in their own values.
+- **Credential resolution belongs to each platform entry point**: Jira/Confluence prefer `JIRA_USERNAME` / `JIRA_PASSWORD`, falling back to their `JIRA_USER` / `JIRA_PASS` or `CONFLUENCE_USER` / `CONFLUENCE_PASS` variables (Confluence may also use the Jira fallback). Jenkins prefers `ATLASSIAN_USER` / `ATLASSIAN_PASS`, then `JENKINS_USER` / `JENKINS_PASSWORD`. Loading `.env` and preserving existing environment values depend on the Python/shell entry point; there is no universal loader order. Keep real credentials local or in runtime secrets and commit placeholders only.
 - Every skill that touches a platform declares `metadata.orchestrates` (or `metadata.uses_platform`) in its frontmatter and carries a **"Platform collaboration"** section in the body.
 
 ## 2. Platform skill overview
 
 | Platform skill | Read | Write |
 | --- | --- | --- |
-| `multica-platform-jira` | get-issue, get-wiki-url, resolve-parent-page-id | create-story, transition, append-description, append-artifact-link |
+| `multica-platform-jira` | get-issue, get-confluence-url, resolve-parent-page-id | create-story, transition, append-description, append-artifact-link |
 | `multica-platform-confluence` | `fetch_page.py`, `fetch_page_by_url.py` | `publish_design.py`, PRD HTML |
 | `multica-platform-figma` | `fetch_file.py` | — |
 | `multica-platform-apifox` | scenarios / contract queries | `sync_openapi.js`, scenario supplement, `run_apifox.py` |
 | `multica-platform-jenkins` | status / logs | `trigger_env.py` |
+| `multica-platform-knowledge-base` | `kb_ask.py` knowledge-base queries | — |
 
 ## 3. Role / phase skill → platform (standard matrix)
 

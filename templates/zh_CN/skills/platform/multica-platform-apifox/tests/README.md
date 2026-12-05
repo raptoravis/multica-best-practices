@@ -3,7 +3,7 @@
 整合自 `apifox-test-case-supplement-squad/tests`。使用 Node.js 内置 `node:test`（无需 npm install）。
 
 ```bash
-cd templates/skills/platform/multica-platform-apifox
+cd templates/zh_CN/skills/platform/multica-platform-apifox
 node --test tests/*.test.js
 ```
 

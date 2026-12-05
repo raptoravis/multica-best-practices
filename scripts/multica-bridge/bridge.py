@@ -15,10 +15,14 @@ import time
 import uuid
 
 
-DEFAULT_CONFIG = Path(__file__).with_name("config.local.json")
+DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / '.cache/bridge.local.json'
+LEGACY_CONFIG = Path(__file__).with_name('config.local.json')
 BOOTSTRAP_DIR = Path(__file__).resolve().parent.parent / "multica-sync"
 sys.path.insert(0, str(BOOTSTRAP_DIR))
 from starter_names import STARTER_NAMES, squad_name
+from agent_args import CODEX_ARGS, arguments
+from multica_client import MulticaError
+import local_state
 ACTIVE = {"todo", "in_progress"}
 
 
@@ -61,10 +65,12 @@ def atomic_json(path, value):
 def config_load(path):
     value = read_json(path)
     allowed = {"version", "team_workspace_id", "private_workspace_id", "member_id", "squad_id",
-               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes"}
+               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes", "interface_runtime_id"}
     if not isinstance(value, dict) or set(value) - allowed or type(value.get("version")) is not int or value["version"] not in (1, 2):
         raise BridgeError("Invalid config schema (version 1 or 2 required; no credentials allowed).")
     if value["version"] == 2:
+        if 'interface_runtime_id' in value:
+            value['interface_runtime_id'] = uid(value['interface_runtime_id'])
         routes = value.get("routes")
         if ("squad_id" in value or not isinstance(routes, dict)
                 or set(routes) != {"development", "bug_fix"}):
@@ -76,7 +82,7 @@ def config_load(path):
                 route[key] = uid(route[key])
         if routes["development"]["squad_id"] == routes["bug_fix"]["squad_id"]:
             raise BridgeError("Development and bug-fix Squads must differ.")
-    elif "routes" in value:
+    elif "routes" in value or 'interface_runtime_id' in value:
         raise BridgeError("Version 1 cannot contain interface routes.")
     for key in ("team_workspace_id", "private_workspace_id", "member_id", "agent_id"):
         value[key] = uid(value.get(key))
@@ -118,6 +124,17 @@ class CLI:
         self.timeout = timeout
 
     def call(self, workspace, args, body=None, raw=False):
+        if (len(args) >= 2 and args[0] in ('agent', 'skill') and args[1] == 'create'
+                and os.environ.get('MULTICA_SETUP_TRACK_CREATES') == '1'):
+            from setup_cleanup import creation
+            name = args[args.index('--name') + 1] if '--name' in args else None
+            with creation(args[0], workspace, os.environ.get('MULTICA_API_URL'), name) as finish:
+                result = self._call(workspace, args, body, raw)
+                finish(result)
+                return result
+        return self._call(workspace, args, body, raw)
+
+    def _call(self, workspace, args, body=None, raw=False):
         # Workspace discovery precedes selection; all scoped calls stay explicit.
         if workspace is None and list(args) != ["workspace", "list"]:
             raise BridgeError("Only workspace discovery may omit a workspace UUID.")
@@ -357,11 +374,26 @@ class Bridge:
         agents = self.cli.call(private, ["agent", "list"])
         names = []
         for agent_id in {c["agent_id"]} | {x["leader_id"] for x in c["routes"].values()}:
-            agent = select_record(agents, agent_id, "id")
-            if agent.get("workspace_id") != private or agent.get("archived_at"):
+            select_record(agents, agent_id, "id")
+            agent = self.cli.call(private, ['agent', 'get', agent_id])
+            if (not isinstance(agent, dict) or agent.get('id') != agent_id
+                    or agent.get("workspace_id") != private or agent.get("archived_at")):
                 raise BridgeError("Interface agent or route leader is archived or outside the private workspace.")
             names.append(agent.get("name", ""))
             if agent_id == c["agent_id"]:
+                try:
+                    argv = arguments(agent['custom_args'])
+                except (KeyError, MulticaError):
+                    raise BridgeError('Interface custom_args are unavailable or malformed; writes held.') from None
+                if (not isinstance(agent.get('instructions'), str)
+                        or 'MULTICA_BRIDGE_INTERFACE_V1' not in agent['instructions']
+                        or agent.get('permission_mode') != 'private' or argv not in ([], CODEX_ARGS)):
+                    raise BridgeError('Interface ownership, permission mode or managed arguments changed; writes held.')
+                runtime = uid(agent.get('runtime_id'))
+                expected = c.get('interface_runtime_id', getattr(self, 'interface_runtime_id', runtime))
+                if runtime != expected:
+                    raise BridgeError('Interface runtime changed; reconfigure explicitly before resuming.')
+                self.interface_runtime_id = runtime
                 self.agent_name = agent.get("name", "")
         for route in c["routes"].values():
             squad = squad_record(self.cli.call(private, ["squad", "get", route["squad_id"]]), private, route["squad_id"])
@@ -369,6 +401,21 @@ class Bridge:
                 raise BridgeError("Interface route leader changed; writes held for manual reconfiguration.")
             names.append(squad["name"])
         self.private_names = names
+        bindings = self.cli.call(private, ['agent', 'skills', 'list', c['agent_id']])
+        if (not isinstance(bindings, list) or any(not isinstance(x, dict) for x in bindings)
+                or not any(x.get('name') == 'multica-create-issue' and x.get('enabled') is not False
+                           and x.get('workspace_id', private) == private for x in bindings)):
+            raise BridgeError('Interface requires an enabled multica-create-issue binding; writes held.')
+        matches = [x for x in bindings if x.get('name') == 'multica-create-issue' and x.get('enabled') is not False]
+        if len(matches) != 1:
+            raise BridgeError('Interface intake binding is ambiguous; writes held.')
+        identifier = uid(matches[0].get('skill_id') or matches[0].get('id'))
+        skill = self.cli.call(private, ['skill', 'get', identifier, '--with-content'])
+        if (not isinstance(skill, dict) or skill.get('id') != identifier
+                or skill.get('workspace_id') != private or skill.get('archived_at')
+                or skill.get('name') != 'multica-create-issue' or not isinstance(skill.get('content'), str)
+                or 'MULTICA_CREATE_ISSUE_INTERFACE_V1' not in skill['content']):
+            raise BridgeError('Interface intake package is no longer owned; writes held.')
 
     def cache_private_workspace(self, record):
         if not isinstance(record, dict) or uid(record.get("id")) != self.config["private_workspace_id"]:
@@ -380,7 +427,7 @@ class Bridge:
 
     def safe_public(self, content, mirror, entry):
         c = self.config
-        forbidden = [c["private_workspace_id"], c["agent_id"], mirror["id"], mirror.get("identifier"),
+        forbidden = [c["private_workspace_id"], c["agent_id"], c.get('interface_runtime_id'), mirror["id"], mirror.get("identifier"),
                      entry.get("child_id")] + self.private_names + self.private_issue_identities + self.private_workspace_names
         for route in c["routes"].values():
             forbidden.extend(route.values())
@@ -568,6 +615,10 @@ class Bridge:
                 "You are the fixed interface parent owner; never reassign this parent to a Squad.\n"
                 "Allowed private routes (configuration, not source content): " + routes + "\n"
                 "Explicit source task type/labels precede semantic inference; ask if ambiguous.\n"
+                  "Invoke multica-create-issue's MULTICA_CREATE_ISSUE_INTERFACE_V1 task-scoped branch\n"
+                  "for templated child recovery/creation, exact Squad assignment and read-back; no manual bypass.\n"
+                  "Missing skill/templates mean BLOCKED. Never use its host helper, setup cache or user PAT.\n"
+                  "Preserve bridge execution dispatch; do not inherit ordinary host intake --no-start.\n"
                 "Discover existing execution children before creating one. Its description begins exactly\n"
                 "<!-- multica-interface:v1:<THIS PARENT UUID>:execution --> followed by a newline.\n"
                 "Recover/create ONE child in this workspace with parent_issue_id=this parent and the chosen\n"
@@ -946,7 +997,8 @@ def select_record(records, selector, key):
 
 
 def configured_squad_base():
-    local = BOOTSTRAP_DIR / "squad-bootstrap.json"
+    local = local_state.read_path(BOOTSTRAP_DIR.parents[1] / '.cache/squad-bootstrap.json',
+                                  BOOTSTRAP_DIR / 'squad-bootstrap.json', BOOTSTRAP_DIR.parents[1])
     path = local if local.exists() else BOOTSTRAP_DIR / "squad-bootstrap.example.json"
     try:
         config = read_json(path)
@@ -1227,6 +1279,12 @@ def main(argv=None):
             raise BridgeError("--pretty is supported only for status --output json.")
         if args.output == "json" and args.mode != "status":
             raise BridgeError("--output json is supported only for status.")
+        if args.config == DEFAULT_CONFIG:
+            if args.mode in ('setup', 'start', 'once', 'run', '_worker') or (args.mode == 'interface-setup' and args.setup_mode == 'run'):
+                path = local_state.migrate_bridge(DEFAULT_CONFIG, LEGACY_CONFIG)
+            else:
+                path = local_state.read_path(DEFAULT_CONFIG, LEGACY_CONFIG)
+            runtime = runtime_path(path)
         if args.mode == "setup":
             setup(args, path)
             return 0
@@ -1264,7 +1322,7 @@ def main(argv=None):
                             (runtime / "stop").unlink()
             worker(args, path, config, runtime, args.mode == "_worker")
         return 0
-    except BridgeError as exc:
+    except (BridgeError, local_state.LocalStateError) as exc:
         print("Bridge error: " + str(exc), file=sys.stderr, flush=True)
         return 1
     except (OSError, ValueError, TypeError, KeyError):
