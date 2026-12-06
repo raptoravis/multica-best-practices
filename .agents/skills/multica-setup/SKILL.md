@@ -101,6 +101,8 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
+若旧缓存指向已失效工作区且曾启用桥接，切换到新执行区时先用 `--no-bridge` 完成独立初始化，再按需配置 `--bridge --team-workspace`。全量同步双队与桥接通常耗时 2–4 分钟，应等待单次命令结束，避免并发重跑造成锁冲突或重复 `pending` 回执。若遇团队区旧 `<用户名>接单Agent` 同名冲突或 `.cache/setup-owned.local.json` 中失效空 `pending` 回执阻塞，按[接单 Agent 排障](references/lifecycle.md#更换个人区--provider-重配接单-agent-排障--troubleshooting-shared-intake-agent-replacement)核验后处理。
+
 ## 交付与开工分开核验
 
 统一 setup 同时在执行工作区创建或复用 Multica Project，并关联产品仓库；它与本地 `MULTICA.md` 初始化是两步。一次 setup 对应一个产品 Project，重复 `--repo` 表示该产品的多仓；用 `--project <精确名称或 UUID>` 复用手工项目，省略时优先缓存，否则取首个产品目录名。同名歧义、归档或失效 ID 停止，不重建替代。每仓同时核验 URL 与实际目录：`--repo` 传目录，`--repo-url` 传无凭据 GitHub URL，重复时按顺序配对；URL 默认缓存 / origin，缺失需补齐，和有效 origin 冲突时阻塞。两种资源同时关联并回读，本地目录需同机 runtime，Git 工作区使用 worktree；保留已有资源与模式。交付需报告实际 Project 与仓库关联。未知创建结果从 `.cache/project-bindings.local.json` 恢复，不盲目重试；cleancache 保留此记录，cleanup 不删除 Project 或仓库资源。镜像固定归入该 Project，子任务继承父 Project。旧桥接新增 Project 前先停桥接；非空旧映射或不同 Project 需显式核对，不自动移动任务。

@@ -47,6 +47,32 @@ def name_for(profile, member, api):
     return name.strip() + '接单Agent'
 
 
+def is_owned_intake(record, config):
+    return (isinstance(record, dict)
+            and record.get('workspace_id') == config['team_workspace_id']
+            and record.get('owner_id') == config['member_id']
+            and isinstance(record.get('instructions'), str)
+            and MARKER in record['instructions'])
+
+
+def _binding_matches(record, expected):
+    return (record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]
+            == expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1])
+
+
+def _retire_stale(cli, team, record, name, api):
+    """Archive and rename an owned stale shared intake Agent so the exact name is freed."""
+    aid = api.uid(record.get('id'))
+    if not record.get('archived_at'):
+        cli.call(team, ['agent', 'archive', aid])
+    suffix = '-archived-' + aid[:8]
+    archived_name = name[:200 - len(suffix)] + suffix
+    cli.call(team, ['agent', 'update', aid, '--name', archived_name])
+    after = cli.call(team, ['agent', 'get', aid])
+    if not isinstance(after, dict) or not after.get('archived_at') or after.get('name') == name:
+        raise api.BridgeError('Failed to archive and rename stale shared intake Agent.')
+
+
 def validate(record, config, api, expected=None):
     targets = record.get('invocation_targets') if isinstance(record, dict) else None
     if (not isinstance(record, dict) or record.get('workspace_id') != config['team_workspace_id']
@@ -69,7 +95,7 @@ def prepare(cli, config, private_runtime, language, selector, api):
     team = config['team_workspace_id']
     name = name_for(cli.call(team, ['user', 'profile', 'get']), config['member_id'], api)
     selected_runtime = runtime(cli, team, private_runtime, selector, api)
-    values = cli.call(team, ['agent', 'list'])
+    values = cli.call(team, ['agent', 'list', '--include-archived'])
     if not isinstance(values, list) or any(not isinstance(x, dict) for x in values):
         raise api.BridgeError('Malformed shared Agent inventory.')
     matches = [x for x in values if x.get('name') == name]
@@ -84,18 +110,36 @@ def provision(cli, config, plan, api):
     expected = instructions(plan['language'], config, api)
     config['intake_runtime_id'] = plan['runtime_id']
     # Discover again after taking the config lock, including recovery of a lost create response.
-    matches = [x for x in cli.call(team, ['agent', 'list']) if x.get('name') == plan['name']]
+    matches = [x for x in cli.call(team, ['agent', 'list', '--include-archived']) if x.get('name') == plan['name']]
     if len(matches) > 1:
         raise api.BridgeError('Shared intake Agent name became ambiguous.')
+    create_new = not matches
     if matches:
         record = cli.call(team, ['agent', 'get', matches[0]['id']])
-        validate(record, config, api)
-        # A binding mismatch must never retarget an existing shared entry point.
-        if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
-            raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
-        if record['instructions'] != expected:
-            cli.call(team, ['agent', 'update', record['id'], '--instructions', expected])
-    else:
+        if plan.get('allow_replace_stale'):
+            if not is_owned_intake(record, config):
+                raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
+            reusable = False
+            if not record.get('archived_at'):
+                try:
+                    validate(record, config, api)
+                    reusable = _binding_matches(record, expected)
+                except api.BridgeError:
+                    reusable = False
+            if reusable:
+                if record['instructions'] != expected:
+                    cli.call(team, ['agent', 'update', record['id'], '--instructions', expected])
+            else:
+                _retire_stale(cli, team, record, plan['name'], api)
+                create_new = True
+        else:
+            validate(record, config, api)
+            # A binding mismatch must never retarget an existing shared entry point.
+            if not _binding_matches(record, expected):
+                raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
+            if record['instructions'] != expected:
+                cli.call(team, ['agent', 'update', record['id'], '--instructions', expected])
+    if create_new:
         record = cli.call(team, ['agent', 'create', '--name', plan['name'], '--runtime-id', plan['runtime_id'],
                          '--instructions', expected, '--permission-mode', 'public_to', '--public-to-workspace',
                          '--custom-args', '[]', '--max-concurrent-tasks', '1'])

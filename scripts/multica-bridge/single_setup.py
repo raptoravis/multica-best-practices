@@ -51,14 +51,28 @@ def configure(args, path, api):
     if enabled:
         plan = intake_agent.prepare(cli, value, runtime, args.language,
                                     args.intake_runtime or (current or {}).get('intake_runtime_id'), api)
+        plan['allow_replace_stale'] = not bool(current)
         value['intake_runtime_id'] = plan['runtime_id']
         if plan['existing']:
-            value['intake_agent_id'] = plan['existing']['id']
-            record = cli.call(team, ['agent', 'get', value['intake_agent_id']])
-            intake_agent.validate(record, value, api)
+            existing_record = cli.call(team, ['agent', 'get', plan['existing']['id']])
             expected = intake_agent.instructions(args.language, value, api)
-            if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
-                raise api.BridgeError('Existing intake Agent has another binding; explicit owner reconciliation required.')
+            if current:
+                value['intake_agent_id'] = plan['existing']['id']
+                record = intake_agent.validate(existing_record, value, api)
+                if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
+                    raise api.BridgeError('Existing intake Agent has another binding; explicit owner reconciliation required.')
+            else:
+                if not intake_agent.is_owned_intake(existing_record, value):
+                    raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
+                if not existing_record.get('archived_at'):
+                    try:
+                        candidate = dict(value, intake_agent_id=existing_record['id'])
+                        intake_agent.validate(existing_record, candidate, api)
+                        if existing_record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] == expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
+                            value['intake_agent_id'] = existing_record['id']
+                            record = existing_record
+                    except api.BridgeError:
+                        pass
     if project:
         item = cli.call(private, ['project', 'get', project])
         if item.get('id') != project or item.get('workspace_id') != private or item.get('archived_at'):

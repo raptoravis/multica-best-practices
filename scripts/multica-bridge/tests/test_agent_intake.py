@@ -28,12 +28,17 @@ class IntakeCLI(SingleCLI):
         if workspace == TEAM and args[:2] == ['runtime', 'list']:
             return copy.deepcopy([self.shared_runtime])
         if workspace == TEAM and args[:2] == ['agent', 'list']:
-            return copy.deepcopy(self.shared_agents)
+            if '--include-archived' in args:
+                return copy.deepcopy(self.shared_agents)
+            return copy.deepcopy([x for x in self.shared_agents if not x.get('archived_at')])
         if workspace == TEAM and args[:2] == ['agent', 'get']:
             return copy.deepcopy(next(x for x in self.shared_agents if x['id'] == args[2]))
         if workspace == TEAM and args[:2] == ['agent', 'create']:
             self.calls.append((workspace, args, body))
-            record = dict(id=INTAKE, workspace_id=TEAM, name=args[args.index('--name') + 1],
+            name = args[args.index('--name') + 1]
+            if any(x.get('name') == name for x in self.shared_agents):
+                raise bridge.BridgeError(f'Request conflict: an agent named "{name}" already exists in this workspace')
+            record = dict(id=INTAKE, workspace_id=TEAM, name=name,
                           owner_id=MEMBER, runtime_id=args[args.index('--runtime-id') + 1],
                           instructions=args[args.index('--instructions') + 1], permission_mode='public_to',
                           invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[])
@@ -42,10 +47,19 @@ class IntakeCLI(SingleCLI):
                 self.lose_intake = False
                 raise bridge.BridgeError('Intake create response lost')
             return copy.deepcopy(record)
+        if workspace == TEAM and args[:2] == ['agent', 'archive']:
+            self.calls.append((workspace, args, body))
+            actor = next(x for x in self.shared_agents if x['id'] == args[2])
+            actor['archived_at'] = '2026-12-06T00:00:00Z'
+            return copy.deepcopy(actor)
         if workspace == TEAM and args[:2] == ['agent', 'update']:
             self.calls.append((workspace, args, body))
-            self.shared_agents[0]['instructions'] = args[args.index('--instructions') + 1]
-            return copy.deepcopy(self.shared_agents[0])
+            actor = next(x for x in self.shared_agents if x['id'] == args[2])
+            if '--instructions' in args:
+                actor['instructions'] = args[args.index('--instructions') + 1]
+            if '--name' in args:
+                actor['name'] = args[args.index('--name') + 1]
+            return copy.deepcopy(actor)
         if workspace == PRIVATE and args[:2] == ['agent', 'create']:
             self.calls.append((workspace, args, body))
             record = dict(id=PRIVATE_INTAKE, name=args[args.index('--name') + 1], workspace_id=PRIVATE,
@@ -115,7 +129,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         single_setup.configure(self.args, self.path, bridge)
 
     def writes(self):
-        return [x for x in self.cli.calls if len(x[1]) >= 2 and x[1][1] in ('create', 'update', 'upsert', 'add')]
+        return [x for x in self.cli.calls if len(x[1]) >= 2 and x[1][1] in ('create', 'update', 'upsert', 'add', 'archive')]
 
     def test_native_agent_intake_create_repeat_and_cached_reuse(self):
         self.run_setup()
@@ -192,6 +206,60 @@ class AgentIntakeSetupTests(unittest.TestCase):
         with self.assertRaisesRegex(bridge.BridgeError, 'fresh configuration'):
             self.run_setup()
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_fresh_setup_archives_and_renames_stale_owned_intake_agent(self):
+        stale_id = str(bridge.uuid.UUID(int=99))
+        self.cli.shared_agents.append(dict(
+            id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+            owner_id=MEMBER, runtime_id=RUNTIME,
+            instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
+            permission_mode='public_to',
+            invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[],
+        ))
+        self.args.setup_mode = 'dry-run'
+        self.run_setup()
+        self.assertEqual(self.writes(), [])
+        self.assertFalse(self.path.exists())
+
+        self.args.setup_mode = 'run'
+        self.run_setup()
+        stale = next(x for x in self.cli.shared_agents if x['id'] == stale_id)
+        created = next(x for x in self.cli.shared_agents if x['id'] == INTAKE)
+        self.assertTrue(stale.get('archived_at'))
+        self.assertNotEqual(stale['name'], 'raptoravis接单Agent')
+        self.assertEqual(created['name'], 'raptoravis接单Agent')
+        self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], INTAKE)
+
+    def test_fresh_setup_renames_already_archived_same_name_intake_agent(self):
+        stale_id = str(bridge.uuid.UUID(int=98))
+        self.cli.shared_agents.append(dict(
+            id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+            owner_id=MEMBER, runtime_id=RUNTIME, archived_at='2026-12-05T00:00:00Z',
+            instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
+            permission_mode='public_to',
+            invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[],
+        ))
+        self.run_setup()
+        stale = next(x for x in self.cli.shared_agents if x['id'] == stale_id)
+        created = next(x for x in self.cli.shared_agents if x['id'] == INTAKE)
+        self.assertTrue(stale.get('archived_at'))
+        self.assertNotEqual(stale['name'], 'raptoravis接单Agent')
+        self.assertEqual(created['name'], 'raptoravis接单Agent')
+
+    def test_fresh_setup_still_rejects_unowned_or_unmanaged_same_name_agent(self):
+        stale_id = str(bridge.uuid.UUID(int=97))
+        for bad in (dict(owner_id=AGENT, instructions=intake_agent.MARKER),
+                    dict(owner_id=MEMBER, instructions='custom unmanaged agent')):
+            self.cli.shared_agents = [dict(
+                id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+                runtime_id=RUNTIME, permission_mode='public_to',
+                invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[], **bad,
+            )]
+            writes = list(self.writes())
+            with self.assertRaises(bridge.BridgeError):
+                self.run_setup()
+            self.assertEqual(self.writes(), writes)
+            self.assertFalse(self.path.exists())
 
 
 class AssignmentBridgeTests(unittest.TestCase):
