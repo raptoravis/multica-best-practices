@@ -143,8 +143,8 @@ class InventoryTests(unittest.TestCase):
 class SelectedHostTests(unittest.TestCase):
     def test_interface_requires_create_issue_binding_without_changing_other_roles(self):
         fixture = HostFixture()
-        interface = dict(fixture.agent, id=OTHER, name='BridgeInterface',
-                         instructions=BOUNDARY + '\nMULTICA_BRIDGE_INTERFACE_V1')
+        interface = dict(fixture.agent, id=OTHER, name='PrivateIntake',
+                         instructions=BOUNDARY + '\nMULTICA_PRIVATE_INTAKE_V1')
         fixture.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(
             interface if ident == OTHER else fixture.agent)
         for enabled in (False, True):
@@ -154,6 +154,8 @@ class SelectedHostTests(unittest.TestCase):
             result = fixture.collect(interface_id=OTHER)
             self.assertEqual(result['roles']['status'], 'DECLARED' if enabled else 'BLOCKED')
             self.assertEqual(result['roles']['missing_skills'], 0 if enabled else 1)
+            if not enabled:
+                self.assertEqual(result['roles']['details'], [dict(role='private-intake', missing_skills=['multica-create-issue'])])
 
     def test_exact_identity_and_enabled_external_skills_preserve_args_and_never_prove_task_isolation(self):
         fixture = HostFixture()

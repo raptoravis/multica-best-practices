@@ -2,18 +2,24 @@
 
 English | [中文](../zh_CN/single-task-bridge.md)
 
-Each shared Issue creates exactly one private execution Issue titled `[APP-123] Original title`. Background code owns mapping, idempotent transport and recovery. There is no interface parent, execution child or interface-Agent relay run. Version 3 uses fresh state without v1/v2 compatibility or migration; retain completed historical tasks, configurations and evidence.
+Each shared Issue creates exactly one private mirror Issue titled `[APP-123] Original title`. Background code owns mapping, idempotent transport and recovery. There is no `BridgeInterface` parent mirror, child task (`parent_issue_id`) or interface-Agent relay.
+- **Non-`external` tasks**: after syncing to the private workspace, routed first to the private mirror-intake Agent (`PrivateIntake`), which invokes the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to structure the template and fixed route in place, then dispatches that **SAME** mirror Issue to the matching Squad.
+- **`external` tasks**: exempt from `multica-create-issue` template intake; routed directly to the fixed Squad Leader for manual external handoff.
+
+Version 3 uses fresh state without v1/v2 compatibility or migration; retain completed historical tasks, configurations and evidence.
 
 ```mermaid
 flowchart LR
-  S["Shared Issue<br/>assign username接单Agent"] --> B["Background bridge<br/>fixed routes, unique mapping, read-only preflight"]
-  B --> E["One private execution Issue<br/>source prefix; direct fixed-Squad assignment"]
-  E --> G0["Human G0 scope approval"]
-  G0 --> M{"external?"}
-  M -->|No| W["Minimum implementers and relevant self-tests"]
-  W --> V["Independent Leader verification"]
-  V --> G4["Deliver evidence, then human G4"]
-  M -->|Yes| X["External work; internally blocked"]
+  S["Shared Issue<br/>assign username接单Agent"] --> B["Background bridge<br/>unique mapping, read-only preflight, private mirror"]
+  B --> M{"external?"}
+  M -->|No| PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
+  M -->|Yes| E2["Exempt template intake<br/>direct fixed-Squad assignment"]
+  PI --> G0["Human G0 scope approval"]
+  E2 --> G0
+  G0 --> M2{"external?"}
+  M2 -->|No| W["Minimum implementers/self-tests → independent Leader verification"]
+  W --> G4["Deliver evidence, then human G4"]
+  M2 -->|Yes| X["External work; internally blocked"]
   X --> H["Human confirms external completion: G4"]
   G4 --> D["Same execution Issue done"]
   H --> D
@@ -28,7 +34,11 @@ In the private workspace, search the shared source identifier and open the singl
 
 ## Fewer steps
 
-The bridge creates a complete source snapshot with task-bound preflight and directly assigns that same Issue. An explicit native Bug type selects the fix route; otherwise the regular development Squad receives it. This is configured routing, not a verdict on actual required capability. The Leader blocks and identifies a concrete mismatch instead of guessing, seizing ownership or creating another Issue. Shared intake stays tool-free and silent; all public bridge messages use `/note` without model-mediated relays.
+The bridge creates one private mirror Issue carrying a complete source snapshot and task-bound preflight:
+- **Non-`external` tasks** go first to the private mirror-intake Agent (`PrivateIntake`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to fill the Issue template, derive testable ACs and assign that same Issue to the matching configured Squad (strictly respecting any `bridge_route_hint` or native Bug type).
+- **`external` tasks** skip `multica-create-issue` template formatting and go straight to the fixed Squad Leader; if `external` is added mid-flight while still in intake, `PrivateIntake` immediately hands the Issue to the fixed Squad without running internal template intake.
+
+This is configured routing/template structuring, not a verdict on actual required capability or human G0/G4. The Leader blocks and identifies a concrete mismatch instead of guessing, seizing ownership or creating another Issue. Shared intake stays tool-free and silent; all public bridge messages use `/note` without interface-parent relays.
 
 Implementers combine a brief plan, implementation and relevant self-tests in one assignment. Leader verification remains independent. Add design, Tester, Reviewer or deployment only for actual dependency/risk; explicit reviewed layers and high-risk independent gates remain mandatory. Installed rosters are capability pools. Reuse independently inspected same-scope/environment evidence and recheck only affected evidence after changes.
 
@@ -65,7 +75,7 @@ For standalone setup, install development/fix Squads first and supply validated 
 
 ```sh
 python scripts/multica-bridge/bridge.py single-setup --team-workspace '<TEAM-UUID>' --private-workspace '<PRIVATE-UUID>' --development-squad '<DEV-NAME-OR-UUID>' --fix-squad '<FIX-NAME-OR-UUID>'
-# Inspect preview, then add --setup-mode run; no interface Agent/child-intake skill
+# Inspect preview, then add --setup-mode run; provisions private mirror intake + multica-create-issue without child tasks
 ```
 
 Keep configuration, raw evidence, real workspace/task identities and recovery records in ignored `.cache/`. See [ROADMAP](../../ROADMAP.md) for validation scope and pending scenarios; templates/offline checks do not establish real business delivery or full host isolation.

@@ -1,11 +1,10 @@
 {
-  "version": 2,
+  "version": 3,
   "team_workspace_id": "TEAM_WORKSPACE_UUID",
   "private_workspace_id": "PRIVATE_WORKSPACE_UUID",
   "member_id": "TEAM_MEMBER_USER_UUID",
-  "agent_id": "PRIVATE_INTERFACE_AGENT_UUID",
-  "intake_agent_id": "SHARED_INTAKE_AGENT_UUID",
-  "intake_runtime_id": "SHARED_INTAKE_RUNTIME_UUID",
+  "private_intake_agent_id": "PRIVATE_MIRROR_INTAKE_AGENT_UUID",
+  "runtime_id": "PRIVATE_EXECUTION_RUNTIME_UUID",
   "project_id": "PRIVATE_EXECUTION_PROJECT_UUID",
   "routes": {
     "development": {

@@ -91,7 +91,8 @@ class FakeTeamCLI(FakeCLI):
         self.team, self.member, self.interface = uid(), uid(), uid()
         self.runtime, self.skill = uid(), uid()
         self.config = dict(version=3, team_workspace_id=self.team, private_workspace_id=self.workspace,
-                           member_id=self.member, runtime_id=self.runtime, label='fixture-opt-in',
+                           member_id=self.member, private_intake_agent_id=self.interface,
+                           runtime_id=self.runtime, label='fixture-opt-in',
                            routes={key: dict(squad_id=self.squads[name]['id'], leader_id=self.squads[name]['leader_id'])
                                    for key, name in (('development', 'DevSquad'), ('bug_fix', 'BugfixSquad'))})
 
@@ -107,10 +108,10 @@ class FakeTeamCLI(FakeCLI):
             return [dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace)]
         if args[:2] == ['skill', 'get']:
             return dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace,
-                        content='MULTICA_CREATE_ISSUE_INTERFACE_V1')
+                        content='MULTICA_CREATE_ISSUE_MIRROR_V1')
         if args[:2] == ['agent', 'get']:
             return dict(id=args[2], workspace_id=self.workspace, name='fixture-agent', runtime_id=self.runtime,
-                        custom_args=[], permission_mode='private', instructions='MULTICA_BRIDGE_INTERFACE_V1')
+                        custom_args=[], permission_mode='private', instructions='MULTICA_PRIVATE_INTAKE_V1')
         if args == ['workspace', 'list']:
             return [dict(id=self.workspace, name='private-fixture'), dict(id=self.team, name='team-fixture')]
         if args[:2] == ['workspace', 'get']:

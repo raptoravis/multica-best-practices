@@ -11,15 +11,15 @@
 
 本仓库的小队仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）。Squad / Agent Instructions 决定阶段、角色分工、任务状态和门禁；技能是否可用统一按名称前缀判断。正常使用 CLI、MCP、编译器和测试工具，以及遵守产品仓库的安全约束、代码规范与验证命令，不受此技能边界影响。
 
-**分别核验流程边界与实际宿主证据。** Squad Instructions 只注入 Leader，不能替代每个成员自己的边界。全部共享角色（含专职 Reviewer、可选接口 Agent）都在可复制代码块中声明同一限制；Leader 派发时也须携带该限制。缺少所需 `multica-*` skill 时报告 BLOCKED，不得自行安装技能或切换框架。
+**分别核验流程边界与实际宿主证据。** Squad Instructions 只注入 Leader，不能替代每个成员自己的边界。全部共享角色（含专职 Reviewer、可选个人区接入 Agent）都在可复制代码块中声明同一限制；Leader 派发时也须携带该限制。缺少所需 `multica-*` skill 时报告 BLOCKED，不得自行安装技能或切换框架。
 
 统一初始化中的宿主预检只读，不修改日常 Codex 配置、Agent 参数、技能开关或 daemon 状态。保留所有宿主技能；某个技能存在或启用，不等于小队调用了它，也不单独构成失败。若高优先级指令强制另启框架，报告冲突，不尝试绕过。
 
-可选桥接接口还必须绑定并调用 `multica-create-issue` 的接口子任务分支；显式桥接配置负责安装该专用包和模板，宿主只读预检只核对绑定，不代替安装或真实调用证据。它不加入默认开发 / 修复小队，也不改变下方 29 个共享技能清单。
+可选个人区镜像接入 Agent（`PrivateIntake`）还必须绑定并调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）；显式 v3 桥接配置负责安装该专用包和模板，宿主只读预检只核对绑定，不代替安装或真实调用证据。它不加入默认开发 / 修复小队，也不改变下方 29 个共享技能清单。
 
 检查范围与证据：
 
-1. 核对所选 Squad、Leader、成员及受管接口的身份、Instructions 与必需 `multica-*` 绑定。默认增量同步不能被当成精确绑定证明；预检不修改无关 Agent。
+1. 核对所选 Squad、Leader、成员及受管接入 Agent 的身份、Instructions 与必需 `multica-*` 绑定。默认增量同步不能被当成精确绑定证明；预检不修改无关 Agent。
 2. 用准确的工作区、runtime 与 daemon 身份核对归属，不按名称或 hostname 推断。本地 daemon 未运行、profile 不匹配或目标位于远程时，明确说明哪些证据尚不可见，不自行启动或切换环境。
 3. 读取 runtime 技能清单，区分完成、空清单、不支持与超时。清单覆盖的用户级技能不等于仓库、插件、内置技能及实际任务的全量清单，不据此宣布实际任务隔离通过。Codex 技能规则见[官方说明](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills)，初始化不会替用户调整这些规则。
 4. 检查角色的流程边界声明，并在实际执行后核对调用记录。将绑定检查、边界声明与实际任务证据分别报告；产出者自述、模板文本和 online 状态不能替代实际证据。G0 在实现前由人类确认范围与未决项，G4 在交付后由人类验收，初始化不代签。

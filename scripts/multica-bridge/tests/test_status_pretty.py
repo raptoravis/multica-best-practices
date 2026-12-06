@@ -51,31 +51,34 @@ sys.addaudithook(pretty_audit)
         return ("--pretty",)
 
     def use_config(self, version):
-        self.config = {k: v for k, v in self.config.items() if k not in ("routes", "squad_id")}
-        self.config["version"] = 2 if version == "v2" else 1
-        if version == "v1-squad":
-            self.config["squad_id"] = FAKE_IDS[4]
-        elif version == "v2":
+        self.config = {k: v for k, v in self.config.items() if k not in ("routes", "squad_id", "private_intake_agent_id", "runtime_id")}
+        if version == "v3":
+            self.config.pop("agent_id", None)
+            self.config["version"] = 3
+            self.config["private_intake_agent_id"] = FAKE_IDS[34]
+            self.config["runtime_id"] = FAKE_IDS[35]
             self.config["routes"] = {
                 "development": {"squad_id": FAKE_IDS[4], "leader_id": FAKE_IDS[5]},
                 "bug_fix": {"squad_id": FAKE_IDS[36], "leader_id": FAKE_IDS[37]},
             }
+        else:
+            self.config["version"] = 1
+            self.config["agent_id"] = FAKE_IDS[5]
+            if version == "v1-squad":
+                self.config["squad_id"] = FAKE_IDS[4]
         self.save_config()
 
     def state(self, phases=PHASES):
-        value = super().state(phases)
-        if self.config["version"] == 2:
-            keys = ("version", "team_workspace_id", "private_workspace_id", "member_id",
-                    "agent_id", "label", "routes")
-            value["identity"] = hashlib.sha256(json.dumps(
-                {k: self.config[k] for k in keys}, sort_keys=True).encode()).hexdigest()
-            for n, entry in enumerate(value["mappings"].values()):
-                if entry["phase"] in ("result_pending", "commented", "synced"):
-                    entry.update(route="development", child_id=FAKE_IDS[30 + n],
-                                 route_reason=SUMMARY, result_comment_id=FAKE_IDS[38])
-                if entry["phase"] in ("commented", "synced"):
-                    entry["returned_result_id"] = FAKE_IDS[39]
-        return value
+        if self.config["version"] == 3:
+            keys = {k: v for k, v in self.config.items() if k not in ("poll_seconds", "timeout_seconds", "cli_path")}
+            digest = hashlib.sha256(json.dumps(keys, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            mappings = {}
+            for n, phase in enumerate(phases):
+                mappings[FAKE_IDS[6 + n]] = dict(
+                    mirror_id=FAKE_IDS[20 + n], phase=phase,
+                    route="development", scope_digest="abc", inbound={}, outbound={})
+            return dict(version=3, identity=digest, mappings=mappings)
+        return super().state(phases)
 
     def assert_pair(self, counts, running=False):
         compact = self.execute()
@@ -98,17 +101,17 @@ sys.addaudithook(pretty_audit)
         return pretty
 
     def test_missing_state_exact_two_spaces_and_no_runtime_creation(self):
-        for version in ("v1-agent", "v1-squad", "v2"):
+        for version in ("v1-agent", "v1-squad", "v3"):
             with self.subTest(config=version):
                 self.use_config(version)
                 self.assert_pair([0] * 5)
                 self.assertFalse(self.runtime.exists())
 
-    def test_empty_each_phase_and_mixed_counts_v1_v2(self):
+    def test_empty_each_phase_and_mixed_counts_v1_v3(self):
         cases = [(), ("created",), ("assigned",), ("result_pending",),
                  ("commented",), ("synced",),
                  ("created", "created", "assigned", "result_pending", "commented", "synced", "synced")]
-        for version in ("v1-agent", "v1-squad", "v2"):
+        for version in ("v1-agent", "v1-squad", "v3"):
             self.use_config(version)
             for phases in cases:
                 with self.subTest(config=version, phases=phases):
@@ -133,15 +136,15 @@ sys.addaudithook(pretty_audit)
             self.assertEqual(result.stdout.replace(b"\r\n", b"\n"), (word + "\n").encode())
             self.assertEqual(result.stderr, b"")
 
-    def test_default_and_explicit_text_v1_v2(self):
-        for version in ("v1-agent", "v1-squad", "v2"):
+    def test_default_and_explicit_text_v1_v3(self):
+        for version in ("v1-agent", "v1-squad", "v3"):
             with self.subTest(config=version):
                 self.use_config(version)
                 self.assert_text("stopped")
 
     def test_invalid_combinations_fail_before_config_or_any_mode(self):
         modes = ["status", "dry-run", "once", "run", "start", "stop"]
-        modes += ["setup", "interface-setup", "_worker"]
+        modes += ["setup", "single-setup", "_worker"]
         self.env["PRETTY_REJECT_CONFIG_READ"] = "1"
         for mode in modes:
             for output in (None, "text", "json"):
@@ -163,12 +166,12 @@ sys.addaudithook(pretty_audit)
                 self.assertFalse(self.runtime.exists())
                 self.assertFalse(self.config_path.exists())
 
-    def test_sensitive_v2_state_is_redacted_and_repeat_queries_are_read_only(self):
-        self.use_config("v2")
+    def test_sensitive_v3_state_is_redacted_and_repeat_queries_are_read_only(self):
+        self.use_config("v3")
         value = self.state()
         entry = value["mappings"][FAKE_IDS[8]]
-        entry["result"] = SUMMARY + " " + SECRET + " " + str(self.base)
-        entry["outbound"] = {FAKE_IDS[35]: {"content": SUMMARY + SECRET}}
+        entry["final"] = {"origin_id": FAKE_IDS[38], "body": SUMMARY + " " + SECRET + " " + str(self.base)}
+        entry["outbound"] = {FAKE_IDS[35]: {"body": SUMMARY + SECRET}}
         self.save_state(value)
         digest = value["identity"]
         for _ in range(2):

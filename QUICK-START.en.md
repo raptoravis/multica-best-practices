@@ -14,21 +14,21 @@ After initialization, use the [daily-use guide](#after-setup-daily-use): indepen
 
 Unified setup creates or reuses one Multica Project in the execution workspace and attaches product repositories. Repeated `--repo` belongs to that product Project. `--project` accepts an exact title or UUID; otherwise reuse cache or the first product directory name without a trailing `.git`. Ambiguous titles, archived or stale IDs block rather than create replacement Projects.
 
-Each repository requires both its URL and actual local directory: `--repo` supplies the directory and `--repo-url` supplies a credential-free GitHub URL, paired in order when repeated. Reuse cached URLs or Git origin by default; missing URLs must be supplied and mismatches with a valid origin block setup. Attach and read back both github_repo and local_directory resources. Bind directories only to a verified same-device runtime daemon, using worktree for Git working trees and in_place otherwise; preserve existing resources/modes. Mirrors explicitly use the fixed execution Project; the interface skill creates children using the parent project_id with read-back. Team Project UUIDs are never copied across workspaces. One bridge configuration represents one product, without name-based cross-product routing.
+Each repository requires both its URL and actual local directory: `--repo` supplies the directory and `--repo-url` supplies a credential-free GitHub URL, paired in order when repeated. Reuse cached URLs or Git origin by default; missing URLs must be supplied and mismatches with a valid origin block setup. Attach and read back both github_repo and local_directory resources. Bind directories only to a verified same-device runtime daemon, using worktree for Git working trees and in_place otherwise; preserve existing resources/modes. Mirrors explicitly use the fixed execution Project (non-`external` mirrors preserve `project_id` in place during private intake dispatch); team Project UUIDs are never copied across workspaces. One bridge configuration represents one product, without name-based cross-product routing.
 
 ```sh
 python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 ```
 
-Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before adding a Project binding to an old bridge; only empty v2 mappings can be upgraded. Nonempty mappings or changed bindings require reconciliation without moving old tasks. Setup success does not establish actual model execution.
+Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before updating a Project binding on an existing v3 bridge; legacy v1/v2 configurations are never auto-migrated—retain historical tasks before configuring fresh v3 without moving old tasks. Setup success does not establish actual model execution.
 
 ## Choose a workspace mode
 
 | Mode | Where tasks are created and executed | When to use |
 | --- | --- | --- |
 | Independent workspace | Create the Issue, assign the Squad and accept delivery in one selected workspace | Work directly in a private or team workspace without cross-workspace returns |
-| Linked workspaces | Keep the source Issue in the team workspace; execute through an interface parent and execution child in the private workspace | Separate the team intake surface from the personal execution environment with controlled feedback |
+| Linked workspaces | Keep the source Issue in the team workspace; create one private mirror Issue (non-`external` formatted by `PrivateIntake` in place; no child tasks) | Separate the team intake surface from the personal execution environment with controlled feedback |
 
 Both modes install development and fix Squads; each task selects one by type. The reviewed option replaces `DevSquad` with `DevReviewSquad`. Initialization, service startup, task enrollment and human acceptance are separate steps. Each mode has one complete flowchart below; configured users continue at the daily/post-reboot entry. Replace API_URL and APP-123 with the actual endpoint and task key/UUID; append no secret after --token. Add --output-lang en to Python commands for English terminal output.
 
@@ -68,9 +68,12 @@ Start with `python multica-setup.py --mode run --no-bridge --output-lang en`, th
 flowchart TB
   SETUP["Configure v3 and both Squads; Agent intake defaults on<br/>python multica-setup.py --mode run --bridge"] --> R["Reuse authenticated online runtime<br/>Start bridging as needed, no daily setup"]
   R --> S["Assign shared Issue to username接单Agent<br/>Add external first for external implementation"]
-  S --> B["Background: preflight, create intent, unique mapping"]
-  B --> E["One private execution Issue<br/>Source prefix; direct fixed-Squad assignment"]
-  E --> G0["Human G0 scope approval"]
+  S --> B["Background: preflight, create intent, single private mirror"]
+  B --> EXT{"external?"}
+  EXT -->|No| PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
+  EXT -->|Yes| E2["Exempt template intake<br/>direct fixed-Squad assignment"]
+  PI --> G0["Human G0 scope approval"]
+  E2 --> G0
   G0 --> M{"external?"}
   M -->|No| W["Minimum implementers/self-tests → independent Leader verification"]
   W --> A["Deliver evidence → human G4<br/>On shared source or same private Issue"]
@@ -82,9 +85,9 @@ flowchart TB
 
 With a usable existing runtime, start only the bridge. Before explicitly adding `--start-daemon` for a separate native CLI daemon, complete native login for that profile. `opt-in` only sets membership and a label while preserving status; it does not directly start a model. Pending acceptance or a missing valid summary prevents completion return. See the [bridge guide](./docs/en_US/single-task-bridge.md) for the full conditions.
 
-Bridge setup installs this repository's interface-specific `multica-create-issue` package and three Issue templates, binding it only to the interface Agent rather than default development/fix Squads. The interface must invoke it for child intake/recovery; missing skill/templates mean BLOCKED. This branch uses private task-scoped credentials without host setup credentials or ordinary host intake's `--no-start`. Rerun `--mode run --bridge` to update an existing owned interface's Instructions and binding while retaining parent/child mappings.
+Bridge setup installs this repository's mirror-intake `multica-create-issue` package (`MULTICA_CREATE_ISSUE_MIRROR_V1`) and three Issue templates, binding it only to the private mirror-intake Agent (`PrivateIntake`) rather than default development/fix Squads. Non-`external` mirrors pass through `PrivateIntake` to format the template in place and assign that same Issue to the matching Squad (no interface parent or child tasks), whereas `external` tasks skip template intake directly to the fixed Squad Leader. This branch uses private task-scoped credentials without host setup credentials or ordinary host intake's `--no-start`.
 
-The interface Agent always owns the parent; only the execution child is assigned to a Squad. Fixed mappings link the source, parent and child. Public returns exclude private discussion and triage reasons. Bridging provides controlled task enrollment and feedback rather than full bidirectional workspace synchronization.
+Fixed mappings link the source and single private mirror. Public returns exclude private discussion and triage reasons. Bridging provides controlled task enrollment and feedback rather than full bidirectional workspace synchronization.
 
 ## Optional shared Agent intake (default on)
 
@@ -98,7 +101,7 @@ python multica-setup.py --mode run --bridge --agent-intake --output-lang en
 python multica-setup.py --mode run --bridge --no-agent-intake --output-lang en
 ```
 
-New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>接单Agent`, for example `raptoravis接单Agent`. Assign active shared Issues directly without `hand-off`; add `external` before assignment for initial external work. Preserve the private interface/Squads/Project, G0/G4 and configured-member-only reply forwarding.
+New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>接单Agent`, for example `raptoravis接单Agent`. Assign active shared Issues directly without `hand-off`; add `external` before assignment for initial external work. Preserve the private mirror intake/Squads/Project, G0/G4 and configured-member-only reply forwarding.
 
 Repeated setup reuses managed identities and unchanged config/bindings. Match shared runtime by daemon/provider or exact --intake-runtime. One private source-prefixed execution Issue replaces interface parents/children, retaining independent verification, human G0/G4 and idempotent recovery. See [single-task guidance](./docs/en_US/single-task-bridge.md).
 

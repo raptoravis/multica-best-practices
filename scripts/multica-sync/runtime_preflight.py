@@ -158,7 +158,7 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
                     or agent.get('runtime_id') != runtime):
                 result['identity_mismatches'] += 1
                 continue
-            if agent_id == interface_id and 'MULTICA_BRIDGE_INTERFACE_V1' not in (agent.get('instructions') or ''):
+            if agent_id == interface_id and 'MULTICA_PRIVATE_INTAKE_V1' not in (agent.get('instructions') or ''):
                 result['identity_mismatches'] += 1
                 continue
             result['role_count'] += 1
@@ -167,7 +167,7 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
             result['missing_boundaries'] += not boundary(agent.get('instructions'))
             result['instruction_conflicts'] += declared_conflict(agent.get('instructions'))
             spec = agent_specs.get(agent.get('name'))
-            stem = spec.get('stem') if spec else 'interface' if agent_id == interface_id else 'unknown-selected-role'
+            stem = spec.get('stem') if spec else 'private-intake' if agent_id == interface_id else 'unknown-selected-role'
             stem = stem if isinstance(stem, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', stem) else 'selected-role'
             if spec is None and agent_id != interface_id:
                 result['missing_skills'] += 1  # Unknown selected role cannot claim required bindings.

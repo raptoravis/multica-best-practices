@@ -3,15 +3,19 @@ def run(w):
     import setup_wizard as sw
     api,c=w.bridge_config(required=True)
     import intake_agent
+    import mirror_intake_skill
+    import private_intake
     w.connection();cli=sw.CLI(sw.native_cli(w.args.cli_path or c.get('cli_path')),w.env)
     cached=w.cache();runtime=api.runtime_path(w.bridge_path)
+    language=w.args.language or cached.get('language','zh_CN')
     command=[w.python,w.bridge_script,'single-setup','--config',w.bridge_path,
              '--team-workspace',c['team_workspace_id'],'--private-workspace',c['private_workspace_id'],
              '--member',c['member_id'],'--runtime',c['runtime_id'],
+             '--private-intake-agent',c['private_intake_agent_id'],
              '--development-squad',c['routes']['development']['squad_id'],
              '--fix-squad',c['routes']['bug_fix']['squad_id'],'--label',c['label'],
              '--poll-seconds',str(c['poll_seconds']),'--cli-path',cli.path,
-             '--language',w.args.language or cached.get('language','zh_CN')]
+             '--language',language]
     enabled=w.args.agent_intake if w.args.agent_intake is not None else bool(c.get('intake_agent_id'))
     command+=['--agent-intake' if enabled else '--no-agent-intake']
     if enabled:command+=['--intake-runtime',w.args.intake_runtime or c.get('intake_runtime_id')]
@@ -26,11 +30,18 @@ def run(w):
                     or receipt['phase'] not in ('prepared','complete')):
         raise sw.SetupError('Invalid refresh receipt; existing files retained.')
     same=enabled==bool(c.get('intake_agent_id')) and cli.path==c.get('cli_path')
+    if same:
+        private_actor=cli.call(c['private_workspace_id'],['agent','get',c['private_intake_agent_id']])
+        runtime_record=sw.select(sw.records(cli.call(c['private_workspace_id'],['runtime','list'])),c['runtime_id'],'Runtime')
+        desired_args=list(api.CODEX_ARGS) if runtime_record.get('provider')=='codex' else []
+        same=(private_actor.get('instructions')==private_intake.template_instructions(language,api)
+              and api.arguments(private_actor.get('custom_args'))==desired_args
+              and mirror_intake_skill.matches(cli,c['private_workspace_id'],language,c['private_intake_agent_id'],api))
     if enabled and same:
         actor=cli.call(c['team_workspace_id'],['agent','get',c['intake_agent_id']])
         profile=cli.call(c['team_workspace_id'],['user','profile','get'])
         same=(actor.get('name')==intake_agent.name_for(profile,c['member_id'],api)
-              and actor.get('instructions')==intake_agent.instructions(w.args.language or cached.get('language','zh_CN'),c,api)
+              and actor.get('instructions')==intake_agent.instructions(language,c,api)
               and w.args.intake_runtime in (None,c['intake_runtime_id']))
     if same:
         api.Bridge(c,runtime,cli).validate()

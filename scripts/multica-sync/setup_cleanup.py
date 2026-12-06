@@ -109,19 +109,27 @@ Standalone sync/bridge calls do not enroll resources into setup ownership.
     yield finish
 
 
-def recover_owned_agent(record, workspace):
+def recover_owned_resource(kind, record, workspace):
     """Finish an uncertain create only after the caller verifies managed identity/binding."""
     if os.environ.get('MULTICA_SETUP_TRACK_CREATES') != '1':
         return
     journal = Journal(Path(__file__).resolve().parents[2])
-    matches = [x for x in journal.data['resources'] if x['status'] == 'pending' and x['kind'] == 'agent'
+    matches = [x for x in journal.data['resources'] if x['status'] == 'pending' and x['kind'] == kind
                and x['workspace_id'] == workspace and x['api_url'] == os.environ.get('MULTICA_API_URL', '').rstrip('/')
                and x['name'] == record.get('name')]
     if len(matches) > 1:
-        raise helpers().SetupError('Ambiguous pending Agent creation receipts; no recovery was guessed.')
+        raise helpers().SetupError(f'Ambiguous pending {kind.capitalize()} creation receipts; no recovery was guessed.')
     if matches:
         matches[0].update(id=helpers().uid(record.get('id')), status='created')
         journal.save()
+
+
+def recover_owned_agent(record, workspace):
+    recover_owned_resource('agent', record, workspace)
+
+
+def recover_owned_skill(record, workspace):
+    recover_owned_resource('skill', record, workspace)
 
 
 def confirm(wizard):
@@ -331,7 +339,7 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
         if record is None:
             continue
         text = record.get('instructions') or ''
-        if 'MULTICA_BRIDGE_INTERFACE_V1' in text:
+        if 'MULTICA_PRIVATE_INTAKE_V1' in text:
             agents[record['id']] = record
             bindings[record['id']] = api.records(wizard.cli.call(workspace, ['agent', 'skills', 'list', record['id']]))
             add('agent', record)
@@ -400,7 +408,7 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
         content = record.get('content') or ''
         declared = re.search(r'^name:\s*[\'\"]?([a-z0-9-]+)', content, re.MULTILINE)
         heading = re.search(r'^# .+', content, re.MULTILINE)
-        managed = name == 'multica-create-issue' and 'MULTICA_CREATE_ISSUE_INTERFACE_V1' in content
+        managed = name == 'multica-create-issue' and 'MULTICA_CREATE_ISSUE_MIRROR_V1' in content
         matches = (declared and declared.group(1) == name and heading
                    and (name in attached or heading.group(0).strip() in headings.get(name, set())))
         if managed or matches:

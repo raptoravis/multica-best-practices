@@ -67,7 +67,7 @@ Issue → human G0 → plan / implementation / self-test → Leader verification
    .agents/skills/  Host setup and Issue intake (experimental; outside shared Squad skills)
    templates/  ⭐ Start here: all copy-ready config
    ├── zh_CN/              Chinese templates (default; copy the whole subdir)
-   │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-interface / bridge-intake roles)
+   │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-private-intake / bridge-intake roles)
    │   ├── skills/           Shared Skills (29, grouped by role: architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester; see skills/README.md for the four-layer model)
    │   └── squad/            Squad starters
    │       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
@@ -80,7 +80,7 @@ Issue → human G0 → plan / implementation / self-test → Leader verification
    scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
    ├── multica-login.py   Standalone CLI login helper
    ├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
-   ├── multica-bridge/     Python interface setup, bridge lifecycle and public feedback
+   ├── multica-bridge/     Python v3 single-task bridge, private mirror intake and public feedback
    └── tests/              Isolated native-CLI / real-terminal cold setup and repeat acceptance
    ```
 
@@ -245,7 +245,7 @@ Bind required skills for selected roles; see the [complete inventory](./template
 
 Create a Squad and copy `templates/en_US/squad/software-development/squad.md` into the Squad Instructions (use `software-development-reviewed/squad.md` for optional dedicated review).
 
-The bridge interface must invoke the dedicated `multica-create-issue` branch for private execution children; bridge setup installs/binds it only to the interface Agent. Host intake and child dispatch retain separate credentials/startup semantics; see [QUICK-START](./QUICK-START.en.md#linked-workspaces-from-setup-to-daily-use).
+For non-`external` v3 bridge mirrors, the private intake Agent invokes the dedicated `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to format and assign that same Issue to the Squad (without child tasks); `external` tasks skip it straight to the Squad. Host intake and bridge mirror intake retain separate credentials/startup semantics; see [QUICK-START](./QUICK-START.en.md#linked-workspaces-from-setup-to-daily-use).
 
 ### Step 4 — Create the Issue
 

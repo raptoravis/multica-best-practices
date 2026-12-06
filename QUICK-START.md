@@ -14,21 +14,21 @@
 
 统一 setup 会在执行工作区创建或复用一个 Multica Project，并关联产品仓库；多个 `--repo` 归入同一产品 Project。`--project` 接受精确名称或 UUID，省略时优先缓存，否则使用首个产品目录名（去掉末尾 `.git`）。同名歧义、归档或失效 ID 会阻塞，不自动创建替代项目。
 
-每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project；接口 skill 用父任务 `project_id` 创建子任务并回读，源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
+每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project（非 `external` 镜像由个人区接入 Agent 原位保留 `project_id` 并派发固定小队），源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
 
 ```sh
 python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 ```
 
-`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有桥接增加 Project 绑定前先停止桥接；只有没有映射的旧 v2 配置可升级，非空映射或不同绑定需人工核对，不自动移动旧任务。初始化成功不代表实际模型执行通过。
+`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有 v3 桥接调整 Project 绑定前先停止桥接；v1/v2 旧配置不自动升级迁移，须保留历史任务后再配置新的 v3，不自动移动旧任务。初始化成功不代表实际模型执行通过。
 
 ## 先选工作区模式
 
 | 模式 | 任务在哪创建与执行 | 适用情况 |
 | --- | --- | --- |
 | 独立工作区 | 在同一个选定工作区创建 Issue、分配小队并验收 | 直接在个人或团队工作区完成任务，无需跨区回传 |
-| 关联工作区 | 团队区保留源 Issue，个人区通过接口父任务与执行子任务完成工作 | 团队协作入口与个人执行环境分开，需要受控回传 |
+| 关联工作区 | 团队区保留源 Issue，个人区只创建唯一镜像 Issue（非 `external` 经 `PrivateIntake` 整理模板，均无子任务） | 团队协作入口与个人执行环境分开，需要受控回传 |
 
 两种模式都建立开发队与修复队，任务按类型选择其中一队；选择评审版时，开发队由 `DevSquad` 换为 `DevReviewSquad`。初始化、启动服务、接入任务和人工验收是不同步骤。 下方每种模式只保留一张完整流程图；已设置用户从“日常 / 重启后入口”继续。图中的 `API_URL` 和 `APP-123` 分别替换为实际 API 地址、任务 key / UUID，`--token` 后不追加密钥。
 
@@ -68,9 +68,12 @@ flowchart TB
 flowchart TB
   SETUP["配置 v3 与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
   R --> S["共享 Issue 指派 用户名接单Agent<br/>外部实施先加 external"]
-  S --> B["后台：预检、创建意图和唯一映射"]
-  B --> E["个人区一张执行任务<br/>共享源编号前缀；直接分配固定小队"]
-  E --> G0["人类 G0 范围批准"]
+  S --> B["后台：预检、创建意图与唯一个人区镜像"]
+  B --> EXT{"external？"}
+  EXT -->|否| PI["个人区 PrivateIntake<br/>multica-create-issue 原位整理模板 → 派发固定小队"]
+  EXT -->|是| E2["免建单整理<br/>直接分配固定小队"]
+  PI --> G0["人类 G0 范围批准"]
+  E2 --> G0
   G0 --> M{"external？"}
   M -->|否| W["最少实现者实施/自测 → Leader 独立核验"]
   W --> A["交付证据 → 人类 G4<br/>可在共享源或同一个人任务确认"]
@@ -82,9 +85,9 @@ flowchart TB
 
 已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 
-桥接配置会从本库安装 `multica-create-issue` 的接口专用包及三份 Issue 模板，仅绑定接口 Agent，不加入默认开发 / 修复小队。接口必须调用该 skill 处理子任务建单与恢复；缺技能或模板时 BLOCKED。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。已有受管接口通过重新运行 `--mode run --bridge` 更新指令与绑定，原父子映射不迁移。
+桥接配置会从本库安装 `multica-create-issue` 的镜像接入包（`MULTICA_CREATE_ISSUE_MIRROR_V1`）及三份 Issue 模板，仅绑定个人区接入 Agent（`PrivateIntake`），不加入默认开发 / 修复小队。非 `external` 镜像任务先交给该接入 Agent 调用 `multica-create-issue` 原位整理模板并精确派发固定小队（无接口父镜像或子任务）；`external` 任务免除模板整理直接分配固定小队。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。
 
-父任务始终由接口 Agent 持有，只有执行子任务分配给小队。源任务与父 / 子任务通过固定映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
+源任务与个人区唯一镜像通过后台映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
 
 ## 可选共享区 Agent 接单（默认开启）
 
@@ -100,7 +103,7 @@ python multica-setup.py --mode run --bridge --no-agent-intake
 
 新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
 
-重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 --intake-runtime。个人区只有一张带共享源编号前缀的执行任务，无接口父镜像或子任务；保持独立核验、人类 G0/G4 和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
+重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 `--intake-runtime`。个人区只有一张带共享源编号前缀的镜像执行任务，无接口父镜像或子任务；保持独立核验、人类 G0/G4 和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
 
 ### 只修改旧桥接接单方式
 

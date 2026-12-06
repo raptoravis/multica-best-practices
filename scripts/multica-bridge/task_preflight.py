@@ -32,8 +32,8 @@ def collect(config, source, cli):
                                'G4':'AFTER_DELIVERY_HUMAN_ACCEPTANCE_REQUIRED'},
                   higher_priority_host_instructions='ACTUAL_TASK_CONTEXT_CHECK_REQUIRED')
     try:
-        interface = cli.call(workspace, ['agent','get',config['agent_id']]) if config.get('agent_id') else None
-        runtime_id = config.get('runtime_id') or config.get('interface_runtime_id') or interface.get('runtime_id')
+        private_actor = cli.call(workspace, ['agent', 'get', config['private_intake_agent_id']]) if config.get('private_intake_agent_id') else None
+        runtime_id = config.get('runtime_id') or (private_actor or {}).get('runtime_id')
         report['runtime_id'] = bridge.uid(runtime_id)
         runtimes = cli.call(workspace, ['runtime','list'])
         if not isinstance(runtimes,list):
@@ -51,7 +51,7 @@ def collect(config, source, cli):
         catalog_path = Path(__file__).resolve().parent.parent/'multica-sync/squad-bootstrap.example.json'
         specs = json.loads(catalog_path.read_text(encoding='utf-8-sig'))['agents']
         by_name = {x.get('name') or x['stem']:x for x in specs}
-        actors = {config['agent_id']:interface} if interface else {}
+        actors = {config['private_intake_agent_id']: private_actor} if private_actor else {}
         for route in config['routes'].values():
             squad = cli.call(workspace,['squad','get',route['squad_id']])
             if (squad.get('id')!=route['squad_id'] or squad.get('workspace_id')!=workspace
@@ -75,9 +75,9 @@ def collect(config, source, cli):
                 raise ValueError()
             available={x.get('name') for x in bindings if x.get('enabled') is not False}
             spec=by_name.get(actor.get('name'))
-            required=['multica-create-issue'] if identifier==config.get('agent_id') else spec.get('skills',[]) if spec else None
+            required = ['multica-create-issue'] if identifier == config.get('private_intake_agent_id') else spec.get('skills', []) if spec else None
             facts.append(dict(agent_id=identifier, runtime_id=actor['runtime_id'],
-                role='interface' if identifier==config.get('agent_id') else spec['stem'] if spec else 'UNMAPPED_ROLE',
+                role='private_intake' if identifier == config.get('private_intake_agent_id') else spec['stem'] if spec else 'UNMAPPED_ROLE',
                 required_bindings=required, missing_skills=sorted(set(required or [])-available),
                 boundary_declared=rp.boundary(actor.get('instructions')),
                 instruction_conflict_observed=rp.declared_conflict(actor.get('instructions')),
@@ -96,7 +96,7 @@ def collect(config, source, cli):
     except Exception:
         # Never include native diagnostics, instruction text, paths or credentials in a snapshot.
         report['status']='UNAVAILABLE'
-        report.setdefault('runtime_id',config.get('interface_runtime_id'))
+        report.setdefault('runtime_id', config.get('runtime_id'))
         report.setdefault('roles',{'status':'UNOBSERVED','details':[]})
         report.setdefault('inventory',{'status':'UNOBSERVED','actual_task':'UNOBSERVED'})
     report['evidence_id']=digest(report)

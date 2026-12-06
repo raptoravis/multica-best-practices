@@ -1194,7 +1194,7 @@ class Wizard:
                         raise SetupError('Required Starter Squad name is ambiguous; interface preview stopped.')
                     missing_squads = missing_squads or not matches
             if missing_squads:
-                self.console.say('计划：run 创建两个必需小队后配置单任务桥接，无私有接口 Agent。未写入。', 'Planned: configure single-task bridging after both Squads, without a private interface Agent. No writes.')
+                self.console.say('计划：run 创建两个必需小队后配置单任务桥接（含个人区镜像接入 Agent 与 multica-create-issue，无子任务）。未写入。', 'Planned: configure single-task bridging after both Squads (with private mirror-intake Agent and multica-create-issue, without child tasks). No writes.')
             else:
                 run_child(interface_command + ['--setup-mode', mode], env=self.env, timeout=600,
                           operation='single-task bridge preview' if mode == 'dry-run' else 'single-task bridge configuration')
@@ -1202,7 +1202,7 @@ class Wizard:
         interface_id = None
         if bridge and mode == 'run':
             _, current_config = self.bridge_config()
-            interface_id = None
+            interface_id = (current_config or {}).get('private_intake_agent_id')
         report = runtime_preflight.collect(
             MulticaClient(url, token=self.env['MULTICA_API_TOKEN'], timeout=5), self.cli.call,
             workspace, runtime, {names[key]: STARTER_STEMS[key] for key in selected_starters},
@@ -1295,7 +1295,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--agent', choices=('codex',), help=t('兼容选项，无需额外指定。建队自动为目标 Codex Agent 写入 custom_args 并回读；保留已有非空参数，不遍历其他 Agent，不切换 runtime。', 'Compatibility option; no longer required. Bootstrap sets and reads back target Codex custom_args automatically, preserves nonempty arguments and never sweeps unrelated Agents or switches runtimes.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
-    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v3 单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建私有接口或父子任务。', 'Configure v3 single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, private interface or parent/child tasks.'))
+    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v3 单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure v3 single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))
     group.add_argument('--no-bridge', dest='bridge', action='store_false', help=t('覆盖缓存 true，关闭本次桥接；保留已有配置。', 'Disable bridging, overriding cached true; retain existing configuration.'))
     result.set_defaults(bridge=None)
     intake = result.add_mutually_exclusive_group()

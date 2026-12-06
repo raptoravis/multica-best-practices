@@ -13,12 +13,12 @@ from test_status_json import SCRIPT, StatusFixture
 class PythonModeCaseTests(StatusFixture, unittest.TestCase):
     def test_direct_python_mode_setup_mode_language_output_still_case_sensitive(self):
         cases = []
-        for mode in ("Status", "STATUS", "DRY-RUN", "RUN", "INTERFACE-SETUP"):
+        for mode in ("Status", "STATUS", "DRY-RUN", "RUN", "SINGLE-SETUP"):
             cases.append(([mode], b"mode"))
         for mode in ("DRY-RUN", "RUN"):
-            cases.append((["interface-setup", "--setup-mode", mode], b"--setup-mode"))
+            cases.append((["single-setup", "--setup-mode", mode], b"--setup-mode"))
         for language in ("zh_cn", "ZH_CN", "ZH_cn", "en_us", "EN_US", "En_uS"):
-            cases.append((["interface-setup", "--language", language], b"--language"))
+            cases.append((["single-setup", "--language", language], b"--language"))
         cases.append((["status", "--output", "JSON"], b"--output"))
         before = self.fingerprint(self.config_path)
         for options, parameter in cases:

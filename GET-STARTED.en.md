@@ -100,7 +100,7 @@ Run from the template-library root and replace APP-123 with its actual key/UUID.
 
 ## 4. Describe a requirement and create the task
 
-In linked mode the interface Agent also uses `multica-create-issue`, through its portable task-scoped child branch installed by bridge setup. It structures or recovers one child and dispatches the fixed Squad without host credentials or the ordinary host helper. Default no-start assignment below applies to ordinary host intake.
+In linked mode, non-`external` private mirror Issues route through the managed `PrivateIntake` Agent using the portable `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR_V1`) installed by bridge setup: it structures that SAME mirror Issue in place and assigns it to the fixed Squad without child tasks, while `external` tasks bypass it straight to the Squad. It runs without host credentials or the ordinary host helper; default no-start assignment below applies to ordinary host intake.
 
 After setup, send this in your Agent conversation in the template repository:
 
@@ -112,4 +112,4 @@ Choose the appropriate Issue template and ask only for decisions I must make.
 
 The Agent selects the regular/reviewed development or Bug template, reads existing product context, organizes scope and testable acceptance, creates a real Issue and verifies assignment. It reuses workspace, Squad and language selections; ambiguities require only meaningful names or essential business decisions, not JSON or UUIDs. Add “draft only, do not create” when you only want a draft.
 
-By default it creates in this product's private execution workspace and assigns the Squad without directly starting a model; humans still confirm G0/G4. Explicit team intake creates a source task and opts it into existing bridging, reporting source enrollment separately from execution-child assignment. Failed assignment or lost creation responses recover the original request rather than creating duplicates. This skill remains experimental; see [ROADMAP](./ROADMAP.md) for real creation validation.
+By default it creates in this product's private execution workspace and assigns the Squad without directly starting a model; humans still confirm G0/G4. Explicit team intake creates a source task and opts it into existing bridging, reporting source enrollment separately from private mirror intake/dispatch. Failed assignment or lost creation responses recover the original request rather than creating duplicates. This skill remains experimental; see [ROADMAP](./ROADMAP.md) for real creation validation.

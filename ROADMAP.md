@@ -29,10 +29,10 @@
 ```text
 Shared templates
 ├── 29 Skills / language (host skills excluded)
-├── 15 Squad roles + optional bridge-interface / bridge-intake / language
+├── 15 Squad roles + optional bridge-private-intake / bridge-intake / language
 ├── 3 Starters, each with squad.md / issue.md / README.md
 └── 2 experimental host skills: multica-setup / multica-create-issue
-    (create-issue also has an opt-in portable interface branch)
+    (create-issue also has a mirror-intake branch for non-external v3 mirrors)
 ```
 
 | Starter | 默认小队名 / Default Squad | 角色数（含 Leader）/ Roles including Leader |
@@ -75,7 +75,7 @@ Shared templates
 
 - [ ] 真实个人执行区验证 `multica-setup` 的 `cleanup` / `cleancache`：新建归属、旧资源候选恢复、无关引用保护、归档 / 删除回读与失败恢复，以及本地凭据 / 配置重置、桥接映射转存与首次配置重入。已提供自动核验、进程锁保护和隔离测试；离线与原生 CLI 隔离 API 证据不替代真实工作区验收 / validate cleanup/cleancache in a real private workspace, including creation/legacy candidate recovery, unrelated-reference protection, archive/delete read-back and failure recovery, local credential/config reset, bridge mapping archival and fresh setup reentry; automatic corroboration, process locks and isolated tests do not establish live acceptance
 
-- [ ] 验证接口 Agent 实际调用 `multica-create-issue` 子任务分支的开发 / 修复两路：模板正文、创建结果未知恢复、唯一子任务、固定路由与 G0/G4；离线安装、绑定、预检和协议检查不替代真实模型调用证据 / validate live development/fix runs invoking the interface child-intake branch, including templates, uncertain creation recovery, uniqueness, fixed routes and human gates; offline provisioning/binding/preflight/protocol checks do not establish actual model invocation
+- [ ] 验证个人区接入 Agent 实际调用 `multica-create-issue` 镜像接入分支（非 `external` 模板整理、原位更新、固定路由与 `external` 免建直通）的开发 / 修复两路与 G0/G4；离线安装、绑定、预检和协议检查不替代真实模型调用证据 / validate live development/fix runs invoking the private mirror-intake branch for non-`external` formatting/in-place dispatch and `external` exemption with human gates; offline provisioning/binding/preflight/protocol checks do not establish actual model invocation
 
 
 已勾选条目保留交付当时的范围与测试数量，不表示当前总量；现状以上方状态表及最新检查为准。/ Completed items retain their delivery-time scope and test counts, not current totals; use the state table above and current checks for present behavior.

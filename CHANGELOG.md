@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.100 - 2026-12-06 · 清理子任务分流与 v3 个人区镜像接入 / Remove child-task intake and route non-external v3 mirrors through multica-create-issue
+
+### Removed / 移除
+
+- 彻底移除 v2 `BridgeInterface` 接口父镜像、创建执行子任务分支（`interface-child` / `MULTICA_CREATE_ISSUE_INTERFACE_V1`）、`interface-setup`、`bridge_configure.py`、`config_transition.py` 及对应模板与旧测试，仅保留 v3 单任务模型。/ Remove v2 `BridgeInterface` parent mirrors, the `interface-child` (`MULTICA_CREATE_ISSUE_INTERFACE_V1`) branch, `interface-setup`, `bridge_configure.py`, `config_transition.py`, their templates and v2 interface tests, retaining only the v3 single-task model.
+
+### Changed / 变更
+
+- 在 v3 单任务桥接中新增个人区镜像接入 Agent（`PrivateIntake` / `MULTICA_PRIVATE_INTAKE_V1`）与 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）：非 `external` 共享 Issue 同步到个人区后先交给 `PrivateIntake` 原位整理模板正文（完整保留头部标记、绑定 JSON 与只读预检）并精确派发固定开发/修复 Squad，不新建子任务或第二张 Issue；`external` 任务免除模板整理直通固定小队 Leader，中途加 `external` 亦立即跳过模板整理转交小队。/ Add private mirror intake (`PrivateIntake` / `MULTICA_PRIVATE_INTAKE_V1`) and the portable `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to v3 single-task bridging: non-`external` mirrors pass through `PrivateIntake` to format the template in place (preserving the header marker, binding JSON and read-only preflight) and assign that SAME mirror Issue to the fixed Squad without child tasks, while `external` tasks bypass template intake directly to the fixed Squad Leader (including mid-flight opt-in).
+- 同步更新 `single_task.py`、`single_setup.py`、`task_preflight.py`、`setup_cleanup.py`、`runtime_preflight.py`、`single_configure.py`、双语文档与离线回归测试。/ Align `single_task.py`, `single_setup.py`, `task_preflight.py`, `setup_cleanup.py`, `runtime_preflight.py`, `single_configure.py`, bilingual guides and offline regression tests.
+
 ## v0.0.99 - 2026-12-06 · 单任务桥接与真实门禁引用 / Single-task bridging with real gate references
 
 ### Changed / 变更

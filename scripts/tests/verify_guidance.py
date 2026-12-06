@@ -344,8 +344,8 @@ def verify_case(folder, cli, language, output_filter=None):
             recovery = printed_command(missing, 'run', language, bridge=True)
             require(recovery == bridge_args, 'Missing-team recovery changed the printed bridge intent.')
             selected = run(STAGES[4], fixed(['--mode', 'dry-run', '--bridge', '--team-workspace', 'audit-team']), readonly=True)
-            require(('v2 interface preview' if language == 'en' else 'v2 接口预览') in selected,
-                    'Selected-team preview omitted the interface plan.')
+            require(('single-task bridge preview' if language == 'en' else '单任务桥接预览完成') in selected,
+                    'Selected-team preview omitted the single-task bridge plan.')
             existing = json.loads(json.dumps(api.data))
             settings = (root / '.cache/config.local.json').read_bytes()
             product_files = fingerprint(product)
@@ -362,8 +362,8 @@ def verify_case(folder, cli, language, output_filter=None):
                     product_files == fingerprint(product),
                     'Bridge setup failed to reuse roles, skills and both Squads.')
             cached_bridge = run(STAGES[6], fixed(['--mode', 'dry-run']), readonly=True)
-            require(('v2 interface preview' if language == 'en' else 'v2 接口预览') in cached_bridge,
-                    'Cached preview lost the bridge interface plan.')
+            require(('single-task bridge preview' if language == 'en' else '单任务桥接预览完成') in cached_bridge,
+                    'Cached preview lost the single-task bridge plan.')
             stopped = run(STAGES[7], fixed(['--mode', 'status']), readonly=True)
             require(('Bridge: stopped' if language == 'en' else '桥接: 已停止') in stopped,
                     'Actual local bridge status was not stopped.')
@@ -395,14 +395,14 @@ def verify_case(folder, cli, language, output_filter=None):
             preview = guard([sys.executable, root / 'scripts/multica-bridge/bridge.py', 'dry-run',
                              '--config', root / '.cache/bridge.local.json', '--cli-path', cli],
                             env=dict(env, MULTICA_TOKEN=fixture.TOKEN, MULTICA_API_TOKEN=fixture.TOKEN))
-            require('would create an unassigned fixed-interface parent' in preview,
-                    'Bridge dry-run did not find the eligible source/fixed interface parent.')
+            require('Dry-run: one private mirror Issue' in preview and 'no child tasks' in preview,
+                    'Bridge dry-run did not find the eligible source/private mirror plan.')
             require(fixture.TOKEN not in preview, 'Fixture credential appeared in bridge output.')
             require(before == snapshot(root, product, api) and api.counts()['writes'] == writes,
                     'Bridge dry-run changed files, configuration or API state.')
             rows.append(dict(name=stage, exit=0, prompts=[], api_write_delta=0,
                              state_sha256=state_digest(before), eligible_source_found=True,
-                             would_create_fixed_interface_parent=True))
+                             would_create_private_mirror=True))
             require(api.counts()['external_attempts'] == 0 and
                     not any(request.get('unsupported') or not request['authorized'] for request in api.requests),
                     'Unexpected endpoint or authentication failure during replay.')

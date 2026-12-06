@@ -67,7 +67,7 @@ multica-setup.py  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
 .agents/skills/  宿主设置与需求建单（实验性；不属于小队共享技能）
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
-│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface / bridge-intake 入口角色）
+│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-private-intake / bridge-intake 入口角色）
 │   ├── skills/           共享 Skill（29 个，按角色分组：architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester；四层模型详见 skills/README.md）
 │   └── squad/            小队 Starter
 │       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
@@ -80,7 +80,7 @@ docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 
 scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建小队 / 建智能体 / 导入并绑定 skills）
 ├── multica-login.py   独立 CLI 登录辅助
 ├── multica-sync/       Python 建队 / 项目初始化辅助；详见 scripts/multica-sync/README.md
-├── multica-bridge/     Python 接口配置、桥接生命周期与公开回传
+├── multica-bridge/     Python v3 单任务桥接、个人区镜像接入与公开回传
 └── tests/              原生 CLI / 真实终端的隔离首次配置与重复运行验收
 ```
 
@@ -244,7 +244,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 
 创建 Squad，把 `templates/zh_CN/squad/software-development/squad.md` 复制到 Squad Instructions（可选专职评审版使用 `software-development-reviewed/squad.md`）。
 
-桥接接口创建个人区执行子任务时必须调用 `multica-create-issue` 的专用分支；桥接初始化安装并仅绑定接口 Agent。普通宿主建单和子任务派发的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
+v3 桥接中的个人区接入 Agent 处理非 `external` 镜像任务时，会调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板并派发固定小队（不创建子任务）；`external` 任务免除该步骤直通固定小队。普通宿主建单和镜像接入的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
 
 ### Step 4 — 创建 Issue
 

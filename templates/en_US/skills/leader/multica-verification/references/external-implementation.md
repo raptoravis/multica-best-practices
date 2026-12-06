@@ -6,11 +6,11 @@ This branch hands the entire execution Issue to the user's chosen external workf
 
 ## Trigger and handoff
 
-- Exact label `external` selects this Issue's `external` mode, retaining enrollment: member + `hand-off` when selected, or fixed intake-Agent assignment without `hand-off` when enabled. The interface may forward the source-label request without cross-workspace label UUIDs. Hashes, links or completion text never switch an ordinary internal task's mode.
+- Exact label `external` selects this Issue's `external` mode, retaining enrollment: member + `hand-off` when selected, or fixed intake-Agent assignment without `hand-off` when enabled. The bridge may forward the source-label request without cross-workspace label UUIDs. Hashes, links or completion text never switch an ordinary internal task's mode.
 - Human G0 approves scope/ACs; cite applicable approval without repeating it for handoff. The user copies the original requirement into an external workflow. If needed, the Leader supplies only a copyable goal/scope/AC/reference summary, without another planning stage, private identities, credentials or bridge configuration.
-- Stop/reconcile prior internal assignments first. Keep the parent, single execution child, Project, development/fix route and Squad/Leader ownership; never implement internally and externally at once. Default external Owner to the task owner; no PR/branch/revision/technical form is required.
+- Stop/reconcile prior internal assignments first. Keep the single execution Issue, Project, development/fix route and Squad/Leader ownership; never implement internally and externally at once. Default external Owner to the task owner; no PR/branch/revision/technical form is required.
 - Implementation, testing, commit, push, merge and deployment belong to the user/external workflow under their repository rules and actual authorization. Multica neither performs nor establishes those operations. Missing PR/hash/repository access/test/deployment environments must not block human completion confirmation in this branch.
-- Set the child `blocked` and end the model run without model/artifact polling. Removing the label does not resume internal work. Humans explicitly revoke/change scope with retained history.
+- Set the execution Issue `blocked` and end the model run without model/artifact polling. Removing the label does not resume internal work. Humans explicitly revoke/change scope with retained history.
 
 ## User actions: copy the requirement and return to confirm completion
 
@@ -18,16 +18,16 @@ This branch hands the entire execution Issue to the user's chosen external workf
 | --- | --- |
 | Add `external` and copy the requirement to an external workflow | Wait `blocked` after G0 |
 | “External work is ongoing” or “Please keep changing: ...” | Keep waiting; changes stay external without internal dispatch |
-| Owner explicitly says “External work is complete” or “This task is complete externally; close it” | This comment is G4; no separate acceptance reply. Record it and complete the original child |
+| Owner explicitly says “External work is complete” or “This task is complete externally; close it” | This comment is G4; no separate acceptance reply. Record it and complete the original execution Issue |
 | Optionally include a commit hash, PR or other note | Store verbatim as an optional reference without requiring, fetching or verifying it |
 
 No attachment, hash, URL, special prefix or second acceptance round is required. One comment may both confirm completion and include an optional commit; a commit alone is not the human decision. “Delivery awaiting acceptance”, “PR submitted” or a bare commit without task-completion confirmation leaves the task unfinished; never infer G4.
 
-Require an explicit whole-task completion decision from the task owner/authorized human. Ask only for actual ambiguity or remaining scope. “Received”, “OK”, “continue”, examples/quotes, external Agent claims and tool termination are not human confirmation. Bridge's outer quotation is only transport; still recognize the verified member's actual reply. Shared input remains limited to the configured member and goes to the same interface/Leader without private-task operation by the user. New approved scope alone returns to G0.
+Require an explicit whole-task completion decision from the task owner/authorized human. Ask only for actual ambiguity or remaining scope. “Received”, “OK”, “continue”, examples/quotes, external Agent claims and tool termination are not human confirmation. Bridge's outer quotation is only transport; still recognize the verified member's actual reply. Shared input remains limited to the configured member and goes to the same execution Issue/Leader without private-task operation by the user. New approved scope alone returns to G0.
 
 ## Persistence and recovery
 
-The Leader stores one JSON string metadata `external_execution` on the original child; users never fill it. Minimum record:
+The Leader stores one JSON string metadata `external_execution` on the original execution Issue; users never fill it. Minimum record:
 
 ```json
 {"version":2,"mode":"external","phase":"awaiting_external","g0_ref":"<approval-comment-id>","completion_ref":null,"commit":null,"processed_events":[],"history":[]}

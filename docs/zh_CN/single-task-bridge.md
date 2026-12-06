@@ -2,18 +2,24 @@
 
 [English](../en_US/single-task-bridge.md) | 中文
 
-每个共享 Issue 只创建一张个人区执行任务，标题为 `[APP-123] 原任务标题`。后台保存映射、幂等投递和恢复记录；不再创建接口父镜像、执行子任务或调用接口 Agent 转述。没有 v1/v2 兼容或迁移分支；旧任务、配置及证据保留为历史，新流程使用 version=3 和新的状态记录。
+每个共享 Issue 只创建一张个人区镜像执行任务，标题为 `[APP-123] 原任务标题`。后台保存映射、幂等投递和恢复记录；不再创建接口父镜像、执行子任务或 `BridgeInterface` 转述。
+- **非 `external` 任务**：同步后先交给个人区接入 Agent（`PrivateIntake`），由它调用 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板正文与固定路线，再把**同一张镜像 Issue** 派发给对应 Squad。
+- **`external` 任务**：免除个人区模板整理，后台直接将镜像 Issue 派发给固定 Squad Leader，按人工外部交接推进。
+
+没有 v1/v2 兼容或迁移分支；旧任务、配置及证据保留为历史，新流程使用 version=3 和新的状态记录。
 
 ```mermaid
 flowchart LR
-  S["共享 Issue<br/>指派 用户名接单Agent"] --> B["后台桥接<br/>固定路由、唯一映射、只读预检"]
-  B --> E["个人区唯一任务<br/>APP-123 前缀；直接交固定小队"]
-  E --> G0["人类 G0 范围批准"]
-  G0 --> M{"external？"}
-  M -->|否| W["最少实现者与相关自测"]
-  W --> V["Leader 独立核验"]
-  V --> G4["交付证据后人类 G4"]
-  M -->|是| X["外部实施；内部 blocked"]
+  S["共享 Issue<br/>指派 用户名接单Agent"] --> B["后台桥接<br/>唯一映射、只读预检、创建个人区镜像"]
+  B --> M{"external？"}
+  M -->|否| PI["个人区接入 Agent<br/>调用 multica-create-issue 原位整理模板 → 派发固定小队"]
+  M -->|是| E2["免建单整理<br/>直接分配固定小队"]
+  PI --> G0["人类 G0 范围批准"]
+  E2 --> G0
+  G0 --> M2{"external？"}
+  M2 -->|否| W["最少实现者与相关自测 → Leader 独立核验"]
+  W --> G4["交付证据后人类 G4"]
+  M2 -->|是| X["外部实施；内部 blocked"]
   X --> H["人类明确确认外部完成：G4"]
   G4 --> D["同一执行任务 done"]
   H --> D
@@ -28,7 +34,11 @@ flowchart LR
 
 ## 为什么更少环节
 
-后台直接建立完整源快照和任务绑定预检，并将同一任务交给固定小队。显式原生 Bug 类型走修复队，其余走普通开发队；这是配置化入口，不替 Leader 判断实际能力。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。接单 Agent 无工具静默，桥接公开消息统一使用 `/note`，不以模型转述搬运信息。
+后台先建立完整源快照和任务绑定预检，在个人区生成唯一镜像 Issue：
+- **非 `external` 任务**先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。
+- **`external` 任务**免除 `multica-create-issue` 模板整理，后台直接交给固定小队 Leader。中途加 `external` 时，若尚未派给小队，接入 Agent 也会立即跳过模板整理并转交固定小队。
+
+这是配置化入口与模板整理，不替 Leader 判断实际能力或代替人类确认 G0/G4。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。共享接单 Agent 无工具静默，桥接公开消息统一使用 `/note`，不再经接口父镜像转述结果。
 
 实现者在一次派发中完成简短计划、实施和相关自测；Leader 独立核验，只有真实依赖/风险才追加设计、Tester、Reviewer 或部署。显式 reviewed 和高风险所需独立门禁保留。安装名册只是能力池，不要求全员参加。复用已独立检查、同范围/环境的证据，变更后只补受影响部分。
 
@@ -65,7 +75,7 @@ python multica-setup.py --mode stop
 
 ```sh
 python scripts/multica-bridge/bridge.py single-setup --team-workspace '<TEAM-UUID>' --private-workspace '<PRIVATE-UUID>' --development-squad '<DEV-NAME-OR-UUID>' --fix-squad '<FIX-NAME-OR-UUID>'
-# 核对只读预览后，加 --setup-mode run；无新接口 Agent 或接口子任务 skill
+# 核对只读预览后，加 --setup-mode run；自动配置个人区镜像接入 Agent 与 multica-create-issue，无父镜像或子任务
 ```
 
 配置、完整原始证据、真实工作区/任务标识和恢复状态只放 Git 忽略的 `.cache/`。验证范围和未完成场景见 [ROADMAP](../../ROADMAP.md)；模板或离线回归不代表真实业务交付或完整宿主隔离通过。

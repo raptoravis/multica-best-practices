@@ -138,14 +138,14 @@ if args[:2] == ['skill','list']: output(list(state.get('skills',{}).values())); 
 if args[:2] == ['skill','get']: output(state['skills'][args[2]]); sys.exit(0)
 if args[:2] == ['skill','create']:
     key='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
-    value=dict(id=key,name=args[args.index('--name')+1],workspace_id=private,content=args[args.index('--content')+1],files=[])
+    value=dict(id=key,name=args[args.index('--name')+1],workspace_id=private,content=args[args.index('--content')+1],files=[],revision=1)
     state.setdefault('skills',{})[key]=value; save(); output(value); sys.exit(0)
 if args[:2] == ['skill','update']:
-    value=state['skills'][args[2]]; value['content']=args[args.index('--content')+1]; save(); output(value); sys.exit(0)
+    value=state['skills'][args[2]]; value['content']=args[args.index('--content')+1]; value['revision']=value.get('revision',1)+1; save(); output(value); sys.exit(0)
 if args[:3] == ['skill','files','upsert']:
     files=state['skills'][args[3]]['files']; path=args[args.index('--path')+1]
     files[:]=[x for x in files if x['path']!=path]
-    value=dict(path=path,content=args[args.index('--content')+1]); files.append(value); save(); output(value); sys.exit(0)
+    value=dict(path=path,content=args[args.index('--content')+1]); files.append(value); state['skills'][args[3]]['revision']=state['skills'][args[3]].get('revision',1)+1; save(); output(value); sys.exit(0)
 if args[:3] == ['agent','skills','list']:
     output([state['skills'][key] for key in state.get('bindings',{}).get(args[3],[])]); sys.exit(0)
 if args[:3] == ['agent','skills','add']:
@@ -421,9 +421,11 @@ class NativeSetupTests(unittest.TestCase):
         path=self.cache/'bridge.local.json';config=json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(config['version'],3)
         self.assertNotIn('agent_id',config)
+        self.assertIn('private_intake_agent_id',config)
         self.assertIn('intake_agent_id',config)
-        self.assertFalse(any(x[2:4]==['skill','create'] for x in self.calls()))
+        self.assertTrue(any(x[2:4]==['skill','create'] for x in self.calls()))
         self.reload()
+        self.assertTrue(any(x.get('name')=='PrivateIntake' for x in self.state.get('agents',[])))
         self.assertFalse(any(x.get('name')=='BridgeInterface' for x in self.state.get('agents',[])))
         before=path.read_bytes()
         result=self.run_setup(*self.base(bridge=True,agent_intake=True))
@@ -458,14 +460,14 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','bridge_configure.py','single_configure.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
+        for name in ('setup_wizard.py','single_configure.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         (self.sync/'multica_client.py').write_text('class MulticaError(Exception): pass\ndef runtime_skills_request_id(value): raise AssertionError("Inventory unavailable in offline fixture")\nclass MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
-        for name in ('bridge.py','interface_setup.py','interface_skill.py','intake_agent.py','config_transition.py','task_preflight.py','single_task.py','single_setup.py','single-task-protocol.md'):
+        for name in ('bridge.py','private_intake.py','mirror_intake_skill.py','intake_agent.py','task_preflight.py','single_task.py','single_setup.py','single-task-protocol.md'):
             shutil.copyfile(ROOT/'scripts/multica-bridge'/name,self.bridge/name)
         for language in ('zh_CN','en_US'):
             target=self.root/'templates'/language/'agents'; target.mkdir(parents=True)
-            shutil.copyfile(ROOT/'templates'/language/'agents/bridge-interface.md',target/'bridge-interface.md')
+            shutil.copyfile(ROOT/'templates'/language/'agents/bridge-private-intake.md',target/'bridge-private-intake.md')
             shutil.copyfile(ROOT/'templates'/language/'agents/bridge-intake.md',target/'bridge-intake.md')
             shutil.copyfile(ROOT/'templates'/language/'MULTICA.md',target.parent/'MULTICA.md')
             shutil.copytree(ROOT/'templates'/language/'squad', target.parent/'squad')
@@ -475,7 +477,7 @@ class NativeSetupTests(unittest.TestCase):
         child_refs = self.root/'.agents/skills/multica-create-issue/references'
         child_refs.mkdir(parents=True)
         for suffix in ('zh_CN','en'):
-            filename='interface-child.'+suffix+'.md'
+            filename='mirror-intake.'+suffix+'.md'
             shutil.copyfile(ROOT/'.agents/skills/multica-create-issue/references'/filename,child_refs/filename)
             filename='intake-inference.'+suffix+'.md'
             shutil.copyfile(ROOT/'.agents/skills/multica-create-issue/references'/filename,child_refs/filename)
@@ -629,7 +631,7 @@ class NativeSetupTests(unittest.TestCase):
 
     def snapshot(self, root):
         return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
-                for path in root.rglob('*')}
+                for path in root.rglob('*') if '__pycache__' not in path.parts}
 
     def test_cached_english_templates_keep_default_chinese_terminal_output(self):
         self.assertEqual(self.run_setup(*self.base(), '--language', 'en_US').returncode, 0)
@@ -909,10 +911,14 @@ class NativeSetupTests(unittest.TestCase):
         config=json.loads((self.cache/'bridge.local.json').read_text(encoding='utf-8'))
         self.assertEqual(config['version'],3)
         self.assertEqual(config['member_id'],MEMBER)
-        self.reload(); self.assertEqual(len(self.state['agents']),1)
+        self.reload(); self.assertEqual(len(self.state['agents']),2)
         self.assertNotIn('agent_id',config)
+        self.assertIn('private_intake_agent_id',config)
         owned=next(x for x in self.state['agents'] if x['id']==LEADER)
         self.assertEqual(owned['custom_args'], [])
+        intake=next(x for x in self.state['agents'] if x['name']=='PrivateIntake')
+        import agent_args
+        self.assertEqual(intake['custom_args'], agent_args.CODEX_ARGS)
         boots=[json.loads(x) for x in (self.folder/'bootstrap.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertEqual(len(boots),4)
         for call in boots:
@@ -1431,6 +1437,18 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(path.stat().st_mtime_ns,stamp)
         self.assertIn('reused read-only',result.stdout)
+        self.reload()
+        self.state['provider']='codex'
+        intake=next(x for x in self.state['agents'] if x['name']=='PrivateIntake')
+        intake['custom_args']=[]
+        self.save()
+        result=self.run_setup('--mode','bridge-config','--apply')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertNotIn('reused read-only',result.stdout)
+        self.reload()
+        import agent_args
+        intake=next(x for x in self.state['agents'] if x['name']=='PrivateIntake')
+        self.assertEqual(intake['custom_args'], agent_args.CODEX_ARGS)
 
     def test_agent_intake_lost_response_recovers_ownership_receipt(self):
         self.state['lose_intake_once']=True; self.save()

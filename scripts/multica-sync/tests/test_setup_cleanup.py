@@ -315,10 +315,10 @@ class CleanupTests(unittest.TestCase):
         wizard_path.parent.mkdir(parents=True, exist_ok=True)
         wizard_path.write_text(json.dumps(dict(private_workspace_id=WORKSPACE)), encoding='utf-8')
         interface, skill = str(uuid.UUID(int=8)), str(uuid.UUID(int=9))
-        self.cli.values['agent'][interface] = dict(id=interface, name='OldCustomInterface',
-            workspace_id=WORKSPACE, instructions='MULTICA_BRIDGE_INTERFACE_V1')
+        self.cli.values['agent'][interface] = dict(id=interface, name='OldCustomPrivateIntake',
+            workspace_id=WORKSPACE, instructions='MULTICA_PRIVATE_INTAKE_V1')
         self.cli.values['skill'][skill] = dict(id=skill, name='multica-create-issue',
-            workspace_id=WORKSPACE, content='MULTICA_CREATE_ISSUE_INTERFACE_V1')
+            workspace_id=WORKSPACE, content='MULTICA_CREATE_ISSUE_MIRROR_V1')
         self.cli.bindings[interface] = [dict(id=skill, name='multica-create-issue')]
         code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
         self.assertEqual(code, 0, output)
@@ -638,6 +638,22 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(fixture.data['squads'][squad['id']]['archived_at'])
             self.assertNotIn(skill['id'], fixture.data['skills'])
             self.assertEqual(fixture.external_attempts, 0)
+
+
+    def test_recover_owned_skill_resolves_pending_mirror_intake_receipt(self):
+        fake_script = self.sync / 'setup_cleanup.py'
+        fake_script.write_text('', encoding='utf-8')
+        recovered_skill = str(uuid.UUID(int=99))
+        with patch.dict(os.environ, MULTICA_SETUP_TRACK_CREATES='1', MULTICA_API_URL=URL), \
+                patch.object(cleanup, '__file__', str(fake_script)):
+            with cleanup.creation('skill', WORKSPACE, URL, 'multica-create-issue'):
+                pass
+            pending = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-create-issue']
+            self.assertEqual([x['status'] for x in pending], ['pending'])
+            cleanup.recover_owned_skill(dict(id=recovered_skill, name='multica-create-issue'), WORKSPACE)
+            resolved = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-create-issue']
+            self.assertEqual([(x['kind'], x['id'], x['status']) for x in resolved],
+                             [('skill', recovered_skill, 'created')])
 
 
 if __name__ == '__main__':
