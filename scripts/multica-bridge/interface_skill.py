@@ -106,6 +106,19 @@ def provision(cli, workspace, language, api, dry_run=False):
     return identifier
 
 
+def matches(cli, workspace, language, agent_id, api):
+    content, files = payload(language, api)
+    current = inspect(cli, workspace, api)
+    if not current or current.get('content') != content:
+        return False
+    if any(contents(current, api).get(name) != body for name, body in files.items()):
+        return False
+    values = cli.call(workspace, ['agent', 'skills', 'list', agent_id])
+    return isinstance(values, list) and any(
+        isinstance(x, dict) and x.get('skill_id', x.get('id')) == current['id']
+        and x.get('enabled') is not False and x.get('name') == NAME for x in values)
+
+
 def bind(cli, workspace, agent_id, skill_id, api):
     def read():
         values = cli.call(workspace, ['agent', 'skills', 'list', agent_id])

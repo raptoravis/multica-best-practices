@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart TD
-  B["如通过桥接接入：配置成员 + 活动状态 + hand-off"] -.-> I["原任务进入开发或修复 Squad"]
+  B["新桥接默认指派接单 Agent；成员 + hand-off 可显式选择或沿用旧配置；均需活动状态"] -.-> I["原任务进入开发或修复 Squad"]
   I --> M{"external？"}
   M -->|否| N["原内部流程及门禁"]
   M -->|是| G["G0 复用；停止原内部派发"]
@@ -22,7 +22,7 @@ flowchart TD
   N --> D
 ```
 
-桥接接入默认使用 `hand-off`，`external` 只选择实施方式；首次外部接入先加 `external` 再加 `hand-off`。直接在执行区建单不需要桥接接入标签。
+统一入口新桥接默认指派固定接单 Agent；显式 --no-agent-intake 或保留旧选择时使用成员 + `hand-off`，`external` 只选择实施方式；首次外部实施先加 `external`，再按所选模式指派接单 Agent 或完成成员 + `hand-off` 接入。直接在执行区建单不需要桥接接入标签。
 
 完整的[人工交接说明](workspace-bridge.md#全过程从共享-issue-到完成回传)包含用户操作、职责与示例。内部不执行或证明外部 commit/merge/测试/部署；其余操作全部交外部流程负责。
 

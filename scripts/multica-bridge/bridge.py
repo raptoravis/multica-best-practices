@@ -13,11 +13,13 @@ import subprocess
 import sys
 import time
 import uuid
+from types import SimpleNamespace
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / '.cache/bridge.local.json'
 LEGACY_CONFIG = Path(__file__).with_name('config.local.json')
 BOOTSTRAP_DIR = Path(__file__).resolve().parent.parent / "multica-sync"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(BOOTSTRAP_DIR))
 from starter_names import STARTER_NAMES, squad_name
 from agent_args import CODEX_ARGS, arguments
@@ -65,10 +67,16 @@ def atomic_json(path, value):
 def config_load(path):
     value = read_json(path)
     allowed = {"version", "team_workspace_id", "private_workspace_id", "member_id", "squad_id",
-               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes", "interface_runtime_id", "project_id"}
+               "agent_id", "label", "poll_seconds", "timeout_seconds", "cli_path", "routes", "interface_runtime_id", "project_id",
+               "intake_agent_id", "intake_runtime_id"}
     if not isinstance(value, dict) or set(value) - allowed or type(value.get("version")) is not int or value["version"] not in (1, 2):
         raise BridgeError("Invalid config schema (version 1 or 2 required; no credentials allowed).")
     if value["version"] == 2:
+        if ('intake_agent_id' in value) != ('intake_runtime_id' in value):
+            raise BridgeError('Agent intake requires both Agent and runtime identities.')
+        for key in ('intake_agent_id', 'intake_runtime_id'):
+            if key in value:
+                value[key] = uid(value[key])
         if 'project_id' in value:
             value['project_id'] = uid(value['project_id'])
         if 'interface_runtime_id' in value:
@@ -84,7 +92,7 @@ def config_load(path):
                 route[key] = uid(route[key])
         if routes["development"]["squad_id"] == routes["bug_fix"]["squad_id"]:
             raise BridgeError("Development and bug-fix Squads must differ.")
-    elif "routes" in value or 'interface_runtime_id' in value or 'project_id' in value:
+    elif any(key in value for key in ('routes', 'interface_runtime_id', 'project_id', 'intake_agent_id', 'intake_runtime_id')):
         raise BridgeError("Version 1 cannot contain interface routes.")
     for key in ("team_workspace_id", "private_workspace_id", "member_id", "agent_id"):
         value[key] = uid(value.get(key))
@@ -225,6 +233,9 @@ def has_label(issue, name):
 
 
 def eligible(issue, config):
+    if config.get('intake_agent_id'):
+        return (issue['status'] in ACTIVE and issue.get('assignee_type') == 'agent'
+                and issue.get('assignee_id') == config['intake_agent_id'])
     return (issue["status"] in ACTIVE and issue.get("assignee_type") == "member"
             and issue.get("assignee_id") == config["member_id"] and has_label(issue, config["label"]))
 
@@ -234,6 +245,8 @@ def identity(config):
         keys = ("version", "team_workspace_id", "private_workspace_id", "member_id", "agent_id", "label", "routes")
         if 'project_id' in config:
             keys += ('project_id',)
+        if 'intake_agent_id' in config:
+            keys += ('intake_agent_id', 'intake_runtime_id')
         return hashlib.sha256(json.dumps({x: config[x] for x in keys}, sort_keys=True).encode()).hexdigest()
     keys = ("team_workspace_id", "private_workspace_id", "member_id", "agent_id", "label")
     if "squad_id" in config:
@@ -378,6 +391,13 @@ class Bridge:
 
     def validate_interface(self):
         c = self.config
+        if c.get('intake_agent_id'):
+            import intake_agent
+            record = self.cli.call(c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']])
+            api = SimpleNamespace(BridgeError=BridgeError, uid=uid)
+            intake_agent.validate(record, c, api)
+            if record['instructions'] not in {intake_agent.instructions(lang, c, api) for lang in ('zh_CN', 'en_US')}:
+                raise BridgeError('Shared intake Agent instructions/binding changed; writes held.')
         private = c["private_workspace_id"]
         self.cache_private_workspace(self.cli.call(private, ["workspace", "get", private]))
         agents = self.cli.call(private, ["agent", "list"])
@@ -1334,6 +1354,11 @@ def main(argv=None):
     parser.add_argument("--language", choices=["zh_CN", "en_US"], default="zh_CN")
     parser.add_argument("--setup-mode", choices=["dry-run", "run"], default="dry-run")
     parser.add_argument("--label", default="hand-off")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--agent-intake', dest='agent_intake', action='store_true')
+    group.add_argument('--no-agent-intake', dest='agent_intake', action='store_false')
+    parser.set_defaults(agent_intake=None)
+    parser.add_argument('--intake-runtime', help='Exact shared-workspace runtime name or UUID for Agent intake')
     parser.add_argument("--poll-seconds", type=int, choices=range(1, 86401), default=15, metavar="1..86400")
     parser.add_argument("--nonce", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

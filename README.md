@@ -10,7 +10,7 @@
 
 **默认短流程**：开发队与修复队均为 G0 人类确认 → 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4 人类验收。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
 
-**可选外部实施（实验性）**：加 `external` → 复制需求到外部流程 → 回原 Issue 说“外部已完成”。复用有效 G0，明确人类完成确认即 G4；PR、commit hash 和链接全部可选，不访问远端或补内部实现/测试/评审/部署。桥接仍保留接入 label（默认 `hand-off`）与原父子关系，普通内部流程不变。见[过程与流程图](docs/zh_CN/workspace-bridge.md#全过程从共享-issue-到完成回传)及[交接细则](templates/zh_CN/skills/leader/multica-verification/references/external-implementation.md)；真实联调待验证。
+**可选外部实施（实验性）**：加 `external` → 复制需求到外部流程 → 回原 Issue 说“外部已完成”。复用有效 G0，明确人类完成确认即 G4；PR、commit hash 和链接全部可选，不访问远端或补内部实现/测试/评审/部署。桥接仍保留所选接入条件（成员 + `hand-off`，或接单 Agent 指派）与原父子关系，普通内部流程不变。见[过程与流程图](docs/zh_CN/workspace-bridge.md#全过程从共享-issue-到完成回传)及[交接细则](templates/zh_CN/skills/leader/multica-verification/references/external-implementation.md)；真实联调待验证。
 
 **小队流程仅由 `multica-*` 控制**：任务只调用此前缀的 skills；Squad 与所有成员 Instructions 均声明此边界。初始化自动做只读宿主预检，保留日常 Codex 配置和所有已启用技能，分别报告绑定、边界与实际任务证据，不把技能存在或 online 当成验证通过。详见[小队流程隔离](docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
 
@@ -67,7 +67,7 @@ multica-setup.py  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
 .agents/skills/  宿主设置与需求建单（实验性；不属于小队共享技能）
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
-│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface 接口角色）
+│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-interface / bridge-intake 入口角色）
 │   ├── skills/           共享 Skill（29 个，按角色分组：architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester；四层模型详见 skills/README.md）
 │   └── squad/            小队 Starter
 │       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
@@ -140,7 +140,9 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有现有 Codex 技能和配置，分别报告可验证项与证据缺口；G0/G4 保留人工确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./QUICK-START.md#推荐统一入口)。
 
-可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) 预览（默认 `dry-run`），加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/bridge.py` 默认预览，支持单次、持续与隐藏后台，仅接固定成员带配置标签的活动任务。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 仍提供 v1 固定 Squad / 显式 `--agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
+可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名 + 接单Agent”（如 `raptoravis接单Agent`），直接指派活动 Issue 即接入，不再要求 `hand-off`。首次外部实施先加 `external` 再指派。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
+
+可选跨工作区流转：先在个人区建立开发与修复两个 Squad，再用 [`scripts/multica-bridge/bridge.py interface-setup`](./scripts/multica-bridge/bridge.py) 预览（默认 `dry-run`），加 `--setup-mode run` 创建或复用受管接口 Agent 并保存 v2 配置。可交互选择工作区和两条路线，默认当前成员，常规无需手查 Agent UUID；可用 `--development-squad` / `--fix-squad` / `--interface-name` / `--interface-agent` / `--runtime` 明确选择。固定接口 Agent 持有父镜像，分诊后把唯一执行子任务派给开发或修复 Squad；父任务不改派。`scripts/multica-bridge/bridge.py` 默认预览，支持单次、持续与隐藏后台，默认仅接固定成员带配置标签的活动任务；可选 Agent 模式按固定接单者筛选。只回传接口 Agent 显式公开进度/问题和最终摘要；选定子任务与父任务均 `done` 且摘要有效才完成源任务，保留 G0/G4、独立评审和 `in_review`。旧 `scripts/multica-bridge/bridge.py setup` 仍提供 v1 固定 Squad / 显式 `--agent` 直接模式，不自动迁移。参见[操作指南与实测限制](./docs/zh_CN/workspace-bridge.md)。
 
 在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 

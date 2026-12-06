@@ -228,8 +228,11 @@ def execute(cli, plan, state, save, mode, enroll=None):
     if plan['delivery'] == 'bridge':
         config = plan['bridge_config']
         owner = (current.get('assignee_type'), current.get('assignee_id'))
+        allowed = ((None, None), ('', None), ('member', config['member_id']))
+        if config.get('intake_agent_id'):
+            allowed += (('agent', config['intake_agent_id']),)
         if (current['status'] not in bridge.ACTIVE
-                or owner not in ((None, None), ('', None), ('member', config['member_id']))):
+                or owner not in allowed):
             raise IntakeError('Team Issue ownership/status changed; no enrollment was attempted.')
         if not bridge.eligible(current, config):
             if enroll is None:

@@ -1,5 +1,9 @@
 # Roadmap / 路线图
 
+## 可选共享区 Agent 接单（实验性）/ Optional shared Agent intake (experimental)
+
+- [ ] 真实 Multica UI 验证 新桥接 Agent 接单默认开启及缓存/旧桥接兼容、用户名接单Agent 命名、首次/重复/失败恢复、默认同机 runtime 解析、仅指派 Agent 即接入、external 先标签后指派、接单者不实现/不改状态，以及评论转交、G0/G4、唯一父子任务与公开回传；同时验证停用/重新启用及只清理关联共享入口。离线及原生 CLI 隔离回归不替代真实模型行为验收。/ Validate default-on new unified bridges and saved/legacy compatibility, username naming, first/repeated/recovered setup, same-machine runtime selection, assignment-only enrollment, external-before-assignment, passive intake behavior, reply forwarding, human gates, unique private tasks and public return in the real UI. Validate disable/re-enable and scoped shared-entry cleanup; offline/native-CLI fixtures do not establish live model behavior.
+
 ## 外部实施人工交接（实验性）/ Human-confirmed external handoff (experimental)
 
 - [ ] 真实模型验证 `external` + `hand-off` 接入 label、复制需求后内部等待、授权人类“外部已完成”单条评论即 G4、零 PR/hash 也可完成、可选 commit 仅作备注、进度/引用不误完成、重复确认和重启恢复，以及旧 external_pr 记录保留历史后继续原任务；默认 internal / reviewed 内部门禁不变。离线回归不等于真实人类完成链路通过；不自动刷新线上配置或监听产物。/ Validate live external opt-in with hand-off enrollment, manual copying, internal wait, one authorized human completion comment as G4, completion without PR/hash, optional commit as a note, non-completing progress/quotes, replay/restart recovery and legacy receipt preservation without task duplication. Internal/reviewed gates stay intact. Offline tests do not establish live confirmation; no automatic online refresh or artifact watcher.
@@ -13,7 +17,7 @@
 ```text
 Shared templates
 ├── 29 Skills / language (host skills excluded)
-├── 15 Squad roles + optional bridge-interface / language
+├── 15 Squad roles + optional bridge-interface / bridge-intake / language
 ├── 3 Starters, each with squad.md / issue.md / README.md
 └── 2 experimental host skills: multica-setup / multica-create-issue
     (create-issue also has an opt-in portable interface branch)

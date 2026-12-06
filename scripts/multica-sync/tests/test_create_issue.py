@@ -91,6 +91,12 @@ class FakeTeamCLI(FakeCLI):
                                    for key, name in (('development', 'DevSquad'), ('bug_fix', 'BugfixSquad'))})
 
     def call(self, workspace, args, body=None, raw=False):
+        if self.config.get('intake_agent_id') and args[:3] == ['agent', 'get', self.config['intake_agent_id']]:
+            import intake_agent
+            return dict(id=self.config['intake_agent_id'], workspace_id=self.team, owner_id=self.member,
+                        runtime_id=self.config['intake_runtime_id'], permission_mode='public_to', custom_args=[],
+                        invocation_targets=[dict(target_type='workspace', target_id=self.team)],
+                        instructions=intake_agent.instructions('zh_CN', self.config, intake.bridge))
         if args[:3] == ['agent', 'skills', 'list']:
             return [dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace)]
         if args[:2] == ['skill', 'get']:
@@ -289,8 +295,10 @@ class CreateIssueTests(unittest.TestCase):
                 cli.call(self.cli.workspace, ['issue', 'get', uid()])
         self.assertNotIn('SECRET', str(error.exception))
 
-    def bridge_plan(self, folder):
+    def bridge_plan(self, folder, agent_mode=False):
         self.cli = FakeTeamCLI()
+        if agent_mode:
+            self.cli.config.update(intake_agent_id=uid(), intake_runtime_id=uid())
         self.data.update(delivery='bridge', workspace=self.cli.team)
         path = Path(folder) / 'bridge.local.json'
         path.write_text(json.dumps(self.cli.config), encoding='utf-8')
@@ -312,6 +320,21 @@ class CreateIssueTests(unittest.TestCase):
             self.assertEqual(self.cli.writes, ['create'])
             intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
             self.assertEqual(calls, [result['issue_id']])
+
+    def test_bridge_agent_intake_retries_preserve_agent_owner_and_labels(self):
+        with tempfile.TemporaryDirectory(prefix='multica-agent-intake-') as temp:
+            plan = self.bridge_plan(temp, agent_mode=True)
+            calls = []
+            def enroll(identifier):
+                calls.append(identifier)
+                self.cli.items[identifier].update(assignee_type='agent', assignee_id=self.cli.config['intake_agent_id'])
+            first = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
+            second = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
+            self.assertTrue(first['enrolled'])
+            self.assertEqual(first['issue_id'], second['issue_id'])
+            self.assertEqual(calls, [first['issue_id']])
+            self.assertEqual(self.cli.items[first['issue_id']]['labels'], [])
+            self.assertEqual(self.cli.writes, ['create'])
 
     def test_bridge_enrollment_failure_reuses_created_source(self):
         with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:

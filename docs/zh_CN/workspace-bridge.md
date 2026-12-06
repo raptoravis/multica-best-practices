@@ -2,14 +2,30 @@
 
 [English](../en_US/workspace-bridge.md) | 中文
 
-推荐用 `scripts/multica-bridge/bridge.py interface-setup` 配置 v2：固定接口 Agent 持有个人区父镜像，先分诊，再把唯一执行子任务交给开发或修复 Squad。桥接器只搬运、校验和恢复，不替 Agent 判断任务类型。仅接**指定团队成员、指定标签、todo / in_progress** 的源任务，先保存父镜像映射再指派接口 Agent；父任务始终不改派给 Squad。
+推荐用 `scripts/multica-bridge/bridge.py interface-setup` 配置 v2：固定接口 Agent 持有个人区父镜像，先分诊，再把唯一执行子任务交给开发或修复 Squad。桥接器只搬运、校验和恢复，不替 Agent 判断任务类型。默认仅接**指定团队成员、指定标签、todo / in_progress** 的源任务；可选 Agent 模式改为**指定接单 Agent、todo / in_progress**，先保存父镜像映射再指派接口 Agent；父任务始终不改派给 Squad。
 
 默认 internal 保留小队 G0/G4、独立验证与评审；显式 external 分支跳过内部环节，以获授权人类完成确认作为 G4。internal 等待人类验收时保持 `in_review`；external 用 `blocked` 等外部，授权人类确认完成即 G4，无需额外状态往返。子任务执行结束、接口运行结束和生产者自述均不代表验收完成。桥接器本身不证明独立验证、评审或人类验收通过。
 
 
 简短任务由 Agent 先推断并补齐模板：结合标题、标签、可访问上下文与已有回复，整理最小范围、可观察验收及推断依据，不要求用户逐项填表。明确的“测试桥接”可按无代码流程检查进入固定开发路由；目标明确但细节不足时先做有边界的只读调查。仅对改变范围、路由、权限或验收的关键歧义问一个问题，不把推断当作 G0/G4 或验证通过。
 
-在 Multica 共享区即可逐条接入：活动 Issue（`todo` / `in_progress`）指派给桥接配置成员，再加 `hand-off`；无需每条任务运行 CLI。首次就选择外部实施时，先加 `external`，最后加 `hand-off`，避免先按内部方式派发。只加 `external` 不会触发接入；已接入任务后加 `external` 则按中途交接处理，先停止已有内部派发。自定义配置使用其实际接入标签。
+默认成员模式在 Multica 共享区即可逐条接入：活动 Issue（`todo` / `in_progress`）指派给桥接配置成员，再加 `hand-off`；无需每条任务运行 CLI。首次就选择外部实施时，先加 `external`，最后加 `hand-off`，避免先按内部方式派发。只加 `external` 不会触发接入；已接入任务后加 `external` 则按中途交接处理，先停止已有内部派发。自定义配置使用其实际接入标签。
+
+## 可选共享区 Agent 接单（默认开启）
+
+统一入口 `--mode run --bridge` 对新桥接默认开启 Agent 接单，`--agent-intake` 显式开启，`--no-agent-intake` 显式关闭；省略参数优先复用缓存，缺少该字段的旧桥接保留原接入方式。独立 interface-setup 保留成员入口的兼容默认值，可用同名开关显式开启及 --intake-runtime 选择运行时。当前用户 profile.username 优先、缺失回退 name，创建/复用 `<用户名>接单Agent`，如 `raptoravis接单Agent`，不使用邮箱拼名。共享 runtime 默认按个人 runtime 的同 daemon/provider 解析，歧义需 --intake-runtime 精确名称或 UUID，不猜机器或创建 runtime。
+
+| 模式 | 共享区操作 |
+| --- | --- |
+| 成员接入（显式关闭接单 / 旧配置） | todo / in_progress Issue 指派配置成员，再加 hand-off |
+| Agent 接单 | 活动 Issue 指派 `<用户名>接单Agent`，不要求 hand-off |
+| Agent 接单 + 外部实施 | 先加 external，再指派接单 Agent |
+
+V2 配置仅在开启时增加 `intake_agent_id` / `intake_runtime_id`，已有成员模式配置身份指纹不变；见[Agent 模式样例](../../scripts/multica-bridge/config.agent-intake.example.json)。每轮及相关写入前核验接单 Agent 的工作区、所有权、workspace 调用授权、runtime、受管正文与绑定。它只轻量接收，不实现、不改状态、不持有个人区凭据，也不代替个人接口或小队；可能产生轻量接收运行，不承诺零模型调用。后台继续执行唯一父子任务、Project/路线校验、仅配置成员回复转交及公开回传；任意成员指派或接单 Agent 的回复都不算人类 G0/G4。
+
+重复设置复用身份，相同配置不重写；相同运行中接口可只读核验后复用，需要修改则先停桥接。创建响应丢失先按受管名字/绑定回读恢复，不重复创建；同名非受管资源、身份冲突、未完成映射或不同路线均阻止自动切换。显式接入方式切换只允许桥接停止且无未完成映射，保留完成映射、事件回执和转换备份；配置与 state 写入间仍无跨文件事务，遇到中断或冲突需保留备份核对，不清空状态重跑。
+
+Agent 模式的可选 CLI opt-in 只以 --no-start 指派接单者并回读，保留原标签/状态，不添加 hand-off；Multica UI 指派可直接接入。停用保留入口及历史，重新开启复用原 Agent。cleanup 按归属记录仅额外清理关联本执行区的受管共享接单 Agent，无关团队资源不纳入。真实 UI/模型接单仍待 ROADMAP 验证。
 
 ## 可选外部实施：label external
 
@@ -17,7 +33,7 @@
 
 | 你要做什么 | 怎么操作 |
 | --- | --- |
-| 选择外部实施 | 原 Issue 加 `external`；桥接接入 label（默认 `hand-off`）保留 |
+| 选择外部实施 | 原 Issue 加 `external`；保留所选接入条件（默认成员 + hand-off，或固定接单 Agent 指派） |
 | 开始外部工作 | 复制原需求/验收标准到外部 Codex 或其他流程；已有有效 G0 直接复用 |
 | 还没完成或需要修改 | 外部继续处理，可在原 Issue 回复进度，内部保持等待 |
 | 确认全部完成 | 回原 Issue 明确说“外部已完成，可以关闭任务” |
@@ -27,7 +43,7 @@
 
 ### 全过程：从共享 Issue 到完成回传
 
-1. **原任务接入**：指定成员持有活动源 Issue，并带 `hand-off` 接入 label；bridge 保存接口父镜像，接口恢复/创建唯一开发或修复 Squad 子任务。`external` 只改变实施方式，原路由/Project/所有权不变。
+1. **原任务接入**：活动源 Issue 满足所选接入条件：默认成员 + `hand-off`，或可选固定接单 Agent 指派；bridge 保存接口父镜像，接口恢复/创建唯一开发或修复 Squad 子任务。`external` 只改变实施方式，原路由/Project/所有权不变。
 2. **G0 与交接**：复用有效人类范围批准；已有内部派发先停止并记录产物。用户复制需求到外部。内部设计、实现、测试、独立验证、评审及部署标为 `SKIPPED_EXTERNAL`。
 3. **等待**：执行子任务 `blocked`，结束本轮模型；外部如何完成由用户和外部流程负责，无 PR/hash 门槛、无模型/产物轮询。
 4. **人类确认即 G4**：获授权成员在原共享 Issue 明确确认外部已完成，bridge → 原接口 → 原 Leader 转交。无需产物或另一轮验收；Leader 保存确认评论与可选 commit 后完成原子任务。
@@ -35,7 +51,11 @@
 
 ```mermaid
 flowchart TD
-  S["共享 Issue"] --> E{"配置成员 + todo/in_progress + hand-off？"}
+  S["共享 Issue：todo / in_progress"] --> A{"配置为 Agent 接单？"}
+  A -->|显式关闭或旧配置保留| E{"指派配置成员 + hand-off？"}
+  A -->|新桥接默认开启| AE{"指派固定 用户名接单Agent？"}
+  AE -->|否| O
+  AE -->|是| P
   E -->|否| O["不接入个人区"]
   E -->|是| P["接口父镜像 → 唯一开发或修复子任务"]
   P --> M{"external？"}

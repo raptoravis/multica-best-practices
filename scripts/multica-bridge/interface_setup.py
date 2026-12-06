@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import interface_skill
+import intake_agent
 
 
 OWNED_MARKER = "MULTICA_BRIDGE_INTERFACE_V1"
@@ -136,6 +137,14 @@ def interface_setup(args, path, api=None):
                  timeout_seconds=60, cli_path=cli.path)
     value['interface_runtime_id'] = runtime
     current = api.config_load(path) if path.exists() else None
+    if current:
+        api.Bridge(current, api.runtime_path(path), None)
+        value['timeout_seconds'] = current['timeout_seconds']
+    intake_choice = getattr(args, 'agent_intake', None)
+    intake_enabled = intake_choice if intake_choice is not None else bool((current or {}).get('intake_agent_id'))
+    if getattr(args, 'intake_runtime', None) and not intake_enabled:
+        raise api.BridgeError('--intake-runtime requires Agent intake enabled.')
+    intake_plan = None
     project_id = getattr(args, 'project', None) or (current or {}).get('project_id')
     if project_id:
         project_id = api.uid(project_id)
@@ -144,6 +153,17 @@ def interface_setup(args, path, api=None):
                 or project.get('workspace_id') != private or project.get('archived_at')):
             raise api.BridgeError('Execution Project is archived or outside the private workspace.')
         value['project_id'] = project_id
+    if intake_enabled:
+        intake_plan = intake_agent.prepare(cli, value, runtime_record, args.language,
+                                          getattr(args, 'intake_runtime', None) or (current or {}).get('intake_runtime_id'), api)
+        value['intake_runtime_id'] = intake_plan['runtime_id']
+        value['intake_agent_id'] = (intake_plan['existing'] or {}).get('id')
+        if intake_plan['existing']:
+            candidate = cli.call(team, ['agent', 'get', value['intake_agent_id']])
+            intake_agent.validate(candidate, value, api)
+            expected = intake_agent.instructions(args.language, value, api)
+            if candidate['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
+                raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
 
     def persisted_state():
         state_path = api.runtime_path(path) / 'state.json'
@@ -155,9 +175,19 @@ def interface_setup(args, path, api=None):
             raise api.BridgeError('Invalid persisted bridge state; Project routing was not changed.')
         return state
 
+    locked = False
+
     def compatible(previous):
         if api.identity(previous) == api.identity(value):
             return True
+        old_mode = {k: previous.get(k) for k in intake_agent.FIELDS}
+        new_mode = {k: value.get(k) for k in intake_agent.FIELDS}
+        without_old = {k: v for k, v in previous.items() if k not in intake_agent.FIELDS}
+        without_new = {k: v for k, v in value.items() if k not in intake_agent.FIELDS}
+        if old_mode != new_mode and api.identity(without_old) == api.identity(without_new):
+            state = persisted_state()
+            return (intake_choice is not None and (locked or not api.is_running(api.runtime_path(path)))
+                    and all(x.get('phase') == 'synced' for x in (state or {}).get('mappings', {}).values()))
         # An explicit Project addition can upgrade an idle, empty v2 bridge only.
         if previous.get('version') != 2 or previous.get('project_id') or not value.get('project_id'):
             return False
@@ -172,12 +202,24 @@ def interface_setup(args, path, api=None):
             raise api.BridgeError("Config exists with different routing. Use a separate config path; reconcile old mappings manually.")
     if args.setup_mode == "dry-run":
         interface_skill.provision(cli, private, args.language, api, dry_run=True)
+        if intake_enabled:
+            print('Dry-run: shared intake Agent planned; native assignment replaces member/label enrollment. No writes.')
         print("Dry-run: would %s the private interface agent, fix both Squad routes and save v2 config. No writes performed."
               % ("reuse" if selected else "create"))
         return
+    if current and api.is_running(api.runtime_path(path)):
+        if (current == value and selected.get('instructions') == instructions
+                and api.arguments(selected.get('custom_args')) == desired_args
+                and interface_skill.matches(cli, private, args.language, value['agent_id'], api)
+                and (not intake_enabled or candidate.get('instructions') == intake_agent.instructions(args.language, value, api))):
+            api.Bridge(current, api.runtime_path(path), cli).validate_interface()
+            print('Existing bridge/interface configuration verified and reused; running service unchanged.')
+            return
+        raise api.BridgeError('Stop the bridge before changing managed interface configuration.')
     with api.Lock(api.runtime_path(path) / "process.lock"):
+        locked = True
         state = persisted_state()
-        if value.get('project_id') and state and state['mappings'] and state['identity'] != api.identity(value):
+        if value.get('project_id') and state and state['mappings'] and state['identity'] != api.identity(value) and not (current and compatible(current)):
             raise api.BridgeError('Existing mappings conflict with the execution Project; no configuration writes performed.')
         if not selected:
             # A concurrent setup may have created the owned agent after discovery.
@@ -225,6 +267,10 @@ def interface_setup(args, path, api=None):
             if selected.get('instructions') != instructions:
                 raise api.BridgeError('Owned interface Instructions update failed read-back; no config saved.')
         interface_skill.bind(cli, private, value['agent_id'], skill_id, api)
+        from setup_cleanup import recover_owned_agent
+        recover_owned_agent(selected, private)
+        if intake_enabled:
+            intake_agent.provision(cli, value, intake_plan, api)
         # Revalidate both fixed routes after creation before saving local config.
         for route, squad in squads.items():
             fresh = api.squad_record(cli.call(private, ["squad", "get", squad["id"]]), private, squad["id"])
@@ -234,9 +280,14 @@ def interface_setup(args, path, api=None):
             raise api.BridgeError("Config changed during provisioning. Use a separate config path.")
         state_path = api.runtime_path(path) / 'state.json'
         state = persisted_state()
-        if state is not None and not state.get('mappings') and value.get('project_id'):
+        if state is not None and state['identity'] != api.identity(value):
+            # Explicit intake transitions preserve completed mappings and all event receipts.
+            # Pending work and running workers were rejected before remote provisioning.
+            api.atomic_json(api.runtime_path(path) / ('config-transition-' + api.uuid.uuid4().hex + '.json'),
+                            dict(config_before=current, state_before=state, config_after=value))
             state['identity'] = api.identity(value)
             api.atomic_json(state_path, state)
-        api.atomic_json(path, value)
+        if not path.exists() or api.read_json(path) != value:
+            api.atomic_json(path, value)
     print("Local v2 interface bridge config saved; multica-create-issue installed and bound. "
           "No task or Squad was created; no default workspace was changed.")

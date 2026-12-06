@@ -80,9 +80,9 @@ State lives at `.cache/issue-intake/<request_id>.runtime/state.local.json`, prot
 
 Ordinary requests default to same-workspace private assignment. Set `delivery` to `bridge` only when the user explicitly wants a team-source Issue executed through existing bridging. Omit `workspace` to use the existing v2 team source; any supplied `squad` must match its fixed route. Bug fixes select the fix route and other Starters the development route; use a template matching the actual development Squad.
 
-脚本校验现有 v2 接口 / 双路线及团队成员身份，创建团队源 Issue，再复用统一入口的 opt-in 校验和操作，不直接把个人区 Squad 分配给团队任务，不创建镜像或子任务。已有桥接缺失、为 v1、身份冲突或用户想换路线时，保留草稿并说明需要处理的设置；不自动配置 / 迁移桥接或启动服务。
+脚本校验现有 v2 接口 / 双路线及团队成员身份，创建团队源 Issue，再按已有模式复用统一入口的 opt-in（成员模式为成员 + 标签，Agent 模式仅指派固定接单者并保留标签），不直接把个人区 Squad 分配给团队任务，不创建镜像或子任务。已有桥接缺失、为 v1、身份冲突或用户想换路线时，保留草稿并说明需要处理的设置；不自动配置 / 迁移桥接或启动服务。
 
-The helper validates existing v2 interface/routes and team membership, creates the team-source Issue and reuses unified setup's opt-in validation/operations. It neither assigns a private Squad to the team Issue nor creates mirrors/children. Missing/v1 bridging, identity conflicts or requested route changes leave a draft and a concrete setup gap; do not automatically configure/migrate bridging or start services.
+The helper validates existing v2 interface/routes and team membership, creates the team-source Issue and reuses unified setup's opt-in for the configured mode (member/label in member mode; fixed intake-Agent assignment preserving labels in Agent mode). It neither assigns a private Squad to the team Issue nor creates mirrors/children. Missing/v1 bridging, identity conflicts or requested route changes leave a draft and a concrete setup gap; do not automatically configure/migrate bridging or start services.
 
 桥接模式返回 `enrolled=true` 与 `assignment_pending=true`，表示源任务已接入，不能当作执行子任务已经分配。若桥接已在运行，可只读检查其受管镜像 / 唯一执行子任务与实际 Squad 归属；观察不到就报告“已接入，等待桥接分诊”，不伪造完成，也不为凑齐结果强制启动模型。已有后台桥接可能按正常流程推进，但本调用不直接启动模型；G0/G4 与独立验证仍保留。
 

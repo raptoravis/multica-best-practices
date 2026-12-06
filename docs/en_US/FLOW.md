@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart TD
-  B["If bridging: configured member + active status + hand-off"] -.-> I["Original task enters development/fix Squad"]
+  B["New bridge: intake Agent by default; member + hand-off by explicit/legacy choice; active status required"] -.-> I["Original task enters development/fix Squad"]
   I --> M{"external?"}
   M -->|No| N["Original internal workflow/gates"]
   M -->|Yes| G["Reuse G0; stop prior internal assignments"]
@@ -22,7 +22,7 @@ flowchart TD
   N --> D
 ```
 
-Bridge enrollment defaults to `hand-off`; `external` only selects implementation mode. For external work from the outset, add `external` before `hand-off`. Tasks created directly in the execution workspace need no bridge enrollment label.
+New unified bridges default to fixed intake-Agent assignment; --no-agent-intake or preserved legacy choices use member + `hand-off`; `external` only selects implementation mode. For external work from the outset, add `external` before intake-Agent assignment or member + `hand-off` enrollment, according to the selected mode. Tasks created directly in the execution workspace need no bridge enrollment label.
 
 See the [manual handoff guide](workspace-bridge.md#end-to-end-shared-issue-to-completion-return) for actions, responsibilities and examples. Internal work neither performs nor establishes external commit/merge/tests/deployment; everything else belongs to the external workflow.
 

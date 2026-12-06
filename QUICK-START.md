@@ -83,10 +83,13 @@ flowchart TB
     RUNNING -->|是| SOURCE
     START --> SOURCE
     subgraph TEAM["团队工作区：需求与沟通入口"]
-        SOURCE["创建 todo / in_progress Issue 并指派桥接配置成员<br/>如选外部实施，先添加 external"] --> OPT["在 Multica 给 Issue 添加 hand-off 即接入<br/>可选 CLI：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
+        SOURCE["创建 todo / in_progress Issue<br/>首次外部实施先加 external"] --> PICK{"接入方式？"}
+        PICK -->|显式 --no-agent-intake 或保留旧选择| OPT["指派配置成员，再加 hand-off<br/>可选 CLI：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
+        PICK -->|新桥接默认开启；可显式 --agent-intake| ASSIGN["指派给 用户名接单Agent<br/>无需 hand-off"]
         RETURN["桥接核验父子任务均 done、接口摘要与源任务资格<br/>公开回传并完成团队源 Issue"]
     end
     OPT -->|桥接持久化映射后指派接口| PARENT
+    ASSIGN -->|同一后台桥接与个人区流程| PARENT
     subgraph PRIVATE["个人执行区：固定接口与小队"]
         PARENT["父镜像始终由受管接口 Agent 持有"] --> INTAKE["接口分诊并调用 multica-create-issue<br/>按模板恢复 / 创建唯一执行子任务并回读"]
         INTAKE --> CHILD["仅子任务分配给固定小队<br/>功能 / 需求 → 开发队；Bug → 修复队"]
@@ -114,6 +117,22 @@ flowchart TB
 桥接配置会从本库安装 `multica-create-issue` 的接口专用包及三份 Issue 模板，仅绑定接口 Agent，不加入默认开发 / 修复小队。接口必须调用该 skill 处理子任务建单与恢复；缺技能或模板时 BLOCKED。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。已有受管接口通过重新运行 `--mode run --bridge` 更新指令与绑定，原父子映射不迁移。
 
 父任务始终由接口 Agent 持有，只有执行子任务分配给小队。源任务与父 / 子任务通过固定映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
+
+## 可选共享区 Agent 接单（默认开启）
+
+新建桥接时默认使用接单入口（首次仍须提供产品仓库与工作区选择）；已有缓存或旧桥接保留原选择，可显式切换：
+
+```sh
+python multica-setup.py --mode run --bridge
+# 已有配置需显式切换时加 --agent-intake
+python multica-setup.py --mode run --bridge --agent-intake
+# 显式恢复成员 + hand-off；保留接单 Agent 及历史
+python multica-setup.py --mode run --bridge --no-agent-intake
+```
+
+新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
+
+重复设置复用受管资源及相同配置；Skill 正文/附件、Agent Instructions 和 Squad 配置相同则跳过更新，成员与技能绑定只补缺口，预检仍只读重查。切换接入方式须先停止桥接且无未完成映射；保留已完成映射及转换备份。共享 runtime 默认匹配个人 runtime 的同 daemon/provider，歧义用 `--intake-runtime '<SHARED-RUNTIME-NAME-OR-UUID>'`。运行中的相同接口仅只读核验，需更新时先停止。详见[接单配置、恢复与边界](./docs/zh_CN/workspace-bridge.md#可选共享区-agent-接单默认开启)。
 
 ## 可选：让 Agent 引导完成
 
@@ -278,7 +297,8 @@ python multica-setup.py --mode start --start-bridge
 | --- | --- | --- |
 | 接单前检查 | `python multica-setup.py --mode status` | 只查看桥接进程与本地映射状态，不证明 runtime 或任务执行成功 |
 | 桥接未运行，需要接单 | `python multica-setup.py --mode start --start-bridge` | 复用已有 runtime，仅启动桥接 |
-| 每条新团队任务（Multica 内操作） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；首次外部实施先加 `external` 再加 `hand-off` |
+| 成员入口（显式选择 / 旧配置） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；首次外部实施先加 `external` 再加 `hand-off` |
+| Agent 接单（新桥接默认） | 活动 Issue 指派给 `<用户名>接单Agent` | 无需 hand-off；首次外部实施先加 external 再指派 |
 | 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 

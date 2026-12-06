@@ -98,9 +98,11 @@ if args[:2] == ['runtime', 'list']:
     values = [dict(id=runtime,name=state.get('runtime_name','runtime'),workspace_id=private,provider=state.get('provider','claude'),
                    daemon_id=runtime, device_info=socket.gethostname()+' runtime', metadata=dict(launched_by='desktop'))]
     if state.get('failure')=='runtime_duplicate': values.append(dict(id=label_id,name='runtime',workspace_id=private))
+    if workspace == team:
+        values=[dict(values[0],id='dddddddd-dddd-dddd-dddd-dddddddddddd',workspace_id=team)]
     output(values); sys.exit(0)
 if args[:3] == ['user','profile','get']:
-    output(dict(id=member if state.get('failure')!='foreign_member' else label_id)); sys.exit(0)
+    output(dict(id=member if state.get('failure')!='foreign_member' else label_id,username='raptoravis')); sys.exit(0)
 if args[:3] == ['workspace','member','list']: output([dict(user_id=member,name='Member')]); sys.exit(0)
 if args[:2] == ['squad','list']: output(state.get('squads',[])); sys.exit(0)
 if args[:2] == ['squad','get']:
@@ -108,7 +110,7 @@ if args[:2] == ['squad','get']:
 if args[:2] == ['agent','list']:
     if state.get('failure') == 'late_auth':
         print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> forbidden',file=sys.stderr); sys.exit(3)
-    output(state.get('agents',[])); sys.exit(0)
+    output(state.get('intake_agents',[]) if workspace==team else state.get('agents',[])); sys.exit(0)
 if args[:2] == ['project','list']: output(state.get('projects',[])); sys.exit(0)
 if args[:2] == ['project','get']:
     output(next(x for x in state.get('projects',[]) if x['id']==args[2])); sys.exit(0)
@@ -123,9 +125,9 @@ if args[:3] == ['project','resource','add']:
                resource_type=args[args.index('--type')+1],resource_ref=json.loads(args[args.index('--ref')+1]))
     state.setdefault('project_resources',[]).append(value); save(); output(value); sys.exit(0)
 if args[:2] == ['agent','get']:
-    output(next(x for x in state.get('agents',[]) if x['id']==args[2])); sys.exit(0)
+    output(next(x for x in state.get('agents',[])+state.get('intake_agents',[]) if x['id']==args[2])); sys.exit(0)
 if args[:2] == ['agent','update']:
-    record=next(x for x in state.get('agents',[]) if x['id']==args[2])
+    record=next(x for x in state.get('agents',[])+state.get('intake_agents',[]) if x['id']==args[2])
     if '--custom-args' in args: record['custom_args']=json.loads(args[args.index('--custom-args')+1])
     if '--instructions' in args: record['instructions']=args[args.index('--instructions')+1]
     save(); output(record); sys.exit(0)
@@ -146,6 +148,14 @@ if args[:3] == ['agent','skills','list']:
 if args[:3] == ['agent','skills','add']:
     state.setdefault('bindings',{}).setdefault(args[3],[]).append(args[args.index('--skill-ids')+1]); save(); output({}); sys.exit(0)
 if args[:2] == ['agent','create']:
+    if workspace==team:
+        value=dict(id='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',workspace_id=team,
+            name=args[args.index('--name')+1],runtime_id=args[args.index('--runtime-id')+1],owner_id=member,
+            permission_mode='public_to',invocation_targets=[dict(target_type='workspace',target_id=team)],
+            custom_args=[],instructions=args[args.index('--instructions')+1])
+        state.setdefault('intake_agents',[]).append(value)
+        if state.pop('lose_intake_once',False): save(); sys.exit(7)
+        save(); output(value); sys.exit(0)
     if state.get('failure') == 'interface':
         print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> interface failure',file=sys.stderr); sys.exit(7)
     text = args[args.index('--instructions')+1]
@@ -164,7 +174,8 @@ if args[:2] == ['label','create']:
     state['labels']=[dict(id=label_id,name=args[args.index('--name')+1],workspace_id=team)]
     save(); output(state['labels'][0]); sys.exit(0)
 if args[:2] == ['issue','assign']:
-    state['issue'].update(assignee_type='member',assignee_id=args[args.index('--to-id')+1]); save(); output(state['issue']); sys.exit(0)
+    target=args[args.index('--to-id')+1]
+    state['issue'].update(assignee_type='agent' if target=='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee' else 'member',assignee_id=target); save(); output(state['issue']); sys.exit(0)
 if args[:3] == ['issue','label','add']:
     state['issue']['labels']=[dict(id=label_id,name='hand-off')]; save(); output(state['issue']); sys.exit(0)
 print('FIXTURE_TOKEN_NEVER_PRINT unknown operation', file=sys.stderr); sys.exit(99)
@@ -197,6 +208,19 @@ print('fixture bootstrap complete')
 
 
 class LocalSafetyTests(unittest.TestCase):
+    def test_intake_options_preserve_auto_selection_and_reject_unrelated_modes(self):
+        self.assertIsNone(wizard.parser().parse_args([]).agent_intake)
+        for argv in (['--mode','status','--agent-intake'], ['--mode','auth','--no-agent-intake'],
+                     ['--cleanup','--agent-intake'], ['--agent-intake','--no-bridge'],
+                     ['--no-agent-intake','--intake-runtime','runtime']):
+            with self.subTest(argv=argv), self.assertRaises(wizard.SetupError):
+                wizard.validate_args(wizard.parser().parse_args(argv))
+        args=wizard.parser().parse_args(['--agent-intake','--bridge','--intake-runtime','Shared Codex'])
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output): wizard.Wizard(args,self.root).run_hint()
+        self.assertIn('--agent-intake',output.getvalue())
+        self.assertIn("--intake-runtime 'Shared Codex'",output.getvalue())
+
     def test_project_selector_survives_the_printed_recovery_command(self):
         args = wizard.parser().parse_args(['--project', 'Manual product', '--repo', 'product',
                                            '--repo-url', 'https://github.com/example/product', '--bridge'])
@@ -402,11 +426,12 @@ class NativeSetupTests(unittest.TestCase):
         for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         (self.sync/'multica_client.py').write_text('class MulticaError(Exception): pass\ndef runtime_skills_request_id(value): raise AssertionError("Inventory unavailable in offline fixture")\nclass MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
-        for name in ('bridge.py','interface_setup.py','interface_skill.py'):
+        for name in ('bridge.py','interface_setup.py','interface_skill.py','intake_agent.py'):
             shutil.copyfile(ROOT/'scripts/multica-bridge'/name,self.bridge/name)
         for language in ('zh_CN','en_US'):
             target=self.root/'templates'/language/'agents'; target.mkdir(parents=True)
             shutil.copyfile(ROOT/'templates'/language/'agents/bridge-interface.md',target/'bridge-interface.md')
+            shutil.copyfile(ROOT/'templates'/language/'agents/bridge-intake.md',target/'bridge-intake.md')
             shutil.copyfile(ROOT/'templates'/language/'MULTICA.md',target.parent/'MULTICA.md')
             shutil.copytree(ROOT/'templates'/language/'squad', target.parent/'squad')
             relative = Path('skills/leader/multica-verification/references/external-implementation.md')
@@ -463,8 +488,10 @@ class NativeSetupTests(unittest.TestCase):
         self.assertNotIn(TOKEN,result.stdout+result.stderr)
         return result
 
-    def base(self,bridge=False):
+    def base(self,bridge=False,agent_intake=False):
         args=['--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,'--cli-path',str(self.cli)]
+        if agent_intake is not None:
+            args += ['--agent-intake' if agent_intake else '--no-agent-intake']
         return args+(['--bridge','--team-workspace','team'] if bridge else [])
 
     def test_project_binding_roundtrip_manual_reuse_and_preview(self):
@@ -1300,6 +1327,87 @@ class NativeSetupTests(unittest.TestCase):
             result=self.run_setup('--mode',mode)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(len(self.calls()),count)
+
+    def test_agent_intake_setup_repeat_and_label_free_opt_in(self):
+        result=self.run_setup(*self.base(bridge=True,agent_intake=None))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        config=json.loads((self.cache/'bridge.local.json').read_text(encoding='utf-8'))
+        self.reload()
+        self.assertEqual(self.state['intake_agents'][0]['name'],'raptoravis接单Agent')
+        self.assertEqual(config['intake_agent_id'],'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')
+        self.assertIn('no hand-off',result.stdout)
+        before=(self.cache/'bridge.local.json').read_bytes()
+        stamp=(self.cache/'bridge.local.json').stat().st_mtime_ns
+        count=len([x for x in self.calls() if x[2:4]==['agent','create']])
+        result=self.run_setup('--mode','run')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(len([x for x in self.calls() if x[2:4]==['agent','create']]),count)
+        self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+        self.assertEqual((self.cache/'bridge.local.json').stat().st_mtime_ns,stamp)
+        self.reload()
+        self.state['issue']['labels']=[dict(id=LABEL,name='external')]; self.save()
+        start=len(self.calls())
+        for _ in range(2):
+            result=self.run_setup('--mode','opt-in','--issue',ISSUE)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(self.state['issue']['assignee_type'],'agent')
+        self.assertEqual(self.state['issue']['labels'],[dict(id=LABEL,name='external')])
+        writes=[x[2:] for x in self.calls()[start:] if x[2:4]==['issue','assign']]
+        self.assertEqual(len(writes),1)
+        self.assertIn('--no-start',writes[0])
+        self.assertFalse(any(x[2:4]==['label','create'] or x[2:5]==['issue','label','add'] for x in self.calls()[start:]))
+        result=self.run_setup('--mode','run','--no-bridge')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+        self.assertTrue(json.loads((self.cache/'setup.local.json').read_text())['agent_intake'])
+        result=self.run_setup('--mode','run','--bridge')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+
+    def test_agent_intake_lost_response_recovers_ownership_receipt(self):
+        self.state['lose_intake_once']=True; self.save()
+        result=self.run_setup(*self.base(bridge=True,agent_intake=None),'--agent-intake')
+        self.assertEqual(result.returncode,1,result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(len(self.state['intake_agents']),1)
+        journal=self.cache/'setup-owned.local.json'
+        records=json.loads(journal.read_text(encoding='utf-8'))['resources']
+        pending=[x for x in records if x['workspace_id']==TEAM and x['kind']=='agent']
+        self.assertEqual([x['status'] for x in pending],['pending'])
+        result=self.run_setup('--mode','run')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(len(self.state['intake_agents']),1)
+        records=json.loads(journal.read_text(encoding='utf-8'))['resources']
+        recovered=[x for x in records if x['workspace_id']==TEAM and x['kind']=='agent']
+        self.assertEqual([x['status'] for x in recovered],['created'])
+        self.assertEqual(recovered[0]['execution_workspace_id'],PRIVATE)
+
+    def test_default_intake_does_not_enable_bridge_for_independent_setup(self):
+        result=self.run_setup(*self.base(agent_intake=None))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        cached=json.loads((self.cache/'setup.local.json').read_text(encoding='utf-8'))
+        self.assertTrue(cached['agent_intake'])
+        self.assertFalse(cached['bridge'])
+        self.assertFalse((self.cache/'bridge.local.json').exists())
+        self.reload()
+        self.assertEqual(self.state.get('intake_agents',[]),[])
+
+    def test_legacy_bridge_without_cached_intake_choice_keeps_member_mode(self):
+        result=self.run_setup(*self.base(bridge=True))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        path=self.cache/'setup.local.json'
+        cached=json.loads(path.read_text(encoding='utf-8'))
+        cached.pop('agent_intake')
+        path.write_text(json.dumps(cached),encoding='utf-8')
+        before=(self.cache/'bridge.local.json').read_bytes()
+        result=self.run_setup('--mode','run')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertFalse(json.loads(path.read_text(encoding='utf-8'))['agent_intake'])
+        self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+        self.reload()
+        self.assertEqual(self.state.get('intake_agents',[]),[])
 
     def test_opt_in_writes_label_last_no_status_reset_and_repeats(self):
         self.assertEqual(self.run_setup(*self.base(bridge=True)).returncode,0)

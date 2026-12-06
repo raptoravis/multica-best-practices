@@ -135,6 +135,12 @@ ERRORS = {
     'Issue is required for opt-in and supported only by opt-in/dry-run.': 'opt-in 必须指定 --issue；仅 opt-in/dry-run 支持此参数。',
     'Task preview accepts Issue and connection options only; omit setup flags.': '任务预览仅接受 Issue 和连接选项；请移除设置参数。',
     'TeamWorkspace conflicts with explicit --no-bridge.': '--team-workspace 与 --no-bridge 冲突。',
+    'Agent intake requires --bridge or a saved bridge choice.': 'Agent 接单需要 --bridge 或已保存的桥接选择。',
+    '--intake-runtime requires Agent intake enabled.': '--intake-runtime 需要先启用 Agent 接单。',
+    'Agent intake options require setup dry-run/run without cleanup or task flags.': 'Agent 接单参数仅用于不含清理或任务参数的 setup dry-run/run。',
+    'Agent intake conflicts with --no-bridge.': 'Agent 接单与 --no-bridge 冲突。',
+    '--intake-runtime conflicts with --no-agent-intake.': '--intake-runtime 与 --no-agent-intake 冲突。',
+    'Intake assignment read-back failed; partial changes retained.': '接单 Agent 指派回读失败；保留已有进度供恢复。',
 }
 
 ERRORS.update({

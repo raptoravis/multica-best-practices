@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "team_workspace_id": "TEAM_WORKSPACE_UUID",
+  "private_workspace_id": "PRIVATE_WORKSPACE_UUID",
+  "member_id": "TEAM_MEMBER_USER_UUID",
+  "agent_id": "PRIVATE_INTERFACE_AGENT_UUID",
+  "interface_runtime_id": "PRIVATE_INTERFACE_RUNTIME_UUID",
+  "intake_agent_id": "SHARED_INTAKE_AGENT_UUID",
+  "intake_runtime_id": "SHARED_INTAKE_RUNTIME_UUID",
+  "project_id": "PRIVATE_EXECUTION_PROJECT_UUID",
+  "routes": {
+    "development": {
+      "squad_id": "PRIVATE_DEVELOPMENT_SQUAD_UUID",
+      "leader_id": "DEVELOPMENT_LEADER_AGENT_UUID"
+    },
+    "bug_fix": {
+      "squad_id": "PRIVATE_FIX_SQUAD_UUID",
+      "leader_id": "FIX_LEADER_AGENT_UUID"
+    }
+  },
+  "label": "hand-off",
+  "poll_seconds": 15,
+  "timeout_seconds": 60
+}

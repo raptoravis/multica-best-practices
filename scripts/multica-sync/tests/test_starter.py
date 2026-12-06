@@ -43,6 +43,7 @@ class StarterTests(unittest.TestCase):
                 config = bootstrap.select_starter(source, starter)
                 client = Mock()
                 client.list_squads.return_value = [{"id": "existing-squad", "name": config["squad"]["name"]}]
+                client.get_squad.return_value = dict(id='existing-squad', workspace_id='test', name=config['squad']['name'])
                 for _ in range(2):
                     self.assertEqual(bootstrap.ensure_squad(client, "test", config, {"leader": "leader-id"}, False), "existing-squad")
                 client.create_squad.assert_not_called()
@@ -85,11 +86,15 @@ class StarterTests(unittest.TestCase):
                 client = factory.return_value
                 client.list_skills.return_value = [{"name": "test-skill", "id": "skill"}] if method == "update_skill" else []
                 client.create_skill.return_value = {"id": "skill"}
+                client.get_skill.return_value = dict(id='skill', workspace_id='test-workspace', name='test-skill',
+                                                     description='', content='previous content', files=[])
                 client.list_agents.return_value = [] if method == "create_agent" else [{"name": "Leader", "id": "agent"}]
                 client.create_agent.return_value = {"id": "agent"}
                 client.get_agent.return_value = dict(id="agent", name="Leader", workspace_id="test-workspace", runtime_id="runtime", custom_args=[])
                 client.list_runtimes.return_value = [{"id": "runtime", "provider": "claude"}]
                 client.list_squads.return_value = [{"name": "test-squad", "id": "squad"}]
+                client.get_squad.return_value = dict(id='squad', workspace_id='test-workspace', name='test-squad',
+                                                     description='previous description', instructions='previous instructions')
                 client.list_squad_members.return_value = []
                 client.list_agent_skills.return_value = []
                 getattr(client, method).side_effect = bootstrap.MulticaError("simulated failure")

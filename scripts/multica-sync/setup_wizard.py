@@ -223,6 +223,8 @@ def save_object(path, value, root, expected):
     current = path.read_bytes() if path.exists() else None
     if current != expected:
         raise SetupError('Local settings changed concurrently; retry without resetting existing data.')
+    if current is not None and json.loads(current.decode('utf-8-sig')) == value:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.stem + '.tmp-' + uuid.uuid4().hex + '.local.json')
     try:
@@ -412,13 +414,17 @@ class Wizard:
         data = read_object(source)
         keys = {'version', 'workspace_id', 'team_workspace_id', 'runtime_id', 'repos', 'starter',
                 'bridge', 'agent', 'language', 'cli_path', 'python_path'}
-        if (set(data) - {'project_id', 'repo_urls'} != keys or type(data['version']) is not int or data['version'] != 1
+        if (set(data) - {'project_id', 'repo_urls', 'agent_intake', 'intake_runtime_id'} != keys or type(data['version']) is not int or data['version'] != 1
                 or type(data['bridge']) is not bool or data['agent'] not in (None, 'codex')
                 or data['starter'] not in ('software-development', 'software-development-reviewed')
                 or data['language'] not in ('zh_CN', 'en_US') or not isinstance(data['repos'], list)
                 or not data['repos'] or any(not printable(x) or not Path(x).is_absolute() for x in data['repos'])
                 or any(not printable(data[x]) or not Path(data[x]).is_absolute() for x in ('cli_path', 'python_path'))):
             raise SetupError('Invalid setup cache schema; existing selections were not reset.')
+        if 'agent_intake' in data and type(data['agent_intake']) is not bool:
+            raise SetupError('Invalid cached Agent intake choice.')
+        if data.get('intake_runtime_id') is not None:
+            uid(data['intake_runtime_id'])
         for field in ('workspace_id', 'runtime_id'):
             uid(data[field])
         if data.get('project_id') is not None:
@@ -717,11 +723,26 @@ class Wizard:
             if record['status'] not in api.ACTIVE or record['status'] != initial_status:
                 raise SetupError('Task status is terminal, unsupported or changed; status was not reset.')
             owner = (record.get('assignee_type'), record.get('assignee_id'))
-            if owner not in ((None, None), ('', None), ('member', c['member_id'])):
+            allowed = ((None, None), ('', None), ('member', c['member_id']))
+            if c.get('intake_agent_id'):
+                allowed += (('agent', c['intake_agent_id']),)
+            if owner not in allowed:
                 raise SetupError('Task belongs to another owner; no task was stolen.')
             return record
 
         fresh()
+
+        if c.get('intake_agent_id'):
+            if preview:
+                self.console.say('只读预览：将任务指派给接单 Agent，保留标签与状态。未写入。',
+                                 'Dry-run: assign the intake Agent without changing labels/status. No writes.')
+                return 0
+            if not api.eligible(fresh(), c):
+                cli.call(workspace, ['issue', 'assign', issue_id, '--to-id', c['intake_agent_id'], '--no-start'])
+            if not api.eligible(fresh(), c):
+                raise SetupError('Intake assignment read-back failed; partial changes retained.')
+            self.stage('task opt-in verified')
+            return 0
 
         def label_record():
             values = records(cli.call(workspace, ['label', 'list', '--resource-type', 'issue']))
@@ -781,6 +802,10 @@ class Wizard:
                     command.extend(['--' + name.replace('_', '-'), str(item)])
         if self.args.bridge is not None:
             command.append('--bridge' if self.args.bridge else '--no-bridge')
+        if self.args.agent_intake is not None:
+            command.append('--agent-intake' if self.args.agent_intake else '--no-agent-intake')
+        if self.args.intake_runtime:
+            command.extend(['--intake-runtime', self.args.intake_runtime])
         for name in ('start_daemon', 'start_bridge'):
             if getattr(self.args, name):
                 command.append('--' + name.replace('_', '-'))
@@ -821,10 +846,19 @@ class Wizard:
                 self.console.say('本次已显式启动桥接；以下命令供后续恢复使用。',
                                  'Bridging was explicitly started this run; keep this command for later recovery.')
             show('--mode start --start-bridge')
-            self.console.say('3. 在团队工作区创建本人可接入的活动任务；每条需要同步的任务分别接入，将 APP-123 换为真实任务 key / UUID：',
+            if getattr(self, 'agent_intake', False):
+                _, config = self.bridge_config(required=True)
+                agent = self.cli.call(config['team_workspace_id'], ['agent', 'get', config['intake_agent_id']])
+                self.console.say('3. 在 Multica 将团队区活动 Issue 指派给接单 Agent；无需 hand-off。首次外部实施先加 external 再指派。',
+                                 '3. In Multica assign active team Issues to the intake Agent; no hand-off required. For initial external work, add external before assignment.')
+                self.console.item('Agent', agent['name'])
+                self.console.say('接单者只轻量接收；后台接口负责分诊与执行子任务。继续在团队源 Issue 回复问题并确认 G0/G4。',
+                                 'Intake only acknowledges; the background interface handles triage and the execution child. Reply and confirm G0/G4 on the team source Issue.')
+            else:
+                self.console.say('3. 在团队工作区创建本人可接入的活动任务；每条需要同步的任务分别接入，将 APP-123 换为真实任务 key / UUID：',
                              '3. Create an eligible active team task for this member and enroll each task you want synced; replace APP-123 with its actual key / UUID:')
-            show('--mode opt-in --issue APP-123')
-            self.console.say('opt-in 只设置成员与标签，不直接启动模型；之后由接口调用 multica-create-issue 分配执行子任务。继续在团队源 Issue 回复问题和确认 G0/G4。',
+                show('--mode opt-in --issue APP-123')
+                self.console.say('opt-in 只设置成员与标签，不直接启动模型；之后由接口调用 multica-create-issue 分配执行子任务。继续在团队源 Issue 回复问题和确认 G0/G4。',
                              'Opt-in sets membership and a label without directly starting a model. The interface then uses multica-create-issue to assign the execution child. Reply to questions and confirm G0/G4 on the team source Issue.')
             self.console.say('4. 暂不接单时可停止本机桥接；不停止 Desktop / daemon，也不取消已派发的任务：',
                              '4. Stop local bridging when intake is not needed; this does not stop Desktop / daemon or cancel dispatched tasks:')
@@ -884,6 +918,13 @@ class Wizard:
             self.console.say('已载入本地选择缓存；将重新验证目标。', 'Loaded cached selections; targets will be revalidated.')
         interactive = args.mode == 'run' and not args.non_interactive and stdin_terminal()
         bridge = args.bridge if args.bridge is not None else cached.get('bridge', False)
+        intake_preference = args.agent_intake if args.agent_intake is not None else cached.get('agent_intake', True)
+        agent_intake = intake_preference and bridge
+        if args.agent_intake is True and not bridge:
+            raise SetupError('Agent intake requires --bridge or a saved bridge choice.')
+        if args.intake_runtime and not agent_intake:
+            raise SetupError('--intake-runtime requires Agent intake enabled.')
+        self.agent_intake = agent_intake
         if args.start_bridge and not bridge:
             raise SetupError('StartBridge requires a saved bridge choice or explicit --bridge.')
         if args.team_workspace and not bridge:
@@ -986,6 +1027,10 @@ class Wizard:
         runtime = uid(runtime_record['id'])
         team = None
         api, old_config = (self.bridge_config() if bridge else (None, None))
+        if old_config and args.agent_intake is None and 'agent_intake' not in cached:
+            agent_intake = bool(old_config.get('intake_agent_id'))
+            intake_preference = agent_intake
+            self.agent_intake = agent_intake
         if bridge:
             teams = [x for x in workspaces if x.get('id') != workspace]
             team = uid(select(teams, args.team_workspace if args.team_workspace is not None else cached.get('team_workspace_id'),
@@ -1003,6 +1048,13 @@ class Wizard:
             if old_config:
                 old_bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
                 api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate_interface()
+            if agent_intake:
+                # Read-only discovery before product/bootstrap writes; no cross-workspace runtime guessing.
+                import importlib
+                intake = importlib.import_module('intake_agent')
+                intake.name_for(profile, member, api)
+                intake_runtime = intake.runtime(self.cli, team, runtime_record,
+                    args.intake_runtime or cached.get('intake_runtime_id'), api)['id']
         self.env['MULTICA_WORKSPACE_ID'] = workspace
         bootstrap = read_object(self.sync / 'squad-bootstrap.example.json')
         names = {key: squad_name(bootstrap['squad'].get('name'), key) for key in (starter, 'bug-fix')}
@@ -1050,12 +1102,23 @@ class Wizard:
                              '--development-squad', names[starter], '--fix-squad', names['bug-fix'],
                              '--runtime', runtime, '--language', language, '--cli-path', cli_path] if bridge else []
         if old_config:
+            interface_command += ['--label', old_config['label'], '--poll-seconds', str(old_config['poll_seconds'])]
+        if bridge:
+            interface_command += ['--agent-intake' if agent_intake else '--no-agent-intake']
+            if agent_intake:
+                interface_command += ['--intake-runtime', intake_runtime]
+        if old_config:
             # Validate ownership, custom args and exact route/config identity before
             # bootstrap can update any existing Squad or Agent.
             run_child(interface_command + ['--setup-mode', 'dry-run'], env=self.env, timeout=600, operation='bridge interface preflight')
         state = dict(version=1, workspace_id=workspace, team_workspace_id=team, runtime_id=runtime,
                      repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, agent=agent,
                      language=language, cli_path=cli_path, python_path=self.python)
+        state['agent_intake'] = intake_preference
+        if agent_intake:
+            state['intake_runtime_id'] = intake_runtime
+        elif intake_preference and cached.get('intake_runtime_id'):
+            state['intake_runtime_id'] = cached['intake_runtime_id']
         state['project_id'] = project_plan['project_id']
         state['repo_urls'] = project_plan['repo_urls']
         # Validate every persistence boundary before the first remote mutation.
@@ -1105,6 +1168,7 @@ class Wizard:
         mode = args.mode
         if mode == 'run':
             self.env['MULTICA_SETUP_TRACK_CREATES'] = '1'
+            self.env['MULTICA_SETUP_EXECUTION_WORKSPACE'] = workspace
         for key in selected_starters:
             command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
                        '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime]
@@ -1149,6 +1213,9 @@ class Wizard:
         report['project'] = dict(status='PLANNED' if mode == 'dry-run' else 'VERIFIED',
                                  project_id=project_plan['project_id'], repository_count=len(project_plan['repos']),
                                  resource_count=len(project_plan['resources']))
+        report['intake'] = dict(mode='agent' if agent_intake else ('member_label' if bridge else 'independent'),
+                                status=('PLANNED' if mode == 'dry-run' else 'VERIFIED') if bridge else 'NOT_APPLICABLE',
+                                actual_execution='UNOBSERVED')
         if mode == 'run':
             report_path = self.preflight_path
             save_object(report_path, report, self.root, report_bytes)
@@ -1229,6 +1296,17 @@ def parser(default_api_url=None, output_lang='chs'):
     group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置共享工作区 v2 桥接接口；两队始终安装。默认缓存 -> false；不自动启动服务。', 'Configure the shared workspace v2 bridge interface; both Squads always install. Default: cache -> false; no automatic service start.'))
     group.add_argument('--no-bridge', dest='bridge', action='store_false', help=t('覆盖缓存 true，关闭本次桥接；保留已有配置。', 'Disable bridging, overriding cached true; retain existing configuration.'))
     result.set_defaults(bridge=None)
+    intake = result.add_mutually_exclusive_group()
+    intake.add_argument('--agent-intake', dest='agent_intake', action='store_true',
+                        help=t('共享区 Agent 接单；新桥接默认开启，已有缓存或旧桥接保留选择。需 --bridge；创建“用户名 + 接单Agent”，指派代替成员 + hand-off。',
+                               'Shared Agent intake; default cache -> true for new bridges, preserving saved/legacy choices. Requires --bridge; creates a user-named intake Agent; assignment replaces member + hand-off.'))
+    intake.add_argument('--no-agent-intake', dest='agent_intake', action='store_false',
+                        help=t('显式关闭 Agent 接单，恢复成员 + 标签；保留接单 Agent 历史，不自动归档。',
+                               'Disable Agent intake in favor of member/label enrollment; preserve the Agent and history without automatic archival.'))
+    result.set_defaults(agent_intake=None)
+    result.add_argument('--intake-runtime', metavar='SELECTOR',
+                        help=t('共享区接单 runtime 的精确名称或 UUID；默认缓存或匹配个人区 runtime 的同 daemon/provider，歧义停止。',
+                               'Exact shared intake runtime name or UUID; reuse cache or match private runtime daemon/provider; ambiguity blocks.'))
     result.add_argument('--start-daemon', action='store_true', help=t('仅 run/start；默认 false。start 仅带此项时只启动 daemon。', 'Run/start only; default false. Start with only this flag starts daemon only.'))
     result.add_argument('--start-bridge', action='store_true', help=t('仅 run/start；默认 false。start 无启动标志时启动已有桥接；两个标志同用启动两者。', 'Run/start only; default false. Start without start flags starts the configured bridge; both flags start both services.'))
     result.add_argument('--issue', metavar='ISSUE', help=t('Issue key 或完整 UUID，如 APP-123；默认未设置。仅 dry-run/opt-in；不重置状态；任务预览不接受设置选项。', 'Issue key or full UUID, e.g. APP-123; default unset. Dry-run/opt-in only; no status reset; task preview rejects setup flags.'))
@@ -1238,6 +1316,13 @@ def parser(default_api_url=None, output_lang='chs'):
 
 
 def validate_args(args):
+    if args.agent_intake is not None or args.intake_runtime:
+        if args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache or args.issue:
+            raise SetupError('Agent intake options require setup dry-run/run without cleanup or task flags.')
+        if args.agent_intake and args.bridge is False:
+            raise SetupError('Agent intake conflicts with --no-bridge.')
+        if args.intake_runtime and args.agent_intake is False:
+            raise SetupError('--intake-runtime conflicts with --no-agent-intake.')
     if args.repo_url and (args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache or args.issue):
         raise SetupError('--repo-url requires setup dry-run/run without cleanup or task flags.')
     if args.project is not None and (not printable(args.project) or len(args.project) > 200):

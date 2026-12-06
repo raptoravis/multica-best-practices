@@ -22,6 +22,39 @@ import sync_skills
 
 
 class ArgumentTests(unittest.TestCase):
+    def test_reordered_skill_attachments_are_reused_and_changed_body_is_repaired(self):
+        with Fixture() as fixture:
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            skill = next(x for x in fixture.data['skills'].values() if len(x.get('files', [])) > 1)
+            expected = {x['path']: x['content'] for x in skill['files']}
+            skill['files'].reverse()
+            before = fixture.counts()['writes']
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(fixture.counts()['writes'], before)
+            skill['files'][0]['content'] = 'Changed attachment body'
+            start = len(fixture.requests)
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            writes = [(x['method'], x['path']) for x in fixture.requests[start:] if x['method'] != 'GET']
+            self.assertEqual(writes, [('PUT', '/api/skills/' + skill['id'])])
+            self.assertEqual({x['path']: x['content'] for x in skill['files']}, expected)
+
+    def test_repeat_repairs_only_changed_agent_without_rewriting_other_resources(self):
+        with Fixture() as fixture:
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            leader = next(x for x in fixture.data['agents'].values() if x['name'] == 'Leader')
+            instructions = leader['instructions']
+            leader['instructions'] = 'Changed remote instructions'
+            before = len(fixture.requests)
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            writes = [(x['method'], x['path']) for x in fixture.requests[before:] if x['method'] != 'GET']
+            self.assertEqual(writes, [('PUT', '/api/agents/' + leader['id'])])
+            self.assertEqual(leader['instructions'], instructions)
+
     def test_ambiguous_existing_agent_names_block_argument_writes(self):
         with Fixture() as fixture:
             client = MulticaClient(fixture.url, token=TOKEN)
@@ -85,7 +118,9 @@ class ArgumentTests(unittest.TestCase):
             self.assertTrue(all(x['custom_args'] == CODEX_ARGS for x in agents
                                 if x['name'] not in ('Leader', 'Unrelated')))
             before = fixture.snapshot()
+            writes = fixture.counts()['writes']
             self.assertEqual(self.run_bootstrap(fixture).returncode, 0)
+            self.assertEqual(fixture.counts()['writes'], writes)
             self.assertEqual(fixture.snapshot(), before)
 
     def test_existing_empty_and_null_arguments_are_filled_and_dry_run_is_read_only(self):

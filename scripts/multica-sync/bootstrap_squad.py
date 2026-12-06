@@ -190,6 +190,19 @@ def load_template_skills() -> dict[str, dict]:
     return payloads
 
 
+def skill_files(files):
+    """Compare attachment bodies, ignoring server IDs/order without losing duplicate paths."""
+    if not isinstance(files, list):
+        raise MulticaError('Skill attachment content is unavailable; later writes stopped.')
+    result = {}
+    for item in files:
+        if (not isinstance(item, dict) or not isinstance(item.get('path'), str)
+                or not isinstance(item.get('content'), str) or item['path'] in result):
+            raise MulticaError('Skill attachment content is incomplete or ambiguous; later writes stopped.')
+        result[item['path']] = item['content']
+    return result
+
+
 def ensure_skills(
     client: MulticaClient,
     workspace: str,
@@ -220,6 +233,17 @@ def ensure_skills(
         try:
             if name in remote:
                 skill_id = remote[name]["id"]
+                current = client.get_skill(workspace, skill_id)
+                if (not isinstance(current, dict) or current.get('id') != skill_id
+                        or current.get('workspace_id') != workspace or current.get('name') != name
+                        or current.get('archived_at') or not isinstance(current.get('content'), str)):
+                    raise MulticaError('Skill identity or content read-back failed; later writes stopped.')
+                current_files = skill_files(current.get('files'))
+                if (current.get('description') == payload['description'] and current['content'] == payload['content']
+                        and current_files == skill_files(payload['files'])):
+                    resolved[name] = skill_id
+                    print(f'[REUSE] skill {name}: content and attachments unchanged')
+                    continue
                 client.update_skill(
                     workspace,
                     skill_id,
@@ -293,10 +317,12 @@ def ensure_agents(
                       else 'fill Codex defaults' if is_codex else 'preserve non-Codex arguments'))
             else:
                 try:
-                    client.update_agent_instructions(workspace, agent_id, instructions)
+                    changed = snapshot.get('instructions') != instructions
+                    if changed:
+                        client.update_agent_instructions(workspace, agent_id, instructions)
                     verify_or_fill(client, workspace, snapshot, CODEX_ARGS if is_codex else None)
                     print(f"[VERIFIED] custom_args {name}: read-back verified; existing nonempty arguments preserved")
-                    print(f"[UPDATE] agent {name} ({agent_id})")
+                    print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id})")
                 except MulticaError as e:
                     raise MulticaError(f"agent {name}: {e}") from e
         else:
@@ -378,8 +404,16 @@ def ensure_squad(
         if leader_id:
             body["leader_id"] = leader_id
         try:
-            client.update_squad(workspace, squad_id, body)
-            print(f"[UPDATE] squad {name} ({squad_id})")
+            current = client.get_squad(workspace, squad_id)
+            if (not isinstance(current, dict) or current.get('id') != squad_id
+                    or current.get('workspace_id') != workspace or current.get('name') != name
+                    or current.get('archived_at')):
+                raise MulticaError('Squad identity read-back failed; later writes stopped.')
+            if all(current.get(key) == value for key, value in body.items()):
+                print(f'[REUSE] squad {name}: instructions, description and leader unchanged')
+            else:
+                client.update_squad(workspace, squad_id, body)
+                print(f"[UPDATE] squad {name} ({squad_id})")
         except MulticaError as e:
             raise MulticaError(f"squad {name}: {e}") from e
         return squad_id

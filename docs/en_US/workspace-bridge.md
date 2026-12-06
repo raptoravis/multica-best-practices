@@ -2,14 +2,30 @@
 
 English | [中文](../zh_CN/workspace-bridge.md)
 
-Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. Only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
+Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. By default only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Optional Agent mode requires the **fixed intake Agent and todo / in_progress**, without an enrollment label. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
 
 Default internal work retains Squad G0/G4, independent verification and review; the explicit external branch skips internal stages and uses authorized human completion confirmation as G4. Internal acceptance waits in `in_review`; external work waits `blocked` and authorized human completion is G4 without another status round. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
 
 
 For short tasks, the Agent fills the template from the title, labels, accessible context and replies, deriving minimal scope, observable acceptance and explicit inference evidence without a user form. An explicit bridge test can use the fixed development route for no-code workflow checks; clear goals with missing details permit bounded read-only investigation first. Ask one question only for consequential ambiguity in scope, route, permissions or acceptance; inference never approves human gates or proves verification.
 
-Enroll directly in Multica: assign an active (`todo` / `in_progress`) shared Issue to the configured member, then add `hand-off`; no per-task CLI command is required. For external work from the outset, add `external` before `hand-off` so internal dispatch does not start first. `external` alone never enrolls a task. Adding it after enrollment is a handover that first stops existing internal assignments. Custom configurations use their actual enrollment label.
+For default member mode, enroll directly in Multica: assign an active (`todo` / `in_progress`) shared Issue to the configured member, then add `hand-off`; no per-task CLI command is required. For external work from the outset, add `external` before `hand-off` so internal dispatch does not start first. `external` alone never enrolls a task. Adding it after enrollment is a handover that first stops existing internal assignments. Custom configurations use their actual enrollment label.
+
+## Optional shared Agent intake (default on)
+
+Unified `--mode run --bridge` defaults to Agent intake for new bridges; --agent-intake explicitly enables it and --no-agent-intake disables it. Omission preserves cache or the existing mode of a legacy bridge without the new field. Standalone interface-setup keeps its member-mode compatibility default; use the same flags to enable intake explicitly and --intake-runtime to select its runtime. Prefer current profile.username, falling back to name, to create/reuse `<username>接单Agent`, for example `raptoravis接单Agent`; never derive it from email. Match shared runtime by private runtime daemon/provider, or require an exact --intake-runtime name/UUID on ambiguity, without guessing machines or creating runtimes.
+
+| Mode | Shared-workspace action |
+| --- | --- |
+| Member enrollment (explicit / legacy choice) | Assign a todo / in_progress Issue to the configured member, then add hand-off |
+| Agent intake | Assign an active Issue to `<username>接单Agent`, without hand-off |
+| Agent intake with external work | Add external before assigning the intake Agent |
+
+Only enabled v2 configurations add `intake_agent_id` / `intake_runtime_id`; existing member-mode fingerprints stay unchanged. See the [Agent-mode example](../../scripts/multica-bridge/config.agent-intake.example.json). Every cycle/relevant write validates workspace, owner, workspace invocation grant, runtime, managed instructions and binding. Intake only acknowledges: no implementation, state changes, private credentials or substitution for the private interface/Squad. Lightweight receipt runs may occur; zero model calls are not guaranteed. Background bridging retains unique parent/child tasks, Project/routes, configured-member-only replies and public return. Assignment by any member or intake-Agent replies never approve human G0/G4.
+
+Repeats reuse identities and identical configuration bytes; identical running interfaces may be verified read-only, while updates require stopped bridging. Recover lost creation responses by managed name/binding read-back instead of creating duplicates. Unrelated same-name resources, identity conflicts, pending mappings and different routes block automatic transitions. Explicit mode changes require stopped bridging and no pending maps, preserving completed maps, event receipts and transition backups. Config/state writes are not a cross-file transaction: preserve backups and reconcile interruptions/conflicts rather than resetting state.
+
+Optional CLI opt-in in Agent mode only assigns with --no-start/read-back, preserving labels/status and adding no hand-off. Direct Multica UI assignment works. Disabling retains the entry/history for reuse. Explicit cleanup includes only the owned shared intake associated with this execution workspace, preserving unrelated team resources. Live UI/model intake remains tracked in ROADMAP.
 
 ## Optional external implementation: label external
 
@@ -17,7 +33,7 @@ Enroll directly in Multica: assign an active (`todo` / `in_progress`) shared Iss
 
 | What you want | Action |
 | --- | --- |
-| Select external work | Add `external`; retain enrollment label (default `hand-off`) |
+| Select external work | Add `external`; retain the selected enrollment condition (member + hand-off or fixed intake-Agent assignment) |
 | Start externally | Copy requirement/ACs into external Codex or another workflow; reuse valid G0 |
 | Work remains or changes are needed | Continue externally, optionally report progress; internal task keeps waiting |
 | Confirm everything is complete | Explicitly say “External work is complete; close the task” on the original Issue |
@@ -27,7 +43,7 @@ Implementation, tests, commits, merges and deployment all belong to the external
 
 ### End to end: shared Issue to completion return
 
-1. **Enroll the original task**: the configured member owns an active source Issue with the `hand-off` enrollment label. Bridge saves its interface parent; the interface recovers/creates one development/fix Squad child. `external` only changes implementation method; route/Project/ownership stay fixed.
+1. **Enroll the original task**: an active source Issue meets its configured enrollment condition: member + `hand-off` by default, or optional fixed intake-Agent assignment. Bridge saves its interface parent; the interface recovers/creates one development/fix Squad child. `external` only changes implementation method; route/Project/ownership stay fixed.
 2. **G0 and handoff**: reuse human scope approval; stop/reconcile existing internal dispatches. The user copies the requirement externally. Internal design, implementation, tests, verification, review and deployment are `SKIPPED_EXTERNAL`.
 3. **Wait**: child is `blocked`, model run ends and the user/external workflow owns delivery. No PR/hash prerequisite or model/artifact polling.
 4. **Human completion is G4**: the authorized member confirms external completion on the original source; bridge → same interface → same Leader forwards it. No artifact or separate acceptance round. Record the comment/optional commit and complete the original child.
@@ -35,7 +51,11 @@ Implementation, tests, commits, merges and deployment all belong to the external
 
 ```mermaid
 flowchart TD
-  S["Shared Issue"] --> E{"Configured member + todo/in_progress + hand-off?"}
+  S["Shared Issue: todo / in_progress"] --> A{"Agent intake configured?"}
+  A -->|Explicitly disabled or legacy choice| E{"Configured member + hand-off?"}
+  A -->|New bridge default| AE{"Assigned fixed username接单Agent?"}
+  AE -->|No| O
+  AE -->|Yes| P
   E -->|No| O["Do not enroll in private workspace"]
   E -->|Yes| P["Interface parent → one development/fix child"]
   P --> M{"external?"}

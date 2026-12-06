@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.95 - 2026-12-06 · Agent 接单默认开启 / Agent intake enabled by default
+
+### Changed / 变更
+
+- multica-setup 新桥接默认启用 Agent 接单，不必额外传 --agent-intake；--no-agent-intake 可关闭。保留已有缓存值及缺少新字段的旧桥接模式，不自动开启桥接或启动服务。独立 interface-setup 的兼容默认值保持不变。/ New unified bridges enable Agent intake by default without --agent-intake; --no-agent-intake opts out. Preserve cached preferences and legacy bridge modes, without enabling bridging or starting services automatically. Standalone interface-setup retains its compatibility default.
+- 同步双语说明、流程图、宿主 skill 与默认值回归；成员/标签回放明确选择 --no-agent-intake，保留两条路径的覆盖。/ Align bilingual guidance, diagrams, host skill and default regressions; member/label replays explicitly select --no-agent-intake to retain both workflows' coverage.
+
+## v0.0.94 - 2026-12-06 · 可选共享区 Agent 接单 / Optional shared Agent intake
+
+### Added / 新增
+
+- multica-setup 新增缓存式 `--agent-intake` / `--no-agent-intake` 开关，新设置默认关闭，须配合桥接。开启后按当前用户 username（缺失回退 name）创建或复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；共享区活动任务直接指派即接入，无需 hand-off。external 仍在指派前添加。/ Add cached optional Agent intake, off for new setups, requiring bridging. Create/reuse `<username>接单Agent` (profile name fallback); active shared Issues enroll by assignment without hand-off. Add external before assignment when needed.
+- 固定并回读共享接单 Agent 的工作区、所有权、调用权限、runtime 和受管绑定；默认按同 daemon/provider 查共享 runtime，歧义用 --intake-runtime；共享角色不持私有凭据、不实现、不代签 G0/G4。提供双语可复制角色及配置样例，仍为实验性。/ Pin and read back intake identity, ownership, access, runtime and managed binding. Match the shared runtime by daemon/provider or exact --intake-runtime. The shared role holds no private credentials, implements nothing and cannot approve human gates; bilingual role/examples remain experimental.
+
+### Changed / 变更
+
+- Skill 正文及附件、Agent Instructions、Squad 配置均先回读比较；相同内容跳过更新，成员与技能绑定仅补缺口，预检仍重新读取。/ Read back and compare Skill bodies/attachments, Agent Instructions and Squad configuration; skip identical resource updates, fill only membership/binding gaps and refresh read-only preflight evidence.
+- 重复设置复用原身份和相同配置；已运行桥接可只读核验相同接口配置，创建响应丢失后回读受管 Agent 并补齐归属记录。接入方式切换要求桥接停止且无未完成映射，保留已完成映射与转换备份；清理仅纳入关联本执行区的受管共享接单资源，不扫描删除其他团队资源。/ Reuse identities and unchanged config on repeats, verify identical running interface setup without writes, and recover managed Agents/ownership receipts after lost creation responses. Intake transitions require stopped bridging and no pending mappings, preserving completed maps and transition backups. Cleanup includes only specifically owned shared intake resources associated with this execution workspace.
+- 同步双语快速上手、流程图、宿主 skill 与方法文档，并补充默认关闭、重复设置、恢复、来源筛选、标签保留及边界回归；离线回归不代表真实共享区模型接单已验收。/ Align bilingual guides, diagrams, host skill and methodology, with default-off/repeat/recovery/source-filter/label-preservation/boundary regressions. Offline checks do not establish live shared-workspace model acceptance.
+
 ## v0.0.93 - 2026-12-06 · 接入标签 hand-off / hand-off enrollment label
 
 ### Changed / 变更

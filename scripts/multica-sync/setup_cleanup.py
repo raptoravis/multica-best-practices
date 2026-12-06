@@ -40,7 +40,7 @@ class Journal:
         seen, receipts = set(), set()
         for entry in self.data['resources']:
             if (not isinstance(entry, dict)
-                    or set(entry) - {'receipt', 'api_url', 'workspace_id', 'kind', 'id', 'name', 'status', 'legacy_fingerprint'}
+                    or set(entry) - {'receipt', 'api_url', 'workspace_id', 'kind', 'id', 'name', 'status', 'legacy_fingerprint', 'execution_workspace_id'}
                     or not {'receipt', 'api_url', 'workspace_id', 'kind', 'id', 'name', 'status'} <= set(entry)
                     or entry['kind'] not in KINDS or entry['status'] not in ('pending', 'created', 'deleted')
                     or not api.printable(entry['name']) or not api.printable(entry['api_url'])
@@ -48,6 +48,8 @@ class Journal:
                         or not re.fullmatch(r'[0-9a-f]{64}', entry['legacy_fingerprint'])))):
                 raise api.SetupError('Invalid ownership journal; existing data was preserved.')
             api.uid(entry['workspace_id'])
+            if 'execution_workspace_id' in entry:
+                api.uid(entry['execution_workspace_id'])
             api.uid(entry['receipt'])
             if entry['receipt'] in receipts:
                 raise api.SetupError('Invalid ownership journal; existing data was preserved.')
@@ -86,8 +88,12 @@ Standalone sync/bridge calls do not enroll resources into setup ownership.
     if kind not in KINDS or not api.printable(name) or not api.printable(url):
         raise api.SetupError('Invalid creation receipt; no resource was created.')
     receipt = str(uuid.uuid4())
-    journal.data['resources'].append(dict(receipt=receipt, api_url=url.rstrip('/'),
-        workspace_id=api.uid(workspace), kind=kind, id=None, name=name, status='pending'))
+    entry = dict(receipt=receipt, api_url=url.rstrip('/'),
+        workspace_id=api.uid(workspace), kind=kind, id=None, name=name, status='pending')
+    execution = os.environ.get('MULTICA_SETUP_EXECUTION_WORKSPACE')
+    if execution and execution != workspace:
+        entry['execution_workspace_id'] = api.uid(execution)
+    journal.data['resources'].append(entry)
     journal.save()
 
     def finish(record):
@@ -101,6 +107,21 @@ Standalone sync/bridge calls do not enroll resources into setup ownership.
         current.save()
 
     yield finish
+
+
+def recover_owned_agent(record, workspace):
+    """Finish an uncertain create only after the caller verifies managed identity/binding."""
+    if os.environ.get('MULTICA_SETUP_TRACK_CREATES') != '1':
+        return
+    journal = Journal(Path(__file__).resolve().parents[2])
+    matches = [x for x in journal.data['resources'] if x['status'] == 'pending' and x['kind'] == 'agent'
+               and x['workspace_id'] == workspace and x['api_url'] == os.environ.get('MULTICA_API_URL', '').rstrip('/')
+               and x['name'] == record.get('name')]
+    if len(matches) > 1:
+        raise helpers().SetupError('Ambiguous pending Agent creation receipts; no recovery was guessed.')
+    if matches:
+        matches[0].update(id=helpers().uid(record.get('id')), status='created')
+        journal.save()
 
 
 def confirm(wizard):
@@ -217,6 +238,8 @@ def fingerprint(wizard, kind, record):
     fields = {'agent': ('instructions', 'runtime_id', 'permission_mode', 'custom_args'),
               'squad': ('instructions', 'leader_id'), 'skill': ('content', 'files')}
     value = {key: record.get(key) for key in fields[kind]}
+    if kind == 'agent' and 'MULTICA_BRIDGE_INTAKE_V1' in (record.get('instructions') or ''):
+        value.update(owner_id=record.get('owner_id'), invocation_targets=record.get('invocation_targets'))
     if kind == 'squad':
         members = helpers().records(wizard.cli.call(record['workspace_id'],
             ['squad', 'member', 'list', record['id']]))
@@ -431,7 +454,8 @@ def run(wizard):
         workspaces = api.records(wizard.cli.call(None, ['workspace', 'list']))
         selector = args.workspace or cached.get('workspace_id') or bridge.get('private_workspace_id')
         if not selector:
-            candidates = {x['workspace_id'] for x in journal.data['resources'] if x['api_url'] == url}
+            candidates = {x.get('execution_workspace_id', x['workspace_id'])
+                          for x in journal.data['resources'] if x['api_url'] == url}
             if len(candidates) != 1:
                 raise api.SetupError('Cleanup needs a configured workspace or an explicit --workspace selector.')
             selector = candidates.pop()
@@ -442,13 +466,28 @@ def run(wizard):
         ui.section('资源清理范围', 'Resource cleanup scope')
         ui.item('API', url)
         ui.item('workspace_id', workspace)
-        receipts = [x for x in journal.data['resources'] if x['api_url'] == url and x['workspace_id'] == workspace]
+        receipts = [x for x in journal.data['resources'] if x['api_url'] == url and
+                    (x['workspace_id'] == workspace or x.get('execution_workspace_id') == workspace)]
         if not receipts and any(x['workspace_id'] == workspace and x['api_url'] != url
                                 for x in journal.data['resources']):
             raise api.SetupError('Cleanup API differs from existing receipts; verify the configured API origin.')
         if any(x['status'] == 'pending' for x in receipts):
             raise api.SetupError('Uncertain creation receipts remain; verify remote outcomes before cleanup.')
         recovered = legacy_resources(wizard, workspace, url, receipts, bridge)
+        if bridge.get('private_workspace_id') == workspace and bridge.get('intake_agent_id'):
+            intake_workspace = api.uid(bridge.get('team_workspace_id'))
+            api.select(workspaces, intake_workspace, 'Shared intake workspace')
+            if not any(x.get('id') == bridge['intake_agent_id'] for x in receipts):
+                bridge_api = api.load_bridge_module(wizard.root)
+                import intake_agent
+                record = wizard.cli.call(intake_workspace, ['agent', 'get', bridge['intake_agent_id']])
+                intake_agent.validate(record, bridge, bridge_api)
+                expected = {intake_agent.instructions(lang, bridge, bridge_api) for lang in ('zh_CN', 'en_US')}
+                if record.get('instructions') not in expected:
+                    raise api.SetupError('Shared intake cleanup binding differs; no resource was archived.')
+                recovered.append(dict(receipt=str(uuid.uuid4()), api_url=url, workspace_id=intake_workspace,
+                    execution_workspace_id=workspace, kind='agent', id=record['id'], name=record['name'], status='created',
+                    legacy_fingerprint=fingerprint(wizard, 'agent', record)))
         entries = sorted([x for x in receipts if x['status'] == 'created'] + recovered,
                          key=lambda x: KINDS.index(x['kind']))
         if recovered:
@@ -463,7 +502,8 @@ def run(wizard):
         if entries:
             if wizard.bridge_status()['running']:
                 raise api.SetupError('Stop the bridge with --mode stop before resource cleanup.')
-            check_references(wizard, workspace, entries)
+            for target in {x['workspace_id'] for x in entries}:
+                check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
         ui.say('Squad / Agent 使用原生归档；Skill 删除。保留任务、凭据、runtime 和桥接恢复数据。',
                'Squads/Agents use native archival; Skills are deleted. Keep Issues, credentials, runtimes and bridge recovery data.')
     if not confirm(wizard):
@@ -480,13 +520,14 @@ def run(wizard):
         # on a later run; never guess whether a remote write succeeded.
         if wizard.bridge_status()['running']:
             raise api.SetupError('Stop the bridge with --mode stop before resource cleanup.')
-        check_references(wizard, workspace, entries)
+        for target in {x['workspace_id'] for x in entries}:
+            check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
         if live_record(wizard, entry) is not None:
             action = 'archive' if entry['kind'] == 'agent' else 'delete'
             command = [entry['kind'], action, entry['id']]
             if entry['kind'] == 'skill':
                 command.append('--yes')
-            wizard.cli.call(workspace, command, raw=True)
+            wizard.cli.call(entry['workspace_id'], command, raw=True)
             if live_record(wizard, entry) is not None:
                 raise api.SetupError('Cleanup read-back still shows an active resource; cleanup stopped.')
         entry['status'] = 'deleted'

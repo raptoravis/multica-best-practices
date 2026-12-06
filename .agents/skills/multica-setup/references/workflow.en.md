@@ -112,6 +112,12 @@ When providing next steps for bridging/services/tasks, or diagnosing daemon `not
 
 Start daemon/bridging or opt in a named Issue only when explicitly requested. G0 before implementation and G4 after delivery remain human decisions; verification/review is performed by non-producers. Missing required skills or higher-priority host workflow conflicts remain `BLOCKED`; do not install other frameworks to bypass them. Do not commit, push or publish.
 
+## Optional Agent intake and idempotency
+
+New unified bridges default to Agent intake with --bridge; omissions preserve saved/legacy intake choices. --agent-intake explicitly enables it and --no-agent-intake disables it. Without bridging, create no shared entry. Name it profile.username (profile.name fallback) + 接单Agent, for example raptoravis接单Agent. Create/reuse a managed shared entry without moving the private interface. Match shared runtime by daemon/provider or --intake-runtime on ambiguity. Preserve private routes/Project, G0/G4 and configured-member reply authorization. Add external before assignment; Agent mode needs no hand-off.
+
+Repeated setup reuses identities/configuration. Skip unchanged Skill bodies/attachments, Agent Instructions and Squad configuration; fill only membership/binding gaps and refresh read-only preflight evidence. Verify identical running interfaces read-only; stop bridging before updates. Transitions require stopped bridging and no pending mappings, preserving completed maps/history and transition backups. Unrelated same-name resources or identity conflicts block. Read back uncertain outcomes before recovery without duplicate creation or state clearing. Cleanup additionally includes only the managed shared entry associated with this execution workspace; disabling does not archive it. Missing live task evidence stays UNOBSERVED; never override saved intake choices or start services without user authorization.
+
 ## Why it works and common failures
 
 Repository evidence removes questions; unified setup handles identity, caching and idempotent synchronization. Users retain account authorization and business decisions that cannot be inferred.

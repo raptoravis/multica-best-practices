@@ -117,6 +117,12 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 后续只在用户明确要求时启动 daemon / 桥接或对指定 Issue 做 opt-in；实施前 G0 与交付后 G4 仍由人类确认，验证与评审由非产出者执行。必需技能缺失或高优先级宿主流程冲突保持 `BLOCKED`，不自动安装其他框架来消除冲突。不提交、不推送、不发布。
 
+## 可选 Agent 接单与幂等
+
+新桥接默认启用 Agent 接单；选择 --bridge 即使用新默认，省略参数优先保留缓存/旧桥接接入方式。--agent-intake 显式开启，--no-agent-intake 显式关闭。未选择桥接时不创建共享入口。命名为 profile.username（缺失回退 name）+ 接单Agent，例如 raptoravis接单Agent；只在共享区创建/复用受管入口，不移动个人接口。共享 runtime 按同 daemon/provider 精确解析，歧义使用 --intake-runtime。个人路线、Project、G0/G4 和配置成员回复授权不变；external 在指派前添加，Agent 模式不要求 hand-off。
+
+重跑复用相同身份/配置，Skill 正文及附件、Agent Instructions、Squad 配置未变时跳过更新，成员与技能绑定只补缺口，预检仍只读重查；运行中的相同接口只读核验，需更新时先停止桥接。切换须桥接停止且无未完成映射，保留完成映射、历史与转换备份；同名非受管资源和身份冲突必须停止。失败先回读恢复，不重复创建或清空状态。cleanup 只额外纳入关联本执行区的受管共享入口；停用不自动归档。缺少实际接单证据继续报告 UNOBSERVED，不擅自覆盖已保存的接入选择或启动服务。
+
 ## 为什么有效与常见失败
 
 仓库证据减少问答，统一入口处理身份、缓存与幂等同步；用户只承担账号授权和无法推断的业务决定。

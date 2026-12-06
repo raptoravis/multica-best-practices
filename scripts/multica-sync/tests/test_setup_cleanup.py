@@ -70,6 +70,33 @@ class FakeCLI:
 
 
 class CleanupTests(unittest.TestCase):
+    def test_cleanup_includes_only_associated_shared_intake(self):
+        shared_agent, unrelated = str(uuid.UUID(int=21)), str(uuid.UUID(int=22))
+        parent = self.cli
+        class ScopedCLI(FakeCLI):
+            def call(inner, workspace, args, raw=False):
+                if args[:2] == ['workspace', 'list']:
+                    return [dict(id=WORKSPACE, name='private'), dict(id=OTHER, name='team')]
+                if args[:2] == ['workspace', 'get']:
+                    return dict(id=workspace)
+                result = super().call(workspace, args, raw)
+                if len(args) == 2 and args[1] == 'list' and isinstance(result, list):
+                    return [x for x in result if x.get('workspace_id') == workspace]
+                return result
+        self.cli = ScopedCLI()
+        self.cli.values = parent.values
+        self.cli.values['agent'][shared_agent] = dict(id=shared_agent, workspace_id=OTHER, name='raptoravis接单Agent')
+        self.cli.values['agent'][unrelated] = dict(id=unrelated, workspace_id=OTHER, name='Unrelated shared Agent')
+        self.journal.data['resources'].append(dict(receipt=str(uuid.uuid4()), api_url=URL,
+            workspace_id=OTHER, execution_workspace_id=WORKSPACE, kind='agent', id=shared_agent,
+            name='raptoravis接单Agent', status='created'))
+        self.journal.save()
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 0, output)
+        self.assertTrue(self.cli.values['agent'][shared_agent].get('archived_at'))
+        self.assertFalse(self.cli.values['agent'][unrelated].get('archived_at'))
+        self.assertIn((OTHER, ['agent', 'archive', shared_agent]), self.cli.calls)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='setup-cleanup-')
         self.addCleanup(self.tmp.cleanup)

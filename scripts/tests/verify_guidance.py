@@ -330,7 +330,9 @@ def verify_case(folder, cli, language, output_filter=None):
             def fixed(args):
                 return args + ['--output-lang', language]
 
-            cold = run(STAGES[0], fixed(['--mode', 'dry-run']), expected=2, readonly=True)
+            # Keep this replay focused on the explicitly selected member/label workflow.
+            # Default Agent intake has its own native CLI enrollment/recovery regressions.
+            cold = run(STAGES[0], fixed(['--mode', 'dry-run', '--no-agent-intake']), expected=2, readonly=True)
             installed = run(STAGES[1], printed_command(cold, 'run', language), interactive=True, prompts=4)
             require(len(api.data['squads']) == 2 and len(api.data['agents']) == 9,
                     'First installation did not create exactly the two Squads and nine roles.')
