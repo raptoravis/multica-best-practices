@@ -82,7 +82,7 @@ class ReplayFixture(fixture.Fixture):
                 if method == 'GET':
                     return dict(labels=self.labels)
                 if method == 'POST':
-                    if self.labels or body.get('name') != 'private-agent':
+                    if self.labels or body.get('name') != 'hand-off':
                         raise KeyError('Unexpected label write')
                     label = dict(body, id=LABEL, workspace_id=scope)
                     self.labels.append(label)
@@ -384,7 +384,7 @@ def verify_case(folder, cli, language, output_filter=None):
             require(rows[-1]['api_write_delta'] == 3 and api.task_writes ==
                     ['label-create', 'member-assign', 'label-associate'], 'Opt-in did not perform exactly its three writes.')
             require(api.issue['assignee_type'] == 'member' and api.issue['assignee_id'] == fixture.USER
-                    and api.issue['labels'][0]['name'] == 'private-agent' and api.issue['status'] == 'todo',
+                    and api.issue['labels'][0]['name'] == 'hand-off' and api.issue['status'] == 'todo',
                     'Task opt-in changed status or failed membership/label read-back.')
             run(STAGES[12], opt_in, readonly=True)
             stage = STAGES[13]

@@ -21,14 +21,14 @@ spec.loader.exec_module(bridge)
 TEAM, PRIVATE, MEMBER, AGENT, SOURCE, MIRROR, COMMENT = [str(bridge.uuid.UUID(int=n)) for n in range(1, 8)]
 SQUAD = str(bridge.uuid.UUID(int=8))
 CONFIG = dict(version=1, team_workspace_id=TEAM, private_workspace_id=PRIVATE,
-              member_id=MEMBER, agent_id=AGENT, label="private-agent", poll_seconds=1, timeout_seconds=2)
+              member_id=MEMBER, agent_id=AGENT, label="hand-off", poll_seconds=1, timeout_seconds=2)
 SQUAD_CONFIG = dict(CONFIG, squad_id=SQUAD)
 
 
 def issue(issue_id=SOURCE, workspace=TEAM, **values):
     record = dict(id=issue_id, workspace_id=workspace, title="中文任务", description="实现并测试\nSecond line",
                   status="todo", assignee_type="member", assignee_id=MEMBER,
-                  labels=[{"name": "private-agent"}], identifier="TASK-1")
+                  labels=[{"name": "hand-off"}], identifier="TASK-1")
     record.update(values)
     return record
 
@@ -480,7 +480,7 @@ class SetupTests(unittest.TestCase):
         self.cli.agents[0]["name"] = "Leader"
         self.args = SimpleNamespace(team_workspace=TEAM, private_workspace=PRIVATE, member=None,
                                     agent=None, squad=None, starter=None, cli_path=None,
-                                    label="private-agent", poll_seconds=15)
+                                    label="hand-off", poll_seconds=15)
         self.patch_cli = patch.object(bridge, "CLI", return_value=self.cli)
         self.patch_dir = patch.object(bridge, "BOOTSTRAP_DIR", self.folder)
         self.patch_cli.start()

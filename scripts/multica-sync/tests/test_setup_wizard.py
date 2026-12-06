@@ -166,7 +166,7 @@ if args[:2] == ['label','create']:
 if args[:2] == ['issue','assign']:
     state['issue'].update(assignee_type='member',assignee_id=args[args.index('--to-id')+1]); save(); output(state['issue']); sys.exit(0)
 if args[:3] == ['issue','label','add']:
-    state['issue']['labels']=[dict(id=label_id,name='private-agent')]; save(); output(state['issue']); sys.exit(0)
+    state['issue']['labels']=[dict(id=label_id,name='hand-off')]; save(); output(state['issue']); sys.exit(0)
 print('FIXTURE_TOKEN_NEVER_PRINT unknown operation', file=sys.stderr); sys.exit(99)
 '''
 
@@ -1327,7 +1327,7 @@ class NativeSetupTests(unittest.TestCase):
             if kind=='foreign': self.state['issue'].update(assignee_type='agent',assignee_id=INTERFACE)
             elif kind=='terminal': self.state['issue']['status']='done'
             elif kind=='foreign_workspace': self.state['issue']['workspace_id']=PRIVATE
-            elif kind=='duplicate': self.state['labels']=[dict(id=LABEL,name='private-agent'),dict(id=ISSUE,name='private-agent')]
+            elif kind=='duplicate': self.state['labels']=[dict(id=LABEL,name='hand-off'),dict(id=ISSUE,name='hand-off')]
             else: self.state['failure']=kind
             self.save()
             count=len(self.calls())

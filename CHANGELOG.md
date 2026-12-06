@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.93 - 2026-12-06 · 接入标签 hand-off / hand-off enrollment label
+
+### Changed / 变更
+
+- 默认桥接接入标签由 `private-agent` 改为 `hand-off`，同步配置样例、双语说明、Starter 与回归夹具；`external` 仍单独选择外部实施，指定成员与活动状态筛选不变。/ Rename the default bridge enrollment label from `private-agent` to `hand-off` across examples, bilingual guidance, Starters and regression fixtures. `external` still selects external implementation separately; member and active-status filters remain unchanged.
+- 补齐双语快速上手、桥接及 FLOW 流程图：直接在 Multica 给配置成员的活动 Issue 添加 `hand-off` 接入；首次外部实施先加 `external` 再加 `hand-off`，CLI 接入为可选入口，图中区分内部验收与外部人类完成确认。/ Complete bilingual quick-start, bridge and FLOW diagrams with native Multica enrollment, `external` before `hand-off` for initial external work, optional CLI enrollment and separate internal acceptance/external human-completion branches.
+- 已有配置不会自动改写标签或身份指纹；迁移须先停止桥接、备份并核对原映射，再显式同步远端标签、本地配置与状态，保留原父子任务及恢复记录。/ Existing configurations keep their explicit label and identity fingerprint. Migration requires stopping the bridge, backing up and checking mappings, then explicitly aligning the remote label, local configuration and state while preserving parent/child tasks and recovery records.
+
 ## v0.0.92 - 2026-12-06 · 外部流程人工完成确认 / Human-confirmed external completion
 
 ### Changed / 变更

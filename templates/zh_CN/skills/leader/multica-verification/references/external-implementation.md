@@ -6,7 +6,7 @@ EXTERNAL_IMPLEMENTATION_V1
 
 ## 触发与交接
 
-- 精确 label `external` 选择本任务的 `external` 模式，桥接接入 label（默认 `private-agent`）仍保留；接口可转交源 label 请求，无需复制跨区 label UUID。普通内部任务不因收到 hash、链接或“完成”字样改变模式。
+- 精确 label `external` 选择本任务的 `external` 模式，桥接接入 label（默认 `hand-off`）仍保留；接口可转交源 label 请求，无需复制跨区 label UUID。普通内部任务不因收到 hash、链接或“完成”字样改变模式。
 - 人类 G0 确认范围和 AC，已有适用批准直接引用，不为交接重复确认。用户复制原 Issue 的需求到外部流程；必要时 Leader 只给可复制的目标/范围/AC/参考摘要，不另开方案阶段，不夹带私有身份、凭据或桥接配置。
 - 先停止并记录已有内部派发，保留原父镜像、唯一执行子任务、Project、开发/修复路由及 Squad/Leader 所有权；不能内外同时实施。外部 Owner 默认任务负责人，不要求填 PR、分支、版本或技术表单。
 - 外部如何实现、测试、commit、push、合并和部署均由用户与外部流程负责，遵守各自仓库规则和实际授权。Multica 不执行或证明这些操作，不以缺少 PR/hash/仓库权限/测试部署环境阻塞本分支的人类完成确认。

@@ -83,7 +83,7 @@ flowchart TB
     RUNNING -->|Yes| SOURCE
     START --> SOURCE
     subgraph TEAM["Team workspace: requirements and discussion"]
-        SOURCE["Create an eligible active Issue for this member"] --> OPT["Enroll each task: replace APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
+        SOURCE["Create a todo / in_progress Issue assigned to the configured member<br/>For external work, add external first"] --> OPT["Add hand-off to the Issue inside Multica to enroll<br/>Optional CLI: replace APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
         RETURN["Bridge validates done parent/child, interface summary and source eligibility<br/>Return public feedback and complete the team source Issue"]
     end
     OPT -->|Persist mapping before interface assignment| PARENT
@@ -91,7 +91,12 @@ flowchart TB
         PARENT["Owned interface Agent always holds the parent mirror"] --> INTAKE["Interface triages and invokes multica-create-issue<br/>Complete the template, recover/create one child and verify read-back"]
         INTAKE --> CHILD["Only the child goes to the fixed Squad<br/>Feature/requirement → development; Bug → fix"]
         CHILD --> G0["G0: human approves scope on the team source Issue<br/>Interface relays it and the Squad advances"]
-        G0 --> WORK["Product delivery, tests, independent verification and required review"]
+        G0 --> MODE{"Carries external?"}
+        MODE -->|No| WORK["Product delivery, tests, independent verification and required review"]
+        MODE -->|Yes| EXTERNAL["Reuse valid G0; stop prior internal assignments<br/>Copy requirement externally; internal stages SKIPPED_EXTERNAL"]
+        EXTERNAL --> WAIT["Child blocked, awaiting external completion"]
+        WAIT --> CONFIRM["Authorized human confirms external completion on source Issue: G4"]
+        CONFIRM --> DONE
         WORK --> G4["G4: human acceptance on the team source Issue<br/>Interface relays replies; retain in_review while waiting"]
         G4 -->|Accepted| DONE["Child done; interface verifies and completes parent<br/>Interface publishes a valid BRIDGE_RESULT summary"]
     end
@@ -195,7 +200,7 @@ python multica-setup.py --mode start --start-bridge --output-lang en
 
 Use `python multica-setup.py --mode start --start-daemon --start-bridge --output-lang en` only when a local native CLI daemon must also start. **That CLI profile must first have a saved native login**. Unified setup does not write its API Token to native CLI login configuration, and environment credentials do not replace the saved login required by the current native daemon. If needed, run `multica --server-url '<API_URL>' login --token` for the matching API/profile and enter the Token at its masked prompt. This saves Multica CLI login without changing Codex configuration.
 
-Then enroll the shared task with `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` and inspect bridge status with `--mode status`. Opt-in assigns membership and adds a label while preserving task status; **it does not directly start model execution**. The owned interface and execution Squad subsequently advance the workflow. Configured bridging skips repeat configuration, and each task still requires explicit enrollment.
+Then enroll the shared task with `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` and inspect bridge status with `--mode status`. Opt-in assigns membership and adds a label while preserving task status; **it does not directly start model execution**. The owned interface and execution Squad subsequently advance the workflow. Configured bridging skips repeat configuration, and each task still requires explicit enrollment: alternatively, assign an active Issue to the configured member and add `hand-off` directly in Multica, without a per-task CLI command. For external work from the outset, add `external` before `hand-off`.
 
 No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or per-role skill-isolation verification.
 
@@ -264,11 +269,12 @@ Keep the private-workspace runtime authenticated, online and watching that works
 
 In the diagrams replace API_URL with the setup API endpoint and APP-123 with the real task key/UUID; append no secret after --token and use its masked prompt. Add `--output-lang en` to Python commands for English terminal output. Status proves bridge process/mapping state, not successful task execution.
 
-| When | Command | Effect |
+| When | Action / command | Effect |
 | --- | --- | --- |
 | Before intake | `python multica-setup.py --mode status --output-lang en` | Inspect bridge process/local mappings only, not runtime readiness or execution success |
 | Bridge stopped and intake needed | `python multica-setup.py --mode start --start-bridge --output-lang en` | Reuse the existing runtime and start only the bridge |
-| Each new team task | `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` | Replace APP-123 with its real key/UUID; set membership/label without resetting status |
+| Each new team task (inside Multica) | Assign an active Issue to the configured member, then add `hand-off` | Enroll in the private workspace; for external work from the outset, add `external` before `hand-off` |
+| Optional CLI enrollment | `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` | Replace APP-123 with its real key/UUID; set membership and `hand-off` without resetting status |
 | Pause intake | `python multica-setup.py --mode stop --output-lang en` | Stop local bridging without stopping runtimes or cancelling dispatched tasks |
 
 Create tasks in the **team workspace**. After explicit enrollment, the interface invokes `multica-create-issue` to create/recover a private execution child. Reply to questions and confirm G0/G4 on the team source Issue. Do not recreate or repeatedly enroll the same task. Opt-in does not directly start a model; the interface and Squad must advance through the normal workflow.

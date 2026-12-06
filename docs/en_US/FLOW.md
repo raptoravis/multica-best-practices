@@ -11,7 +11,8 @@
 
 ```mermaid
 flowchart TD
-  I["Original task enters development/fix Squad"] --> M{"external?"}
+  B["If bridging: configured member + active status + hand-off"] -.-> I["Original task enters development/fix Squad"]
+  I --> M{"external?"}
   M -->|No| N["Original internal workflow/gates"]
   M -->|Yes| G["Reuse G0; stop prior internal assignments"]
   G --> X["User copies requirement to external workflow"]
@@ -20,6 +21,8 @@ flowchart TD
   W -->|Explicit completion is G4; commit optional| D["Original child done → interface verifies/parent done → return"]
   N --> D
 ```
+
+Bridge enrollment defaults to `hand-off`; `external` only selects implementation mode. For external work from the outset, add `external` before `hand-off`. Tasks created directly in the execution workspace need no bridge enrollment label.
 
 See the [manual handoff guide](workspace-bridge.md#end-to-end-shared-issue-to-completion-return) for actions, responsibilities and examples. Internal work neither performs nor establishes external commit/merge/tests/deployment; everything else belongs to the external workflow.
 

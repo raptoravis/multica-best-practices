@@ -129,7 +129,7 @@ class InterfaceSetupTests(unittest.TestCase):
                                     member=None, development_squad=None, fix_squad=None,
                                     interface_name="BridgeInterface", interface_agent=None, runtime=None,
                                     setup_mode="dry-run", language="zh_CN", cli_path=None,
-                                    label="private-agent", poll_seconds=15)
+                                    label="hand-off", poll_seconds=15)
         self.patch_cli = patch.object(bridge, "CLI", return_value=self.cli)
         self.patch_base = patch.object(bridge, "configured_squad_base", return_value=bridge.squad_name())
         self.patch_cli.start()

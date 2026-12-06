@@ -6,7 +6,7 @@ This branch hands the entire execution Issue to the user's chosen external workf
 
 ## Trigger and handoff
 
-- Exact label `external` selects this Issue's `external` mode, retaining bridge enrollment (default `private-agent`). The interface may forward the source-label request without cross-workspace label UUIDs. Hashes, links or completion text never switch an ordinary internal task's mode.
+- Exact label `external` selects this Issue's `external` mode, retaining bridge enrollment (default `hand-off`). The interface may forward the source-label request without cross-workspace label UUIDs. Hashes, links or completion text never switch an ordinary internal task's mode.
 - Human G0 approves scope/ACs; cite applicable approval without repeating it for handoff. The user copies the original requirement into an external workflow. If needed, the Leader supplies only a copyable goal/scope/AC/reference summary, without another planning stage, private identities, credentials or bridge configuration.
 - Stop/reconcile prior internal assignments first. Keep the parent, single execution child, Project, development/fix route and Squad/Leader ownership; never implement internally and externally at once. Default external Owner to the task owner; no PR/branch/revision/technical form is required.
 - Implementation, testing, commit, push, merge and deployment belong to the user/external workflow under their repository rules and actual authorization. Multica neither performs nor establishes those operations. Missing PR/hash/repository access/test/deployment environments must not block human completion confirmation in this branch.

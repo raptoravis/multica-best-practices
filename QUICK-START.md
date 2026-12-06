@@ -83,7 +83,7 @@ flowchart TB
     RUNNING -->|是| SOURCE
     START --> SOURCE
     subgraph TEAM["团队工作区：需求与沟通入口"]
-        SOURCE["创建本人可接入的活动 Issue"] --> OPT["每条任务单独接入：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
+        SOURCE["创建 todo / in_progress Issue 并指派桥接配置成员<br/>如选外部实施，先添加 external"] --> OPT["在 Multica 给 Issue 添加 hand-off 即接入<br/>可选 CLI：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
         RETURN["桥接核验父子任务均 done、接口摘要与源任务资格<br/>公开回传并完成团队源 Issue"]
     end
     OPT -->|桥接持久化映射后指派接口| PARENT
@@ -91,7 +91,12 @@ flowchart TB
         PARENT["父镜像始终由受管接口 Agent 持有"] --> INTAKE["接口分诊并调用 multica-create-issue<br/>按模板恢复 / 创建唯一执行子任务并回读"]
         INTAKE --> CHILD["仅子任务分配给固定小队<br/>功能 / 需求 → 开发队；Bug → 修复队"]
         CHILD --> G0["G0：人类在团队源 Issue 确认范围<br/>接口传递后由小队推进"]
-        G0 --> WORK["在产品仓库交付、测试、独立验证与所需评审"]
+        G0 --> MODE{"是否带 external？"}
+        MODE -->|否| WORK["在产品仓库交付、测试、独立验证与所需评审"]
+        MODE -->|是| EXTERNAL["复用有效 G0；停止已有内部派发<br/>复制需求到外部实施；内部环节 SKIPPED_EXTERNAL"]
+        EXTERNAL --> WAIT["子任务 blocked，等待外部完成"]
+        WAIT --> CONFIRM["授权人类在源 Issue 明确确认外部已完成：即 G4"]
+        CONFIRM --> DONE
         WORK --> G4["G4：人类在团队源 Issue 验收<br/>回复由接口转入；等待时保持 in_review"]
         G4 -->|通过| DONE["子任务 done；接口核验后父任务 done<br/>接口发布合格 BRIDGE_RESULT 摘要"]
     end
@@ -200,7 +205,7 @@ python multica-setup.py --mode start --start-bridge
 
 只有需要另行启动本机原生 CLI daemon 时，才使用 `python multica-setup.py --mode start --start-daemon --start-bridge`。**该 CLI profile 须先完成原生登录**；统一入口保存的 API Token 不会写入原生 CLI 登录配置，环境变量也不能替代当前原生 daemon 所需的已保存登录。未登录时，在对应 API 服务完成 `multica --server-url '<API_URL>' login --token`，按隐藏提示输入 Token；这会保存 Multica CLI 登录，不修改 Codex 配置。
 
-最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式 opt-in。
+最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式接入：可直接在 Multica 将活动 Issue 指派桥接配置成员并加 `hand-off`，无需逐条运行 CLI。首次外部实施先加 `external` 再加 `hand-off`。
 
 后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或逐角色技能隔离检查。
 
@@ -269,11 +274,12 @@ python multica-setup.py --mode start --start-bridge
 
 图中的 `API_URL` 替换为设置时使用的 API 地址，`APP-123` 替换为真实任务 key / UUID；`--token` 后不填密钥，按隐藏提示输入。`status` 只显示桥接进程与映射状态，不代表任务已经执行通过。
 
-| 什么时候 | 命令 | 作用 |
+| 什么时候 | 操作 / 命令 | 作用 |
 | --- | --- | --- |
 | 接单前检查 | `python multica-setup.py --mode status` | 只查看桥接进程与本地映射状态，不证明 runtime 或任务执行成功 |
 | 桥接未运行，需要接单 | `python multica-setup.py --mode start --start-bridge` | 复用已有 runtime，仅启动桥接 |
-| 每条新团队任务 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与标签，保留任务状态 |
+| 每条新团队任务（Multica 内操作） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；首次外部实施先加 `external` 再加 `hand-off` |
+| 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 
 任务在**团队工作区**创建，逐条接入后由接口调用 `multica-create-issue` 创建 / 恢复个人区执行子任务。在团队源 Issue 回复澄清、确认 G0 和交付 G4；不必为同一任务重复建单或反复 opt-in。opt-in 不直接启动模型，仍需接口与小队按正常流程推进。

@@ -2,7 +2,7 @@
 
 ## 外部实施人工交接（实验性）/ Human-confirmed external handoff (experimental)
 
-- [ ] 真实模型验证 `external` + 接入 label、复制需求后内部等待、授权人类“外部已完成”单条评论即 G4、零 PR/hash 也可完成、可选 commit 仅作备注、进度/引用不误完成、重复确认和重启恢复，以及旧 external_pr 记录保留历史后继续原任务；默认 internal / reviewed 内部门禁不变。离线回归不等于真实人类完成链路通过；不自动刷新线上配置或监听产物。/ Validate live external opt-in, manual copying, internal wait, one authorized human completion comment as G4, completion without PR/hash, optional commit as a note, non-completing progress/quotes, replay/restart recovery and legacy receipt preservation without task duplication. Internal/reviewed gates stay intact. Offline tests do not establish live confirmation; no automatic online refresh or artifact watcher.
+- [ ] 真实模型验证 `external` + `hand-off` 接入 label、复制需求后内部等待、授权人类“外部已完成”单条评论即 G4、零 PR/hash 也可完成、可选 commit 仅作备注、进度/引用不误完成、重复确认和重启恢复，以及旧 external_pr 记录保留历史后继续原任务；默认 internal / reviewed 内部门禁不变。离线回归不等于真实人类完成链路通过；不自动刷新线上配置或监听产物。/ Validate live external opt-in with hand-off enrollment, manual copying, internal wait, one authorized human completion comment as G4, completion without PR/hash, optional commit as a note, non-completing progress/quotes, replay/restart recovery and legacy receipt preservation without task duplication. Internal/reviewed gates stay intact. Offline tests do not establish live confirmation; no automatic online refresh or artifact watcher.
 
 ## 当前状态 / Current state
 

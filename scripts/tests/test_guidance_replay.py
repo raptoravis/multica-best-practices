@@ -147,7 +147,7 @@ class ReplayContractTests(unittest.TestCase):
         api.issue['status'] = 'done'
         self.assertNotEqual(initial, api.snapshot())
         api.issue['status'] = 'todo'
-        api.labels.append({'id': guidance.LABEL, 'name': 'private-agent'})
+        api.labels.append({'id': guidance.LABEL, 'name': 'hand-off'})
         self.assertNotEqual(initial, api.snapshot())
         api.labels.clear()
         api.inventory_requests += 1

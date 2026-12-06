@@ -1333,7 +1333,7 @@ def main(argv=None):
     parser.add_argument("--project", help="Optional exact execution Project UUID for v2 interface setup")
     parser.add_argument("--language", choices=["zh_CN", "en_US"], default="zh_CN")
     parser.add_argument("--setup-mode", choices=["dry-run", "run"], default="dry-run")
-    parser.add_argument("--label", default="private-agent")
+    parser.add_argument("--label", default="hand-off")
     parser.add_argument("--poll-seconds", type=int, choices=range(1, 86401), default=15, metavar="1..86400")
     parser.add_argument("--nonce", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

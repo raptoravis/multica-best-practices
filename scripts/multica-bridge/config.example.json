@@ -15,7 +15,7 @@
       "leader_id": "FIX_LEADER_AGENT_UUID"
     }
   },
-  "label": "private-agent",
+  "label": "hand-off",
   "poll_seconds": 15,
   "timeout_seconds": 60
 }

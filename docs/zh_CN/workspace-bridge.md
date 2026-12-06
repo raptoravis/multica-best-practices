@@ -9,13 +9,15 @@
 
 简短任务由 Agent 先推断并补齐模板：结合标题、标签、可访问上下文与已有回复，整理最小范围、可观察验收及推断依据，不要求用户逐项填表。明确的“测试桥接”可按无代码流程检查进入固定开发路由；目标明确但细节不足时先做有边界的只读调查。仅对改变范围、路由、权限或验收的关键歧义问一个问题，不把推断当作 G0/G4 或验证通过。
 
+在 Multica 共享区即可逐条接入：活动 Issue（`todo` / `in_progress`）指派给桥接配置成员，再加 `hand-off`；无需每条任务运行 CLI。首次就选择外部实施时，先加 `external`，最后加 `hand-off`，避免先按内部方式派发。只加 `external` 不会触发接入；已接入任务后加 `external` 则按中途交接处理，先停止已有内部派发。自定义配置使用其实际接入标签。
+
 ## 可选外部实施：label external
 
 **加 `external` → 把需求复制给外部流程 → 回原 Issue 说“外部已完成”。** PR、commit hash、产物链接全部可选；不用填写技术表单，也不需要再回复一次“验收通过”。这条获授权人类的明确完成确认本身就是 G4。
 
 | 你要做什么 | 怎么操作 |
 | --- | --- |
-| 选择外部实施 | 原 Issue 加 `external`；桥接接入 label（默认 `private-agent`）保留 |
+| 选择外部实施 | 原 Issue 加 `external`；桥接接入 label（默认 `hand-off`）保留 |
 | 开始外部工作 | 复制原需求/验收标准到外部 Codex 或其他流程；已有有效 G0 直接复用 |
 | 还没完成或需要修改 | 外部继续处理，可在原 Issue 回复进度，内部保持等待 |
 | 确认全部完成 | 回原 Issue 明确说“外部已完成，可以关闭任务” |
@@ -25,7 +27,7 @@
 
 ### 全过程：从共享 Issue 到完成回传
 
-1. **原任务接入**：指定成员持有活动源 Issue，保留接入 label；bridge 保存接口父镜像，接口恢复/创建唯一开发或修复 Squad 子任务。`external` 只改变实施方式，原路由/Project/所有权不变。
+1. **原任务接入**：指定成员持有活动源 Issue，并带 `hand-off` 接入 label；bridge 保存接口父镜像，接口恢复/创建唯一开发或修复 Squad 子任务。`external` 只改变实施方式，原路由/Project/所有权不变。
 2. **G0 与交接**：复用有效人类范围批准；已有内部派发先停止并记录产物。用户复制需求到外部。内部设计、实现、测试、独立验证、评审及部署标为 `SKIPPED_EXTERNAL`。
 3. **等待**：执行子任务 `blocked`，结束本轮模型；外部如何完成由用户和外部流程负责，无 PR/hash 门槛、无模型/产物轮询。
 4. **人类确认即 G4**：获授权成员在原共享 Issue 明确确认外部已完成，bridge → 原接口 → 原 Leader 转交。无需产物或另一轮验收；Leader 保存确认评论与可选 commit 后完成原子任务。
@@ -33,7 +35,10 @@
 
 ```mermaid
 flowchart TD
-  S["原共享 Issue 接入"] --> M{"external？"}
+  S["共享 Issue"] --> E{"配置成员 + todo/in_progress + hand-off？"}
+  E -->|否| O["不接入个人区"]
+  E -->|是| P["接口父镜像 → 唯一开发或修复子任务"]
+  P --> M{"external？"}
   M -->|否| N["沿用原内部工作流"]
   M -->|是| G["复用 G0；停止已有内部派发"]
   G --> X["用户复制需求到外部流程"]
@@ -97,9 +102,9 @@ Python 参数区分大小写；使用文档所示小写模式和 `zh_CN` / `en_U
 
 `--interface-name` 指定受管接口名称；`--interface-agent` 可选择已有接口 Agent；`--runtime` 可显式选 runtime，省略时从开发 Squad Leader 推断。正常 setup 不需要手查 Agent UUID。run 仅复用 Instructions 含 `MULTICA_BRIDGE_INTERFACE_V1` 的受管 Agent；同名无标记 Agent、重名或任意自定义 runtime args 不会被覆盖。Codex 接口新建时写入 `custom_args` 默认执行参数（`sandbox_mode="danger-full-access"`、`approval_policy="never"`），已有空参数补齐并回读；仅接受空参数或这一受管默认数组，其他非空参数不覆盖，须另选接口。其他 provider 保持空参数。该检查不证明技能隔离。接口使用[可选双语角色模板](../../templates/zh_CN/agents/bridge-interface.md)，不加入任何 Starter 默认名单，不持有用户 PAT，也无需跨区 CLI 权限。具体路线 ID 只注入私有父任务 brief，不写入共享模板。
 
-其余参数：`--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`。默认配置见[无凭据 v2 样例](../../scripts/multica-bridge/config.example.json)。`version: 2` 的 `agent_id` 固定为接口 Agent，`routes.development` / `routes.bug_fix` 各含 `squad_id`、`leader_id`，两 Squad 不同，顶层没有 `squad_id`。保存前完成查找和创建回读校验；已有不同路由配置不能覆盖，请使用独立 `--config` 并人工处理旧映射。v1 不会自动升级，原身份指纹不变。
+其余参数：`--label`（默认 `hand-off`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`。默认配置见[无凭据 v2 样例](../../scripts/multica-bridge/config.example.json)。`version: 2` 的 `agent_id` 固定为接口 Agent，`routes.development` / `routes.bug_fix` 各含 `squad_id`、`leader_id`，两 Squad 不同，顶层没有 `squad_id`。保存前完成查找和创建回读校验；已有不同路由配置不能覆盖，请使用独立 `--config` 并人工处理旧映射。v1 不会自动升级，原身份指纹不变。
 
-默认配置为 `.cache/bridge.local.json`；状态、锁、停止信号和脱敏 `bridge.log` 在相邻 `.cache/bridge.local.runtime/`。本地配置、真实身份、状态及日志均须 Git 忽略；自定义路径先检查 `git check-ignore`。环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 映射到 CLI 对应变量，否则复用已有登录，不保存凭据。只有工作区发现不指定 UUID，后续所有调用固定工作区，不修改 CLI 默认区。
+默认配置为 `.cache/bridge.local.json`；状态、锁、停止信号和脱敏 `bridge.log` 在相邻 `.cache/bridge.local.runtime/`。`hand-off` 默认值仅用于新配置，已有配置继续使用显式 `label`；标签参与身份指纹，改名须先停止桥接、备份并核对映射，再协调远端标签与本地配置/state，不能只改字段或清空 state 强行迁移。本地配置、真实身份、状态及日志均须 Git 忽略；自定义路径先检查 `git check-ignore`。环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 映射到 CLI 对应变量，否则复用已有登录，不保存凭据。只有工作区发现不指定 UUID，后续所有调用固定工作区，不修改 CLI 默认区。
 
 `status --output json` 的公共键与五阶段计数不变（`running`、`total`、`pending`、`synced`、`phases`）；v2 同样不创建 CLI 客户端、不联网、不输出身份或正文。损坏状态报错并保留原数据，不重置为零。五阶段形状及停止行为见下方兼容操作说明。
 
@@ -169,7 +174,7 @@ BRIDGE_RESULT:
 
 联调实际暴露了动态技能目录隔离不完整、实现角色缺少必需验证绑定的配置问题。任务保持 BLOCKED，问题及修复事实经共享区往返后才恢复；当时已补齐现有批准技能、核验修复会话实际清单，并增加 setup 对规范禁用技能参数的保留与拒绝回归；该参数兼容现已移除，历史测试数仅代表当时快照。该记录不保证未来宿主目录变化后仍满足隔离。真实身份、评论、运行轨迹及验收证据保存在 Git 忽略的 `interface-live.runtime/`，不进入共享模板。
 
-验证范围是本地 CLI 功能和缺陷，不代表跨端业务、UI/API 契约或生产部署验收；相关阶段按范围 N/A。参数兼容修复中的 setup run 用例只验证离线 argv 转发；接口创建、任务往返和日常默认配置保存则使用真实服务。Python 3.9 仅做语法检查；没有 commit、push、merge 或部署。日常默认 v2 配置已复用既有接口及路线保存，标签为 `private-agent`，默认成员为当前用户；联调后台已停，日常持续运行须显式 `start`。
+验证范围是本地 CLI 功能和缺陷，不代表跨端业务、UI/API 契约或生产部署验收；相关阶段按范围 N/A。参数兼容修复中的 setup run 用例只验证离线 argv 转发；接口创建、任务往返和日常默认配置保存则使用真实服务。Python 3.9 仅做语法检查；没有 commit、push、merge 或部署。日常默认 v2 配置已复用既有接口及路线保存，标签为 `hand-off`，默认成员为当前用户；联调后台已停，日常持续运行须显式 `start`。
 
 ## v1 兼容模式概览
 
@@ -224,7 +229,7 @@ python scripts/multica-bridge/bridge.py status --output json --pretty  # 两空�
 python scripts/multica-bridge/bridge.py stop         # 文件信号请求停止，等待当前任务处理结束
 ```
 
-setup 的 `--member`、`--squad`（准确名或 UUID）和 `--starter` 均可选，只自动解析省略项；成员也可用准确邮箱。旧 `--agent` 保留为显式单 Agent 兼容模式，与 `--squad` / `--starter` 互斥；v1 的整任务入口为固定 Squad 模式；新配置推荐前述 v2 接口模式。也支持 `--label`（默认 `private-agent`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`；运行入口支持 `--cli-path`、`--config`、位置参数模式和 `--output text|json`。缺工作区参数时打印查询方式并返回非零。CLI 查找顺序是显式路径 / `MULTICA_CLI_PATH`、PATH、Desktop 附带原生 CLI。API 环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 兼容映射为 CLI 的 `MULTICA_TOKEN` / `MULTICA_SERVER_URL`；否则复用 CLI 登录配置。桥接器不读取建队脚本的本地 Token 配置，也不保存凭据。
+setup 的 `--member`、`--squad`（准确名或 UUID）和 `--starter` 均可选，只自动解析省略项；成员也可用准确邮箱。旧 `--agent` 保留为显式单 Agent 兼容模式，与 `--squad` / `--starter` 互斥；v1 的整任务入口为固定 Squad 模式；新配置推荐前述 v2 接口模式。也支持 `--label`（默认 `hand-off`）、`--poll-seconds`（默认 15）、`--cli-path`、`--config`；运行入口支持 `--cli-path`、`--config`、位置参数模式和 `--output text|json`。缺工作区参数时打印查询方式并返回非零。CLI 查找顺序是显式路径 / `MULTICA_CLI_PATH`、PATH、Desktop 附带原生 CLI。API 环境变量 `MULTICA_API_TOKEN` / `MULTICA_API_URL` 兼容映射为 CLI 的 `MULTICA_TOKEN` / `MULTICA_SERVER_URL`；否则复用 CLI 登录配置。桥接器不读取建队脚本的本地 Token 配置，也不保存凭据。
 
 默认配置为 [`.cache/bridge.local.json`](../../scripts/multica-bridge/config.legacy.example.json)（链接展示无凭据的 v1 样例）。状态、锁、停止信号与 `bridge.log` 在同目录的 `.cache/bridge.local.runtime/`，均被 Git 忽略。自定义配置使用 `*.local.json`、状态目录使用 `*.runtime/`；放到仓库外或确认 `git check-ignore` 生效后使用。不要提交真实身份、配置、状态、日志。已有配置不能直接换成员、Squad、结果作者、模式、工作区或标签；先停旧配置、人工处理旧映射，再使用独立配置路径。
 

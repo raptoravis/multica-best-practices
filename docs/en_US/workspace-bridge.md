@@ -9,13 +9,15 @@ Default internal work retains Squad G0/G4, independent verification and review; 
 
 For short tasks, the Agent fills the template from the title, labels, accessible context and replies, deriving minimal scope, observable acceptance and explicit inference evidence without a user form. An explicit bridge test can use the fixed development route for no-code workflow checks; clear goals with missing details permit bounded read-only investigation first. Ask one question only for consequential ambiguity in scope, route, permissions or acceptance; inference never approves human gates or proves verification.
 
+Enroll directly in Multica: assign an active (`todo` / `in_progress`) shared Issue to the configured member, then add `hand-off`; no per-task CLI command is required. For external work from the outset, add `external` before `hand-off` so internal dispatch does not start first. `external` alone never enrolls a task. Adding it after enrollment is a handover that first stops existing internal assignments. Custom configurations use their actual enrollment label.
+
 ## Optional external implementation: label external
 
 **Add `external` → copy the requirement to an external workflow → return to the original Issue and say “External work is complete”.** PRs, commit hashes and artifact links are all optional. No technical form or second acceptance reply is required: the authorized human's explicit completion confirmation is G4.
 
 | What you want | Action |
 | --- | --- |
-| Select external work | Add `external`; retain enrollment label (default `private-agent`) |
+| Select external work | Add `external`; retain enrollment label (default `hand-off`) |
 | Start externally | Copy requirement/ACs into external Codex or another workflow; reuse valid G0 |
 | Work remains or changes are needed | Continue externally, optionally report progress; internal task keeps waiting |
 | Confirm everything is complete | Explicitly say “External work is complete; close the task” on the original Issue |
@@ -25,7 +27,7 @@ Implementation, tests, commits, merges and deployment all belong to the external
 
 ### End to end: shared Issue to completion return
 
-1. **Enroll the original task**: the configured member owns an active source Issue with enrollment label. Bridge saves its interface parent; the interface recovers/creates one development/fix Squad child. `external` only changes implementation method; route/Project/ownership stay fixed.
+1. **Enroll the original task**: the configured member owns an active source Issue with the `hand-off` enrollment label. Bridge saves its interface parent; the interface recovers/creates one development/fix Squad child. `external` only changes implementation method; route/Project/ownership stay fixed.
 2. **G0 and handoff**: reuse human scope approval; stop/reconcile existing internal dispatches. The user copies the requirement externally. Internal design, implementation, tests, verification, review and deployment are `SKIPPED_EXTERNAL`.
 3. **Wait**: child is `blocked`, model run ends and the user/external workflow owns delivery. No PR/hash prerequisite or model/artifact polling.
 4. **Human completion is G4**: the authorized member confirms external completion on the original source; bridge → same interface → same Leader forwards it. No artifact or separate acceptance round. Record the comment/optional commit and complete the original child.
@@ -33,7 +35,10 @@ Implementation, tests, commits, merges and deployment all belong to the external
 
 ```mermaid
 flowchart TD
-  S["Enroll original shared Issue"] --> M{"external?"}
+  S["Shared Issue"] --> E{"Configured member + todo/in_progress + hand-off?"}
+  E -->|No| O["Do not enroll in private workspace"]
+  E -->|Yes| P["Interface parent → one development/fix child"]
+  P --> M{"external?"}
   M -->|No| N["Original internal workflow"]
   M -->|Yes| G["Reuse G0; stop prior internal assignments"]
   G --> X["User copies requirement externally"]
@@ -97,9 +102,9 @@ Omitting workspaces in a terminal offers numbered menus; `--interactive` explici
 
 `--interface-name` chooses the owned interface name; `--interface-agent` selects an existing interface agent. `--runtime` is optional and otherwise inferred from the development Squad Leader. Normal setup needs no manual Agent UUID lookup. Run reuses only agents whose Instructions contain `MULTICA_BRIDGE_INTERFACE_V1`; unrelated same-name agents, duplicates and arbitrary custom runtime args are not overwritten. New Codex interfaces set custom_args to the managed execution defaults (sandbox_mode="danger-full-access", approval_policy="never"); fill empty arguments and verify read-back. Accept only empty arguments or this managed array, preserving other nonempty arguments by refusing reuse; choose a separate interface. Other providers keep empty arguments. This check does not prove skill isolation. Use the [optional bilingual role template](../../templates/en_US/agents/bridge-interface.md); it adds no members to Starter rosters, receives no user PAT and needs no cross-workspace CLI access. Concrete route IDs are injected into private parent briefs, never committed in shared prompts.
 
-Other options: `--label` (default `private-agent`), `--poll-seconds` (15), `--cli-path`, `--config`. See the [credential-free v2 example](../../scripts/multica-bridge/config.example.json). Config `version: 2` fixes `agent_id` as the interface agent and stores `squad_id` / `leader_id` in each of `routes.development` and `routes.bug_fix`; the Squads differ and there is no top-level `squad_id`. Save atomically only after lookup/create read-back validation. Existing different routing cannot be replaced: choose a separate `--config` and reconcile old mappings manually. V1 never migrates automatically and keeps its identity fingerprint.
+Other options: `--label` (default `hand-off`), `--poll-seconds` (15), `--cli-path`, `--config`. See the [credential-free v2 example](../../scripts/multica-bridge/config.example.json). Config `version: 2` fixes `agent_id` as the interface agent and stores `squad_id` / `leader_id` in each of `routes.development` and `routes.bug_fix`; the Squads differ and there is no top-level `squad_id`. Save atomically only after lookup/create read-back validation. Existing different routing cannot be replaced: choose a separate `--config` and reconcile old mappings manually. V1 never migrates automatically and keeps its identity fingerprint.
 
-Default config is `.cache/bridge.local.json`; state, locks, stop signals and redacted `bridge.log` live in sibling `.cache/bridge.local.runtime/`. Keep local config, real identities, state and logs git-ignored; check `git check-ignore` for custom paths. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI equivalents, otherwise reuse login without storing credentials. Only workspace discovery is unscoped; all later calls pin a workspace UUID and never change the CLI default.
+Default config is `.cache/bridge.local.json`; state, locks, stop signals and redacted `bridge.log` live in sibling `.cache/bridge.local.runtime/`. The `hand-off` default applies only to new configurations; existing ones keep their explicit `label`. The label participates in the identity fingerprint: stop the bridge, back up and reconcile mappings before coordinating a remote rename with local config/state. Never migrate by changing only the field or clearing state. Keep local config, real identities, state and logs git-ignored; check `git check-ignore` for custom paths. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI equivalents, otherwise reuse login without storing credentials. Only workspace discovery is unscoped; all later calls pin a workspace UUID and never change the CLI default.
 
 The public `status --output json` keys and five phases stay unchanged (`running`, `total`, `pending`, `synced`, `phases`). V2 status also constructs no CLI client, accesses no network and exposes no identities or task bodies. Corrupt state fails without resetting data or reporting zero. See legacy operation details below for the JSON shape and stop behavior.
 
@@ -169,7 +174,7 @@ Both routes held at `in_review` while the interface publicly requested acceptanc
 
 The runs exposed incomplete isolation of dynamically loaded skills and missing required verification bindings on implementation roles. Tasks stayed BLOCKED until questions and configuration corrections traveled through the shared source. At that time, the approved skill was added, actual fix-session catalogs were verified and setup tests covered canonical disabling-argument preservation/rejection. That argument compatibility has since been removed; historical test counts describe those snapshots only. This does not guarantee isolation after future host catalog changes. Real identities, comments, run traces and acceptance receipts stay in Git-ignored `interface-live.runtime/`, outside shared templates.
 
-Scope is a local CLI feature and fix, not cross-service business, UI/API contract or production-deployment acceptance; those stages were N/A. Setup run casing tests used an offline argv stub, while interface provisioning, task round trips and default configuration saving used the real service. Python 3.9 received syntax checks only; no commit, push, merge or deployment occurred. Save daily v2 defaults using the existing interface/routes, current member and `private-agent` label. Integration workers are stopped; continuous daily operation requires explicit `start`.
+Scope is a local CLI feature and fix, not cross-service business, UI/API contract or production-deployment acceptance; those stages were N/A. Setup run casing tests used an offline argv stub, while interface provisioning, task round trips and default configuration saving used the real service. Python 3.9 received syntax checks only; no commit, push, merge or deployment occurred. Save daily v2 defaults using the existing interface/routes, current member and `hand-off` label. Integration workers are stopped; continuous daily operation requires explicit `start`.
 
 ## V1 compatibility overview
 
@@ -224,7 +229,7 @@ python scripts/multica-bridge/bridge.py status --output json --pretty  # two-spa
 python scripts/multica-bridge/bridge.py stop         # file signal; waits for current task processing
 ```
 
-Setup's `--member`, `--squad` (exact name or UUID) and `--starter` are optional; only omitted values are resolved automatically, and exact member emails remain supported. Legacy `--agent` explicitly selects direct-agent compatibility mode and cannot be combined with `--squad` / `--starter`; v1 whole-task compatibility uses a fixed Squad; prefer v2 interface mode for new config. Setup also accepts `--label` (default `private-agent`), `--poll-seconds` (default 15), `--cli-path` and `--config`; execution accepts `--cli-path`, `--config`, a positional mode and `--output text|json`. Missing workspace parameters produce query instructions and a nonzero exit. CLI discovery checks explicit path / `MULTICA_CLI_PATH`, PATH, then the Desktop bundle. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI `MULTICA_TOKEN` / `MULTICA_SERVER_URL`; otherwise the existing CLI login config is reused. The bridge neither reads the squad bootstrap's local token config nor stores credentials.
+Setup's `--member`, `--squad` (exact name or UUID) and `--starter` are optional; only omitted values are resolved automatically, and exact member emails remain supported. Legacy `--agent` explicitly selects direct-agent compatibility mode and cannot be combined with `--squad` / `--starter`; v1 whole-task compatibility uses a fixed Squad; prefer v2 interface mode for new config. Setup also accepts `--label` (default `hand-off`), `--poll-seconds` (default 15), `--cli-path` and `--config`; execution accepts `--cli-path`, `--config`, a positional mode and `--output text|json`. Missing workspace parameters produce query instructions and a nonzero exit. CLI discovery checks explicit path / `MULTICA_CLI_PATH`, PATH, then the Desktop bundle. `MULTICA_API_TOKEN` / `MULTICA_API_URL` map to CLI `MULTICA_TOKEN` / `MULTICA_SERVER_URL`; otherwise the existing CLI login config is reused. The bridge neither reads the squad bootstrap's local token config nor stores credentials.
 
 The default config is `.cache/bridge.local.json` (see the credential-free [v1 example](../../scripts/multica-bridge/config.legacy.example.json)). State, locks, stop signals and `bridge.log` live in the sibling `.cache/bridge.local.runtime/`, all git-ignored. For custom paths use `*.local.json` / `*.runtime/` outside the repo, or verify `git check-ignore` first. Never commit real identities, config, state or logs. Existing routing cannot be replaced with different members, Squads, result authors, modes, workspaces or labels: stop the old config, reconcile old mappings manually, then use a separate config path.
 
