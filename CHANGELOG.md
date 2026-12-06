@@ -3,6 +3,38 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.92 - 2026-12-06 · 外部流程人工完成确认 / Human-confirmed external completion
+
+### Changed / 变更
+
+- 外部模式改为“复制需求给外部 → 内部等待 → 人类明确确认已完成即 G4 → 完成回传”。不再要求 PR、commit hash、产物链接、远端核验或第二次验收；可选 commit 仅作备注，实现/测试/提交/合并/部署全部交外部负责。默认内部流程不变。/ External mode now uses copied requirements, internal waiting and one explicit human completion confirmation as G4 before return. PR, commit hash, links, remote verification and a second acceptance round are not required; optional commits are notes and all implementation/test/commit/merge/deploy activities stay external. Internal defaults remain unchanged.
+- 同步双语 Leader/Starter/接口/建单协议、说明与流程图；external_execution 使用 version=2、mode=external、awaiting_external/accepted 与人类 completion_ref，保留旧 external_pr 记录为历史、原任务/桥接身份与父子 done/有效摘要门槛。真实模型人工交接联调继续列入 ROADMAP。/ Align bilingual prompts, intake, guides and diagrams with version=2 external receipts, awaiting_external/accepted phases and human completion_ref. Preserve legacy receipts/history, task/bridge identities and both-done/valid-summary return gates. Track live manual handoff validation on ROADMAP.
+
+## v0.0.91 - 2026-12-05 · 简化外部实施操作 / Simplify external implementation interaction
+
+### Changed / 变更
+
+- 外部模式首次直接贴 PR 链接，后续用普通“请修改 / PR 已更新 / 验收通过”评论；不强制命令前缀、重复链接或 SHA，旧 EXTERNAL_PR / EXTERNAL_REWORK / EXTERNAL_ACCEPT 兼容。已有有效 G0 直接引用；版本变化由 Leader 展示新版本并重新请求验收，不再要求重复回贴。/ Accept a direct first PR URL and ordinary change/update/acceptance replies without required prefixes, repeated URLs or SHA. Keep legacy formats compatible, reuse valid G0 and refresh changed revisions for new acceptance without another return URL.
+- 精简双语 Leader/三个 Starter 指令，将恢复细节集中到交接协议；删除 FLOW 重复的默认流程段落，压缩用户指南与流程图。修正接口完成段落无条件索取内部独立证据与外部分支冲突的问题；保留作者授权、唯一 PR、版本绑定、人类 G4、默认内部流程及真实联调待验证的边界。/ Compact bilingual Leader/Starter prompts around one recovery protocol, remove duplicate default-flow prose and simplify guides/diagrams. Make interface evidence requirements explicitly mode-dependent while preserving authorization, fixed PR/revision, human G4, internal defaults and pending live validation.
+
+## v0.0.90 - 2026-12-05 · 外部实施全过程与流程图 / External workflow walkthrough and diagrams
+
+### Changed / 变更
+
+- 补齐中英文共享 Issue → 接口父镜像 → 唯一 Squad 子任务 → 外部多轮实施 → 手动 PR 回交 → 直接人类 G4 → 父子完成与源任务回传的全过程、Mermaid 流程图、阶段/职责表和同一 PR 两轮交接示例；FLOW 增加默认/外部模式分支对照图，README 增加完整说明入口。/ Add bilingual end-to-end bridge/external implementation walkthroughs, Mermaid diagrams, phase/responsibility tables and a two-round same-PR example; add internal/external branch comparisons to FLOW and full-guide links to README.
+- 明确状态表描述个人区执行子任务，源任务不逐阶段同步；用户无需填 SHA，版本更新使旧验收失效，默认内部门禁与线上尚未更新/真实联调待验证的范围不变。/ Clarify child-only waiting states, unchanged source status until completion, automatically read SHA and stale acceptance invalidation without changing default internal gates or online/live-validation boundaries.
+
+## v0.0.89 - 2026-12-05 · 外部实施手动 PR 回交 / Manual external PR handoff
+
+### Added / 新增
+
+- 显式 `external` label 请求整项外部实施；G0 → blocked 等 PR → 直接人类 G4，跳过内部实现/设计/测试/独立验证/评审/部署为 SKIPPED_EXTERNAL。手动 EXTERNAL_PR / EXTERNAL_REWORK / EXTERNAL_ACCEPT 仅需 PR 链接，Leader 自动读取 SHA；返工固定同一 PR，持久化版本/评论/验收历史，更新使旧验收失效。/ Add per-Issue external implementation opt-in with human G0, blocked PR wait and direct human G4, marking internal stages SKIPPED_EXTERNAL. Manual return/rework/acceptance need only PR URLs; Leaders read SHA, preserve same-PR history and invalidate stale acceptance.
+- v2 对已有映射新增 external 持久化一次模式通知，恢复/重试去重，通知或新回复后要求新最终摘要；接口包携带双语交接协议。/ V2 persists one mode notification for newly labeled mappings, deduplicates retries/restarts and requires fresh final summaries after delivery/new replies; bundle the bilingual handoff protocol.
+
+### Changed / 变更
+
+- 同步 Leader、三个 Starter、Issue 模板、接口/宿主建单与流程文档，保留默认 internal、固定路由/唯一子任务/Project、人工 G0/G4；reviewed 仅在明确批准的外部分支跳过内部两层。没有自动 PR 监听、在线配置迁移或真实模型验证声明，后续联调记录于 ROADMAP。/ Align Leaders, all Starters, Issue templates, intake and docs; preserve internal defaults, fixed linkage/Project and human gates. Reviewed layers are skipped only in an explicitly approved external branch. No automatic PR watcher, online migration or live-model validation claim; track validation on ROADMAP.
+
 ## v0.0.88 - 2026-12-05 · 实现技能职责与输入澄清 / Clarify implementation ownership and inputs
 
 ### Changed / 变更

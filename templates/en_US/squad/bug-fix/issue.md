@@ -5,6 +5,11 @@
 ```markdown
 # Bug
 
+## Execution mode (optional)
+- Default: internal, preserving this Squad workflow.
+- External: add `external`, copy requirements externally, wait after G0; authorized human completion confirmation is G4. PR/commit hash are optional.
+<!-- External mode requires no technical/artifact form; use this Issue scope/ACs and put optional references in Notes. -->
+
 ## Issue source (required, pick one)
 <!-- With "External link", only fill link + repro summary + impact area, skip the rest and reference the KEY in References; full details live in Jira/Tapd etc. -->
 - [ ] External link (lightweight): only fill "link / one-line repro summary / impact area"

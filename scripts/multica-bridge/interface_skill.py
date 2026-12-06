@@ -11,9 +11,15 @@ def payload(language, api):
     try:
         content = (root / '.agents/skills' / NAME / 'references' /
                    ('interface-child.' + suffix + '.md')).read_text(encoding='utf-8-sig')
+        content = content.replace('../../../../templates/' + language +
+                                  '/skills/leader/multica-verification/references/external-implementation.md',
+                                  'references/external-implementation.md')
         files = {}
         files['references/intake-inference.md'] = (root / '.agents/skills' / NAME / 'references' /
                                                   ('intake-inference.' + suffix + '.md')).read_text(encoding='utf-8-sig')
+        files['references/external-implementation.md'] = (
+            root / 'templates' / language / 'skills/leader/multica-verification/references/external-implementation.md'
+        ).read_text(encoding='utf-8-sig')
         for starter in ('software-development', 'software-development-reviewed', 'bug-fix'):
             source = (root / 'templates' / language / 'squad' / starter / 'issue.md').read_text(encoding='utf-8-sig')
             template = source.split('```markdown\n', 1)[1].split('\n```', 1)[0]

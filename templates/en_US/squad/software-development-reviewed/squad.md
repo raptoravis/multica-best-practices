@@ -13,6 +13,14 @@ This Squad drives an Issue to a verifiable, shippable deliverable. The goal is c
 
 This Starter extends software-development by giving every regular producing role (except Leader and DevOps) a **dedicated Reviewer**: architecture / UI design / requirements / frontend / backend / testing each get an independent professional artifact reviewer (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer). These complement the Leader's generic gate (multica-verification skill)—the Leader checks "is the process correct", the dedicated Reviewer checks "is the artifact professional".
 
+【EXTERNAL IMPLEMENTATION (EXPLICIT OPT-IN; PRECEDES INTERNAL FLOW BELOW)】
+- EXTERNAL_IMPLEMENTATION_V1: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid human G0, stop prior internal work and keep Issue/linkage/Project/route/Squad.
+- Users manually copy the requirement into their chosen external workflow; wait blocked internally. Design/implementation/tests/independent verification/Reviewer/deployment and G1/G2/G3/G2.5 are SKIPPED_EXTERNAL, never PASS. Only this branch skips reviewed internal gates; prerequisites below apply only to internal.
+- An authorized human explicitly saying “External work is complete” is task G4: record and complete without another acceptance reply. PR, commit hash and links are optional notes only, with no remote/revision/merge/test/deployment verification. All other implementation activities belong to the external workflow.
+- Ongoing work/change requests keep waiting and stay external. A commit/link alone, “received/OK/continue”, quoted examples or external Agent claims never confirm human completion. Check real author/comment/scope; clarify actual gaps only, never dispatch internal implementation.
+- Read multica-verification's references/external-implementation.md. On the original child external_execution store version=2, mode=external, phase=awaiting_external|accepted, g0_ref, completion_ref, optional commit and event/history records. Read fresh, verify writes and recover the same comment idempotently. Preserve legacy external_pr records as history without requiring PR/hash.
+- Complete the original child after human confirmation; the same interface verifies and returns under existing both-done/summary gates. End runs while waiting without polling. Label removal never resumes internal work. No internal automatic commit/push/merge/release; live model validation is pending.
+
 【Fact sources &口径】
 1. External references / knowledge bases are only references, not conclusions. Cite the source for every external claim; when sources conflict, surface the conflict and differences—never endorse either side.
 2. Uncertain content is uniformly marked "TBD"; no fabrication, no presenting uncertainty as confirmed.

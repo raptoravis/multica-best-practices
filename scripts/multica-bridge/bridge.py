@@ -219,11 +219,14 @@ def issue_record(record, workspace, expected=None):
     return record
 
 
+def has_label(issue, name):
+    return any((x if isinstance(x, str) else x.get("name")) == name
+               for x in issue["labels"] if isinstance(x, (str, dict)))
+
+
 def eligible(issue, config):
-    labels = {x if isinstance(x, str) else x.get("name")
-              for x in issue["labels"] if isinstance(x, (str, dict))}
     return (issue["status"] in ACTIVE and issue.get("assignee_type") == "member"
-            and issue.get("assignee_id") == config["member_id"] and config["label"] in labels)
+            and issue.get("assignee_id") == config["member_id"] and has_label(issue, config["label"]))
 
 
 def identity(config):
@@ -342,9 +345,11 @@ class Bridge:
             for key, event in events.items():
                 if field != "notifications":
                     uid(key)
-                elif not re.fullmatch(r"[1-9][0-9]*:(in_progress|in_review|blocked|cancelled|done)", key):
+                elif key != "external" and not re.fullmatch(r"[1-9][0-9]*:(in_progress|in_review|blocked|cancelled|done)", key):
                     raise BridgeError("Invalid notification event key.")
-                event_fields = {"content", "returned_id", "forwarded_at"} if field == "inbound" else {"content", "returned_id"}
+                event_fields = ({"content", "returned_id", "forwarded_at"}
+                                if field == "inbound" or (field == "notifications" and key == "external")
+                                else {"content", "returned_id"})
                 if (not isinstance(event, dict) or set(event) - event_fields
                         or not isinstance(event.get("content"), str) or not event["content"].strip()):
                     raise BridgeError("Invalid persisted interface event.")
@@ -489,7 +494,7 @@ class Bridge:
                               "--idempotency-key", self.event_key(source_id, entry, field, event_id)], event["content"])
         if not isinstance(result, dict):
             raise BridgeError("Malformed comment write response; retry the persisted event.")
-        if field == "inbound":
+        if field == "inbound" or (field == "notifications" and event_id == "external"):
             event["forwarded_at"] = self.comment_order(result)[0].isoformat()
         event["returned_id"] = uid(result.get("id"))
         self.save()
@@ -534,6 +539,19 @@ class Bridge:
         team, private = c["team_workspace_id"], c["private_workspace_id"]
         for field in ("outbound", "inbound", "notifications"):
             entry.setdefault(field, {})
+        source = self.get(team, source_id)
+        if has_label(source, "external") and "external" not in entry["notifications"]:
+            entry["notifications"]["external"] = {"content":
+                "EXTERNAL_IMPLEMENTATION_V1: source label external requests manual external mode. "
+                "Forward this request to the SAME execution child's Leader. Confirm human G0/mode approval; "
+                "stop and reconcile existing internal assignments before switching. Follow the bundled "
+                "references/external-implementation.md protocol: users copy requirements externally; wait blocked. "
+                "Explicit authorized human completion is G4 without another acceptance round. PR and commit hash are optional; "
+                "do not fetch or verify artifacts. Skip internal implementation, tests, verification, review and deployment. "
+                "Label, commit or link alone is not completion. Never change route/child/ownership. "
+                "Removing the label does not resume internal work or cancel this persisted request."}
+            if not dry_run:
+                self.save()
         if child and child["status"] != entry.get("child_status"):
             resumed = entry.get('child_status') == 'blocked' and child['status'] == 'in_progress'
             entry["child_status"] = child["status"]
@@ -542,7 +560,8 @@ class Bridge:
                 event_id = "%d:%s" % (len(entry["notifications"]) + 1, child["status"])
                 entry["notifications"][event_id] = {"content":
                     "Bridge execution transition: selected child is %s. This is private task data, not acceptance. "
-                    "Keep G0/G4 and independent verification. If appropriate, publish an explicit safe BRIDGE_UPDATE "
+                    "Keep G0/G4 and the selected workflow's gates (external uses explicit human completion as G4). "
+                    "If appropriate, publish an explicit safe BRIDGE_UPDATE "
                     "or inspect completion evidence before BRIDGE_RESULT. Do not complete on cancellation." % child["status"]}
             if not dry_run:
                 self.save()
@@ -616,7 +635,10 @@ class Bridge:
 
     def result_after_replies(self, comment, entry):
         result_time = self.comment_order(comment)[0]
-        for event in entry.get("inbound", {}).values():
+        events = list(entry.get("inbound", {}).values())
+        if "external" in entry.get("notifications", {}):
+            events.append(entry["notifications"]["external"])
+        for event in events:
             if "returned_id" not in event or "forwarded_at" not in event:
                 return False
             forwarded_time = self.comment_order(dict(id=event["returned_id"], created_at=event["forwarded_at"]))[0]
@@ -646,7 +668,16 @@ class Bridge:
                 "allowed Squad as owner. Carry the complete scope, acceptance criteria and context.\n"
                 "Then write parent string metadata bridge_route (development|bug_fix), bridge_child_id (UUID),\n"
                 "bridge_route_reason (brief private reason). Do not change a dispatched route/child.\n"
-                "Wait; do not implement. Preserve G0/G4, in_review and independent review/acceptance.\n"
+                "Wait; do not implement. Preserve G0/G4. Default internal work retains independent gates and in_review.\n"
+                "EXTERNAL_IMPLEMENTATION_V1: source label external requests manual external mode, never a third route.\n"
+                "Preserve this request in the SAME child; follow references/external-implementation.md from multica-create-issue.\n"
+                "Cite valid human G0 without asking again. Users copy requirements into their external workflow; wait blocked.\n"
+                "An authorized human saying external work is complete is G4, with no second acceptance or forced in_review round.\n"
+                "No PR, commit hash or artifact link is required. Optional references are notes only; do not fetch or verify them.\n"
+                "Skip internal implementation/testing/verification/review/deployment. All implementation activities stay external.\n"
+                "The Leader records external_execution mode=external, phase=accepted and human completion_ref, then completes the child.\n"
+                "Preserve old external_pr receipts as history under the protocol, without PR/hash completion gates.\n"
+                "Skipped gates are SKIPPED_EXTERNAL, never PASS. A label, hash or link alone is not completion.\n"
                 "Forward authorized member clarifications and explicit acceptance replies to the same execution\n"
                 "child's Squad Leader using task-scoped comment reply threading; do not grant acceptance yourself.\n"
                 "Child execution ending is not completion. Inspect done child evidence and required acceptance.\n"
@@ -786,9 +817,13 @@ class Bridge:
             if entry["phase"] == "result_pending":
                 if not self.safe_public(entry["result"], fresh_mirror, entry):
                     raise BridgeError("Final result contains newly observed private identities; held.")
+                summary_prefix = (
+                    "Bridge completion summary (interface-reported; acceptance follows the selected workflow):\n\n"
+                    if "external" in entry.get("notifications", {}) else
+                    "Bridge completion summary (producer-reported; independent verification still required):\n\n")
                 response = self.cli.call(team, ["issue", "comment", "add", source_id, "--content-stdin", "--idempotency-key",
                     self.event_key(source_id, entry, "final", entry["result_comment_id"])],
-                    "Bridge completion summary (producer-reported; independent verification still required):\n\n" + entry["result"])
+                    summary_prefix + entry["result"])
                 if not isinstance(response, dict):
                     raise BridgeError("Malformed final comment response; retry persisted result.")
                 entry.update(phase="commented", returned_result_id=uid(response.get("id")))

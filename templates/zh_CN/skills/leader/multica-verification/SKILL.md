@@ -19,6 +19,10 @@ description: 判门功能：客观检查产物是否满足验收标准。由 Lea
 - 判门由非产出者 Leader 负责，作者自测不等于独立验证。默认短流程可在同一轮完成实现与验收证据核对；reviewed 版仍保留 Required 工作包与两层顺序。
 - 实现者提交已有自测证据即可，不为调用本 skill 再跑同一检查。
 
+## 外部实施例外
+
+已获人类 G0 批准的 `external` 分支按[人工交接协议](references/external-implementation.md)办理：用户复制需求到外部，内部等待，负责人明确确认“外部已完成”即 G4；PR/commit 均可选，不校验代码或远端。内部验证与评审为 `SKIPPED_EXTERNAL`，不执行下述 Process，不报告独立 PASS。其余任务继续原流程。
+
 ## Process
 
 1. 读取真实 Issue AC 与 diff / 版本，检查范围；涉及产品代码时必读产品 MULTICA.md。纯控制面只读任务按其明确范围检查，不制造产品代码或部署前置。

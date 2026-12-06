@@ -19,6 +19,10 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 - The non-producer Leader owns gating; author self-tests are not independent verification. The default short flow may check implementation and acceptance evidence together; reviewed retains Required packages and two-layer ordering.
 - Implementers return existing self-test evidence without repeating checks just to invoke this skill.
 
+## External implementation exception
+
+For human-G0-approved `external`, follow the [manual handoff protocol](references/external-implementation.md): users copy requirements externally; wait internally, then an authorized human completion confirmation is G4. PR/commit are optional, without code/remote verification. Internal verification/review is `SKIPPED_EXTERNAL`; do not run the Process below or claim independent PASS. Other tasks retain their flow.
+
 ## Process
 
 1. Read actual Issue ACs and diff / revision; inspect scope. Product-code work must read product MULTICA.md. Pure control-plane read-only tasks follow their explicit scope without inventing product-code or deployment prerequisites.

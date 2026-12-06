@@ -338,7 +338,7 @@ class InterfaceSetupTests(unittest.TestCase):
         skill = next(iter(self.cli.skills.values()))
         self.assertEqual(skill['name'], 'multica-create-issue')
         self.assertIn('MULTICA_CREATE_ISSUE_INTERFACE_V1', skill['content'])
-        self.assertEqual(len(skill['files']), 4)
+        self.assertEqual(len(skill['files']), 5)
         self.assertEqual(self.cli.bindings[INTERFACE], [skill['id']])
         before = copy.deepcopy((self.cli.skills, self.cli.bindings))
         self.run_setup()
@@ -398,9 +398,38 @@ class InterfaceSetupTests(unittest.TestCase):
             for required in ('bridge_child_intake', 'creating', 'assigned', 'parent_issue_id',
                              'multica-interface:v1:', 'bridge_child_id', '--no-start', 'PAT', 'G0/G4'):
                 self.assertIn(required, content)
-            self.assertEqual(set(files), {'references/intake-inference.md'} | {'templates/' + starter + '.issue.md'
+            self.assertEqual(set(files), {'references/intake-inference.md', 'references/external-implementation.md'} | {'templates/' + starter + '.issue.md'
                                           for starter in ('software-development','software-development-reviewed','bug-fix')})
             self.assertTrue(files['templates/bug-fix.issue.md'].startswith('# Bug'))
+
+    def test_external_protocol_bundles_human_completion_without_required_artifacts(self):
+        for language in ('zh_CN', 'en_US'):
+            content, files = setup_module.interface_skill.payload(language, bridge)
+            self.assertIn('(references/external-implementation.md)', content)
+            self.assertNotIn('../../../../templates/', content)
+            policy = files['references/external-implementation.md']
+            for required in ('EXTERNAL_IMPLEMENTATION_V1', '`external`', 'SKIPPED_EXTERNAL',
+                             'awaiting_external', 'accepted', 'completion_ref',
+                             'external_execution', 'processed_events', 'external_pr'):
+                self.assertIn(required, policy)
+            receipt = json.loads(policy.split('```json\n', 1)[1].split('\n```', 1)[0])
+            self.assertEqual(receipt['version'], 2)
+            self.assertEqual(receipt['mode'], 'external')
+            self.assertEqual(receipt['phase'], 'awaiting_external')
+            self.assertIsNone(receipt['commit'])
+            self.assertIsNone(receipt['completion_ref'])
+            for removed_gate in ('pr', 'head', 'accepted_head', 'repository', 'base'):
+                self.assertNotIn(removed_gate, receipt)
+            if language == 'zh_CN':
+                self.assertIn('无需任何附件、hash、链接', policy)
+                self.assertIn('本条即 G4', policy)
+                self.assertIn('“收到”“好”“继续”', policy)
+            else:
+                self.assertIn('No attachment, hash, URL', policy)
+                self.assertIn('This comment is G4', policy)
+                self.assertIn('“Received”, “OK”, “continue”', policy)
+            for starter in ('software-development', 'software-development-reviewed', 'bug-fix'):
+                self.assertIn('`external`', files['templates/' + starter + '.issue.md'])
 
     def test_portable_inference_policy_is_bilingual_and_keeps_authorization_boundaries(self):
         for language in ('zh_CN', 'en_US'):

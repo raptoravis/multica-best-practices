@@ -4,10 +4,63 @@ English | [中文](../zh_CN/workspace-bridge.md)
 
 Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. Only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
 
-Preserve Squad G0/G4, independent verification and review. G4 still requires human acceptance or explicit authorization, with `in_review` while waiting. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
+Default internal work retains Squad G0/G4, independent verification and review; the explicit external branch skips internal stages and uses authorized human completion confirmation as G4. Internal acceptance waits in `in_review`; external work waits `blocked` and authorized human completion is G4 without another status round. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
 
 
 For short tasks, the Agent fills the template from the title, labels, accessible context and replies, deriving minimal scope, observable acceptance and explicit inference evidence without a user form. An explicit bridge test can use the fixed development route for no-code workflow checks; clear goals with missing details permit bounded read-only investigation first. Ask one question only for consequential ambiguity in scope, route, permissions or acceptance; inference never approves human gates or proves verification.
+
+## Optional external implementation: label external
+
+**Add `external` → copy the requirement to an external workflow → return to the original Issue and say “External work is complete”.** PRs, commit hashes and artifact links are all optional. No technical form or second acceptance reply is required: the authorized human's explicit completion confirmation is G4.
+
+| What you want | Action |
+| --- | --- |
+| Select external work | Add `external`; retain enrollment label (default `private-agent`) |
+| Start externally | Copy requirement/ACs into external Codex or another workflow; reuse valid G0 |
+| Work remains or changes are needed | Continue externally, optionally report progress; internal task keeps waiting |
+| Confirm everything is complete | Explicitly say “External work is complete; close the task” on the original Issue |
+| Add optional traceability | Voluntarily include a commit hash, PR or note; absence never blocks completion |
+
+Implementation, tests, commits, merges and deployment all belong to the external workflow. Multica does not fetch/verify remote PR/hash or rerun internal stages, and never claims independent internal verification from human confirmation. A hash/link alone, “received/OK/continue”, external Agent claims or “awaiting acceptance” are not human task-completion decisions.
+
+### End to end: shared Issue to completion return
+
+1. **Enroll the original task**: the configured member owns an active source Issue with enrollment label. Bridge saves its interface parent; the interface recovers/creates one development/fix Squad child. `external` only changes implementation method; route/Project/ownership stay fixed.
+2. **G0 and handoff**: reuse human scope approval; stop/reconcile existing internal dispatches. The user copies the requirement externally. Internal design, implementation, tests, verification, review and deployment are `SKIPPED_EXTERNAL`.
+3. **Wait**: child is `blocked`, model run ends and the user/external workflow owns delivery. No PR/hash prerequisite or model/artifact polling.
+4. **Human completion is G4**: the authorized member confirms external completion on the original source; bridge → same interface → same Leader forwards it. No artifact or separate acceptance round. Record the comment/optional commit and complete the original child.
+5. **Return and close**: the interface verifies human confirmation and the done child, posts fresh `BRIDGE_RESULT:` and completes the parent. Bridge retains both-done/valid-summary return/closure, without internal gating of implementation details.
+
+```mermaid
+flowchart TD
+  S["Enroll original shared Issue"] --> M{"external?"}
+  M -->|No| N["Original internal workflow"]
+  M -->|Yes| G["Reuse G0; stop prior internal assignments"]
+  G --> X["User copies requirement externally"]
+  X --> W["Wait blocked internally; all implementation stays external"]
+  W -->|Ongoing work or changes| W
+  W --> H["Human confirms external completion on original Issue: G4"]
+  H --> D["Record confirmation; PR/commit optional; original child done"]
+  N --> D
+  D --> F["Same interface verifies/parent done → bridge returns/closes source"]
+```
+
+### States and responsibilities
+
+Users only need “await external completion” and “confirmed complete”. Child statuses are `blocked` and `done`; never force another `in_review` round. The shared source keeps its waiting status. Users copy requirements and own external work/completion confirmation; Leader/interface record handoff/human decisions; bridge only transports/deduplicates/wakes/returns. Repeated confirmation never recreates/redispatches tasks; label removal never resumes internal work.
+
+### Example
+
+After external delivery, either statement suffices:
+
+```text
+External work is complete; close the task.
+External work is complete. Optional commit reference: <commit-hash>
+```
+
+Commit is neither required nor verified. Ordinary internal work retains implementation/verification/human acceptance gates. See [EXTERNAL_IMPLEMENTATION_V1](../../templates/en_US/skills/leader/multica-verification/references/external-implementation.md) for recovery. Old PR-mode records remain historical without demanding PR/hash.
+
+This is an Agent-executed manual handoff protocol; bridge never signs/parses the completion decision itself. Live model validation remains on ROADMAP. Existing online Squads need Leader/Squad Instructions, `multica-verification` attachments and managed interface package refreshes. Repository changes do not update online settings automatically.
 
 ## Execution Project
 

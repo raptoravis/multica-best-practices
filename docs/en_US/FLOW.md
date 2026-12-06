@@ -5,6 +5,24 @@
 
 ---
 
+## Explicit external implementation branch (experimental)
+
+`external` means users copy requirements into an external workflow and wait internally. Authorized human confirmation that external work is complete is G4, followed by completion/return. Reuse valid G0; PR/commit hash/links are optional without remote verification or another acceptance round. Internal implementation/tests/independent verification/review/deployment are `SKIPPED_EXTERNAL`. Default internal workflows and reviewed layers below remain unchanged for internal work.
+
+```mermaid
+flowchart TD
+  I["Original task enters development/fix Squad"] --> M{"external?"}
+  M -->|No| N["Original internal workflow/gates"]
+  M -->|Yes| G["Reuse G0; stop prior internal assignments"]
+  G --> X["User copies requirement to external workflow"]
+  X --> W["blocked: await human external-completion confirmation"]
+  W -->|External work remains| W
+  W -->|Explicit completion is G4; commit optional| D["Original child done → interface verifies/parent done → return"]
+  N --> D
+```
+
+See the [manual handoff guide](workspace-bridge.md#end-to-end-shared-issue-to-completion-return) for actions, responsibilities and examples. Internal work neither performs nor establishes external commit/merge/tests/deployment; everything else belongs to the external workflow.
+
 ## Default development / fix short flow
 
 software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → in_review → human G4. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact.
@@ -24,15 +42,7 @@ The two-layer loops, work-package table and full diagrams below apply to explici
 
 **The point of this document:** correct the misconception that "every producing role must appear in sequence" — **not** to remove the quality gates the Starter already configures.
 
-### Default development / fix short flow
-
-software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → in_review → human G4. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact.
-
-Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign G0/G4.
-
-Independently check trustworthy same-revision, scope and environment CI / non-producer execution evidence; rerun gaps without repeating covered checks. Recheck only affected work after changes, retaining revision-based reasons for unaffected evidence. Short notes stay in the current Issue; reference full logs. Enable G2.5 / deployed T3 only for deployment acceptance; missing environments cannot be replaced by mocks.
-
-The two-layer loops, work-package table and full diagrams below apply to explicitly selected software-development-reviewed and retain its Required artifact professional reviews. They are not mandatory routes for the default two Squads. Live cost/quality acceptance of the new short flow remains tracked in ROADMAP.
+See the default short flow above. The following sections describe reviewed internal work packages and two-layer gates; external mode still follows the explicit branch at the start.
 
 ## 0.1 Reviewed Starter fixed configuration (defaults relative to the method layer)
 

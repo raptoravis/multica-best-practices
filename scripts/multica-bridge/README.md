@@ -6,6 +6,8 @@
 
 推荐流程：团队任务快照 → 个人区固定接口 Agent 父任务 → 开发或修复 Squad 执行子任务 → 显式公开反馈。Python 3.9+，仅标准库；复用已登录的原生 Multica CLI >=0.14.0。/ Recommended flow: opted-in team snapshot → fixed private interface parent → development or fix Squad child → explicit public feedback. Python 3.9+, stdlib only; reuse authenticated native Multica CLI >=0.14.0.
 
+可选实验性外部实施：加 `external`（保留接入 label），用户复制需求到外部，内部等待；负责人明确确认“外部已完成”即 G4，原子任务/接口完成后沿原协议回传。PR、commit hash、链接全部可选，不核验产物或补内部流程。其他实施活动全部留外部，真实模型联调待验证。见[人工交接说明](../../docs/zh_CN/workspace-bridge.md#可选外部实施label-external)。/ Optional external mode: retain enrollment and add `external`, copy requirements externally and wait internally. Authorized human completion is G4; original child/interface complete under existing return gates. PR/hash/links are optional notes without artifact verification or internal stages. Everything else stays external; live validation is pending. See the [English guide](../../docs/en_US/workspace-bridge.md#optional-external-implementation-label-external).
+
 接口子任务统一由 `multica-create-issue` 的 task-scoped 分支处理；`interface-setup` 安装受管专用包与三份模板、增量绑定接口并刷新受管 Instructions，非受管同名 skill 不覆盖。宿主预检与运行期缺绑定即 BLOCKED；保留原有父子映射和执行派发，不套用宿主 `--no-start`。/ Interface child intake must use the portable skill branch. Setup provisions the owned package/templates, adds the interface binding and refreshes owned Instructions; unowned same-name skills block. Missing bindings hold preflight/runtime; retain mappings and bridge dispatch rather than host no-start semantics.
 
 先在个人区建立两个不同的开发/修复 Squad，再从仓库根目录运行：/ Bootstrap two distinct development/fix Squads in the private workspace, then run from the repository root:

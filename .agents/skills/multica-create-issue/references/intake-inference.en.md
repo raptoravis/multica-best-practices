@@ -31,3 +31,5 @@ Inference and dispatch never approve G0/G4. Todo, labels and completed template 
 ## Why it works and common failures
 
 The Agent structures the request; users decide only business choices evidence cannot resolve. Typical failures are confusing missing fields with missing intent, treating inference as approval, using “test” to bypass gates and changing an already dispatched route. Restore evidence, authorization boundaries and the original task instead.
+
+Explicit external exception: `external` selects manual handoff without changing development/fix routes. Users copy requirements externally; wait internally, then authorized human completion is G4 without PR/hash or another acceptance round. Retain G0/confirmation provenance, original task and recovery without claiming verification PASS. Internal defaults stay unchanged.

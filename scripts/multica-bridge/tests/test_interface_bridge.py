@@ -428,6 +428,152 @@ class InterfaceBridgeTests(unittest.TestCase):
         self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
         self.assertFalse(self.public_writes())
 
+    def test_external_label_on_existing_mapping_notifies_once_without_redispatch(self):
+        child = self.initialize()
+        self.make().cycle()
+        original = copy.deepcopy(self.cli.records[PRIVATE])
+        self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
+        self.make().cycle()
+        event = self.entry()['notifications']['external']
+        self.assertIn('forwarded_at', event)
+        self.assertIn('PR and commit hash are optional', event['content'])
+        self.assertIn('human completion is G4 without another acceptance round', event['content'])
+        self.assertEqual(self.cli.records[PRIVATE], original)
+        self.assertEqual(child['status'], 'in_progress')  # Request only; the Leader owns G0/switching.
+        self.make().cycle()
+        self.cli.records[TEAM][0]['labels'] = [V2['label']]
+        self.make().cycle()
+        self.cli.records[TEAM][0]['labels'].append('external')
+        self.make().cycle()
+        self.assertEqual(self.entry()['notifications']['external'], event)
+        self.assertEqual(len(self.cli.keys), 1)
+        self.assertFalse(self.public_writes())
+
+    def test_initial_external_label_keeps_enrollment_filter_and_original_route(self):
+        self.cli.records[TEAM][0]['labels'] = ['external']
+        self.make().cycle()
+        self.assertFalse(self.cli.records[PRIVATE])
+        self.cli.records[TEAM][0]['labels'].append(V2['label'])
+        child = self.initialize(route='bug_fix', status='blocked')
+        self.make().cycle()
+        self.assertEqual(self.entry()['route'], 'bug_fix')
+        self.assertEqual(self.entry()['child_id'], child['id'])
+        self.assertIn('external', self.entry()['notifications'])
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertFalse(self.public_writes())
+
+    def test_external_notification_response_loss_recovers_single_event(self):
+        self.initialize()
+        self.cli.records[TEAM][0]['labels'].append('external')
+        self.cli.lose_next = True
+        with self.assertRaises(bridge.BridgeError):
+            self.make().cycle()
+        event = self.entry()['notifications']['external']
+        self.assertNotIn('returned_id', event)
+        self.make().cycle()
+        self.make().cycle()
+        self.assertIn('forwarded_at', self.entry()['notifications']['external'])
+        self.assertEqual(len(self.cli.keys), 1)
+
+    def test_external_request_preview_does_not_persist_or_send(self):
+        self.initialize()
+        self.make().cycle()
+        before = (self.runtime / 'state.json').read_bytes()
+        self.cli.records[TEAM][0]['labels'].append('external')
+        self.make().cycle(True)
+        self.assertEqual((self.runtime / 'state.json').read_bytes(), before)
+        self.assertFalse(self.cli.keys)
+
+    def test_external_label_delivery_invalidates_old_final_summary(self):
+        self.initialize()
+        self.complete()
+        self.cli.records[TEAM][0]['labels'].append('external')
+        self.cli.now = '2026-12-04T12:01:00Z'
+        self.make().cycle()
+        self.assertEqual(self.entry()['phase'], 'assigned')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertFalse(self.public_writes())
+        self.cli.add_comment(MIRROR, 'BRIDGE_RESULT: Mode request resolved; human acceptance recorded.',
+                             created_at='2026-12-04T12:02:00Z')
+        self.make().cycle()
+        self.assertEqual(self.entry()['phase'], 'synced')
+        self.assertIn('acceptance follows the selected workflow', self.public_writes()[-1][2])
+
+    def test_external_progress_and_changes_stay_on_same_task_without_artifacts(self):
+        self.cli.records[TEAM][0]['labels'].append('external')
+        child = self.initialize(status='blocked')
+        self.make().cycle()
+        comments = [('External work is ongoing.', 'blocked'),
+                    ('Please keep changing: fix acceptance behavior.', 'blocked'),
+                    ('Still working externally.', 'blocked')]
+        for text, status in comments:
+            reply = self.cli.add_comment(SOURCE, text, MEMBER, 'member')
+            self.make().cycle()
+            self.assertIn(reply['id'], self.entry()['inbound'])
+            # Simulate only Leader status handling; bridge never approves human completion.
+            child['status'] = status
+            self.make().cycle()
+            self.make().cycle()
+            self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        entry = self.entry()
+        self.assertEqual(len(entry['inbound']), 3)
+        self.assertEqual(entry['child_id'], CHILD)
+        self.assertEqual(len(self.cli.records[PRIVATE]), 2)
+        delivered = [c['content'] for c in self.cli.issue_comments[MIRROR]]
+        for text, _ in comments:
+            self.assertTrue(any(text in body for body in delivered))
+        self.assertFalse(self.public_writes())
+
+    def test_external_human_completion_returns_without_pr_or_commit_and_without_review_round(self):
+        self.assert_external_human_completion()
+
+    def test_external_human_completion_with_optional_commit_does_not_require_pr_or_verification(self):
+        self.assert_external_human_completion(commit='a' * 40)
+
+    def assert_external_human_completion(self, commit=None):
+        self.cli.records[TEAM][0]['labels'].append('external')
+        child = self.initialize(status='blocked')
+        self.make().cycle()
+        message = 'External work is complete; close the task.'
+        if commit:
+            message += ' Optional commit reference: ' + commit
+        reply = self.cli.add_comment(SOURCE, message, MEMBER, 'member')
+        self.cli.now = '2026-12-04T12:01:00Z'
+        self.make().cycle()
+        entry = self.entry()
+        self.assertEqual(child['status'], 'blocked')  # Transport alone never completes the task.
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        forwarded_id = entry['inbound'][reply['id']]['returned_id']
+        # Simulate the Leader/interface's human-confirmation record and completion.
+        child['metadata'] = dict(external_execution=json.dumps(dict(
+            version=2, mode='external', phase='accepted', g0_ref='approved-scope',
+            completion_ref=forwarded_id, commit=commit, processed_events=[forwarded_id], history=[])))
+        child['status'] = 'done'
+        self.cli.records[PRIVATE][0]['status'] = 'done'
+        self.cli.add_comment(MIRROR, 'BRIDGE_RESULT: Human confirmed external completion; internal stages skipped.',
+                             created_at='2026-12-04T12:02:00Z')
+        self.make().cycle()
+        self.assertEqual(self.entry()['phase'], 'synced')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        self.assertEqual(len(self.cli.records[PRIVATE]), 2)
+        self.assertFalse(any(k.endswith(':in_review') for k in self.entry()['notifications']))
+        writes = len(self.public_writes())
+        self.make().cycle()
+        self.assertEqual(len(self.public_writes()), writes)
+
+    def test_plain_acceptance_is_forwarded_data_not_automatic_completion(self):
+        self.cli.records[TEAM][0]['labels'].append('external')
+        self.initialize()
+        self.make().cycle()
+        self.complete()
+        reply = self.cli.add_comment(SOURCE, 'Acceptance approved.', MEMBER, 'member')
+        self.cli.now = '2026-12-04T12:01:00Z'
+        self.make().cycle()
+        self.assertIn(reply['id'], self.entry()['inbound'])
+        self.assertEqual(self.entry()['phase'], 'assigned')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertFalse(self.public_writes())
+
     def test_final_response_and_status_loss_recover_without_echo(self):
         self.initialize()
         self.make().cycle()

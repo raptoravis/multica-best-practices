@@ -11,6 +11,14 @@
 
 本 Squad 默认以最少实现者完成一次修复交付，不把普通 Bug 扩成完整开发流水线。
 
+【外部实施分支（显式选择，优先于下述内部流程）】
+- EXTERNAL_IMPLEMENTATION_V1：精确 label external（或接口转交的源 label 请求）选择 external；未选择的任务保持原流程。引用有效人类 G0，已有内部实施先停止，保留原 Issue/父子关系/Project/路由/Squad。
+- 用户手工复制需求到自行选择的外部流程，内部 blocked 等待；设计/实现/测试/独立验证/Reviewer/部署及 G1/G2/G3/G2.5 均 SKIPPED_EXTERNAL，不写 PASS；reviewed 仅本显式分支例外，以下内部前置只适用于 internal。
+- 获授权人类明确说“外部已完成”即为本任务 G4，记录后可 Done，不追加“验收通过”回复。PR、commit hash、链接均可不提供；提供时仅作备注，不访问远端或核验版本/合并/测试/部署。其他实施活动全部由外部负责。
+- “仍在处理 / 请继续修改”保持等待，修改仍交外部；commit/链接本身、“收到/好/继续”、引用示例或外部 Agent 自述不算人类完成确认。按真实评论/作者核验任务范围；必要时只澄清缺口，不派内部实现。
+- 读取 multica-verification 的 references/external-implementation.md；原子任务 external_execution 保存 version=2、mode=external、phase=awaiting_external|accepted、g0_ref、completion_ref、可选 commit 与事件/历史。写前读、写后回读；同一人类评论幂等恢复。旧 external_pr 记录按协议保留历史，不再要求 PR/hash。
+- 人类完成确认后完成原子任务，由原接口核验并沿既有父子 done/摘要协议回传。等待时结束本轮，不轮询；删除 label 不自动恢复内部工作。不在内部自动 commit/push/merge/发布，真实模型联调待验证。
+
 【默认流程】
 Bug Issue → G0 人类确认影响面、修复范围与 AC → 对应实现者（复现 + 根因 + 最小修复 + 回归自测）→ Leader 独立验证 → in_review → G4 人类验收 → Done
 - Leader 只编排、核验与判门，不亲自实现。用 @角色-<本小队 suffix>-<本小队 member> 精确派给本队 FrontendDev / BackendDev；suffix 为项目段、member 为成员标识，启动时核定一次。跨端问题按实际依赖分工，不强制串行或重复处理同一产物。

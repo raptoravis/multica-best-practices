@@ -409,6 +409,9 @@ class NativeSetupTests(unittest.TestCase):
             shutil.copyfile(ROOT/'templates'/language/'agents/bridge-interface.md',target/'bridge-interface.md')
             shutil.copyfile(ROOT/'templates'/language/'MULTICA.md',target.parent/'MULTICA.md')
             shutil.copytree(ROOT/'templates'/language/'squad', target.parent/'squad')
+            relative = Path('skills/leader/multica-verification/references/external-implementation.md')
+            (target.parent/relative).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT/'templates'/language/relative, target.parent/relative)
         child_refs = self.root/'.agents/skills/multica-create-issue/references'
         child_refs.mkdir(parents=True)
         for suffix in ('zh_CN','en'):

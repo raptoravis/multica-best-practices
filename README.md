@@ -10,6 +10,8 @@
 
 **默认短流程**：开发队与修复队均为 G0 人类确认 → 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4 人类验收。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
 
+**可选外部实施（实验性）**：加 `external` → 复制需求到外部流程 → 回原 Issue 说“外部已完成”。复用有效 G0，明确人类完成确认即 G4；PR、commit hash 和链接全部可选，不访问远端或补内部实现/测试/评审/部署。桥接仍保留接入 label（默认 `private-agent`）与原父子关系，普通内部流程不变。见[过程与流程图](docs/zh_CN/workspace-bridge.md#全过程从共享-issue-到完成回传)及[交接细则](templates/zh_CN/skills/leader/multica-verification/references/external-implementation.md)；真实联调待验证。
+
 **小队流程仅由 `multica-*` 控制**：任务只调用此前缀的 skills；Squad 与所有成员 Instructions 均声明此边界。初始化自动做只读宿主预检，保留日常 Codex 配置和所有已启用技能，分别报告绑定、边界与实际任务证据，不把技能存在或 online 当成验证通过。详见[小队流程隔离](docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
 
 > **背景**：很多团队在 Multica 上反复重造「需求 → 设计 → 实现 → 测试 → 部署」的轮子，还把 Confluence / Jira / Jenkins / Figma 等平台地址与凭据写死在 Prompt 里——换一家公司或平台就得重写。

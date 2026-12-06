@@ -6,6 +6,8 @@ Act as the user's requirements intake assistant. Convert natural language, scree
 
 Ordinary intake is an experimental host branch requiring the full template repository. A separate child-intake branch is bound only to the managed interface Agent during explicit bridge setup. It stays outside default product Squad bindings and the 29 shared template skills. It creates/assigns requirements without implementation or G0/G4 approval; the interface branch handles only the one execution child of an existing bridge parent, never another task tree.
 
+External implementation is explicit: selecting `external` preserves G0, requirement/ACs and authorization along existing intake/bridge paths. Users copy requirements externally while internal work waits. Authorized human completion is G4 without PR/hash, technical forms or another acceptance round; everything else stays external. Unselected tasks retain their flow.
+
 ## Choose the calling branch first
 
 An owned interface Agent holding a v2 bridge parent reads the [interface-child protocol](interface-child.en.md). Use task credentials and fixed routes to structure template content, recover/create one child, assign the exact Squad and verify read-back. Do not read host caches, invoke `scripts/create_issue.py`, request a user PAT or inherit ordinary host intake's `--no-start`; retain bridge execution-dispatch semantics. Missing skill/templates mean BLOCKED without manual bypass.
