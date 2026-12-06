@@ -8,7 +8,7 @@ EXTERNAL_IMPLEMENTATION_V1
 
 - 精确 label `external` 选择本任务的 `external` 模式，成员入口保留接入 label（`hand-off`）；可选 Agent 入口保持指派接单者，不需要 `hand-off`；接口可转交源 label 请求，无需复制跨区 label UUID。普通内部任务不因收到 hash、链接或“完成”字样改变模式。
 - 人类 G0 确认范围和 AC，已有适用批准直接引用，不为交接重复确认。用户复制原 Issue 的需求到外部流程；必要时 Leader 只给可复制的目标/范围/AC/参考摘要，不另开方案阶段，不夹带私有身份、凭据或桥接配置。
-- 先停止并记录已有内部派发，保留原父镜像、唯一执行子任务、Project、开发/修复路由及 Squad/Leader 所有权；不能内外同时实施。外部 Owner 默认任务负责人，不要求填 PR、分支、版本或技术表单。
+- 先停止并记录已有内部派发，保留同一执行任务、Project、开发/修复路由及 Squad/Leader 所有权；不能内外同时实施。外部 Owner 默认任务负责人，不要求填 PR、分支、版本或技术表单。
 - 外部如何实现、测试、commit、push、合并和部署均由用户与外部流程负责，遵守各自仓库规则和实际授权。Multica 不执行或证明这些操作，不以缺少 PR/hash/仓库权限/测试部署环境阻塞本分支的人类完成确认。
 - 子任务置 `blocked`，结束本轮模型运行，不启动模型或产物轮询。删除 label 不自动恢复内部流程；撤销/改范围由人类明确决定并保留历史。
 
@@ -37,7 +37,7 @@ Leader 在原执行子任务的 string metadata `external_execution` 保存一�
 
 兼容旧记录：旧 `mode=external_pr`、PR/head/分支及旧阶段只作历史，不再构成完成门槛。首次按新协议写 version=2 前，把旧记录保存在 history，保留原 Issue、桥接事件、授权和来源引用；不自动重新派发或要求补 PR/hash。旧 EXTERNAL_PR/EXTERNAL_REWORK 评论仅作进度/修改信息；获授权人类的明确 EXTERNAL_ACCEPT 可作为完成决定，仍无需链接。
 
-接口完成时核验原子任务 done、G0 引用、`mode=external`/`phase=accepted` 与有权人类的 `completion_ref`；不核验 PR、hash、合并、测试或部署。接口发布新的 `BRIDGE_RESULT:` 并完成父任务，bridge 沿原父子 done 与有效摘要协议回传并关闭源。若完成回传期间有新回复，仍须先处理，再发布新摘要。公开结果如实写“人类确认外部已完成；内部环节 SKIPPED_EXTERNAL”，可选 commit 不代表独立验证或合并证明。
+完成同一执行任务时核验 G0 引用、`mode=external`/`phase=accepted` 与有权人类的 `completion_ref`；不核验 PR、hash、合并、测试或部署。v3 桥接由 Leader 记录一次 bridge_delivery（ready_ref、g0_ref、g4_ref），其中 external_execution 的 g0_ref/completion_ref 必须分别匹配 g0_ref/g4_ref；发布新的 `BRIDGE_RESULT:` 并完成同一任务。后台验证真实批准引用、执行任务 done 和有效摘要后回传并关闭源，无接口父镜像/子任务。新增成员意见使旧验收失效，须处理并重新确认。公开结果如实写“人类确认外部已完成；内部环节 SKIPPED_EXTERNAL”，可选 commit 不代表独立验证或合并证明。
 
 ## 为什么有效与常见失败
 

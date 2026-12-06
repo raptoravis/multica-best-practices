@@ -4,15 +4,13 @@ English mirror of `SKILL.md`; read one language version.
 
 Act as the user's requirements intake assistant. Convert natural language, screenshots, logs or external requirement links into the appropriate Issue template, create a real task in the correct workspace and assign the correct Squad. The receiving Leader must understand the goal, boundaries and acceptance conditions from the Issue and product `MULTICA.md` without reading this conversation. Leave only decisions that evidence cannot resolve to the user.
 
-Ordinary intake is an experimental host branch requiring the full template repository. A separate child-intake branch is bound only to the managed interface Agent during explicit bridge setup. It stays outside default product Squad bindings and the 29 shared template skills. It creates/assigns requirements without implementation or G0/G4 approval; the interface branch handles only the one execution child of an existing bridge parent, never another task tree.
+This experimental host intake requires the full template repository and stays outside product Squad bindings/the 29 shared skills. It creates/assigns requirements without implementation or G0/G4 approval. Shared-source enrollment uses v3 single-task bridging: background code directly creates/assigns one private execution Issue, without installing or invoking an interface-child branch.
 
 External implementation is explicit: selecting `external` preserves G0, requirement/ACs and authorization along existing intake/bridge paths. Users copy requirements externally while internal work waits. Authorized human completion is G4 without PR/hash, technical forms or another acceptance round; everything else stays external. Unselected tasks retain their flow.
 
 ## Choose the calling branch first
 
-An owned interface Agent holding a v2 bridge parent reads the [interface-child protocol](interface-child.en.md). Use task credentials and fixed routes to structure template content, recover/create one child, assign the exact Squad and verify read-back. Do not read host caches, invoke `scripts/create_issue.py`, request a user PAT or inherit ordinary host intake's `--no-start`; retain bridge execution-dispatch semantics. Missing skill/templates mean BLOCKED without manual bypass.
-
-Other callers continue with host intake below. Team-source intake still creates no mirror/child itself; the interface invokes this skill's dedicated branch for that step.
+Direct private intake follows the host flow below. Shared-source intake uses existing v3 fixed routes and creates/enrolls only the source; it does not create private mirrors/children or another task tree. Historical interface-parent/child protocols are not active enrollment paths and have no compatibility migration.
 
 Host connection/bridge configuration lives in repository-root `.cache/`, with intake recovery in `.cache/issue-intake/`. Legacy locations remain readable without writes; migrate on actual writes while retaining request_id/issue_id/phase, never recreating tasks because paths changed. Wait for active legacy intake before migration.
 
@@ -48,7 +46,7 @@ For creation/assignment requests, resolve essential information, briefly state t
 
 Create in the explicitly requested workspace; otherwise reuse the initialized private execution workspace matching this product. Create without an assignee, assign using the exact Squad UUID with `--no-start`, then read back workspace, description, assignee type/ID and status. Creation/assignment neither approves G0 nor starts a model or changes task status. A separate execution request goes through the Leader's existing gates.
 
-For explicitly requested team-workspace intake, follow the protocol's bridge branch. Enroll the team source through existing bridging to the private execution workspace; never assign a private Squad directly to a team Issue or create your own mirrors/children around the interface agent. Follow existing enrollment configuration: member + hand-off in member mode, or fixed intake-Agent assignment without adding labels. Preserve that Agent ownership on retries. Source creation/enrollment alone does not prove child assignment. If bridging is unavailable, let the user choose direct private creation or separate configuration rather than automatically running setup.
+Explicit shared-source intake uses existing v3 enrollment. Never assign a private Squad to a shared source or create mirrors/children yourself. Before enrollment the host records/read-backs a fixed allow-list bridge_route_hint based on the confirmed Starter, without exposing internal fields to users or adding a hint after enrollment. Agent mode assigns the pinned intake identity without hand-off and preserves ownership on retry. Source enrollment does not establish execution; missing bridging is a concrete gap rather than permission to initialize automatically. Human G0/G4 remain required.
 
 After uncertain creation, retain the request ID/state and inspect markers and actual objects first. Assignment failure resumes assignment of the existing Issue, never another creation. Retries preserve target, text and current ownership; do not steal tasks, use `--allow-duplicate` or rename to bypass validation. Repeated failure without new evidence ends retries with one concrete unblocking action.
 

@@ -100,8 +100,8 @@ def available(cli, workspace=None):
 
 def target(cli, data, cached, base_name=None, bridge_path=None):
     config = bridge.config_load(bridge_path) if data.get('delivery') == 'bridge' and bridge_path else None
-    if data.get('delivery') == 'bridge' and (not config or config['version'] != 2):
-        raise IntakeError('Team intake requires existing verified v2 bridging; no migration was attempted.')
+    if data.get('delivery') == 'bridge' and (not config or config['version'] != 3):
+        raise IntakeError('Team intake requires verified v3 single-task bridging; no compatibility migration.')
     default_workspace = config['team_workspace_id'] if config else cached.get('workspace_id')
     discovery = available(cli, data.get('workspace') or default_workspace)
     if 'workspace' not in discovery:
@@ -148,7 +148,7 @@ def validate_target(cli, plan):
         config = bridge.config_load(plan['bridge_path'])
         if bridge.identity(config) != plan['bridge_identity']:
             raise IntakeError('Bridge routing changed; no intake write was attempted.')
-        bridge.Bridge(config, bridge.runtime_path(plan['bridge_path']), cli).validate_interface()
+        bridge.Bridge(config, bridge.runtime_path(plan['bridge_path']), cli).validate()
         profile = cli.call(workspace, ['user', 'profile', 'get'])
         if not isinstance(profile, dict) or profile.get('id') != config['member_id']:
             raise IntakeError('Current team member differs from the configured bridge member.')
@@ -231,9 +231,20 @@ def execute(cli, plan, state, save, mode, enroll=None):
         allowed = ((None, None), ('', None), ('member', config['member_id']))
         if config.get('intake_agent_id'):
             allowed += (('agent', config['intake_agent_id']),)
-        if (current['status'] not in bridge.ACTIVE
-                or owner not in allowed):
+        if current['status'] not in bridge.ACTIVE or owner not in allowed:
             raise IntakeError('Team Issue ownership/status changed; no enrollment was attempted.')
+        route_hint='bug_fix' if plan['starter']=='bug-fix' else 'development'
+        recorded=(current.get('metadata') or {}).get('bridge_route_hint')
+        if recorded is not None and recorded!=route_hint:
+            raise IntakeError('Existing structured bridge route differs; no retargeting performed.')
+        if recorded is None:
+            if bridge.eligible(current,config):
+                raise IntakeError('Source already enrolled without a route hint; no late routing write attempted.')
+            validate_target(cli,plan)
+            cli.call(plan['workspace_id'],['issue','metadata','set',current['id'],'--key','bridge_route_hint','--value',route_hint,'--type','string'])
+            current=issue(cli,plan,current['id'])
+            if (current.get('metadata') or {}).get('bridge_route_hint')!=route_hint:
+                raise IntakeError('Structured bridge route read-back failed; source retained.')
         if not bridge.eligible(current, config):
             if enroll is None:
                 raise IntakeError('Existing bridge enrollment is unavailable; retain the created source Issue.')

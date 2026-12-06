@@ -1,0 +1,116 @@
+"""Automatic evidence binds one source/configuration without claiming isolation."""
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from test_interface_bridge import InterfaceCLI, V2
+from test_bridge import bridge, TEAM, PRIVATE, SOURCE, MIRROR, AGENT
+import task_preflight
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.runtime=Path(self.temp.name)
+        self.cli=InterfaceCLI()
+
+    def collect_installed_pool(self,missing=False):
+        config=copy.deepcopy(V2)
+        runtime=str(bridge.uuid.UUID(int=31));config['interface_runtime_id']=runtime
+        leader_skills=['multica-verification','multica-manage-skills','multica-platform-knowledge-base']
+        calls=[]
+        def call(workspace,args,body=None,raw=False):
+            calls.append(args)
+            if args[:2]==['runtime','list']:
+                return [dict(id=runtime,workspace_id=PRIVATE,status='online')]
+            if args[:2]==['daemon','status']:
+                raise bridge.BridgeError('Not observed')
+            if args[:3]==['squad','member','list']:
+                return []
+            if args[:3]==['agent','skills','list']:
+                names=['multica-create-issue'] if args[3]==AGENT else leader_skills
+                return [dict(name=name,enabled=not(missing and name=='multica-verification')) for name in names]
+            if args[:2]==['agent','get']:
+                actor=next(copy.deepcopy(x) for x in self.cli.agents if x['id']==args[2])
+                actor.update(runtime_id=runtime,instructions='Use only skills multica-*',
+                             name='Interface' if actor['id']==AGENT else 'Leader')
+                return actor
+            return self.cli.call(workspace,args,body,raw)
+        fake=type('ReadOnlyCLI',(),{'call':staticmethod(call)})()
+        with patch.dict(os.environ,{},clear=True):
+            report=task_preflight.collect(config,dict(id=SOURCE),fake)
+        self.assertTrue(all(args[1] in ('get','list','member','skills','status') for args in calls))
+        return report
+
+    def test_collection_checks_installed_pool_without_optional_reviewers_or_false_approval(self):
+        report=self.collect_installed_pool()
+        self.assertEqual(report['status'],'COLLECTED')
+        self.assertEqual(report['roles']['status'],'DECLARED')
+        self.assertEqual(report['roles']['role_count'],3)
+        self.assertEqual(report['inventory']['status'],'UNOBSERVED')
+        self.assertEqual(report['actual_task'],'UNOBSERVED')
+        self.assertEqual(report['isolation'],'UNVERIFIED')
+        self.assertFalse(report['execution_ready'])
+        self.assertNotIn('reviewer',json.dumps(report['roles']['details']).lower())
+
+    def test_disabled_required_binding_remains_a_real_assessment_gap(self):
+        report=self.collect_installed_pool(missing=True)
+        self.assertEqual(report['roles']['status'],'REQUIRES_TASK_ASSESSMENT')
+        leaders=[x for x in report['roles']['details'] if x['role']=='leader']
+        self.assertTrue(all(x['missing_skills']==['multica-verification'] for x in leaders))
+        self.assertFalse(report['execution_ready'])
+
+    def test_report_is_in_parent_and_persisted_before_interface_assignment(self):
+        original=self.cli.call
+        observed=[]
+        def call(workspace,args,body=None,raw=False):
+            if args[:2]==['issue','assign']:
+                parent=self.cli.records[PRIVATE][0]
+                report=task_preflight.extract(parent['description'])
+                self.assertEqual(report['source_id'],SOURCE)
+                self.assertEqual(report['collection'],'READ_ONLY')
+                self.assertFalse(report['execution_ready'])
+                state=bridge.read_json(self.runtime/'state.json')
+                self.assertEqual(state['mappings'][SOURCE]['task_preflight']['evidence_id'],report['evidence_id'])
+                observed.append(True)
+            return original(workspace,args,body,raw)
+        self.cli.call=call
+        with patch.dict(os.environ,{},clear=True):
+            bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli).cycle()
+        self.assertEqual(observed,[True])
+        self.assertEqual(len(self.cli.records[PRIVATE]),1)
+        bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli).cycle()
+        self.assertEqual(len(self.cli.records[PRIVATE]),1)
+
+    def test_modified_parent_evidence_and_corrupt_state_are_held(self):
+        bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli).cycle()
+        parent=self.cli.records[PRIVATE][0]
+        parent['description']=parent['description'].replace('READ_ONLY','CHANGED',1)
+        with self.assertRaisesRegex(bridge.BridgeError,'preflight evidence changed'):
+            bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli).cycle()
+        state=bridge.read_json(self.runtime/'state.json')
+        state['mappings'][SOURCE]['task_preflight']['source_id']=AGENT
+        bridge.atomic_json(self.runtime/'state.json',state)
+        with self.assertRaises(bridge.BridgeError):
+            bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli)
+
+    def test_source_text_cannot_forge_a_preflight_snapshot(self):
+        fake=task_preflight.HEADER+json.dumps({'status':'PASS'})
+        self.assertIsNone(task_preflight.extract('brief\n'+task_preflight.SOURCE_HEADER+'\n'+fake))
+
+    def test_history_keeps_its_original_evidence_across_completed_mode_change(self):
+        bridge.Bridge(copy.deepcopy(V2),self.runtime,self.cli).cycle()
+        report=bridge.read_json(self.runtime/'state.json')['mappings'][SOURCE]['task_preflight']
+        config=dict(V2,label='another-opt-in')
+        task_preflight.validate(report,config,MIRROR,bridge.BridgeError,SOURCE,current_configuration=False)
+        with self.assertRaises(bridge.BridgeError):
+            task_preflight.validate(report,config,MIRROR,bridge.BridgeError,SOURCE)
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -97,9 +97,9 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'
 python multica-setup.py --mode status
 ```
 
-opt-in 只分配成员并添加标签，不直接启动模型任务；之后由桥接受管接口与执行小队按流程推进。`status` 查看桥接状态，不能单独证明任务已执行；继续依据接口公开更新、执行子任务与实际调用 / 测试 / 评审证据核验。未接单时按快速上手检查本人指派、标签、任务状态、固定路线和 runtime 监视区，不通过改状态或强制启动绕过问题。G0/G4 仍由人类确认，缺少实际证据时如实报告。
+opt-in 按当前配置设置接单 Agent 或成员/标签，不直接启动模型；v3 后台创建/恢复唯一个人执行任务并直接分配固定小队，无接口父镜像或子任务。`status` 不证明实际执行通过；查看同一任务中的产出、明确 PASS 的独立核验及真实人类 G0/G4 引用。用户可在共享源或该个人任务确认，不重复跨区验收。缺证、身份/范围变化和未完成均不得冒充成功，也不强制启动模型绕过阻塞。
 
-Opt-in assigns membership and adds a label without directly starting model execution; the owned interface and execution Squad subsequently advance the workflow. `status` reports bridge status, not task execution. Verify interface-authored public updates, the execution child and actual invocation/test/review evidence. If intake stalls, check member assignment, labels, task status, fixed routes and runtime watch scope as described in the quick start; do not bypass the cause by changing status or forcing a model start. Humans still confirm G0/G4; report missing execution evidence explicitly.
+Opt-in sets the configured intake Agent or member/label without directly starting a model. V3 background code creates/recovers one private execution and directly assigns its fixed Squad without interface parents/children. Status is not execution proof: inspect actual production, explicit independent PASS and human G0/G4 references on the same Issue. Humans may confirm on the source or that private Issue without duplicate cross-workspace acceptance. Missing evidence, changed identity/scope and unfinished work never count as success or justify forced model startup.
 
 ## 可选 Agent 接单 / Optional Agent intake
 

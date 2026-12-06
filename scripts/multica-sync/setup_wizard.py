@@ -40,13 +40,13 @@ import project_binding
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
-MODES = ('dry-run', 'run', 'auth', 'discover', 'status', 'start', 'stop', 'opt-in')
+MODES = ('dry-run', 'run', 'auth', 'discover', 'status', 'start', 'stop', 'opt-in', 'bridge-config')
 STAGES = {
     'product context initialized/preserved (unknown facts remain PENDING)': '项目上下文已初始化或保留；未知事实仍为 PENDING',
     'missing connection settings saved (ignored local file)': '连接设置已保存到忽略的本地文件',
     'validated selections saved': '已保存验证后的选择',
     'daemon running': 'daemon 已运行', 'bridge running': '桥接已运行',
-    'v2 interface configured': 'v2 接口已配置', 'v2 interface preview': 'v2 接口预览完成',
+    'single-task bridge configured': '单任务桥接已配置', 'single-task bridge preview': '单任务桥接预览完成',
     'Project and product repositories verified': 'Project 与产品仓库关联已回读核验',
     'product context initialized/preserved': '项目上下文已初始化或保留',
     'product context preview': '项目上下文预览完成',
@@ -540,8 +540,8 @@ class Wizard:
                 raise SetupError('Bridge config is missing; existing state was preserved. Run explicit setup first.')
             return api, None
         config = api.config_load(path)
-        if config['version'] != 2:
-            raise SetupError('Existing legacy bridge config is preserved; automatic v1 migration is refused.')
+        if config['version'] != 3:
+            raise SetupError('Single-task setup requires v3; preserve historical configuration/state and configure fresh. No compatibility migration.')
         api.Bridge(config, api.runtime_path(path), None)
         return api, config
 
@@ -700,7 +700,7 @@ class Wizard:
                 raise SetupError('Current member differs from configured bridge member.')
             api.select_record(cli.call(workspace, ['workspace', 'member', 'list', workspace]), c['member_id'], 'user_id')
             # Validate the owned interface and both routes before exposing any task.
-            api.Bridge(c, api.runtime_path(bridge_path), cli).validate_interface()
+            api.Bridge(c, api.runtime_path(bridge_path), cli).validate()
 
         identity()
         initial = cli.call(workspace, ['issue', 'get', args.issue])
@@ -852,14 +852,14 @@ class Wizard:
                 self.console.say('3. 在 Multica 将团队区活动 Issue 指派给接单 Agent；无需 hand-off。首次外部实施先加 external 再指派。',
                                  '3. In Multica assign active team Issues to the intake Agent; no hand-off required. For initial external work, add external before assignment.')
                 self.console.item('Agent', agent['name'])
-                self.console.say('接单者只轻量接收；后台接口负责分诊与执行子任务。继续在团队源 Issue 回复问题并确认 G0/G4。',
-                                 'Intake only acknowledges; the background interface handles triage and the execution child. Reply and confirm G0/G4 on the team source Issue.')
+                self.console.say('接单身份无工具静默；后台将唯一执行任务直接交给固定小队。在共享源或该个人任务回复并确认 G0/G4。',
+                                 'Intake stays tool-free and silent; background code directly assigns one execution Issue. Reply and confirm G0/G4 on the source or that private Issue.')
             else:
                 self.console.say('3. 在团队工作区创建本人可接入的活动任务；每条需要同步的任务分别接入，将 APP-123 换为真实任务 key / UUID：',
                              '3. Create an eligible active team task for this member and enroll each task you want synced; replace APP-123 with its actual key / UUID:')
                 show('--mode opt-in --issue APP-123')
-                self.console.say('opt-in 只设置成员与标签，不直接启动模型；之后由接口调用 multica-create-issue 分配执行子任务。继续在团队源 Issue 回复问题和确认 G0/G4。',
-                             'Opt-in sets membership and a label without directly starting a model. The interface then uses multica-create-issue to assign the execution child. Reply to questions and confirm G0/G4 on the team source Issue.')
+                self.console.say('opt-in 只设置接入条件；后台创建并直接分配唯一执行任务，不创建父子任务。在共享源或该个人任务确认 G0/G4。',
+                             'Opt-in only sets enrollment. Background code creates/directly assigns one execution Issue without parents/children; confirm G0/G4 on the source or that private Issue.')
             self.console.say('4. 暂不接单时可停止本机桥接；不停止 Desktop / daemon，也不取消已派发的任务：',
                              '4. Stop local bridging when intake is not needed; this does not stop Desktop / daemon or cancel dispatched tasks:')
             show('--mode stop')
@@ -1001,7 +1001,7 @@ class Wizard:
         selected_starters = [starter, 'bug-fix']
         self.console.print('  2. Starter: ' + ' + '.join(selected_starters))
         if bridge:
-            self.console.say('  3. 配置 v2 桥接接口', '  3. Configure v2 bridge interface')
+            self.console.say('  3. 配置 v3 单任务桥接', '  3. Configure v3 single-task bridging')
         if missing:
             for requirement in missing:
                 self.console.print(self.console.text('缺少: ', 'Missing: ') + requirement)
@@ -1047,7 +1047,7 @@ class Wizard:
                 raise SetupError('Current member differs from the saved bridge member.')
             if old_config:
                 old_bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
-                api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate_interface()
+                api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate()
             if agent_intake:
                 # Read-only discovery before product/bootstrap writes; no cross-workspace runtime guessing.
                 import importlib
@@ -1097,7 +1097,7 @@ class Wizard:
                 raise SetupError('Stop the bridge with --mode stop before adding/changing its Project binding.')
             if (old_runtime / 'state.json').exists() and api.read_json(old_runtime / 'state.json').get('mappings'):
                 raise SetupError('Existing bridge mappings require explicit Project reconciliation; no silent retargeting.')
-        interface_command = [self.python, self.bridge_script, 'interface-setup',
+        interface_command = [self.python, self.bridge_script, 'single-setup',
                              '--private-workspace', workspace, '--team-workspace', team,
                              '--development-squad', names[starter], '--fix-squad', names['bug-fix'],
                              '--runtime', runtime, '--language', language, '--cli-path', cli_path] if bridge else []
@@ -1194,15 +1194,15 @@ class Wizard:
                         raise SetupError('Required Starter Squad name is ambiguous; interface preview stopped.')
                     missing_squads = missing_squads or not matches
             if missing_squads:
-                self.console.say('计划：run 创建两个必需 Starter 小队后配置 v2 接口。未写入。', 'Planned: provision v2 interface after run creates both required Starter Squads. No writes.')
+                self.console.say('计划：run 创建两个必需小队后配置单任务桥接，无私有接口 Agent。未写入。', 'Planned: configure single-task bridging after both Squads, without a private interface Agent. No writes.')
             else:
                 run_child(interface_command + ['--setup-mode', mode], env=self.env, timeout=600,
-                          operation='bridge interface preview' if mode == 'dry-run' else 'bridge interface configuration')
-                self.stage('v2 interface ' + ('preview' if mode == 'dry-run' else 'configured'))
+                          operation='single-task bridge preview' if mode == 'dry-run' else 'single-task bridge configuration')
+                self.stage('single-task bridge ' + ('preview' if mode == 'dry-run' else 'configured'))
         interface_id = None
         if bridge and mode == 'run':
             _, current_config = self.bridge_config()
-            interface_id = current_config['agent_id'] if current_config else None
+            interface_id = None
         report = runtime_preflight.collect(
             MulticaClient(url, token=self.env['MULTICA_API_TOKEN'], timeout=5), self.cli.call,
             workspace, runtime, {names[key]: STARTER_STEMS[key] for key in selected_starters},
@@ -1273,8 +1273,10 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--output-lang', choices=('chs', 'en'), default=output_lang,
                         help=t('终端输出语言；默认 chs。独立于模板语言，不缓存。', 'Terminal output language; default chs. Independent of template language; never cached.'))
     result.add_argument('--mode', choices=MODES, default='dry-run',
-                        help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue。',
-                               'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in.'))
+                        help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue；bridge-config：只预览现有接单配置，加 --apply 执行。',
+                               'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in; bridge-config: preview existing intake, add --apply to execute.'))
+    result.add_argument('--apply',action='store_true',help=t('仅 bridge-config：刷新已有 v3 单任务配置；省略为只读预览，不迁移旧协议或触发产品/Project 初始化。',
+                         'Bridge-config only: refresh existing v3 single-task configuration; omitted means read-only preview without legacy migration or product/Project setup.'))
     result.add_argument('--non-interactive', action='store_true', help=t('仅 dry-run/run：禁止所有终端提问。供 coding agent 在对话中收集选择后传入参数；缺少选择时退出。', 'Dry-run/run only: disable all terminal prompts. Coding agents collect choices in chat and pass selectors; missing selections stop execution.'))
     result.add_argument('--cleanup', action='store_true', help=t('预览配置执行区的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系。--mode run 确认后清理 Squad / Agent / Skill。', 'Preview creation receipts and corroborated legacy candidates in the configured execution workspace. Recover older resources through templates, bindings and memberships; --mode run cleans confirmed Squads/Agents/Skills.'))
     result.add_argument('--cleancache', action='store_true', help=t('预览本地重置；--mode run 清除连接凭据、.cache 中的选择 / 预检、旧缓存和桥接配置，转存旧映射，让下次从头配置。保留创建记录；可与 --cleanup 同用。', 'Preview local reset; --mode run clears saved connection credentials, .cache selections/preflight, legacy caches and bridge config, archiving old mappings for fresh setup. Keep creation receipts; may combine with --cleanup.'))
@@ -1293,7 +1295,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--agent', choices=('codex',), help=t('兼容选项，无需额外指定。建队自动为目标 Codex Agent 写入 custom_args 并回读；保留已有非空参数，不遍历其他 Agent，不切换 runtime。', 'Compatibility option; no longer required. Bootstrap sets and reads back target Codex custom_args automatically, preserves nonempty arguments and never sweeps unrelated Agents or switches runtimes.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
-    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置共享工作区 v2 桥接接口；两队始终安装。默认缓存 -> false；不自动启动服务。', 'Configure the shared workspace v2 bridge interface; both Squads always install. Default: cache -> false; no automatic service start.'))
+    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v3 单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建私有接口或父子任务。', 'Configure v3 single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, private interface or parent/child tasks.'))
     group.add_argument('--no-bridge', dest='bridge', action='store_false', help=t('覆盖缓存 true，关闭本次桥接；保留已有配置。', 'Disable bridging, overriding cached true; retain existing configuration.'))
     result.set_defaults(bridge=None)
     intake = result.add_mutually_exclusive_group()
@@ -1316,6 +1318,16 @@ def parser(default_api_url=None, output_lang='chs'):
 
 
 def validate_args(args):
+    if args.mode=='bridge-config':
+        if any((args.cleanup,args.cleancache,args.yes,args.repo,args.workspace,args.runtime,args.team_workspace,
+                args.starter,args.agent,args.bridge is not None,args.issue,args.start_daemon,args.start_bridge,
+                args.project,args.repo_url)):
+            raise SetupError('Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.')
+        if args.intake_runtime and args.agent_intake is False:
+            raise SetupError('--intake-runtime conflicts with --no-agent-intake.')
+        return
+    if args.apply:
+        raise SetupError('--apply requires --mode bridge-config.')
     if args.agent_intake is not None or args.intake_runtime:
         if args.mode not in ('dry-run', 'run') or args.cleanup or args.cleancache or args.issue:
             raise SetupError('Agent intake options require setup dry-run/run without cleanup or task flags.')
@@ -1384,6 +1396,9 @@ def main(argv=None, root=ROOT, default_api_url=None):
         args.default_api_url = args.default_api_url or default_api_url
         validate_args(args)
         wizard = Wizard(args, root)
+        if args.mode=='bridge-config':
+            import single_configure
+            return single_configure.run(wizard)
         if args.mode == 'auth':
             return wizard.auth()
         if args.mode == 'discover':

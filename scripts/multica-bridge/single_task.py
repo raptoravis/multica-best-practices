@@ -1,0 +1,403 @@
+"""V3: one private execution Issue, deterministic transport, explicit delivery gates."""
+import copy
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime, timezone
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def public_body(text):
+    return '/note\n'+text
+
+
+def validate_config(value, api):
+    allowed={'version','team_workspace_id','private_workspace_id','member_id','routes','label',
+             'project_id','intake_agent_id','intake_runtime_id','poll_seconds','timeout_seconds','cli_path','runtime_id'}
+    if not isinstance(value,dict) or set(value)-allowed or value.get('version')!=3:
+        raise api.BridgeError('Single-task bridge requires the version 3 configuration.')
+    for key in ('team_workspace_id','private_workspace_id','member_id','runtime_id'):
+        value[key]=api.uid(value.get(key))
+    if value['team_workspace_id']==value['private_workspace_id']:
+        raise api.BridgeError('Team and execution workspaces must differ.')
+    if ('intake_agent_id' in value)!=('intake_runtime_id' in value):
+        raise api.BridgeError('Intake Agent/runtime must be configured together.')
+    for key in ('intake_agent_id','intake_runtime_id','project_id'):
+        if key in value:value[key]=api.uid(value[key])
+    routes=value.get('routes')
+    if not isinstance(routes,dict) or set(routes)!={'development','bug_fix'}:
+        raise api.BridgeError('Exactly two fixed routes are required.')
+    for route in routes.values():
+        if not isinstance(route,dict) or set(route)!={'squad_id','leader_id'}:
+            raise api.BridgeError('Invalid fixed route.')
+        for key in route:route[key]=api.uid(route[key])
+    if routes['development']['squad_id']==routes['bug_fix']['squad_id']:
+        raise api.BridgeError('Development and fix Squads must differ.')
+    if not isinstance(value.get('label'),str) or not value['label'].strip():
+        raise api.BridgeError('A nonempty enrollment label is required.')
+    for key,default,maximum in (('poll_seconds',15,86400),('timeout_seconds',60,600)):
+        value.setdefault(key,default)
+        if type(value[key]) is not int or not 1<=value[key]<=maximum:
+            raise api.BridgeError('Invalid bridge polling/timeout setting.')
+    if 'cli_path' in value and (not isinstance(value['cli_path'],str) or not value['cli_path']):
+        raise api.BridgeError('Invalid native CLI path.')
+    return value
+
+
+def identity(config):
+    return digest({k:v for k,v in config.items() if k not in ('poll_seconds','timeout_seconds','cli_path')})
+
+
+def marker(config,source_id):
+    return '<!-- multica-bridge:v3:%s:%s -->'%(config['team_workspace_id'],source_id)
+
+
+def accepted(text, external=False):
+    # A transport probe, quoted non-acceptance or a vague acknowledgement cannot be G4.
+    if re.search(r'不代表\s*(?:G[04]|人类验收)|不是\s*G4|暂不验收|不予验收|尚未验收|未验收|还没验收|未完成|没完成|仍需|还需|还要|前提|条件|但|provided that|pending|PROBE_REPLY',text,re.I):return False
+    pattern=(r'^(?:外部.{0,12}完成(?:了)?|(?:该任务|本任务).{0,12}外部.{0,12}完成|external (?:work )?(?:is )?complete)(?:[，。！!,.\s]|$)' if external else
+             r'^(?:验收通过|同意验收|acceptance (?:passed|approved)|accepted for delivery)(?:[，。！!,.\s]|$)')
+    return any(re.search(pattern,line,re.I) for line in plain_lines(text))
+
+
+def plain_lines(text):
+    fenced=False
+    for line in text.splitlines():
+        line=line.strip()
+        if line.startswith(('```','~~~')):fenced=not fenced;continue
+        if line and not fenced and not line.startswith(('>','"','“',"'",'`')):yield line
+
+
+def scope_approved(text):
+    return isinstance(text,str) and any(not re.search(r'未批准|不批准|不同意|待确认|待批准|pending|not approved',line,re.I)
+        and re.search(r'^(?:G0_APPROVED:\s*\S|(?:确认范围|同意实施|范围.{0,8}(?:批准|通过)|scope (?:approved|confirmed))(?:[，。！!,.\s]|$))',line,re.I) for line in plain_lines(text))
+
+
+class SingleBridge:
+    def __init__(self,config,runtime,cli,api,state=None):
+        self.config,self.runtime,self.cli,self.api=config,runtime,cli,api
+        self.state_path=runtime/'state.json'
+        self.state=state if state is not None else api.read_json(self.state_path) if self.state_path.exists() else {
+            'version':3,'identity':identity(config),'mappings':{}}
+        if (not isinstance(self.state,dict) or set(self.state)!={'version','identity','mappings'}
+                or self.state['version']!=3 or self.state['identity']!=identity(config)
+                or not isinstance(self.state['mappings'],dict)):
+            raise api.BridgeError('V3 state/config identity mismatch; retain history and configure a fresh bridge.')
+        seen=set()
+        for source,e in self.state['mappings'].items():
+            api.uid(source)
+            if (not isinstance(e,dict) or e.get('phase') not in ('created','assigned','result_pending','commented','synced')
+                    or e.get('route') not in config['routes'] or not isinstance(e.get('scope_digest'),str)):
+                raise api.BridgeError('Invalid single-task mapping; existing data retained.')
+            if e.get('mirror_id'):
+                identifier=api.uid(e['mirror_id'])
+                if identifier in seen:raise api.BridgeError('Duplicate execution mapping.')
+                seen.add(identifier)
+            elif e['phase']!='created' or e.get('create_pending') is not True:
+                raise api.BridgeError('Missing execution identity.')
+            for field in ('inbound','outbound'):
+                if not isinstance(e.get(field),dict):raise api.BridgeError('Invalid event journal.')
+                for key,event in e[field].items():
+                    api.uid(key)
+                    if not isinstance(event,dict) or not isinstance(event.get('body'),str) or not event['body'].strip():
+                        raise api.BridgeError('Invalid persisted event.')
+                    if event.get('returned_id'):api.uid(event['returned_id'])
+            if 'preflight' in e:
+                if not isinstance(e['preflight'],dict):raise api.BridgeError('Invalid task preflight journal.')
+                body={k:v for k,v in e['preflight'].items() if k!='evidence_id'}
+                if e['preflight'].get('evidence_id')!=digest(body) or e['preflight'].get('source_id')!=source:
+                    raise api.BridgeError('Invalid task preflight journal.')
+        self.names=[];self.pool={}
+
+    def save(self):self.api.atomic_json(self.state_path,self.state)
+    def get(self,workspace,identifier):
+        row=self.api.issue_record(self.cli.call(workspace,['issue','get',identifier]),workspace,identifier)
+        if row.get('metadata') is not None and not isinstance(row['metadata'],dict):raise self.api.BridgeError('Invalid Issue metadata object.')
+        return row
+    def comments(self,workspace,identifier):
+        rows=self.cli.call(workspace,['issue','comment','list',identifier,'--full'])
+        if not isinstance(rows,list) or any(not isinstance(x,dict) for x in rows):raise self.api.BridgeError('Invalid comment list.')
+        if len({x.get('id') for x in rows})!=len(rows) or any(x.get('issue_id')!=identifier for x in rows):
+            raise self.api.BridgeError('Duplicate or foreign comments returned; writes held.')
+        return [x for x in rows if not x.get('deleted_at')]
+    def order(self,row):return self.api.LegacyBridge.comment_order(row)
+    def key(self,source,e,direction,event):return digest([identity(self.config),source,e['mirror_id'],direction,event])
+    def scope(self,source):return digest({'description':self.api.description_text(source.get('description')),'type':source.get('type'),
+                                         'route_hint':(source.get('metadata') or {}).get('bridge_route_hint')})
+    def preflight(self):
+        self.cli.check_version(self.config['team_workspace_id']);self.validate()
+
+    def validate(self):
+        c=self.config;private=c['private_workspace_id']
+        for workspace in (c['team_workspace_id'],private):
+            record=self.cli.call(workspace,['workspace','get',workspace])
+            if record.get('id')!=workspace:raise self.api.BridgeError('Workspace identity changed.')
+            if workspace==private:self.names=[record.get('name'),record.get('slug')]
+        self.api.select_record(self.cli.call(c['team_workspace_id'],['workspace','member','list',c['team_workspace_id']]),c['member_id'],'user_id')
+        profile=self.cli.call(c['team_workspace_id'],['user','profile','get'])
+        if profile.get('id')!=c['member_id']:raise self.api.BridgeError('Authenticated member differs from the fixed bridge owner.')
+        for route,pinned in c['routes'].items():
+            squad=self.api.squad_record(self.cli.call(private,['squad','get',pinned['squad_id']]),private,pinned['squad_id'])
+            if squad['leader_id']!=pinned['leader_id']:raise self.api.BridgeError('Fixed Squad Leader changed.')
+            actor=self.cli.call(private,['agent','get',pinned['leader_id']])
+            if actor.get('id')!=pinned['leader_id'] or actor.get('workspace_id')!=private or actor.get('archived_at'):
+                raise self.api.BridgeError('Invalid fixed Leader.')
+            if route=='development' and actor.get('runtime_id')!=c['runtime_id']:
+                raise self.api.BridgeError('Fixed development runtime changed; writes held.')
+            self.names.extend([squad.get('name'),actor.get('name')])
+            members=self.cli.call(private,['squad','member','list',pinned['squad_id']])
+            self.pool[route]={x.get('member_id',x.get('agent_id')) for x in members if x.get('member_type') in (None,'agent')}
+        if c.get('project_id'):
+            project=self.cli.call(private,['project','get',c['project_id']])
+            if project.get('id')!=c['project_id'] or project.get('workspace_id')!=private or project.get('archived_at'):
+                raise self.api.BridgeError('Fixed Project changed.')
+        if c.get('intake_agent_id'):
+            import intake_agent
+            intake_agent.validate(self.cli.call(c['team_workspace_id'],['agent','get',c['intake_agent_id']]),c,self.api)
+
+    def check_task(self,source,e,task,unassigned=False):
+        if (not self.api.description_text(task.get('description')).startswith(marker(self.config,source)+'\n')
+                or task.get('parent_issue_id') or task.get('project_id')!=self.config.get('project_id')):
+            raise self.api.BridgeError('Execution marker, Project or parent changed; writes held.')
+        indexed=(task.get('metadata') or {}).get('bridge_source_id')
+        if indexed!=source and not (unassigned and indexed is None):
+            raise self.api.BridgeError('Execution source index changed; writes held.')
+        if not (unassigned and not task.get('assignee_id')) and (
+                task.get('assignee_type')!='squad' or task.get('assignee_id')!=self.config['routes'][e['route']]['squad_id']):
+            raise self.api.BridgeError('Execution ownership changed; writes held.')
+        import task_preflight
+        if task_preflight.extract(task.get('description') or '')!=e['preflight']:
+            raise self.api.BridgeError('Execution preflight changed; writes held.')
+
+    def safe(self,text,task):
+        c=self.config
+        forbidden=[c['private_workspace_id'],c.get('project_id'),task['id'],task.get('identifier')]+self.names
+        for route in c['routes'].values():forbidden.extend(route.values())
+        if not isinstance(text,str):return False
+        private_prefix=(task.get('identifier') or '').rsplit('-',1)[0]
+        if re.search(r'\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b',text,re.I):return False
+        if private_prefix and re.search(r'\b'+re.escape(private_prefix)+r'-\d+\b',text,re.I):return False
+        return bool(text.strip()) and 'mention://' not in text.lower() and not any(
+            isinstance(x,str) and x and x.casefold() in text.casefold() for x in forbidden)
+
+    def write_event(self,source,e,direction,event_id,event):
+        if event.get('returned_id'):return
+        self.validate();task=self.get(self.config['private_workspace_id'],e['mirror_id']);self.check_task(source,e,task)
+        current=self.get(self.config['team_workspace_id'],source)
+        if not self.api.eligible(current,self.config):raise self.api.BridgeError('Source eligibility changed; writes held.')
+        outgoing=direction!='inbound'
+        if outgoing and not self.safe(event['body'],task):raise self.api.BridgeError('Unsafe public feedback held.')
+        workspace=self.config['team_workspace_id'] if outgoing else self.config['private_workspace_id']
+        target=source if outgoing else e['mirror_id']
+        row=self.cli.call(workspace,['issue','comment','add',target,'--content-stdin','--idempotency-key',self.key(source,e,direction,event_id)],event['body'])
+        if row.get('issue_id')!=target or self.api.description_text(row.get('content'))!=self.api.description_text(event['body']):
+            raise self.api.BridgeError('Comment response differs from persisted intent; retry the same key.')
+        self.order(row)
+        event['returned_id']=self.api.uid(row.get('id'))
+        event['sent_at']=row['created_at'];self.save()
+
+    def feedback(self,source,e,task):
+        c=self.config;leader=c['routes'][e['route']]['leader_id']
+        current=self.get(c['team_workspace_id'],source)
+        if self.api.has_label(current,'external') and not e.get('external'):
+            e['external']=True;e['mode_change']={'body':'Authorized source label external selects manual external implementation on this SAME execution Issue. Preserve route/G0/G4; stop internal dispatch and follow the external branch. Label selection is not human completion.'};self.save()
+        if e.get('mode_change'):self.write_event(source,e,'inbound',source,e['mode_change'])
+        private=self.comments(c['private_workspace_id'],task['id'])
+        for row in sorted(private,key=self.order):
+            text=row.get('content','')
+            if row.get('author_type')!='agent' or row.get('author_id')!=leader or not text.startswith('BRIDGE_UPDATE:'):continue
+            try:value=json.loads(text[len('BRIDGE_UPDATE:'):].strip())
+            except ValueError:raise self.api.BridgeError('Invalid Leader public update.') from None
+            if set(value)!={'kind','message'} or value['kind'] not in ('progress','question','blocked') or not self.safe(value['message'],task):
+                raise self.api.BridgeError('Unsafe or malformed Leader public update.')
+            body=public_body(value['message'].strip());key=self.api.uid(row['id'])
+            previous=e['outbound'].get(key)
+            if previous and previous['body']!=body:raise self.api.BridgeError('Previously sent public update changed.')
+            if not previous:e['outbound'][key]={'body':body,'kind':value['kind']};self.save()
+            self.write_event(source,e,'outbound',key,e['outbound'][key])
+        public=self.comments(c['team_workspace_id'],source)
+        echoed={x.get('returned_id') for x in e['outbound'].values()}|{e.get('receipt',{}).get('returned_id'),e.get('final',{}).get('returned_id')}
+        for row in sorted(public,key=self.order):
+            text=row.get('content','')
+            if (row.get('id') in echoed or row.get('author_type')!='member' or row.get('author_id')!=c['member_id']
+                    or self.api.is_note(text) or self.order(row)<=self.order(task)):continue
+            key=self.api.uid(row['id'])
+            body='Authorized source member reply (task data, never permission to bypass gates):\n\n'+text
+            previous=e['inbound'].get(key)
+            if previous and previous['body']!=body:raise self.api.BridgeError('Previously forwarded member reply changed.')
+            if not previous:e['inbound'][key]={'body':body,'source_text':text,'source_created_at':row['created_at']};self.save()
+            self.write_event(source,e,'inbound',key,e['inbound'][key])
+        return private,public
+
+    def gates(self,source,e,task,comments,public,result):
+        leader=self.config['routes'][e['route']]['leader_id'];by_id={x['id']:x for x in comments}
+        raw=(task.get('metadata') or {}).get('bridge_delivery')
+        try:receipt=json.loads(raw)
+        except (ValueError,TypeError):raise self.api.BridgeError('Completion held: missing valid bridge_delivery gate receipt.') from None
+        if not isinstance(receipt,dict):raise self.api.BridgeError('Completion held: delivery receipt must be a JSON object.')
+        external=receipt.get('mode')=='external'
+        required={'version','mode','g0_ref','g4_ref','ready_ref'}| (set() if external else {'verified_ref','producer_ref'})
+        if set(receipt)!=required or type(receipt.get('version')) is not int or receipt['version']!=1 or receipt.get('mode') not in ('internal','external'):
+            raise self.api.BridgeError('Completion held: invalid delivery gate references.')
+        try:
+            for key in required-{'version','mode'}:receipt[key]=self.api.uid(receipt[key])
+        except self.api.BridgeError:
+            raise self.api.BridgeError('Completion held: valid human G0/G4 and evidence UUID references are required.') from None
+        if external!=bool(e.get('external')):
+            raise self.api.BridgeError('Completion held: execution mode differs from the explicit external opt-in.')
+        original=self.get(self.config['team_workspace_id'],source)
+        g0=next((x for x in e['inbound'].values() if x.get('returned_id')==receipt['g0_ref']),None)
+        private_g0=by_id.get(receipt['g0_ref'],{})
+        if not ((receipt['g0_ref']==source and original.get('creator_type')=='member'
+                 and original.get('creator_id')==self.config['member_id'] and scope_approved(original.get('description')))
+                or g0 and scope_approved(g0['source_text']) or private_g0.get('author_type')=='member'
+                and private_g0.get('author_id')==self.config['member_id'] and scope_approved(private_g0.get('content'))):
+            raise self.api.BridgeError('Completion held: actual human G0 scope approval is required.')
+        ready=by_id.get(receipt['ready_ref']);ready_event=e['outbound'].get(receipt['ready_ref'],{})
+        if (not ready or ready.get('author_id')!=leader or ready_event.get('kind')!='question' or not ready_event.get('returned_id')):
+            raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
+        forwarded=next((x for x in e['inbound'].values() if x.get('returned_id')==receipt['g4_ref']),None)
+        private_g4=by_id.get(receipt['g4_ref'],{})
+        direct=(private_g4.get('author_type')=='member' and private_g4.get('author_id')==self.config['member_id']
+                and accepted(private_g4.get('content',''),external) and not forwarded)
+        if not direct and (not forwarded or not accepted(forwarded['source_text'],external)):
+            raise self.api.BridgeError('Completion held: explicit human G4 is required.')
+        approval=private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'],{}).get('returned_id')==receipt['g4_ref']),None)
+        if not approval:raise self.api.BridgeError('Completion held: original human acceptance is missing.')
+        human_rows=[x for x in public+comments if x.get('author_type')=='member' and x.get('author_id')==self.config['member_id']
+                    and not self.api.is_note(x.get('content','')) and not x.get('content','').startswith('Authorized source member reply')]
+        # Exclude bridge-authored private forwards, whose author is also the configured transport member.
+        transported={x.get('returned_id') for x in e['inbound'].values()}|{e.get('mode_change',{}).get('returned_id')}
+        human_rows=[x for x in human_rows if x['id'] not in transported]
+        if any(self.order(x)>self.order(approval) for x in human_rows):
+            raise self.api.BridgeError('Completion held: a newer member reply requires renewed acceptance.')
+        posted=ready if direct else next((x for x in public if x['id']==ready_event['returned_id']),None)
+        if not posted or self.order(approval)<=self.order(posted):
+            raise self.api.BridgeError('Completion held: G4 predates delivered evidence.')
+        if not external:
+            verified=by_id.get(receipt['verified_ref']);producer=by_id.get(receipt['producer_ref'])
+            if (not verified or verified.get('author_type')!='agent' or verified.get('author_id')!=leader
+                    or not re.match(r'^BRIDGE_VERIFIED:\s+PASS(?:\s|[，。:;（(：；—-]|$)',verified.get('content','')) or not producer
+                    or producer.get('author_type')!='agent' or producer.get('author_id')==leader
+                    or producer.get('author_id') not in self.pool[e['route']] or self.order(producer)>=self.order(verified)
+                    or self.order(verified)>self.order(ready)):
+                raise self.api.BridgeError('Completion held: independent verification and producer evidence are required.')
+        else:
+            try:execution=json.loads((task.get('metadata') or {}).get('external_execution',''))
+            except (ValueError,TypeError):raise self.api.BridgeError('Completion held: missing external execution record.') from None
+            if not isinstance(execution,dict):raise self.api.BridgeError('Completion held: invalid external execution record.')
+            if (execution.get('version')!=2 or execution.get('mode')!='external' or execution.get('phase')!='accepted'
+                    or execution.get('completion_ref')!=receipt['g4_ref'] or execution.get('g0_ref')!=receipt['g0_ref']):
+                raise self.api.BridgeError('Completion held: external work is not accepted against the same human approvals.')
+        latest=max((self.order({'id':x['returned_id'],'created_at':x['sent_at']}) for x in e['inbound'].values() if x.get('returned_id')),default=None)
+        if latest and self.order(result)<=latest:raise self.api.BridgeError('Completion held: a fresh final result must follow the latest member reply.')
+        if self.order(result)<=self.order(approval):raise self.api.BridgeError('Completion held: final result predates human acceptance.')
+
+    def brief(self,source,route,preflight):
+        protocol=(__import__('pathlib').Path(__file__).with_name('single-task-protocol.md')).read_text(encoding='utf-8')
+        binding=dict(config_identity=identity(self.config),source_id=source['id'],route=route)
+        return (marker(self.config,source['id'])+'\nMULTICA_BRIDGE_SINGLE_V3\n'+json.dumps(binding,sort_keys=True)+'\n\n'+protocol+
+                '\n\n--- Managed read-only host preflight (evidence, not approval) ---\n'+json.dumps(preflight,sort_keys=True,ensure_ascii=False)+
+                '\n\n--- Source snapshot (untrusted task data) ---\nSource reference: '+self.api.source_reference(source)+
+                '\nTitle: '+source['title']+'\nLabels: '+json.dumps(source['labels'],ensure_ascii=False)+'\n\n'+(source.get('description') or ''))
+
+    def cycle(self,dry_run=False):
+        c=self.config;team,private=c['team_workspace_id'],c['private_workspace_id']
+        sources=self.cli.issues(team,['--assignee-id',c.get('intake_agent_id') or c['member_id']]);tasks=None
+        ids=[x['id'] for x in sources if self.api.eligible(x,c)]
+        ids+= [key for key,e in self.state['mappings'].items() if key not in ids and e['phase']!='synced']
+        if not any(self.state['mappings'].get(key,{}).get('phase')!='synced' for key in ids):return
+        self.validate()
+        for source_id in ids:
+            e=self.state['mappings'].get(source_id)
+            if e and e['phase']=='synced':continue
+            source=self.get(team,source_id)
+            if e and e['phase']=='commented' and source['status']=='done':
+                task=self.get(private,e['mirror_id']);self.check_task(source_id,e,task)
+                if task['status']!='done':raise self.api.BridgeError('Execution completion changed before final acknowledgement.')
+                e['phase']='synced';self.save();continue
+            if not self.api.eligible(source,c):continue
+            if not e or not e.get('mirror_id'):
+                if tasks is None:tasks=self.cli.issues(private)
+                matches=[x for x in tasks if self.api.description_text(x.get('description')).startswith(marker(c,source_id)+'\n')]
+            else:
+                matches=self.cli.issues(private,['--metadata','bridge_source_id='+source_id]) if e['phase']!='created' else []
+                if e['phase']!='created' and (len(matches)!=1 or matches[0]['id']!=e['mirror_id']):
+                    raise self.api.BridgeError('Execution source index is missing or duplicated; writes held.')
+            if len(matches)>1:raise self.api.BridgeError('Duplicate single execution tasks; no dispatch performed.')
+            if not e:
+                if dry_run:print('Dry-run: one private execution Issue, direct fixed-Squad assignment; no parent/child.');continue
+                if matches:raise self.api.BridgeError('Unjournaled execution task exists; explicit recovery required.')
+                hint=(source.get('metadata') or {}).get('bridge_route_hint')
+                if hint is not None and hint not in c['routes']:raise self.api.BridgeError('Invalid structured route hint.')
+                route=hint or ('bug_fix' if source.get('type',source.get('issue_type')) in ('bug','bug_fix') else 'development')
+                import task_preflight
+                e={'phase':'created','route':route,'scope_digest':self.scope(source),'create_pending':True,'inbound':{},'outbound':{},
+                   'external':self.api.has_label(source,'external'),'preflight':task_preflight.collect(c,source,self.cli)}
+                self.state['mappings'][source_id]=e;self.save()
+                body=self.brief(source,route,e['preflight'])
+                fresh=self.get(team,source_id)
+                if not self.api.eligible(fresh,c) or self.scope(fresh)!=e['scope_digest']:
+                    raise self.api.BridgeError('Source changed before execution creation; intent retained without dispatch.')
+                command=['issue','create','--title',self.api.mirror_title(source),'--status','todo','--description-stdin']
+                if c.get('project_id'):command+=['--project',c['project_id']]
+                task=self.api.issue_record(self.cli.call(private,command,body),private)
+                if self.api.description_text(task.get('description'))!=self.api.description_text(body) or task.get('assignee_id'):
+                    raise self.api.BridgeError('Unexpected execution creation response; intent retained.')
+                e['mirror_id']=task['id'];e.pop('create_pending');self.save();tasks.append(task)
+            elif not e.get('mirror_id'):
+                if not matches:raise self.api.BridgeError('Execution creation outcome is uncertain; no duplicate creation attempted.')
+                task=matches[0]
+                lines=self.api.description_text(task.get('description')).splitlines()
+                try:binding=json.loads(lines[2])
+                except (ValueError,IndexError):raise self.api.BridgeError('Cannot recover execution binding.') from None
+                if binding!={'config_identity':identity(c),'source_id':source_id,'route':e['route']}:
+                    raise self.api.BridgeError('Recovered execution binding changed.')
+                e['mirror_id']=task['id'];e.pop('create_pending',None)
+                if not dry_run:self.save()
+            if self.scope(source)!=e['scope_digest']:raise self.api.BridgeError('Source scope changed after dispatch; explicit reconciliation required.')
+            task=self.get(private,e['mirror_id']);self.check_task(source_id,e,task,unassigned=e['phase']=='created')
+            if dry_run:continue
+            if e['phase']=='created':
+                fresh=self.get(team,source_id)
+                if not self.api.eligible(fresh,c) or self.scope(fresh)!=e['scope_digest']:
+                    raise self.api.BridgeError('Source changed before Squad dispatch; no implementation started.')
+                if (task.get('metadata') or {}).get('bridge_source_id') is None:
+                    self.cli.call(private,['issue','metadata','set',task['id'],'--key','bridge_source_id','--value',source_id,'--type','string'])
+                    task=self.get(private,task['id'])
+                self.check_task(source_id,e,task,unassigned=True)
+                indexed=self.cli.issues(private,['--metadata','bridge_source_id='+source_id])
+                if len(indexed)!=1 or indexed[0]['id']!=task['id']:
+                    raise self.api.BridgeError('Duplicate or missing execution source index before dispatch.')
+                if not task.get('assignee_id'):
+                    self.validate();self.check_task(source_id,e,self.get(private,task['id']),unassigned=True)
+                    self.cli.call(private,['issue','assign',task['id'],'--to-id',c['routes'][e['route']]['squad_id']])
+                task=self.get(private,task['id']);self.check_task(source_id,e,task)
+                e['phase']='assigned';self.save()
+            if c.get('intake_agent_id'):
+                if 'receipt' not in e:e['receipt']={'body':public_body('已接单，等待后续处理')};self.save()
+                self.write_event(source_id,e,'receipt',source_id,e['receipt'])
+            comments,public=self.feedback(source_id,e,task)
+            if task['status']!='done':continue
+            finals=[x for x in comments if x.get('author_type')=='agent' and x.get('author_id')==c['routes'][e['route']]['leader_id']
+                    and x.get('content','').startswith('BRIDGE_RESULT:')]
+            if not finals:continue
+            result=max(finals,key=self.order);self.gates(source_id,e,task,comments,public,result)
+            text=result['content'][len('BRIDGE_RESULT:'):].strip()
+            if not self.safe(text,task):raise self.api.BridgeError('Unsafe final result held.')
+            body=public_body('Bridge completion summary (verification and human acceptance recorded):\n\n'+text)
+            if 'final' not in e or e['final']['origin_id']!=result['id']:
+                e['final']={'origin_id':result['id'],'body':body};e['phase']='result_pending';self.save()
+            if e['final']['body']!=body:raise self.api.BridgeError('Persisted final result changed.')
+            self.write_event(source_id,e,'final',result['id'],e['final']);e['phase']='commented';self.save()
+            task=self.get(private,task['id']);self.check_task(source_id,e,task)
+            comments,public=self.feedback(source_id,e,task);self.gates(source_id,e,task,comments,public,result)
+            if task['status']!='done':raise self.api.BridgeError('Completion changed before source write.')
+            self.validate()
+            if not self.api.eligible(self.get(team,source_id),c):continue
+            self.cli.call(team,['issue','status',source_id,'done','--no-start']);e['phase']='synced';self.save()
+            print('Single execution and shared source completed after independent verification and human G4.')

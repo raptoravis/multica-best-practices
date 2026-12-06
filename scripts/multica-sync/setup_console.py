@@ -141,6 +141,10 @@ ERRORS = {
     'Agent intake conflicts with --no-bridge.': 'Agent 接单与 --no-bridge 冲突。',
     '--intake-runtime conflicts with --no-agent-intake.': '--intake-runtime 与 --no-agent-intake 冲突。',
     'Intake assignment read-back failed; partial changes retained.': '接单 Agent 指派回读失败；保留已有进度供恢复。',
+    '--apply requires --mode bridge-config.': '--apply 仅用于 --mode bridge-config。',
+    'Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.': 'bridge-config 仅接受现有接单及连接选项，不接受产品仓库、路线或 Project 选择参数。',
+    'Bridge-config requires an existing v2 bridge; run initial setup first.': 'bridge-config 需要现有 v2 桥接；请先完成初次设置。',
+    'Finish pending bridge mappings before changing bridge-config; no resources changed.': '请先完成未处理的桥接映射，再修改接单配置；尚未修改资源。',
 }
 
 ERRORS.update({

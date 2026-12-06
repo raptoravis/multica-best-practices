@@ -1,0 +1,69 @@
+"""Configure the v3 single-task bridge; no private interface Agent or child skill."""
+import sys
+from pathlib import Path
+import intake_agent
+
+
+def configure(args,path,api):
+    cli=api.CLI(args.cli_path)
+    team,private=api.uid(args.team_workspace),api.uid(args.private_workspace)
+    cli.check_version(team)
+    for workspace in (team,private):
+        if cli.call(workspace,['workspace','get',workspace]).get('id')!=workspace:
+            raise api.BridgeError('Workspace identity mismatch.')
+    member=args.member or cli.call(team,['user','profile','get']).get('id')
+    member=api.select_record(cli.call(team,['workspace','member','list',team]),member,'user_id')['user_id']
+    squads={key:api.resolve_squad(cli,private,selector,starter) for key,selector,starter in (
+        ('development',args.development_squad,'software-development'),('bug_fix',args.fix_squad,'bug-fix'))}
+    routes={key:{'squad_id':item['id'],'leader_id':item['leader_id']} for key,item in squads.items()}
+    actors={key:cli.call(private,['agent','get',route['leader_id']]) for key,route in routes.items()}
+    if any(actor.get('workspace_id')!=private or actor.get('archived_at') or actor.get('id')!=routes[key]['leader_id'] for key,actor in actors.items()):
+        raise api.BridgeError('Fixed Leader identity is invalid.')
+    leader=actors['development']
+    runtime_id=api.uid(args.runtime or leader.get('runtime_id'))
+    if runtime_id!=leader.get('runtime_id'):
+        raise api.BridgeError('Selected runtime differs from the fixed development Leader; no retargeting performed.')
+    runtime=api.select_record(cli.call(private,['runtime','list']),runtime_id,'id')
+    if runtime.get('workspace_id')!=private or runtime.get('archived_at'):
+        raise api.BridgeError('Invalid execution runtime.')
+    current=api.config_load(path) if path.exists() else None
+    if current and current['version']!=3:
+        raise api.BridgeError('V3 setup does not migrate old protocols; preserve history and configure fresh state.')
+    enabled=args.agent_intake if args.agent_intake is not None else bool(current.get('intake_agent_id')) if current else True
+    value={'version':3,'team_workspace_id':team,'private_workspace_id':private,'member_id':api.uid(member),
+           'routes':routes,'runtime_id':runtime_id,'label':args.label,'poll_seconds':args.poll_seconds,
+           'timeout_seconds':current['timeout_seconds'] if current else 60,'cli_path':cli.path}
+    project=args.project or (current or {}).get('project_id')
+    if project:value['project_id']=api.uid(project)
+    api.config_validate(dict(value))
+    plan=None
+    if enabled:
+        plan=intake_agent.prepare(cli,value,runtime,args.language,args.intake_runtime or (current or {}).get('intake_runtime_id'),api)
+        value['intake_runtime_id']=plan['runtime_id']
+        if plan['existing']:
+            value['intake_agent_id']=plan['existing']['id']
+            record=cli.call(team,['agent','get',value['intake_agent_id']]);intake_agent.validate(record,value,api)
+            expected=intake_agent.instructions(args.language,value,api)
+            if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]!=expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
+                raise api.BridgeError('Existing intake Agent has another binding; explicit owner reconciliation required.')
+    if project:
+        item=cli.call(private,['project','get',project])
+        if item.get('id')!=project or item.get('workspace_id')!=private or item.get('archived_at'):
+            raise api.BridgeError('Invalid fixed Project.')
+    if current:
+        state=api.Bridge(current,api.runtime_path(path),None).state
+        if api.identity(value)!=api.identity(current):
+            raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
+    if args.setup_mode=='dry-run':
+        print('Dry-run: v3 single execution Issue per shared source; no private interface or child skill. No writes.')
+        return
+    if current and api.is_running(api.runtime_path(path)):
+        if current!=value or (plan and record['instructions']!=expected):
+            raise api.BridgeError('Stop the bridge before updating managed configuration.')
+        print('Single-task configuration verified and reused; running bridge unchanged.');return
+    with api.Lock(api.runtime_path(path)/'process.lock'):
+        if path.exists() and api.config_load(path)!=current:raise api.BridgeError('Concurrent bridge configuration change.')
+        if plan:intake_agent.provision(cli,value,plan,api)
+        value=api.config_validate(value)
+        if not path.exists() or api.read_json(path)!=value:api.atomic_json(path,value)
+    print('V3 single-task bridge configured; no private interface Agent, parent or child skill provisioned.')

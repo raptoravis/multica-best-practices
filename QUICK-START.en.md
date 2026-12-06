@@ -66,53 +66,21 @@ Start with `python multica-setup.py --mode run --no-bridge --output-lang en`, th
 
 ```mermaid
 flowchart TB
-    ENTRY{"Workspace association complete?"} -->|No| SETUP["Initial association or add bridging to saved setup<br/>python multica-setup.py --mode run --bridge"]
-    SETUP --> CONFIG["Select distinct team/private workspaces, runtime and repositories<br/>Install both Squads, owned interface and multica-create-issue/templates; save fixed routes"]
-    CONFIG --> DAY["Daily / post-reboot entry<br/>Do not recreate Squads or reconfigure the interface"]
-    ENTRY -->|Yes| DAY
-    DAY --> RUNTIME{"How will the private runtime be prepared?"}
-    RUNTIME -->|Usable runtime exists| READY["Confirm authorization, online status and private-workspace monitoring<br/>Check product access and required context; resolve gaps first"]
-    RUNTIME -->|Use Desktop| DESKTOP["Open Desktop and authorize the model<br/>Confirm it watches the private execution workspace"]
-    DESKTOP --> READY
-    RUNTIME -->|Separate native CLI daemon| LOGIN["Authorize the model; only if native login is missing<br/>multica --server-url API_URL login --token"]
-    LOGIN --> BOTH["Native daemon and bridge<br/>python multica-setup.py --mode start --start-daemon --start-bridge"]
-    BOTH --> READY
-    READY --> STATUS["Inspect bridge process state<br/>python multica-setup.py --mode status"]
-    STATUS --> RUNNING{"Bridge running?"}
-    RUNNING -->|No| START["Reuse runtime and start only bridging<br/>python multica-setup.py --mode start --start-bridge"]
-    RUNNING -->|Yes| SOURCE
-    START --> SOURCE
-    subgraph TEAM["Team workspace: requirements and discussion"]
-        SOURCE["Create a todo / in_progress Issue<br/>For initial external work add external first"] --> PICK{"Enrollment mode?"}
-        PICK -->|Explicit --no-agent-intake or saved legacy choice| OPT["Assign configured member and add hand-off<br/>Optional CLI: replace APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
-        PICK -->|New bridge default; explicit --agent-intake also supported| ASSIGN["Assign username接单Agent<br/>No hand-off required"]
-        RETURN["Bridge validates done parent/child, interface summary and source eligibility<br/>Return public feedback and complete the team source Issue"]
-    end
-    OPT -->|Persist mapping before interface assignment| PARENT
-    ASSIGN -->|Same background bridge and private workflow| PARENT
-    subgraph PRIVATE["Private execution workspace: fixed interface and Squads"]
-        PARENT["Owned interface Agent always holds the parent mirror"] --> INTAKE["Interface triages and invokes multica-create-issue<br/>Complete the template, recover/create one child and verify read-back"]
-        INTAKE --> CHILD["Only the child goes to the fixed Squad<br/>Feature/requirement → development; Bug → fix"]
-        CHILD --> G0["G0: human approves scope on the team source Issue<br/>Interface relays it and the Squad advances"]
-        G0 --> MODE{"Carries external?"}
-        MODE -->|No| WORK["Product delivery, tests, independent verification and required review"]
-        MODE -->|Yes| EXTERNAL["Reuse valid G0; stop prior internal assignments<br/>Copy requirement externally; internal stages SKIPPED_EXTERNAL"]
-        EXTERNAL --> WAIT["Child blocked, awaiting external completion"]
-        WAIT --> CONFIRM["Authorized human confirms external completion on source Issue: G4"]
-        CONFIRM --> DONE
-        WORK --> G4["G4: human acceptance on the team source Issue<br/>Interface relays replies; retain in_review while waiting"]
-        G4 -->|Accepted| DONE["Child done; interface verifies and completes parent<br/>Interface publishes a valid BRIDGE_RESULT summary"]
-    end
-    DONE --> RETURN
-    RETURN -. Next task: no repeated setup or startup .-> SOURCE
-    DAY -. Pause intake as needed .-> STOP["python multica-setup.py --mode stop<br/>Does not stop runtimes or cancel dispatched tasks"]
-    STOP -. Return to daily entry when intake is needed .-> DAY
-    DAY -. Optional read-only inspection .-> CHECK["python multica-setup.py --mode dry-run"]
-    DAY -. Only when templates or product facts change .-> UPDATE["python multica-setup.py --mode run"]
-    UPDATE --> DAY
+  SETUP["Configure v3 and both Squads; Agent intake defaults on<br/>python multica-setup.py --mode run --bridge"] --> R["Reuse authenticated online runtime<br/>Start bridging as needed, no daily setup"]
+  R --> S["Assign shared Issue to username接单Agent<br/>Add external first for external implementation"]
+  S --> B["Background: preflight, create intent, unique mapping"]
+  B --> E["One private execution Issue<br/>Source prefix; direct fixed-Squad assignment"]
+  E --> G0["Human G0 scope approval"]
+  G0 --> M{"external?"}
+  M -->|No| W["Minimum implementers/self-tests → independent Leader verification"]
+  W --> A["Deliver evidence → human G4<br/>On shared source or same private Issue"]
+  M -->|Yes| X["Copy work externally; internally blocked<br/>Human external completion is G4"]
+  A --> D["Same execution Issue done"]
+  X --> D
+  D --> C["Background validates real evidence/approval/fresh summary<br/>One /note return, source done"]
 ```
 
-With a usable existing runtime, start only the bridge. Before explicitly adding `--start-daemon` for a separate native CLI daemon, complete native login for that profile. `opt-in` only sets membership and a label while preserving status; it does not directly start a model. Pending acceptance or a missing valid summary prevents completion return. See the [bridge guide](./docs/en_US/workspace-bridge.md) for the full conditions.
+With a usable existing runtime, start only the bridge. Before explicitly adding `--start-daemon` for a separate native CLI daemon, complete native login for that profile. `opt-in` only sets membership and a label while preserving status; it does not directly start a model. Pending acceptance or a missing valid summary prevents completion return. See the [bridge guide](./docs/en_US/single-task-bridge.md) for the full conditions.
 
 Bridge setup installs this repository's interface-specific `multica-create-issue` package and three Issue templates, binding it only to the interface Agent rather than default development/fix Squads. The interface must invoke it for child intake/recovery; missing skill/templates mean BLOCKED. This branch uses private task-scoped credentials without host setup credentials or ordinary host intake's `--no-start`. Rerun `--mode run --bridge` to update an existing owned interface's Instructions and binding while retaining parent/child mappings.
 
@@ -132,7 +100,18 @@ python multica-setup.py --mode run --bridge --no-agent-intake --output-lang en
 
 New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>接单Agent`, for example `raptoravis接单Agent`. Assign active shared Issues directly without `hand-off`; add `external` before assignment for initial external work. Preserve the private interface/Squads/Project, G0/G4 and configured-member-only reply forwarding.
 
-Repeated setup reuses managed resources and identical config. Skip matching Skill bodies/attachments, Agent Instructions and Squad configuration; fill only membership/binding gaps while refreshing read-only preflight evidence. Stop bridging and resolve pending mappings before changing intake modes; retain completed maps and transition backups. Match the shared runtime by private runtime daemon/provider, or use `--intake-runtime '<SHARED-RUNTIME-NAME-OR-UUID>'` on ambiguity. Verify identical running interfaces read-only; stop them before updates. See [configuration, recovery and boundaries](./docs/en_US/workspace-bridge.md#optional-shared-agent-intake-default-on).
+Repeated setup reuses managed identities and unchanged config/bindings. Match shared runtime by daemon/provider or exact --intake-runtime. One private source-prefixed execution Issue replaces interface parents/children, retaining independent verification, human G0/G4 and idempotent recovery. See [single-task guidance](./docs/en_US/single-task-bridge.md).
+
+### Change only an existing bridge's intake
+
+Use `--mode bridge-config` only to preview/refresh v3, with explicit --apply and no product setup. Fixed identity/route changes with recorded mappings are refused. No old-protocol compatibility migration: retain historical tasks/evidence before explicitly configuring fresh v3.
+
+```sh
+python multica-setup.py --mode bridge-config --agent-intake --output-lang en
+python multica-setup.py --mode bridge-config --agent-intake --apply --output-lang en
+```
+
+New tasks carry read-only preflight with unknowns preserved, all machine public feedback uses /note and one receipt is emitted. Humans may approve G0/G4 on the shared source or same private Issue with real author/order checks. See [correctness constraints](./docs/en_US/single-task-bridge.md#correctness-constraints).
 
 ## Optional: let an Agent guide setup
 
@@ -297,7 +276,7 @@ In the diagrams replace API_URL with the setup API endpoint and APP-123 with the
 | Optional CLI enrollment | `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` | Replace APP-123 with its real key/UUID; set membership and `hand-off` without resetting status |
 | Pause intake | `python multica-setup.py --mode stop --output-lang en` | Stop local bridging without stopping runtimes or cancelling dispatched tasks |
 
-Create tasks in the **team workspace**. After explicit enrollment, the interface invokes `multica-create-issue` to create/recover a private execution child. Reply to questions and confirm G0/G4 on the team source Issue. Do not recreate or repeatedly enroll the same task. Opt-in does not directly start a model; the interface and Squad must advance through the normal workflow.
+Create tasks in the **team workspace**. Background bridging creates/recovers one private execution Issue and directly assigns its fixed Squad. Reply and approve G0/G4 on the shared source or same private Issue without duplicate intake, interface-Agent relays or parent/child completion rounds.
 
 ### Only for a separately managed native CLI daemon
 
@@ -367,7 +346,7 @@ Preview remains the default. Only `--mode run` cleans; terminals require confirm
 | Existing config has different routing | Stop the old bridge with unified stop mode and reconcile mappings; use the bridge guide for a separate `--config`, preserving original state |
 | Bridge runs but tasks are not picked up / returned | Check member, label, status, daemon workspace, isolation, and gates; inspect redacted local logs as described in the bridge guide |
 
-For detailed options and standalone helpers, see [sync and project setup](./scripts/multica-sync/README.md) and the [bridge guide](./docs/en_US/workspace-bridge.md).
+For detailed options and standalone helpers, see [sync and project setup](./scripts/multica-sync/README.md) and the [bridge guide](./docs/en_US/single-task-bridge.md).
 
 See [unified-entry validation](./docs/en_US/onboarding-validation.md) for the scope and evidence of cold setup, repeated runs and automated macOS acceptance.
 

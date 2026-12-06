@@ -53,6 +53,11 @@ class FakeCLI:
             return dict(id=args[2], workspace_id=self.workspace)
         if args[:2] == ['issue', 'get']:
             return copy.deepcopy(self.items[args[2]])
+        if args[:3] == ['issue','metadata','set']:
+            self.writes.append('metadata')
+            item=self.items[args[3]]
+            item.setdefault('metadata',{})[args[args.index('--key')+1]]=args[args.index('--value')+1]
+            return copy.deepcopy(item)
         if args[:2] == ['issue', 'create']:
             self.writes.append('create')
             if self.fail_create:
@@ -85,12 +90,13 @@ class FakeTeamCLI(FakeCLI):
         super().__init__()
         self.team, self.member, self.interface = uid(), uid(), uid()
         self.runtime, self.skill = uid(), uid()
-        self.config = dict(version=2, team_workspace_id=self.team, private_workspace_id=self.workspace,
-                           member_id=self.member, agent_id=self.interface, label='fixture-opt-in',
+        self.config = dict(version=3, team_workspace_id=self.team, private_workspace_id=self.workspace,
+                           member_id=self.member, runtime_id=self.runtime, label='fixture-opt-in',
                            routes={key: dict(squad_id=self.squads[name]['id'], leader_id=self.squads[name]['leader_id'])
                                    for key, name in (('development', 'DevSquad'), ('bug_fix', 'BugfixSquad'))})
 
     def call(self, workspace, args, body=None, raw=False):
+        if args[:3]==['squad','member','list']:return []
         if self.config.get('intake_agent_id') and args[:3] == ['agent', 'get', self.config['intake_agent_id']]:
             import intake_agent
             return dict(id=self.config['intake_agent_id'], workspace_id=self.team, owner_id=self.member,
@@ -317,7 +323,7 @@ class CreateIssueTests(unittest.TestCase):
             self.assertTrue(result['assignment_pending'])
             self.assertFalse(result['assigned'])
             self.assertEqual(self.cli.items[result['issue_id']]['workspace_id'], self.cli.team)
-            self.assertEqual(self.cli.writes, ['create'])
+            self.assertEqual(self.cli.writes, ['create','metadata'])
             intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
             self.assertEqual(calls, [result['issue_id']])
 
@@ -334,7 +340,7 @@ class CreateIssueTests(unittest.TestCase):
             self.assertEqual(first['issue_id'], second['issue_id'])
             self.assertEqual(calls, [first['issue_id']])
             self.assertEqual(self.cli.items[first['issue_id']]['labels'], [])
-            self.assertEqual(self.cli.writes, ['create'])
+            self.assertEqual(self.cli.writes, ['create','metadata'])
 
     def test_bridge_enrollment_failure_reuses_created_source(self):
         with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:

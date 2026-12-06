@@ -66,53 +66,21 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    ENTRY{"是否已完成工作区关联？"} -->|否| SETUP["首次关联或为已有设置补开桥接<br/>python multica-setup.py --mode run --bridge"]
-    SETUP --> CONFIG["选择不同的团队区与个人区、runtime 和产品仓库<br/>安装双队、受管接口及 multica-create-issue / 模板；保存固定路线"]
-    CONFIG --> DAY["日常 / 重启后入口<br/>不重复建队或配置接口"]
-    ENTRY -->|是| DAY
-    DAY --> RUNTIME{"如何准备个人区 runtime？"}
-    RUNTIME -->|已有可用 runtime| READY["确认授权、在线并监视个人区<br/>核对产品权限与必需上下文；缺项先处理"]
-    RUNTIME -->|使用 Desktop| DESKTOP["打开 Desktop 并完成模型授权<br/>确认监视个人执行区"]
-    DESKTOP --> READY
-    RUNTIME -->|另启原生 CLI daemon| LOGIN["先完成模型授权；仅缺原生登录时执行<br/>multica --server-url API_URL login --token"]
-    LOGIN --> BOTH["启动原生 daemon 和桥接<br/>python multica-setup.py --mode start --start-daemon --start-bridge"]
-    BOTH --> READY
-    READY --> STATUS["查看桥接进程状态<br/>python multica-setup.py --mode status"]
-    STATUS --> RUNNING{"桥接是否运行中？"}
-    RUNNING -->|否| START["复用已有 runtime，仅启动桥接<br/>python multica-setup.py --mode start --start-bridge"]
-    RUNNING -->|是| SOURCE
-    START --> SOURCE
-    subgraph TEAM["团队工作区：需求与沟通入口"]
-        SOURCE["创建 todo / in_progress Issue<br/>首次外部实施先加 external"] --> PICK{"接入方式？"}
-        PICK -->|显式 --no-agent-intake 或保留旧选择| OPT["指派配置成员，再加 hand-off<br/>可选 CLI：替换 APP-123<br/>python multica-setup.py --mode opt-in --issue APP-123"]
-        PICK -->|新桥接默认开启；可显式 --agent-intake| ASSIGN["指派给 用户名接单Agent<br/>无需 hand-off"]
-        RETURN["桥接核验父子任务均 done、接口摘要与源任务资格<br/>公开回传并完成团队源 Issue"]
-    end
-    OPT -->|桥接持久化映射后指派接口| PARENT
-    ASSIGN -->|同一后台桥接与个人区流程| PARENT
-    subgraph PRIVATE["个人执行区：固定接口与小队"]
-        PARENT["父镜像始终由受管接口 Agent 持有"] --> INTAKE["接口分诊并调用 multica-create-issue<br/>按模板恢复 / 创建唯一执行子任务并回读"]
-        INTAKE --> CHILD["仅子任务分配给固定小队<br/>功能 / 需求 → 开发队；Bug → 修复队"]
-        CHILD --> G0["G0：人类在团队源 Issue 确认范围<br/>接口传递后由小队推进"]
-        G0 --> MODE{"是否带 external？"}
-        MODE -->|否| WORK["在产品仓库交付、测试、独立验证与所需评审"]
-        MODE -->|是| EXTERNAL["复用有效 G0；停止已有内部派发<br/>复制需求到外部实施；内部环节 SKIPPED_EXTERNAL"]
-        EXTERNAL --> WAIT["子任务 blocked，等待外部完成"]
-        WAIT --> CONFIRM["授权人类在源 Issue 明确确认外部已完成：即 G4"]
-        CONFIRM --> DONE
-        WORK --> G4["G4：人类在团队源 Issue 验收<br/>回复由接口转入；等待时保持 in_review"]
-        G4 -->|通过| DONE["子任务 done；接口核验后父任务 done<br/>接口发布合格 BRIDGE_RESULT 摘要"]
-    end
-    DONE --> RETURN
-    RETURN -. 下一条任务：不重复设置或启动 .-> SOURCE
-    DAY -. 按需暂停接单 .-> STOP["python multica-setup.py --mode stop<br/>不停止 runtime，也不取消已派发任务"]
-    STOP -. 以后接单时从日常入口恢复 .-> DAY
-    DAY -. 按需只读检查 .-> CHECK["python multica-setup.py --mode dry-run"]
-    DAY -. 仅模板或产品事实变更时 .-> UPDATE["python multica-setup.py --mode run"]
-    UPDATE --> DAY
+  SETUP["配置 v3 与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
+  R --> S["共享 Issue 指派 用户名接单Agent<br/>外部实施先加 external"]
+  S --> B["后台：预检、创建意图和唯一映射"]
+  B --> E["个人区一张执行任务<br/>共享源编号前缀；直接分配固定小队"]
+  E --> G0["人类 G0 范围批准"]
+  G0 --> M{"external？"}
+  M -->|否| W["最少实现者实施/自测 → Leader 独立核验"]
+  W --> A["交付证据 → 人类 G4<br/>可在共享源或同一个人任务确认"]
+  M -->|是| X["复制需求到外部；内部 blocked<br/>人类确认外部完成即 G4"]
+  A --> D["同一执行任务 done"]
+  X --> D
+  D --> C["后台核对真实证据/批准/新摘要<br/>一次 /note 回传，源任务 done"]
 ```
 
-已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/workspace-bridge.md)。
+已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 
 桥接配置会从本库安装 `multica-create-issue` 的接口专用包及三份 Issue 模板，仅绑定接口 Agent，不加入默认开发 / 修复小队。接口必须调用该 skill 处理子任务建单与恢复；缺技能或模板时 BLOCKED。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。已有受管接口通过重新运行 `--mode run --bridge` 更新指令与绑定，原父子映射不迁移。
 
@@ -132,7 +100,18 @@ python multica-setup.py --mode run --bridge --no-agent-intake
 
 新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
 
-重复设置复用受管资源及相同配置；Skill 正文/附件、Agent Instructions 和 Squad 配置相同则跳过更新，成员与技能绑定只补缺口，预检仍只读重查。切换接入方式须先停止桥接且无未完成映射；保留已完成映射及转换备份。共享 runtime 默认匹配个人 runtime 的同 daemon/provider，歧义用 `--intake-runtime '<SHARED-RUNTIME-NAME-OR-UUID>'`。运行中的相同接口仅只读核验，需更新时先停止。详见[接单配置、恢复与边界](./docs/zh_CN/workspace-bridge.md#可选共享区-agent-接单默认开启)。
+重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 --intake-runtime。个人区只有一张带共享源编号前缀的执行任务，无接口父镜像或子任务；保持独立核验、人类 G0/G4 和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
+
+### 只修改旧桥接接单方式
+
+已有 v3 配置仅需刷新时使用 `--mode bridge-config`：默认预览，`--apply` 执行，不重复产品初始化。固定身份/路线存在映射时不允许改派。旧协议不兼容迁移；保留历史任务与证据后显式配置新的 v3。
+
+```sh
+python multica-setup.py --mode bridge-config --agent-intake
+python multica-setup.py --mode bridge-config --agent-intake --apply
+```
+
+新任务自动携带只读预检，保留未知项；机器公开消息统一 /note，首次回执一次。人类 G0/G4 可在共享源或同一张个人任务确认，仍检查真实来源及先后关系。详见[正确性约束](./docs/zh_CN/single-task-bridge.md#正确性保留哪些约束)。
 
 ## 可选：让 Agent 引导完成
 
@@ -302,7 +281,7 @@ python multica-setup.py --mode start --start-bridge
 | 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 
-任务在**团队工作区**创建，逐条接入后由接口调用 `multica-create-issue` 创建 / 恢复个人区执行子任务。在团队源 Issue 回复澄清、确认 G0 和交付 G4；不必为同一任务重复建单或反复 opt-in。opt-in 不直接启动模型，仍需接口与小队按正常流程推进。
+任务在**团队工作区**创建，逐条接入后由后台创建/恢复个人区唯一执行任务并直接分配固定小队。在共享源或同一张个人任务回复问题、确认 G0/G4，无需重复建单。接单身份无工具静默，不再有接口 Agent 转述或父子任务完成往返。
 
 ### 只有另行管理原生 CLI daemon 时，才执行这些命令
 
@@ -372,7 +351,7 @@ python multica-setup.py --cleanup --cleancache --mode run --yes
 | 提示已有不同路由配置 | 用统一入口 `--mode stop` 停止旧桥接并核对映射；需要独立 `--config` 时按桥接指南操作，保留原状态 |
 | 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、技能隔离及门禁；按桥接指南检查已脱敏的本地日志 |
 
-详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/workspace-bridge.md)。
+详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 
 首次配置、重复运行和 macOS 自动验收的范围与证据见[统一入口验证](./docs/zh_CN/onboarding-validation.md)。
 

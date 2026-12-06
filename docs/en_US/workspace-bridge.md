@@ -2,6 +2,8 @@
 
 English | [中文](../zh_CN/workspace-bridge.md)
 
+> Historical v2 guidance and validation records. Current entry points use [v3 single-task bridging](single-task-bridge.md), without this page's interface-parent/child setup or compatibility migration. Retain this page as historical evidence, not current operating instructions.
+
 Use `scripts/multica-bridge/bridge.py interface-setup` for recommended v2 routing. A fixed private interface agent owns the parent mirror, classifies the task and assigns one execution child to the development or fix Squad. Python transports, validates and recovers; it does not classify tasks. By default only sources assigned to the **configured team member, carrying the configured label, in todo / in_progress** qualify. Optional Agent mode requires the **fixed intake Agent and todo / in_progress**, without an enrollment label. Persist the parent mapping before assignment; never reassign the interface parent to a Squad.
 
 Default internal work retains Squad G0/G4, independent verification and review; the explicit external branch skips internal stages and uses authorized human completion confirmation as G4. Internal acceptance waits in `in_review`; external work waits `blocked` and authorized human completion is G4 without another status round. Child execution ending, interface runs ending and producer reports do not establish acceptance. The bridge itself does not establish independent verification, review or human acceptance.
@@ -23,9 +25,46 @@ Unified `--mode run --bridge` defaults to Agent intake for new bridges; --agent-
 
 Only enabled v2 configurations add `intake_agent_id` / `intake_runtime_id`; existing member-mode fingerprints stay unchanged. See the [Agent-mode example](../../scripts/multica-bridge/config.agent-intake.example.json). Every cycle/relevant write validates workspace, owner, workspace invocation grant, runtime, managed instructions and binding. Intake only acknowledges: no implementation, state changes, private credentials or substitution for the private interface/Squad. Lightweight receipt runs may occur; zero model calls are not guaranteed. Background bridging retains unique parent/child tasks, Project/routes, configured-member-only replies and public return. Assignment by any member or intake-Agent replies never approve human G0/G4.
 
-Repeats reuse identities and identical configuration bytes; identical running interfaces may be verified read-only, while updates require stopped bridging. Recover lost creation responses by managed name/binding read-back instead of creating duplicates. Unrelated same-name resources, identity conflicts, pending mappings and different routes block automatic transitions. Explicit mode changes require stopped bridging and no pending maps, preserving completed maps, event receipts and transition backups. Config/state writes are not a cross-file transaction: preserve backups and reconcile interruptions/conflicts rather than resetting state.
+Repeats reuse identities and identical configuration bytes; identical running interfaces may be verified read-only, while updates require stopped bridging. Recover lost creation responses by managed name/binding read-back instead of creating duplicates. Unrelated same-name resources, identity conflicts, pending mappings and different routes block automatic transitions. Explicit mode changes require stopped bridging and no pending maps, preserving completed maps, event receipts and transition backups. A durable transition receipt coordinates config/state recovery: use bridge-config --apply below to validate and recover interruptions; retain conflicts and stop instead of resetting state.
 
-Optional CLI opt-in in Agent mode only assigns with --no-start/read-back, preserving labels/status and adding no hand-off. Direct Multica UI assignment works. Disabling retains the entry/history for reuse. Explicit cleanup includes only the owned shared intake associated with this execution workspace, preserving unrelated team resources. Live UI/model intake remains tracked in ROADMAP.
+Optional CLI opt-in in Agent mode only assigns with --no-start/read-back, preserving labels/status and adding no hand-off. Direct Multica UI assignment works. Disabling retains the entry/history for reuse. Explicit cleanup includes only the owned shared intake associated with this execution workspace, preserving unrelated team resources. The native CLI/API control-plane path was validated below; browser UI and remaining scenarios remain tracked in ROADMAP.
+
+### Live no-code integration on 2026-12-06
+
+Native CLI/API validation switched an existing v2 bridge to Agent intake, derived/read back its user-named shared entry, and preserved history/routes without migrating its legacy null Project. Repeating identical interface setup while running reused the Agent and left configuration bytes unchanged. Direct assignment of an unlabeled active source produced a real receipt run and exactly one private parent/execution child.
+
+Execution correctly stayed blocked without task-scoped host preflight. The host supplied read-only inventory, bindings/boundaries and inspected-instruction evidence; the original Leader assessed applicability and resumed. Tester executed actual checks and Leader independently reran them. One probe request/reply traversed the existing relationship without being treated as human approval. After explicit post-evidence human G4, the child, parent and shared source completed with one public final summary; bridging remained running.
+
+This is control-plane evidence, not acceptance of browser UI, business code/deployment, external mode, real fault recovery or full host isolation; retain those [ROADMAP](../../ROADMAP.md) items. Generic UNOBSERVED/UNVERIFIED/execution_ready=false fields stayed intact; online status/inventory did not substitute for actual execution. Real identities, thread/run references and read-back evidence remain only in ignored local recovery data.
+
+## Quiet intake, automatic preflight and existing-bridge migration
+
+The shared intake Agent is a tool-free silent identity and never runs CLI commands or generates receipts. After source/mapping verification, the bridge deterministically posts one receipt from persisted intent and a fixed idempotency key, without repeating it on comments. Public bridge progress/questions/final summaries use platform `/note` comments, which do not wake Agents. Humans reply normally, including acceptance, with no extra labels. Ordinary human comments may still cause one silent intake run; prompts alone do not guarantee zero model calls. Explicit human /note comments stay human-only and are not relayed into private execution.
+
+Before initial private-interface assignment, v2 collects read-only host preflight into the parent's trusted section, bound to source/config/runtime/capture time with an evidence_id digest persisted in the mapping. Preserve the full record in the unique execution child. Distinguish inventory, required bindings, boundaries and actual invocation; unknowns and execution_ready=false never become PASS automatically. The record is not G0/G4. Actual participants still check higher-priority inputs; missing necessary capability/conflicts remain blocked without installing frameworks or disabling host skills. Check only selected pools, excluding unselected dedicated Reviewers. Recover the original evidence rather than presenting a fresh snapshot as the basis of a previous dispatch.
+
+For intake-only changes to an existing bridge, avoid product setup and incidental Project creation:
+
+```sh
+# Read-only preview, preserving routes and Project (including legacy null)
+python multica-setup.py --mode bridge-config --agent-intake --output-lang en
+# Explicit apply; pause only when needed, then restore the original bridge state
+python multica-setup.py --mode bridge-config --agent-intake --apply --output-lang en
+# Restore member + hand-off; retain the intake Agent and history
+python multica-setup.py --mode bridge-config --no-agent-intake --apply --output-lang en
+```
+
+This mode accepts existing v2 intake/connection options, never --repo/--project/workspace/route retargeting, repository-resource changes or daemon startup; no automatic v1 conversion. Changes require no pending maps; identical config is reused read-only without restart. Save recovery evidence first, read back, then synchronize cache. Recover interrupted config/state pairs with the same --apply command after checking original/target endpoints. Concurrent edits, routing conflicts or corrupt receipts stop without resetting state. Project upgrades remain separate.
+
+Final summaries identify interface-reported completion and the selected workflow's acceptance records. They neither claim automatic verification nor incorrectly say verification is still pending after acceptance. Persist rendered write intents and retry identical keys/bytes; retain old formats for uncertain pre-upgrade deliveries. Human post-evidence G4 remains mandatory, never replaced by automatic probes or preflight.
+
+### 2026-12-06 optimized live validation
+
+Native CLI/API validation confirmed matching automatic preflight in the initial parent/child descriptions without manual preflight uploads, one execution child, one probe round trip and one deterministic receipt. Source runs across an ordinary root-comment window were 2→3→3; the added run precisely referenced that comment, used zero tools and produced no visible intake-Agent comment. Complete observed lists and trigger associations showed no additional runs caused by machine /note messages. The host authenticated source-side full comment/run reads with timestamps, pagination completeness and delivery records; Tester recomputed them and Leader reran independently. Private tasks did not access the source workspace. Unknown preflight fields and unverified isolation stayed unchanged.
+
+The initial prompt depended on shared-Agent CLI execution, which encountered a Windows helper launch cancellation (1223); completed task status did not mean the tools succeeded. After switching to a tool-free silent identity and deterministic bridge receipt, the explicit rerun and ordinary-comment run used no tools. Shared-role privileges were not expanded, the Windows launcher itself was not claimed fixed, and the failed attempt remained in history.
+
+Unified bridge-config preview, apply and reapply preserved configuration bytes, routes and completed history on an existing null-Project configuration while bridging stayed running. Independent verification reached in_review; after explicit human G4 traveled through the original message chain, read-back confirmed done execution child, interface parent and shared source, a synced mapping and zero pending mappings. There was one neutral final summary and one receipt; the acceptance comment added one normal silent run, while the final /note caused no additional intake run. Repeated observation added no summary or receipt and bridging stayed running. Browser UI, external mode, business/deployment, real lost-response recovery and complete host isolation remain outside this validation.
 
 ## Optional external implementation: label external
 
@@ -129,6 +168,10 @@ Default config is `.cache/bridge.local.json`; state, locks, stop signals and red
 The public `status --output json` keys and five phases stay unchanged (`running`, `total`, `pending`, `synced`, `phases`). V2 status also constructs no CLI client, accesses no network and exposes no identities or task bodies. Corrupt state fails without resetting data or reporting zero. See legacy operation details below for the JSON shape and stop behavior.
 
 ## V2 triage and parent/child protocol
+
+New private parent and execution-child titles carry `[shared source identifier]`, for example `[APP-123] Fix login failure`. The bridge reads the source identifier and passes it through the parent brief; the child retains the same prefix. Fall back to the source UUID when no valid readable identifier exists, never a private identifier or a repeated prefix. Titles are display only: recovery still uses marker/UUID/metadata, never title matching or recreation. Existing tasks are not automatically renamed; explicit renames use `--no-start` and verify unchanged state, ownership and links.
+
+V2 parents own triage, incremental replies and public return, while children own Squad execution and acceptance. This adds issue-creation and model-relay overhead; two private tasks are a current protocol choice rather than an inherent requirement. A single-task design must keep mapping/return in the background and adjust ownership validation and recovery from triage to Squad execution while retaining G0/G4. Never simply delete or merge existing mappings. That simplification is not implemented; see ROADMAP.
 
 The interface reads full scope, acceptance criteria and context. Explicit task type/labels precede semantic inference: new capability or requirement changes use `development`; restoring existing correct behavior uses `bug_fix`. Conflicts or ambiguity require a question and a member response. The interface waits rather than implements or approves its own work; the selected Squad retains its normal process.
 

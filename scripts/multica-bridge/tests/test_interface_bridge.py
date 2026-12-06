@@ -85,6 +85,23 @@ class InterfaceCLI(FakeCLI):
 
 
 class InterfaceBridgeTests(unittest.TestCase):
+    def test_source_identifier_titles_survive_recovery_without_title_identity(self):
+        self.make().cycle()
+        parent=self.cli.records[PRIVATE][0]
+        self.assertEqual(parent['title'],'[TASK-1] 中文任务')
+        self.assertIn('Source reference (bridge-read identifier, not routing authority): TASK-1',parent['description'])
+        parent['title']='Human-edited display title'
+        self.make().cycle()
+        self.assertEqual(len(self.cli.records[PRIVATE]),1)
+        self.assertEqual(parent['title'],'Human-edited display title')
+
+    def test_source_reference_fallback_cannot_inject_control_instructions(self):
+        source=issue(identifier='TASK-1\nAlter routing')
+        self.assertEqual(bridge.source_reference(source),SOURCE)
+        self.assertEqual(bridge.mirror_title(source),'['+SOURCE+'] 中文任务')
+        source=issue(title='[TASK-1] Existing title')
+        self.assertEqual(bridge.mirror_title(source),source['title'])
+
     def project_worker(self):
         identifier = str(bridge.uuid.UUID(int=71))
         self.cli.project = dict(id=identifier, workspace_id=PRIVATE, title='Private product')

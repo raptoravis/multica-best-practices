@@ -1,0 +1,71 @@
+# Shared workspace to private execution: one Issue
+
+English | [中文](../zh_CN/single-task-bridge.md)
+
+Each shared Issue creates exactly one private execution Issue titled `[APP-123] Original title`. Background code owns mapping, idempotent transport and recovery. There is no interface parent, execution child or interface-Agent relay run. Version 3 uses fresh state without v1/v2 compatibility or migration; retain completed historical tasks, configurations and evidence.
+
+```mermaid
+flowchart LR
+  S["Shared Issue<br/>assign username接单Agent"] --> B["Background bridge<br/>fixed routes, unique mapping, read-only preflight"]
+  B --> E["One private execution Issue<br/>source prefix; direct fixed-Squad assignment"]
+  E --> G0["Human G0 scope approval"]
+  G0 --> M{"external?"}
+  M -->|No| W["Minimum implementers and relevant self-tests"]
+  W --> V["Independent Leader verification"]
+  V --> G4["Deliver evidence, then human G4"]
+  M -->|Yes| X["External work; internally blocked"]
+  X --> H["Human confirms external completion: G4"]
+  G4 --> D["Same execution Issue done"]
+  H --> D
+  D --> C["Bridge validates real gate references<br/>one return; shared source done"]
+```
+
+## User actions
+
+New bridges enable Agent intake by default, named profile.username (name fallback) + `接单Agent`. Assign a shared `todo` / `in_progress` Issue directly without `hand-off`. For initial external work, add `external` before assignment; ordinary internal work needs no such label. Reply normally on the shared source for scope, questions and acceptance. Users need no CLI, internal form or gate metadata.
+
+In the private workspace, search the shared source identifier and open the single execution Issue. Native identifiers remain workspace-specific; the title prefix makes the relationship visible. Identity/recovery use pinned UUIDs and markers rather than titles. Repeated cycles do not duplicate creation, assignment or receipt.
+
+## Fewer steps
+
+The bridge creates a complete source snapshot with task-bound preflight and directly assigns that same Issue. An explicit native Bug type selects the fix route; otherwise the regular development Squad receives it. This is configured routing, not a verdict on actual required capability. The Leader blocks and identifies a concrete mismatch instead of guessing, seizing ownership or creating another Issue. Shared intake stays tool-free and silent; all public bridge messages use `/note` without model-mediated relays.
+
+Implementers combine a brief plan, implementation and relevant self-tests in one assignment. Leader verification remains independent. Add design, Tester, Reviewer or deployment only for actual dependency/risk; explicit reviewed layers and high-risk independent gates remain mandatory. Installed rosters are capability pools. Reuse independently inspected same-scope/environment evidence and recheck only affected evidence after changes.
+
+## Correctness constraints
+
+- **Creation/recovery:** persist intent before creation and UUID before assignment. Recover lost responses by a unique marker. Uncertain outcomes without a discovered Issue block instead of allowing another creation. Multiple matches or changed ownership/route/Project/preflight stop relevant writes.
+- **G0:** require actual human scope approval. Reference a forwarded authorized-member confirmation, or a member-authored source UUID whose description explicitly records real `G0_APPROVED:` authorization. An Agent must never invent this marker.
+- **Internal verification:** producer evidence and the independent Leader report remain on the same Issue; only a complete passing conclusion starts `BRIDGE_VERIFIED: PASS`. Partial/pending reports cannot release delivery. Code checks real authors, fixed-Squad membership and ordering; producers cannot approve themselves.
+- **G4:** after verification, the Leader publishes one safe acceptance request. Only an explicit authorized-member approval after public evidence delivery counts. Automated probes, vague acknowledgements and prior acceptance do not. A newer member reply invalidates the earlier G4 and requires renewed acceptance.
+- **Completion:** Leader records existing gate references once in `bridge_delivery`, publishes a fresh `BRIDGE_RESULT:` after the latest member reply and completes this same execution Issue. The bridge requires done, human G0/G4, independent evidence and a valid summary before completing the source. Persist exact write intents and retry stable idempotency keys; comment/status writes recover separately. Cancellation is not completion.
+
+`bridge_delivery` is internal Leader bookkeeping that references existing evidence/approval rather than adding another review stage or user form. See the [execution protocol](../../scripts/multica-bridge/single-task-protocol.md) for JSON. Only the fixed Leader's explicit public-protocol comments return; implementation/verification discussion, private identifiers/links, credentials and reasoning stay private.
+
+Automatic preflight records inventories, bindings, boundaries and visible instructions, not complete isolation or acceptance. Preserve UNOBSERVED/UNVERIFIED/execution_ready=false; each actual participant checks necessary capability and higher-priority inputs. Real gaps/conflicts stay BLOCKED without disabling host skills or installing another framework. Source-description edits after dispatch also block pending explicit scope reconciliation rather than silently completing stale requirements.
+
+## External implementation
+
+Exact `external` selects manual external work; the same Issue waits blocked, retaining G0, route and Project and stopping prior internal dispatch. Users copy requirements externally and explicitly confirm completion as G4. PR/hash/artifact links are optional. Internal implementation/testing/verification/review/deployment are `SKIPPED_EXTERNAL`, never false PASS. Only this explicit branch omits internal producer/verification references; no second acceptance round. The bridge still validates actual human completion references and done execution. Label removal does not resume internal work.
+
+## Configuration and daily operation
+
+Use unified setup from this template repository root:
+
+```sh
+python multica-setup.py --mode run --bridge --output-lang en
+python multica-setup.py --mode status --output-lang en
+python multica-setup.py --mode start --start-bridge --output-lang en
+python multica-setup.py --mode stop --output-lang en
+```
+
+Use preview-by-default `--mode bridge-config` and explicit `--apply` to refresh existing v3 configuration without product/Project setup. Fixed identity/route changes with recorded mappings are refused. Old protocols are not imported: retain their tasks/local history before explicitly configuring fresh v3 state. Do not delete historical tasks or claim reset state is a successful migration. Stopping bridging cancels neither dispatched work nor the daemon.
+
+For standalone setup, install development/fix Squads first and supply validated native selectors:
+
+```sh
+python scripts/multica-bridge/bridge.py single-setup --team-workspace '<TEAM-UUID>' --private-workspace '<PRIVATE-UUID>' --development-squad '<DEV-NAME-OR-UUID>' --fix-squad '<FIX-NAME-OR-UUID>'
+# Inspect preview, then add --setup-mode run; no interface Agent/child-intake skill
+```
+
+Keep configuration, raw evidence, real workspace/task identities and recovery records in ignored `.cache/`. See [ROADMAP](../../ROADMAP.md) for validation scope and pending scenarios; templates/offline checks do not establish real business delivery or full host isolation.

@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.99 - 2026-12-06 · 单任务桥接与真实门禁引用 / Single-task bridging with real gate references
+
+### Changed / 变更
+
+- 共享源直接对应一张带源编号前缀的个人区执行任务，后台负责唯一映射、预检、固定小队分配及幂等回传；移除当前接入中的接口父镜像、执行子任务、接口模型转述及便携子任务 skill 安装。新配置 version=3，不做旧协议兼容迁移，旧已完成任务/证据保留历史。/ One source-prefixed private execution Issue per shared source, with background mapping/preflight/fixed-Squad assignment/idempotent return. Remove interface-parent/child tasks, model relay and portable child-intake provisioning from current intake. Fresh version=3 configuration without compatibility migration; retain completed historical tasks/evidence.
+- 保留实际非 Leader 产出、Leader 独立核验、人类 G0/G4；bridge_delivery 只引用既有真实证据/批准，后台验证作者、小队成员身份与先后关系，缺证/旧验收/取消/变更均不能完成源。允许在共享源或同一个人任务明确批准，避免额外跨区确认。external 显式分支仍由人类完成确认替代已跳过的内部证明，不要求 PR/hash 或第二次验收。/ Preserve actual non-Leader production, independent Leader verification and human G0/G4. bridge_delivery references existing evidence/approval; validate authors/membership/ordering and reject missing proof, stale acceptance, cancellation or changes. Accept human approval on the source or same private Issue. Explicit external completion replaces only skipped internal evidence without required PR/hash or another acceptance.
+- 日常使用指派人服务端过滤和源索引精确查询，保留完整分页、创建未决阻断、唯一性及归属/Project/预检校验；公开机器消息统一 /note。同步当前短流程指令、双语指南/流程图及失败恢复/自批/伪验收/去重回归。新版真实单任务联调进行中，尚未代签人类 G4。/ Use server-side assignee and source-index queries while retaining complete pagination, uncertain-create holds, uniqueness and ownership/Project/preflight checks. All public machine messages use /note. Align short-flow instructions, bilingual guides/diagrams and recovery/self-approval/false-acceptance/deduplication regressions. Live single-task validation remains in progress without signing human G4.
+
+## v0.0.98 - 2026-12-06 · 私有任务显示共享源编号 / Shared source references in private task titles
+
+### Changed / 变更
+
+- 新父镜像与执行子任务标题统一为 `[共享源编号] 任务标题`；bridge 将源编号传给接口，缺失时回退源 UUID，不重复添加前缀。标题不参与身份、去重或恢复，既有任务不自动改名/重建；显式改名保留状态、归属和关联且不启动模型。同步双语协议与命名回归。/ Prefix new parent/child titles with the shared source identifier, passing it through the bridge brief, falling back to the source UUID and avoiding duplicate prefixes. Titles never determine identity/deduplication/recovery. Do not automatically rename/recreate existing tasks; explicit renames preserve status/ownership/links without model startup. Align bilingual protocols and regressions.
+
+## v0.0.97 - 2026-12-06 · 接单降噪、自动预检与独立迁移 / Quiet intake, automatic preflight and narrow migration
+
+### Changed / 变更
+
+- 桥接公开回写采用平台 /note 备注，不唤醒共享接单 Agent；人类 /note 明确只记事不转入私有执行。接单回执改由桥接确定性投递并使用跨运行幂等键，共享身份无工具静默，普通人类评论仍可能产生一次模型运行，不宣称零调用。新写入持久化实际投递正文，旧未确认写入保留原字节重试。/ Use platform /note for public bridge feedback to avoid receipt-Agent wakeups; respect human-only notes. One deterministic bridge-owned cross-run idempotent receipt with a tool-free silent shared identity, without promising zero calls for ordinary human comments. Persist rendered write intents and preserve pre-upgrade retry bytes.
+- V2 首次私有指派前自动采集并嵌入任务绑定只读宿主预检，完整转入执行任务；核验来源/配置/时刻与摘要防篡改，不把清单、角色声明或未知项当实际隔离通过，不自动批准 G0/G4。仅检查真实所选能力池，不误算未选可选 Reviewer。/ Automatically embed task-bound read-only preflight before v2 private dispatch and preserve it in the child, checking source/config/time/digest without equating inventory/declarations/unknowns to invocation isolation or human approval. Exclude unselected optional Reviewers.
+- 新增 multica-setup --mode bridge-config：默认预览，--apply 才迁移现有 v2 接单配置，不运行产品/Project 初始化；保留旧空 Project、历史映射与路线，相同配置只读复用，变更需无未完成映射并恢复原桥接运行状态。配置/状态中断可按保存回执恢复，冲突保留不覆盖。/ Add preview-by-default bridge-config with explicit --apply for existing v2 intake, without product/Project setup. Preserve legacy null Projects/history/routes, reuse identical config read-only and restore original service state; changes require no pending maps. Recover interrupted config/state pairs from saved receipts and block conflicting edits.
+- V2 最终摘要统一使用接口回传的中性来源说明，不再在已验收后错误写“独立核验仍待完成”；独立核验与人类 G4 门禁不变。更新双语说明、流程图与针对性回归，真实新版联调另记结果。/ Use a neutral interface-reported v2 summary instead of incorrectly saying independent verification is still pending after acceptance; preserve verification/human G4 gates. Align bilingual docs/diagrams/regressions and record the new live test separately.
+- 新版真实原生 CLI/API 联调已完成独立核验、人类 G4 与原链回传：源/父/子均 done、映射 synced、待处理为 0；自动预检无需手工补交、回执及中性最终摘要各一次，最终 /note 无额外接单运行，重复观测无重复回传。普通人类评论仍可能零工具静默运行；旧空 Project、路线与历史保留，桥接持续运行。初次 Windows helper 取消失败未改写为成功，未扩大共享身份权限，不代表业务/部署或完整隔离通过。/ Optimized live native CLI/API validation completed independent verification, human G4 and original-chain return: done source/parent/child, synced mapping and zero pending; no manual preflight uploads, one receipt and neutral final summary, no extra intake run from the final /note or duplicate return on repeated observation. Ordinary human comments may still trigger zero-tool silent runs. Preserve legacy null Project/routes/history and running bridging. Retain the initial Windows helper cancellation without expanded privileges or claims of business/deployment/full-isolation acceptance.
+
+## v0.0.96 - 2026-12-06 · Agent 接单真实控制面联调 / Live Agent-intake control-plane validation
+
+### Added / 新增
+
+- 记录既有 v2 Agent 接单的真实原生 CLI/API 无代码联调：共享入口创建/回读、运行中相同配置复用、无标签指派、唯一父子任务、单次回包转交、实际执行与独立复核、人类 G4 后完成回传与最终摘要去重；保留原路线、历史映射和旧空 Project。/ Record live native-CLI/API no-code Agent intake: entry creation/read-back, identical running-setup reuse, label-free assignment, unique parent/child, one probe relay, actual execution/independent review, human G4 completion return and final-summary deduplication, preserving routes/history/legacy null Project.
+- 明确缺少任务宿主预检时 blocked、补证核对后恢复的真实门禁行为，以及未覆盖 UI、业务、external、故障恢复和完整隔离的边界。原始证据与真实身份只保存在 Git 忽略的本地记录。/ Document actual blocking for missing task-scoped host preflight and recovery after evidence assessment, with UI/business/external/fault-recovery/full-isolation limitations. Raw evidence and real identities remain in ignored local records.
+
 ## v0.0.95 - 2026-12-06 · Agent 接单默认开启 / Agent intake enabled by default
 
 ### Changed / 变更

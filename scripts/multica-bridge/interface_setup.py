@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import interface_skill
 import intake_agent
+import config_transition
 
 
 OWNED_MARKER = "MULTICA_BRIDGE_INTERFACE_V1"
@@ -186,7 +187,7 @@ def interface_setup(args, path, api=None):
         without_new = {k: v for k, v in value.items() if k not in intake_agent.FIELDS}
         if old_mode != new_mode and api.identity(without_old) == api.identity(without_new):
             state = persisted_state()
-            return (intake_choice is not None and (locked or not api.is_running(api.runtime_path(path)))
+            return (intake_choice is not None and (locked or args.setup_mode=='dry-run' or not api.is_running(api.runtime_path(path)))
                     and all(x.get('phase') == 'synced' for x in (state or {}).get('mappings', {}).values()))
         # An explicit Project addition can upgrade an idle, empty v2 bridge only.
         if previous.get('version') != 2 or previous.get('project_id') or not value.get('project_id'):
@@ -281,13 +282,8 @@ def interface_setup(args, path, api=None):
         state_path = api.runtime_path(path) / 'state.json'
         state = persisted_state()
         if state is not None and state['identity'] != api.identity(value):
-            # Explicit intake transitions preserve completed mappings and all event receipts.
-            # Pending work and running workers were rejected before remote provisioning.
-            api.atomic_json(api.runtime_path(path) / ('config-transition-' + api.uuid.uuid4().hex + '.json'),
-                            dict(config_before=current, state_before=state, config_after=value))
-            state['identity'] = api.identity(value)
-            api.atomic_json(state_path, state)
-        if not path.exists() or api.read_json(path) != value:
+            config_transition.write(api,path,current,value,state)
+        elif not path.exists() or api.read_json(path) != value:
             api.atomic_json(path, value)
     print("Local v2 interface bridge config saved; multica-create-issue installed and bound. "
           "No task or Squad was created; no default workspace was changed.")

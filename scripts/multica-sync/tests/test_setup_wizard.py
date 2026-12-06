@@ -106,7 +106,10 @@ if args[:3] == ['user','profile','get']:
 if args[:3] == ['workspace','member','list']: output([dict(user_id=member,name='Member')]); sys.exit(0)
 if args[:2] == ['squad','list']: output(state.get('squads',[])); sys.exit(0)
 if args[:2] == ['squad','get']:
+    if state.get('failure')=='bridge-route':
+        print('FIXTURE_TOKEN_NEVER_PRINT controlled route failure',file=sys.stderr); sys.exit(7)
     output(next(x for x in state.get('squads',[]) if x['id']==args[2])); sys.exit(0)
+if args[:3] == ['squad','member','list']: output([]); sys.exit(0)
 if args[:2] == ['agent','list']:
     if state.get('failure') == 'late_auth':
         print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> forbidden',file=sys.stderr); sys.exit(3)
@@ -208,6 +211,16 @@ print('fixture bootstrap complete')
 
 
 class LocalSafetyTests(unittest.TestCase):
+    def test_bridge_config_rejects_product_setup_and_apply_outside_migration(self):
+        for argv in (['--apply'],['--mode','start','--apply'],
+                     ['--mode','bridge-config','--repo','product','--apply'],
+                     ['--mode','bridge-config','--project','other'],
+                     ['--mode','bridge-config','--workspace','other'],
+                     ['--mode','bridge-config','--start-daemon']):
+            with self.subTest(argv=argv),self.assertRaises(wizard.SetupError):
+                wizard.validate_args(wizard.parser().parse_args(argv))
+        wizard.validate_args(wizard.parser().parse_args(['--mode','bridge-config','--agent-intake','--apply']))
+
     def test_intake_options_preserve_auto_selection_and_reject_unrelated_modes(self):
         self.assertIsNone(wizard.parser().parse_args([]).agent_intake)
         for argv in (['--mode','status','--agent-intake'], ['--mode','auth','--no-agent-intake'],
@@ -402,6 +415,28 @@ class LocalSafetyTests(unittest.TestCase):
 
 
 class NativeSetupTests(unittest.TestCase):
+    def test_single_task_setup_creates_no_private_interface_and_reuses_configuration(self):
+        result=self.run_setup(*self.base(bridge=True,agent_intake=True))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        path=self.cache/'bridge.local.json';config=json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(config['version'],3)
+        self.assertNotIn('agent_id',config)
+        self.assertIn('intake_agent_id',config)
+        self.assertFalse(any(x[2:4]==['skill','create'] for x in self.calls()))
+        self.reload()
+        self.assertFalse(any(x.get('name')=='BridgeInterface' for x in self.state.get('agents',[])))
+        before=path.read_bytes()
+        result=self.run_setup(*self.base(bridge=True,agent_intake=True))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(path.read_bytes(),before)
+        stamp=path.stat().st_mtime_ns
+        remote=(self.folder/'state.json').read_bytes()
+        result=self.run_setup('--mode','bridge-config','--apply')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn('reused read-only',result.stdout)
+        self.assertEqual(path.stat().st_mtime_ns,stamp)
+        self.assertEqual((self.folder/'state.json').read_bytes(),remote)
+
     @classmethod
     def setUpClass(cls):
         cls.build=tempfile.TemporaryDirectory(prefix='multica-setup-native-')
@@ -423,10 +458,10 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
+        for name in ('setup_wizard.py','bridge_configure.py','single_configure.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         (self.sync/'multica_client.py').write_text('class MulticaError(Exception): pass\ndef runtime_skills_request_id(value): raise AssertionError("Inventory unavailable in offline fixture")\nclass MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
-        for name in ('bridge.py','interface_setup.py','interface_skill.py','intake_agent.py'):
+        for name in ('bridge.py','interface_setup.py','interface_skill.py','intake_agent.py','config_transition.py','task_preflight.py','single_task.py','single_setup.py','single-task-protocol.md'):
             shutil.copyfile(ROOT/'scripts/multica-bridge'/name,self.bridge/name)
         for language in ('zh_CN','en_US'):
             target=self.root/'templates'/language/'agents'; target.mkdir(parents=True)
@@ -637,11 +672,11 @@ class NativeSetupTests(unittest.TestCase):
         self.assertNotIn('OTHER_ACCOUNT_FAKE_TOKEN', text)
         self.assertNotIn('<tool_call>', text)
 
-    def test_interface_failure_names_the_controlled_configuration_step(self):
-        self.state['failure'] = 'interface'; self.save()
+    def test_single_route_failure_names_the_controlled_configuration_step(self):
+        self.state['failure'] = 'bridge-route'; self.save()
         result = self.run_setup(*self.base(bridge=True))
         self.assertEqual(result.returncode, 1)
-        self.assertIn('bridge interface configuration', result.stderr)
+        self.assertIn('single-task bridge configuration', result.stderr)
         self.assertNotIn('<tool_call>', result.stdout+result.stderr)
         self.assertTrue((self.cache/'setup.local.json').exists())
         before=(self.cache/'setup.local.json').read_bytes()
@@ -872,11 +907,12 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(cache['python_path'],str(Path(sys.executable).resolve()))
         self.assertTrue(cache['bridge'])
         config=json.loads((self.cache/'bridge.local.json').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'],2)
+        self.assertEqual(config['version'],3)
         self.assertEqual(config['member_id'],MEMBER)
-        self.reload(); self.assertEqual(len(self.state['agents']),2)
-        owned=next(x for x in self.state['agents'] if x['id']==INTERFACE)
-        self.assertEqual(owned['custom_args'], ['-c', 'sandbox_mode="danger-full-access"', '-c', 'approval_policy="never"'])
+        self.reload(); self.assertEqual(len(self.state['agents']),1)
+        self.assertNotIn('agent_id',config)
+        owned=next(x for x in self.state['agents'] if x['id']==LEADER)
+        self.assertEqual(owned['custom_args'], [])
         boots=[json.loads(x) for x in (self.folder/'bootstrap.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertEqual(len(boots),4)
         for call in boots:
@@ -1343,6 +1379,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(len([x for x in self.calls() if x[2:4]==['agent','create']]),count)
         self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+
         self.assertEqual((self.cache/'bridge.local.json').stat().st_mtime_ns,stamp)
         self.reload()
         self.state['issue']['labels']=[dict(id=LABEL,name='external')]; self.save()
@@ -1364,6 +1401,36 @@ class NativeSetupTests(unittest.TestCase):
         result=self.run_setup('--mode','run','--bridge')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual((self.cache/'bridge.local.json').read_bytes(),before)
+
+    def test_bridge_config_preserves_existing_v3_null_project_and_completed_history(self):
+        result=self.run_setup(*self.base(bridge=True))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        path=self.cache/'bridge.local.json'
+        config=json.loads(path.read_text(encoding='utf-8'));config.pop('project_id',None)
+        path.write_text(json.dumps(config),encoding='utf-8')
+        api=wizard.load_bridge_module(self.root)
+        runtime=api.runtime_path(path)
+        state=api.Bridge(config,runtime,None).state
+        state['mappings'][ISSUE]=dict(mirror_id=LABEL,phase='synced',route='development',scope_digest='a'*64,inbound={},outbound={})
+        api.atomic_json(runtime/'state.json',state)
+        before=path.read_bytes();remote=(self.folder/'state.json').read_bytes()
+        result=self.run_setup('--mode','bridge-config')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual((self.folder/'state.json').read_bytes(),remote)
+        count=len((self.folder/'bootstrap.jsonl').read_text().splitlines())
+        result=self.run_setup('--mode','bridge-config','--apply')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        actual=json.loads(path.read_text(encoding='utf-8'))
+        self.assertNotIn('project_id',actual)
+        self.assertEqual(actual['routes'],config['routes'])
+        self.assertEqual(api.Bridge(actual,runtime,None).state['mappings'],state['mappings'])
+        self.assertEqual(len((self.folder/'bootstrap.jsonl').read_text().splitlines()),count)
+        stamp=path.stat().st_mtime_ns
+        result=self.run_setup('--mode','bridge-config','--apply')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(path.stat().st_mtime_ns,stamp)
+        self.assertIn('reused read-only',result.stdout)
 
     def test_agent_intake_lost_response_recovers_ownership_receipt(self):
         self.state['lose_intake_once']=True; self.save()
@@ -1464,7 +1531,7 @@ class NativeSetupTests(unittest.TestCase):
         args[1]='dry-run'
         result=self.run_setup(*args)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertIn('after run creates both',result.stdout)
+        self.assertIn('after both Squads',result.stdout)
         self.assertEqual((self.repo/'MULTICA.md').read_bytes(),self.product_context)
         self.assertFalse((self.cache/'config.local.json').exists())
         self.assertFalse((self.cache/'setup.local.json').exists())
