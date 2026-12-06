@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.101 - 2026-12-06 · 清理平台技能凭据回退死代码 / Remove duplicate credential fallbacks in platform skills
+
+### Changed / 变更
+
+- 清理 Jenkins `credentials.py` 以及 Jira / Confluence / PRD 发布技能 `credentials.sh` 中重复的环境变量回退和误导性优先级注释，解析行为不变。/ Remove duplicated env-var fallbacks and misleading priority comments in Jenkins `credentials.py` and the Jira / Confluence / PRD-publish `credentials.sh`; resolution behavior is unchanged.
+
 ## v0.0.100 - 2026-12-06 · 清理子任务分流与 v3 个人区镜像接入 / Remove child-task intake and route non-external v3 mirrors through multica-create-issue
 
 ### Removed / 移除
