@@ -63,7 +63,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 初始化完成且尚未关联团队工作区时，Agent 会主动询问是否要将团队区关联到当前个人执行区。选择“现在关联”后，Agent 会发现可用工作区并继续配置桥接；选择“暂不关联”即可结束，以后再继续。已有经核验的关联不会重复询问。这里指工作区之间的任务同步，不是产品仓库之间的关联；确认关联也不会自动启动服务或接入任务。
 
-建队的 `run` 会直接写入目标 Codex Agent 的 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`。新建时随创建请求发送；已有参数为 null / 空数组时补齐；已有非空自定义参数逐项保留。创建 / 补齐后读取 Agent，核对身份、runtime 和完整参数数组，失败即停止；不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。无需额外传 `--agent codex`，该参数仅保留命令兼容。宿主 Codex 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）；已有非空自定义参数在 runtime 不变时逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止；已配置的 v3 桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 初始化成功不代表模型已执行真实业务任务。实际开发前由你确认 **G0 范围**，独立验证和评审后再做 **G4 交付验收**。后台服务和任务接入按需明确请求，初始化默认不会替你启动。
 

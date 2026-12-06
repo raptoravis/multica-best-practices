@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.102 - 2026-12-06 · 支持 Antigravity runtime 设置与已有 Agent 受控切换 / Add Antigravity runtime support and safe runtime switching
+
+### Added / 新增
+
+- `multica-setup.py` / `setup_wizard.py` 新增 `--provider` 参数替代旧 `--agent`（支持 `codex` / `antigravity`，缓存字段同步改为 `provider`）：按 `provider` 筛选或校验所选 runtime，Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）并保留已有非空自定义参数。/ Replace `--agent` with `--provider` (`codex` / `antigravity`, with setup cache field renamed to `provider`) in `multica-setup.py` / `setup_wizard.py`: filter or verify runtimes by `provider`, keep Antigravity default `custom_args` empty (Multica daemon's `antigravity` backend already hardcodes `--dangerously-skip-permissions`), and preserve existing nonempty custom arguments.
+- `agent_args.py`、`multica_client.py` 与 `bootstrap_squad.py` 支持在显式切换目标 runtime 时更新已有目标 Agent 的 `runtime_id` 并回读验证：从 Codex 切到 Antigravity 时自动清理受管的 `CODEX_ARGS`，切回 Codex 时补齐默认参数，遇到非受管自定义参数时拒绝覆盖并阻断。/ Support switching existing target Agents' `runtime_id` with read-back verification in `agent_args.py`, `multica_client.py` and `bootstrap_squad.py` when a different runtime is explicitly selected: clear managed `CODEX_ARGS` when moving from Codex to Antigravity, fill Codex defaults when moving back, and block on unmanaged custom arguments.
+
+### Changed / 变更
+
+- 强化 `.agents/skills/multica-setup/SKILL.md` 与 `references/workflow.en.md`：发现工作区同时存在多个 provider（如 `codex` 与 `antigravity`）且用户未明确指定时，主动在对话中展示名称与 `provider` 让用户选择；同步更新 `references/lifecycle.md`、双语文档与离线回归测试。/ Strengthen `.agents/skills/multica-setup/SKILL.md` and `references/workflow.en.md` to proactively ask the user to choose between available providers (such as `codex` vs `antigravity`) with candidate names and providers when unspecified; align `references/lifecycle.md`, bilingual guides and offline regression tests.
+
 ## v0.0.101 - 2026-12-06 · 清理平台技能凭据回退死代码 / Remove duplicate credential fallbacks in platform skills
 
 ### Changed / 变更

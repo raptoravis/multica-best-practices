@@ -63,11 +63,12 @@ class FakeMultica {
       Print(new { id= mode == "invalid_workspace" ? "invalid" : "11111111-1111-1111-1111-111111111111", slug="test-workspace" });
       return 0;
     }
-    if (!File.Exists(Path.Combine(folder,"bootstrap.json"))) return 11;
     if (argv[0] == "runtime") {
-      Print(new object[] { new {id="codex-runtime",provider="codex"}, new {id="other-runtime",provider="claude"} });
+      if (mode == "no_antigravity") Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"} });
+      else Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"}, new {id="ag-runtime",name="Local Antigravity",provider="antigravity"}, new {id="other-runtime",name="Other",provider="claude"} });
       return 0;
     }
+    if (!File.Exists(Path.Combine(folder,"bootstrap.json"))) return 11;
     if (argv[1] == "list") {
       if (mode == "empty") Print(new object[] {});
       else if (mode == "single" || mode == "interface_only") Print(new object[] { new { id="a",runtime_id="codex-runtime" } });
@@ -115,8 +116,11 @@ if args[0] in ('config','login','auth') or args[:2]==['workspace','switch']:
 if args[0]=='workspace':
     if mode=='no_workspace': sys.exit(7)
     output(dict(id='invalid' if mode=='invalid_workspace' else '11111111-1111-1111-1111-111111111111',slug='test-workspace')); sys.exit(0)
+if args[0]=='runtime':
+    values=[dict(id='codex-runtime',name='Local Codex',provider='codex')]
+    if mode!='no_antigravity': values+=[dict(id='ag-runtime',name='Local Antigravity',provider='antigravity'),dict(id='other-runtime',name='Other',provider='claude')]
+    output(values); sys.exit(0)
 if not (folder/'bootstrap.json').exists(): sys.exit(11)
-if args[0]=='runtime': output([dict(id='codex-runtime',provider='codex'),dict(id='other-runtime',provider='claude')]); sys.exit(0)
 if args[1]=='list':
     ids=[] if mode=='empty' else ['a'] if mode in ('single','interface_only') else ['a','b','c']
     output([dict(id=i,runtime_id='other-runtime' if i=='c' else 'codex-runtime') for i in ids]); sys.exit(0)
@@ -191,7 +195,7 @@ finally:
             self.state_path.write_text(json.dumps(state), encoding="utf-8")
         command = [sys.executable,str(self.folder / "invoke.py"),"--mode",launch_mode,"--cli-path",str(self.cli)]
         if agent is not None:
-            command += ["--agent", agent]
+            command += ["--provider", agent]
         if python_path:
             command += ['--python-path', python_path]
         if runtime:
@@ -218,23 +222,48 @@ finally:
     def test_codex_setup_is_delegated_to_bootstrap_without_workspace_sweep(self):
         result = self.run_launch()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
+        self.assertEqual(self.calls(), [
+            ["workspace", "get", "--output", "json"],
+            ["--workspace-id", WORKSPACE, "runtime", "list", "--output", "json"],
+        ])
         bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
         self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
+        self.assertEqual(bootstrap_args[bootstrap_args.index("--runtime") + 1], "codex-runtime")
         self.assertFalse(self.updates())
         self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
 
-    def test_plain_launch_and_other_agent_reuse_cli_workspace(self):
-        for agent in (None, "claude"):
-            with self.subTest(agent=agent):
-                (self.folder / "calls.jsonl").unlink(missing_ok=True)
-                result = self.run_launch(agent=agent)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
-                bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
-                self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
-                self.assertTrue((self.folder / "bootstrap.json").exists())
-                self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
+    def test_plain_launch_and_antigravity_provider_resolve_runtime(self):
+        (self.folder / "calls.jsonl").unlink(missing_ok=True)
+        result = self.run_launch(agent=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
+        bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
+        self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
+        self.assertNotIn("--runtime", bootstrap_args)
+        self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
+
+        (self.folder / "calls.jsonl").unlink(missing_ok=True)
+        result = self.run_launch(agent="antigravity")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
+        self.assertEqual(bootstrap_args[bootstrap_args.index("--runtime") + 1], "ag-runtime")
+
+        # Mismatched --provider + --runtime stops before bootstrap
+        result = self.run_launch(agent="antigravity", runtime="codex-runtime")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not match --provider", result.stderr)
+        self.assertFalse((self.folder / "bootstrap.json").exists())
+
+        # Missing matching provider stops before bootstrap
+        result = self.run_launch(mode="no_antigravity", agent="antigravity")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No runtime matches the requested --provider", result.stderr)
+        self.assertFalse((self.folder / "bootstrap.json").exists())
+
+        # Unsupported provider is rejected by parser
+        result = self.run_launch(agent="claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.folder / "bootstrap.json").exists())
 
     def test_explicit_python_and_runtime_are_forwarded_without_changing_defaults(self):
         result = self.run_launch(agent=None, python_path=sys.executable, runtime='selected-runtime')

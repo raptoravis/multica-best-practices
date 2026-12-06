@@ -15,9 +15,9 @@ sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
 sys.path.insert(0, str(ROOT / 'scripts/tests'))
 import bootstrap_squad as bootstrap
 import clone_squad
-from agent_args import CODEX_ARGS, verify_or_fill
+from agent_args import CODEX_ARGS, switch_runtime_and_args, verify_or_fill
 from multica_client import MulticaClient, MulticaError
-from onboarding_fixture import Fixture, PRIVATE, RUNTIME, RUNTIMES, TOKEN
+from onboarding_fixture import Fixture, PRIVATE, RUNTIME, RUNTIME2, RUNTIMES, TOKEN
 import sync_skills
 
 
@@ -156,10 +156,101 @@ class ArgumentTests(unittest.TestCase):
                 self.assertTrue(all(x['custom_args'] == CODEX_ARGS for x in fixture.data['agents'].values()))
 
     def test_non_codex_runtime_keeps_empty_arguments(self):
-        with patch.dict(RUNTIMES[0], provider='claude'), Fixture() as fixture:
+        for provider in ('claude', 'antigravity'):
+            with self.subTest(provider=provider), patch.dict(RUNTIMES[0], provider=provider), Fixture() as fixture:
+                result = self.run_bootstrap(fixture)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(all(x['custom_args'] == [] for x in fixture.data['agents'].values()))
+                before = fixture.snapshot()
+                writes = fixture.counts()['writes']
+                self.assertEqual(self.run_bootstrap(fixture).returncode, 0)
+                self.assertEqual(fixture.counts()['writes'], writes)
+                self.assertEqual(fixture.snapshot(), before)
+
+    def test_antigravity_preserves_existing_custom_args_without_switch(self):
+        with patch.dict(RUNTIMES[0], provider='antigravity'), Fixture() as fixture:
+            client = MulticaClient(fixture.url, token=TOKEN)
+            custom = ['--effort', 'high']
+            existing = client.create_agent(PRIVATE, dict(name='Leader', runtime_id=RUNTIME, custom_args=custom))
             result = self.run_bootstrap(fixture)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(all(x['custom_args'] == [] for x in fixture.data['agents'].values()))
+            self.assertEqual(client.get_agent(PRIVATE, existing['id'])['custom_args'], custom)
+            self.assertTrue(all(x['custom_args'] == [] for x in client.list_agents(PRIVATE) if x['name'] != 'Leader'))
+
+    def test_switch_codex_to_antigravity_and_back_clears_managed_args_and_leaves_unrelated_agents(self):
+        with patch.dict(RUNTIMES[1], name='Audit Antigravity', provider='antigravity'), Fixture() as fixture:
+            client = MulticaClient(fixture.url, token=TOKEN)
+            unrelated = client.create_agent(PRIVATE, dict(name='Unrelated', runtime_id=RUNTIME, custom_args=CODEX_ARGS))
+            # Initial setup on Codex
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(all(x['runtime_id'] == RUNTIME and x['custom_args'] == CODEX_ARGS
+                                for x in fixture.data['agents'].values()))
+            # Dry-run switch to Antigravity must not mutate anything
+            before = fixture.snapshot()
+            result = self.run_bootstrap(fixture, '--runtime', RUNTIME2, '--dry-run')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('switch -> ' + RUNTIME2, result.stdout)
+            self.assertEqual(fixture.snapshot(), before)
+            # Execute switch to Antigravity
+            result = self.run_bootstrap(fixture, '--runtime', RUNTIME2)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for agent in fixture.data['agents'].values():
+                if agent['name'] == 'Unrelated':
+                    self.assertEqual(agent['runtime_id'], RUNTIME)
+                    self.assertEqual(agent['custom_args'], CODEX_ARGS)
+                else:
+                    self.assertEqual(agent['runtime_id'], RUNTIME2)
+                    self.assertEqual(agent['custom_args'], [])
+            # Repeat on Antigravity is idempotent
+            writes = fixture.counts()['writes']
+            self.assertEqual(self.run_bootstrap(fixture, '--runtime', RUNTIME2).returncode, 0)
+            self.assertEqual(fixture.counts()['writes'], writes)
+            # Switch back to Codex fills managed CODEX_ARGS again
+            result = self.run_bootstrap(fixture, '--runtime', RUNTIME)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for agent in fixture.data['agents'].values():
+                self.assertEqual(agent['runtime_id'], RUNTIME)
+                self.assertEqual(agent['custom_args'], CODEX_ARGS)
+
+    def test_switch_runtime_blocks_on_unmanaged_custom_args_in_dry_run_and_run(self):
+        with patch.dict(RUNTIMES[1], name='Audit Antigravity', provider='antigravity'), Fixture() as fixture:
+            client = MulticaClient(fixture.url, token=TOKEN)
+            custom = ['-c', 'model="custom-model"']
+            client.create_agent(PRIVATE, dict(name='BackendDev', runtime_id=RUNTIME, custom_args=CODEX_ARGS))
+            client.create_agent(PRIVATE, dict(name='Leader', runtime_id=RUNTIME, custom_args=custom))
+            before_full = fixture.snapshot()
+            before_agents = json.dumps(fixture.data['agents'], sort_keys=True)
+            result = self.run_bootstrap(fixture, '--runtime', RUNTIME2, '--dry-run')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unmanaged custom_args', result.stderr)
+            self.assertEqual(fixture.snapshot(), before_full)
+            result = self.run_bootstrap(fixture, '--runtime', RUNTIME2)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unmanaged custom_args', result.stderr)
+            self.assertEqual(json.dumps(fixture.data['agents'], sort_keys=True), before_agents)
+            self.assertEqual(fixture.data['squads'], {})
+
+    def test_switch_runtime_detects_concurrent_change_and_failed_readback(self):
+        with patch.dict(RUNTIMES[1], name='Audit Antigravity', provider='antigravity'), Fixture() as fixture:
+            client = MulticaClient(fixture.url, token=TOKEN)
+            snapshot = client.create_agent(PRIVATE, dict(name='Leader', runtime_id=RUNTIME, custom_args=CODEX_ARGS))
+            fixture.data['agents'][snapshot['id']]['custom_args'] = ['--concurrent']
+            writes = fixture.counts()['writes']
+            with self.assertRaises(MulticaError):
+                switch_runtime_and_args(client, PRIVATE, snapshot, RUNTIME2, 'codex', 'antigravity', [])
+            self.assertEqual(fixture.counts()['writes'], writes)
+            self.assertEqual(client.get_agent(PRIVATE, snapshot['id'])['runtime_id'], RUNTIME)
+            # Simulate dropped runtime_id update on server
+            fixture.data['agents'][snapshot['id']]['custom_args'] = list(CODEX_ARGS)
+            original = fixture.route
+            def route(method, path, body, scope):
+                if method == 'PUT' and path == '/api/agents/' + snapshot['id']:
+                    body = {k: v for k, v in body.items() if k != 'runtime_id'}
+                return original(method, path, body, scope)
+            fixture.route = route
+            with self.assertRaises(MulticaError):
+                switch_runtime_and_args(client, PRIVATE, snapshot, RUNTIME2, 'codex', 'antigravity', [])
 
     def test_concurrent_or_malformed_arguments_are_never_overwritten(self):
         for changed in (['--preserve-concurrent'], {'invalid': 'SECRET_SENTINEL'}):

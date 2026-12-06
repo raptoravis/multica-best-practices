@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -61,7 +62,7 @@ class Fake {
 '''
 
 FAKE = r'''
-import json, os, pathlib, sys, socket
+import json, os, pathlib, sys, socket, uuid
 folder = pathlib.Path(os.environ['SETUP_FIXTURE'])
 state_path = folder/'state.json'
 state = json.loads(state_path.read_text(encoding='utf-8'))
@@ -97,9 +98,12 @@ if args[:2] == ['workspace', 'get']:
 if args[:2] == ['runtime', 'list']:
     values = [dict(id=runtime,name=state.get('runtime_name','runtime'),workspace_id=private,provider=state.get('provider','claude'),
                    daemon_id=runtime, device_info=socket.gethostname()+' runtime', metadata=dict(launched_by='desktop'))]
+    for extra in state.get('extra_runtimes', []):
+        values.append(dict(extra, workspace_id=private))
     if state.get('failure')=='runtime_duplicate': values.append(dict(id=label_id,name='runtime',workspace_id=private))
     if workspace == team:
-        values=[dict(values[0],id='dddddddd-dddd-dddd-dddd-dddddddddddd',workspace_id=team)]
+        values=[dict(item,id='dddddddd-dddd-dddd-dddd-dddddddddddd' if idx == 0 else str(uuid.UUID(int=900 + idx)),workspace_id=team)
+                for idx, item in enumerate(values)]
     output(values); sys.exit(0)
 if args[:3] == ['user','profile','get']:
     output(dict(id=member if state.get('failure')!='foreign_member' else label_id,username='raptoravis')); sys.exit(0)
@@ -266,7 +270,7 @@ class LocalSafetyTests(unittest.TestCase):
         sync.mkdir(parents=True)
         value = dict(version=1, workspace_id=PRIVATE, team_workspace_id=None, runtime_id=RUNTIME,
                      repos=[str(self.root / 'product')], starter='software-development', bridge=False,
-                     agent=None, language='zh_CN', cli_path=str(Path(sys.executable).resolve()),
+                     provider=None, language='zh_CN', cli_path=str(Path(sys.executable).resolve()),
                      python_path=str(Path(sys.executable).resolve()))
         path = sync / 'setup.local.json'
         path.write_text(json.dumps(value), encoding='utf-8')
@@ -359,7 +363,7 @@ class LocalSafetyTests(unittest.TestCase):
         for parser in (wizard.parser(),wizard.parser('https://public.example.com')):
             args=parser.parse_args([])
             self.assertEqual(args.mode,'dry-run')
-            for name in ('repo','workspace','runtime','team_workspace','starter','language','agent',
+            for name in ('repo','workspace','runtime','team_workspace','starter','language','provider',
                          'cli_path','python_path','api_url','default_api_url','bridge','issue'):
                 self.assertIsNone(getattr(args,name),name)
             self.assertFalse(args.start_daemon)
@@ -574,13 +578,14 @@ class NativeSetupTests(unittest.TestCase):
         self.assertIn('Stop the bridge', result.stderr)
         self.assertEqual((self.folder/'state.json').read_bytes(), before)
 
-    def test_cached_legacy_agent_preference_never_mutates_custom_args_or_config(self):
+    def test_cached_provider_preference_never_mutates_custom_args_or_config(self):
         args = ['-c', 'custom_setting=true']
         self.state['agents'] = [dict(id=LEADER,name='Leader',runtime_id=RUNTIME,workspace_id=PRIVATE,custom_args=args)]
         self.save()
         self.assertEqual(self.run_setup(*self.base()).returncode, 0)
         path = self.cache / 'setup.local.json'
-        cached = json.loads(path.read_text(encoding='utf-8')); cached['agent'] = 'codex'
+        cached = json.loads(path.read_text(encoding='utf-8'))
+        cached['provider'] = 'codex'
         path.write_text(json.dumps(cached), encoding='utf-8')
         daily = self.folder / 'daily-codex-config.toml'
         daily.write_bytes(b'[skills]\nexample-skill=true\n')
@@ -871,17 +876,18 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.stderr,'')
         help_text=' '.join(result.stdout.split())
         for option in ('--mode','--repo','--workspace','--runtime','--team-workspace','--cli-path',
-                       '--python-path','--api-url','--starter','--agent','--language','--bridge',
+                       '--python-path','--api-url','--starter','--provider','--language','--bridge',
                        '--no-bridge','--start-daemon','--start-bridge','--issue','--help'):
             self.assertIn(option,help_text)
         for phrase in ('default dry-run', 'cached repos', 'repeatable', 'Exact name, slug or full UUID',
-                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'Compatibility option',
+                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'codex / antigravity',
                        'cache -> false', 'overriding cached true', 'default false', 'default unset',
-                       'sets and reads back', 'preserves nonempty arguments', 'never sweeps unrelated',
-                       'switches runtimes', 'current sys.executable', 'never the old cached interpreter',
+                       'sets and reads back', 'preserves nonempty unmanaged arguments', 'never sweeps unrelated',
+                       'switches existing target agents', 'current sys.executable', 'never the old cached interpreter',
                        'MULTICA_CLI_PATH -> PATH', 'Windows Desktop', 'https://api.multica.ai',
                        'daemon only', 'both flags start both', '--mode opt-in --issue APP-123',
                        '--repo ../user-web --repo ../user-api', '--mode run --bridge --team-workspace team',
+                       '--provider antigravity',
                        'CI/deployment service identifier', 'user-service', 'N/A: this project has no deployment',
                        'bare N/A is invalid', 'Unknowns may defer', 'never actual credential values',
                        'help reads no local config', '--output-lang'):
@@ -897,7 +903,7 @@ class NativeSetupTests(unittest.TestCase):
         self.state['provider']='codex'; self.save()
         result=self.run_setup('--mode','run','--repo',str(self.repo),'--workspace','private','--runtime',RUNTIME,
                               '--cli-path',str(self.cli),'--python-path',sys.executable,'--bridge','--team-workspace','team',
-                              '--agent','codex',root_entry=True)
+                              '--provider','codex',root_entry=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         before=(self.repo/'MULTICA.md').read_bytes()
         result=self.run_setup('--mode','run',cwd=self.folder)
@@ -946,11 +952,11 @@ class NativeSetupTests(unittest.TestCase):
         self.complete_context(case_repo,'en_US')
         common=['--repo',str(case_repo),'--workspace','PrivateCase','--runtime','RuntimeCase',
                 '--cli-path',str(self.cli),'--python-path',sys.executable]
-        for mode,starter,agent,language,expected_starter,expected_language in (
+        for mode,starter,provider,language,expected_starter,expected_language in (
                 ('run','software-development','codex','en_US','software-development','en_US'),
                 ('dry-run','software-development-reviewed','codex','zh_CN','software-development-reviewed','zh_CN')):
             with self.subTest(language=language):
-                result=self.run_setup(*common,'--mode',mode,'--starter',starter,'--agent',agent,'--language',language,root_entry=True)
+                result=self.run_setup(*common,'--mode',mode,'--starter',starter,'--provider',provider,'--language',language,root_entry=True)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 boots=[json.loads(x) for x in (self.folder/'bootstrap.jsonl').read_text(encoding='utf-8').splitlines()]
                 self.assertEqual([call['argv'][call['argv'].index('--starter')+1] for call in boots[-2:]],
@@ -962,11 +968,101 @@ class NativeSetupTests(unittest.TestCase):
                 self.assertEqual('Installation complete' in result.stdout,mode=='run')
         cache=json.loads((self.cache/'setup.local.json').read_text(encoding='utf-8'))
         self.assertEqual(cache['starter'],'software-development')
-        self.assertEqual(cache['agent'],'codex')
+        self.assertEqual(cache['provider'],'codex')
         self.assertEqual(cache['language'],'en_US')
         self.assertEqual(cache['repos'],[str(case_repo.resolve())])
         self.assertEqual(cache['cli_path'],str(self.cli.resolve()))
         self.assertIn('Local static initialization only',(case_repo/'MULTICA.md').read_text(encoding='utf-8'))
+
+    def test_provider_antigravity_filters_verifies_and_switches_cached_codex_runtime(self):
+        ag_runtime = '33333333-3333-3333-3333-333333333334'
+        self.state.update(
+            provider='codex', runtime_name='Local Codex',
+            extra_runtimes=[dict(id=ag_runtime, name='Local Antigravity', provider='antigravity',
+                                 daemon_id=ag_runtime, device_info=socket.gethostname() + ' agy',
+                                 metadata=dict(launched_by='desktop'))],
+        )
+        self.save()
+        # Start with Codex cached
+        result = self.run_setup('--mode', 'run', '--non-interactive', '--repo', str(self.repo),
+                                '--workspace', 'private', '--provider', 'codex', '--cli-path', str(self.cli),
+                                '--python-path', sys.executable, root_entry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
+        self.assertEqual(cache['runtime_id'], RUNTIME)
+        self.assertEqual(cache['provider'], 'codex')
+        # Switch to Antigravity by --provider antigravity without repeating --runtime
+        result = self.run_setup('--mode', 'run', '--non-interactive', '--provider', 'antigravity',
+                                '--cli-path', str(self.cli), '--python-path', sys.executable, root_entry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
+        self.assertEqual(cache['runtime_id'], ag_runtime)
+        self.assertEqual(cache['provider'], 'antigravity')
+        boots = [json.loads(x) for x in (self.folder / 'bootstrap.jsonl').read_text(encoding='utf-8').splitlines()]
+        for call in boots[-2:]:
+            self.assertEqual(call['argv'][call['argv'].index('--runtime') + 1], ag_runtime)
+        # Mismatched --provider + --runtime stops before writes
+        result = self.run_setup('--mode', 'run', '--non-interactive', '--provider', 'antigravity',
+                                '--runtime', RUNTIME, '--cli-path', str(self.cli),
+                                '--python-path', sys.executable, root_entry=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('does not match --provider', result.stderr)
+        # Missing matching provider stops cleanly
+        self.state['extra_runtimes'] = []
+        self.save()
+        result = self.run_setup('--mode', 'run', '--non-interactive', '--provider', 'antigravity',
+                                '--cli-path', str(self.cli), '--python-path', sys.executable, root_entry=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('No runtime matches the requested --provider', result.stderr)
+
+    def test_provider_antigravity_bridge_creates_empty_args_private_intake_and_matches_shared_runtime(self):
+        self.state.update(
+            provider='antigravity', runtime_name='Local Antigravity',
+            agents=[dict(id=LEADER, name='Leader', runtime_id=RUNTIME, workspace_id=PRIVATE, custom_args=[])],
+        )
+        self.save()
+        result = self.run_setup('--mode', 'run', '--non-interactive', '--repo', str(self.repo),
+                                '--workspace', 'private', '--provider', 'antigravity', '--bridge',
+                                '--team-workspace', 'team', '--cli-path', str(self.cli),
+                                '--python-path', sys.executable, root_entry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.reload()
+        intake = next(x for x in self.state['agents'] if x['name'] == 'PrivateIntake')
+        self.assertEqual(intake['runtime_id'], RUNTIME)
+        self.assertEqual(intake['custom_args'], [])
+        cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
+        self.assertEqual(cache['provider'], 'antigravity')
+        self.assertEqual(cache['runtime_id'], RUNTIME)
+
+    def test_legacy_agent_cache_migrates_to_provider_and_rejects_ambiguous_keys(self):
+        self.state.update(provider='codex', runtime_name='Local Codex')
+        self.save()
+        legacy = dict(
+            version=1, workspace_id=PRIVATE, team_workspace_id=None, runtime_id=RUNTIME,
+            repos=[str(self.repo.resolve())], starter='software-development', bridge=False,
+            agent='codex', language='zh_CN', cli_path=str(self.cli.resolve()),
+            python_path=str(Path(sys.executable).resolve()),
+        )
+        cache_path = self.cache / 'setup.local.json'
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(legacy), encoding='utf-8')
+        # Read-only dry-run accepts legacy agent key without mutating cache
+        before = cache_path.read_bytes()
+        result = self.run_setup('--mode', 'dry-run', '--non-interactive', root_entry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(cache_path.read_bytes(), before)
+        # Run normalizes cache key to provider
+        result = self.run_setup('--mode', 'run', '--non-interactive', root_entry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        updated = json.loads(cache_path.read_text(encoding='utf-8'))
+        self.assertEqual(updated['provider'], 'codex')
+        self.assertNotIn('agent', updated)
+        # Having both agent and provider is rejected without resetting cache
+        updated['agent'] = 'codex'
+        cache_path.write_text(json.dumps(updated), encoding='utf-8')
+        result = self.run_setup('--mode', 'dry-run', '--non-interactive', root_entry=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Invalid setup cache schema', result.stderr)
 
     def test_terminal_run_prompts_without_interactive_flag(self):
         env={key:value for key,value in self.env.items() if key!='MULTICA_API_TOKEN'}

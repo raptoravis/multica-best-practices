@@ -203,6 +203,11 @@ class MulticaClient:
                                 body={"custom_args": list(custom_args)})
         return data
 
+    def update_agent_runtime_and_args(self, workspace: str, agent_id: str, runtime_id: str, custom_args: list):
+        data, _ = self._request("PUT", f"/api/agents/{agent_id}", workspace=workspace,
+                                body={"runtime_id": runtime_id, "custom_args": list(custom_args)})
+        return data
+
     # --- Skills ---
     def list_skills(self, workspace: str):
         data, _ = self._request("GET", "/api/skills", workspace=workspace)

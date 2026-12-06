@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from bootstrap_squad import as_list, resolve_runtime, roles_match
 from multica_client import MulticaClient, MulticaError, utf8_stdio
 from sync_skills import index_skills_by_name
-from agent_args import CODEX_ARGS, arguments, codex_runtime, read_agent, runtime_index, verify_or_fill
+from agent_args import arguments, default_args_for_provider, read_agent, runtime_index, runtime_provider, verify_or_fill
 
 
 @dataclass
@@ -239,7 +239,7 @@ def ensure_target_agents(
             "visibility": "workspace",
             "skill_ids": desired_skill_ids,
         }
-        desired_args = list(CODEX_ARGS) if codex_runtime(runtimes, runtime_id, workspace) else []
+        desired_args = default_args_for_provider(runtime_provider(runtimes, runtime_id, workspace))
         if desired_args:
             body['custom_args'] = desired_args
         if dry_run:

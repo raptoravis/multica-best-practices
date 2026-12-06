@@ -148,9 +148,9 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
-建队的 `run` 会直接写入目标 Codex Agent 的 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`。新建时随创建请求发送；已有参数为 null / 空数组时补齐；已有非空自定义参数逐项保留。创建 / 补齐后读取 Agent，核对身份、runtime 和完整参数数组，失败即停止；不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。无需额外传 `--agent codex`，该参数仅保留命令兼容。宿主 Codex 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 后端已内置 `--dangerously-skip-permissions`）；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime 时自动切换 `runtime_id` 并清理受管 Codex 默认参数，存在非受管自定义参数时停止保护；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不遍历修改无关 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
-启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Codex 参数设置；无需在 `config.local.json` 中重复填写 workspace。
+启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Agent 参数设置；无需在 `config.local.json` 中重复填写 workspace。
 
 三个 Starter 的默认小队名分别为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`。建队仅按当前名称创建或复用；显式清理支持核验旧名称后缀的资源。
 

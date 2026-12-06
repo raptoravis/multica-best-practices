@@ -70,6 +70,8 @@ python scripts/multica-sync/project_setup.py --repo '<PRODUCT_REPO>' --mode dry-
 
 ```sh
 python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --workspace '<WORKSPACE_SELECTOR>' --runtime '<RUNTIME_SELECTOR>'
+# 或按 provider 筛选/校验 runtime（支持 codex / antigravity）
+python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --workspace '<WORKSPACE_SELECTOR>' --provider antigravity
 ```
 
 复用已验证且与本次目标一致的认证、工作区和 runtime；唯一有效候选可自动选择。多个候选只让用户选择有意义的名称，自己映射 selector，不要求用户查 UUID 或编辑 JSON。保留已选 Starter / 语言；新设置默认沿用快速上手的普通开发队与修复队。桥接按用户需求显式选择，不顺带启用后台或接入任务。
@@ -89,13 +91,13 @@ python multica-setup.py --mode discover
 python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 ```
 
-第一条返回工作区候选 JSON；先复用与本次产品一致且已验证的选择，多个合理候选时在对话中让用户选名称。第二条核验所选执行区并返回 runtime 候选（含 provider），再按同样方式决定 runtime；桥接团队区也从候选中选择，须与执行区不同。查询保留同一 API / CLI 参数；不读取 Token 值、不手工拼接带凭据的原生命令。`discover` 不使用旧选择缓存，以免把其他产品的目标当成本次默认；认证不会保存任何目标选择。
+第一条返回工作区候选 JSON；先复用与本次产品一致且已验证的选择，多个合理候选时在对话中让用户选名称。第二条核验所选执行区并返回 runtime 候选（含 `provider`）；**若用户未明确指定 provider / runtime，且发现的 runtime 同时包含多个 provider（如 `codex` 与 `antigravity`）**，即使存在旧配置，也应在对话中展示候选的名称与 `provider`（优先使用宿主提问工具，否则直接提问并等待答复），让用户明确选择使用 **Codex** 还是 **Antigravity**（同一 provider 有多个 runtime 时再选具体名称），不静默替用户选定或悄悄沿用另一 provider。若用户已明确指定 `codex` 或 `antigravity`（含切换已有目标 Agent 的 runtime），直接按该 provider 筛选候选并传入 `--provider codex` / `--provider antigravity`；目标区不存在该 provider 的可用 runtime 时，说明缺口与待完成动作，不静默回退到其他 provider。桥接团队区也从工作区候选中选择，须与执行区不同。查询保留同一 API / CLI 参数；不读取 Token 值、不手工拼接带凭据的原生命令。`discover` 不使用旧选择缓存，以免把其他产品的目标当成本次默认；认证不会保存任何目标选择。
 
-随后由你传入 `--repo` / `--workspace` / `--runtime`（桥接时加 `--bridge --team-workspace`）并使用 `--non-interactive` 执行统一入口，即使工具提供 TTY 也不进入菜单。缺少候选就继续调查或在对话中问必要问题，不能退回让用户运行完整设置。项目事实仍按证据交接流程补齐，未知可保留 `PENDING`。复用入口的安全凭据读取，不打印凭据文件 / 环境变量，不把 Token 放进对话、命令参数、报告或 Git 文件。缺模型授权 / runtime 时说明具体待完成动作，不能用 `--agent codex` 替代 runtime 选择或安装。
+随后由你传入 `--repo` / `--workspace` / `--runtime`（按 provider 筛选或校验时传 `--provider codex` 或 `--provider antigravity`；桥接时加 `--bridge --team-workspace`）并使用 `--non-interactive` 执行统一入口，即使工具提供 TTY 也不进入菜单。缺少候选就继续调查或在对话中问必要问题，不能退回让用户运行完整设置。项目事实仍按证据交接流程补齐，未知可保留 `PENDING`。复用入口的安全凭据读取，不打印凭据文件 / 环境变量，不把 Token 放进对话、命令参数、报告或 Git 文件。缺模型授权 / runtime 时说明具体待完成动作，`--provider codex` / `--provider antigravity` 只按 provider 筛选或校验已有 runtime，不负责安装或授权 runtime。
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接为新建 / 空参数 Codex Agent 设置 `custom_args` 并回读；不需附加 `--agent`，不手工修改无关 Agent。宿主预检仍只读。
+认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常 Codex / Antigravity 配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接按所选 runtime 的 provider 配置目标 Agent 并回读：新建 / 空参数 Codex Agent 写入默认 `custom_args`，Antigravity Agent 保持默认空 `custom_args`（Multica daemon 后端已内置 `--dangerously-skip-permissions`）；已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止，不手工修改无关 Agent；若已配置 v3 桥接，桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接。宿主预检仍只读。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 

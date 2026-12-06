@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from starter_names import STARTER_STEMS, squad_name
+from agent_args import SUPPORTED_PROVIDERS
 import project_setup as project_context
 import runtime_preflight
 from multica_client import MulticaClient
@@ -412,10 +413,22 @@ class Wizard:
         if self.cache_bytes is None and self.legacy_cache_bytes is None:
             return {}
         data = read_object(source)
-        keys = {'version', 'workspace_id', 'team_workspace_id', 'runtime_id', 'repos', 'starter',
-                'bridge', 'agent', 'language', 'cli_path', 'python_path'}
-        if (set(data) - {'project_id', 'repo_urls', 'agent_intake', 'intake_runtime_id'} != keys or type(data['version']) is not int or data['version'] != 1
-                or type(data['bridge']) is not bool or data['agent'] not in (None, 'codex')
+        optional_keys = {'project_id', 'repo_urls', 'agent_intake', 'intake_runtime_id'}
+        base_keys = {'version', 'workspace_id', 'team_workspace_id', 'runtime_id', 'repos', 'starter',
+                     'bridge', 'language', 'cli_path', 'python_path'}
+        has_provider = 'provider' in data
+        has_legacy_agent = 'agent' in data
+        if has_provider == has_legacy_agent:
+            raise SetupError('Invalid setup cache schema; existing selections were not reset.')
+        if has_legacy_agent:
+            if data['agent'] not in (None, 'codex'):
+                raise SetupError('Invalid setup cache schema; existing selections were not reset.')
+            data = dict(data)
+            data['provider'] = data.pop('agent')
+        keys = base_keys | {'provider'}
+        if (set(data) - optional_keys != keys
+                or type(data['version']) is not int or data['version'] != 1
+                or type(data['bridge']) is not bool or data['provider'] not in (None,) + SUPPORTED_PROVIDERS
                 or data['starter'] not in ('software-development', 'software-development-reviewed')
                 or data['language'] not in ('zh_CN', 'en_US') or not isinstance(data['repos'], list)
                 or not data['repos'] or any(not printable(x) or not Path(x).is_absolute() for x in data['repos'])
@@ -792,7 +805,7 @@ class Wizard:
         """Resume the same setup intent without optional-argument notation."""
         command = ['python', 'multica-setup.py', '--mode', 'run']
         for name in ('repo', 'workspace', 'runtime', 'team_workspace', 'starter',
-                     'agent', 'language', 'cli_path', 'python_path', 'api_url', 'project', 'repo_url'):
+                     'provider', 'language', 'cli_path', 'python_path', 'api_url', 'project', 'repo_url'):
             value = getattr(self.args, name)
             for item in value if isinstance(value, list) else [value]:
                 if item is not None:
@@ -931,7 +944,8 @@ class Wizard:
             raise SetupError('TeamWorkspace requires --bridge or a saved bridge choice.')
         starter = args.starter or cached.get('starter', 'software-development')
         language = args.language or cached.get('language', 'zh_CN')
-        agent = args.agent or cached.get('agent')
+        cached_provider = cached.get('provider')
+        provider = args.provider or cached_provider
         repos = args.repo or cached.get('repos', [])
         if not repos and interactive:
             self.console.say('请选择要生成或补全 MULTICA.md 的已有产品仓库目录。',
@@ -1022,9 +1036,31 @@ class Wizard:
             raise SetupError('Selected workspace read-back mismatch; no setup writes started.')
         runtimes = records(self.cli.call(workspace, ['runtime', 'list']))
         runtimes = [x for x in runtimes if not x.get('archived_at') and x.get('workspace_id') in (None, workspace)]
-        runtime_record = select(runtimes, args.runtime if args.runtime is not None else cached.get('runtime_id'),
-                                'Runtime', interactive, self.used_tokens, args.mode == 'dry-run', console=self.console)
+        if args.provider is not None:
+            if args.runtime is not None:
+                runtime_record = select(runtimes, args.runtime, 'Runtime', interactive, self.used_tokens,
+                                        args.mode == 'dry-run', console=self.console)
+                if runtime_record.get('provider') != args.provider:
+                    raise SetupError('Selected runtime provider does not match --provider.')
+            else:
+                matching = [x for x in runtimes if x.get('provider') == args.provider]
+                if not matching:
+                    raise SetupError('No runtime matches the requested --provider.')
+                cached_runtime = cached.get('runtime_id')
+                selector = cached_runtime if any(x.get('id') == cached_runtime for x in matching) else None
+                runtime_record = select(matching, selector, 'Runtime', interactive, self.used_tokens,
+                                        args.mode == 'dry-run', console=self.console)
+        else:
+            runtime_record = select(runtimes, args.runtime if args.runtime is not None else cached.get('runtime_id'),
+                                    'Runtime', interactive, self.used_tokens, args.mode == 'dry-run', console=self.console)
         runtime = uid(runtime_record['id'])
+        if args.provider is not None:
+            provider = args.provider
+        else:
+            selected_provider = runtime_record.get('provider')
+            if args.runtime is not None or cached_provider is None:
+                provider = (cached_provider if cached_provider == selected_provider
+                            else selected_provider if selected_provider in SUPPORTED_PROVIDERS else None)
         team = None
         api, old_config = (self.bridge_config() if bridge else (None, None))
         if old_config and args.agent_intake is None and 'agent_intake' not in cached:
@@ -1053,8 +1089,9 @@ class Wizard:
                 import importlib
                 intake = importlib.import_module('intake_agent')
                 intake.name_for(profile, member, api)
+                cached_intake_runtime = cached.get('intake_runtime_id') if cached.get('runtime_id') == runtime else None
                 intake_runtime = intake.runtime(self.cli, team, runtime_record,
-                    args.intake_runtime or cached.get('intake_runtime_id'), api)['id']
+                    args.intake_runtime or cached_intake_runtime, api)['id']
         self.env['MULTICA_WORKSPACE_ID'] = workspace
         bootstrap = read_object(self.sync / 'squad-bootstrap.example.json')
         names = {key: squad_name(bootstrap['squad'].get('name'), key) for key in (starter, 'bug-fix')}
@@ -1112,7 +1149,7 @@ class Wizard:
             # bootstrap can update any existing Squad or Agent.
             run_child(interface_command + ['--setup-mode', 'dry-run'], env=self.env, timeout=600, operation='bridge interface preflight')
         state = dict(version=1, workspace_id=workspace, team_workspace_id=team, runtime_id=runtime,
-                     repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, agent=agent,
+                     repos=list(dict.fromkeys(resolved)), starter=starter, bridge=bridge, provider=provider,
                      language=language, cli_path=cli_path, python_path=self.python)
         state['agent_intake'] = intake_preference
         if agent_intake:
@@ -1173,8 +1210,8 @@ class Wizard:
             command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
                        '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime]
             # Kept for command compatibility; bootstrap owns scoped argument setup.
-            if args.agent:
-                command += ['--agent', args.agent]
+            if args.provider:
+                command += ['--provider', args.provider]
             run_child(command, env=self.env, timeout=600, operation='Starter preview' if mode == 'dry-run' else 'Starter bootstrap')
             # The launcher consumes the workspace env; verify that same selected target afterwards.
             record = self.cli.call(workspace, ['workspace', 'get', workspace])
@@ -1256,6 +1293,7 @@ def parser(default_api_url=None, output_lang='chs'):
         '  python multica-setup.py --mode auth',
         '  python multica-setup.py --mode discover --workspace private',
         '  python multica-setup.py --mode run --non-interactive --repo ../product --workspace private --runtime Codex',
+        '  python multica-setup.py --mode run --non-interactive --repo ../product --workspace private --provider antigravity',
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
@@ -1292,7 +1330,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--api-url', metavar='URL', help=t('默认顺序：--api-url -> MULTICA_API_URL -> config.local.json base_url -> 入口回退：', 'Fallback: --api-url -> MULTICA_API_URL -> config.local.json base_url -> entry fallback: ') + (default_api_url or t('未设置，须显式提供。', 'unset; must be supplied.')) + t(' 仅接受无用户凭据、query 或 fragment 的 http(s) URL。', ' Only http(s) URLs without userinfo, query or fragment.'))
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
     result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('开发队默认缓存 -> software-development；reviewed 增加独立 Reviewer。始终同时安装 bug-fix 修复队。', 'Development Squad: cache -> software-development; reviewed adds dedicated Reviewers. Always installs the bug-fix Squad too.'))
-    result.add_argument('--agent', choices=('codex',), help=t('兼容选项，无需额外指定。建队自动为目标 Codex Agent 写入 custom_args 并回读；保留已有非空参数，不遍历其他 Agent，不切换 runtime。', 'Compatibility option; no longer required. Bootstrap sets and reads back target Codex custom_args automatically, preserves nonempty arguments and never sweeps unrelated Agents or switches runtimes.'))
+    result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t('按 provider（codex / antigravity）筛选或校验 runtime；建队为新建 / 空参数 Codex Agent 写入默认 custom_args，Antigravity 默认保持空 custom_args，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并回读，保留非受管自定义参数，不遍历无关 Agent。', 'Filter or verify the runtime by provider (codex / antigravity). Bootstrap sets and reads back target Codex custom_args, keeps Antigravity default custom_args empty, switches existing target Agents to the selected runtime while clearing managed Codex defaults, preserves nonempty unmanaged arguments and never sweeps unrelated Agents.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
     group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v3 单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure v3 single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))
@@ -1320,7 +1358,7 @@ def parser(default_api_url=None, output_lang='chs'):
 def validate_args(args):
     if args.mode=='bridge-config':
         if any((args.cleanup,args.cleancache,args.yes,args.repo,args.workspace,args.runtime,args.team_workspace,
-                args.starter,args.agent,args.bridge is not None,args.issue,args.start_daemon,args.start_bridge,
+                args.starter,args.provider,args.bridge is not None,args.issue,args.start_daemon,args.start_bridge,
                 args.project,args.repo_url)):
             raise SetupError('Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.')
         if args.intake_runtime and args.agent_intake is False:
@@ -1343,7 +1381,7 @@ def validate_args(args):
         raise SetupError('--project requires setup dry-run/run without cleanup or task flags.')
     if args.mode in ('auth', 'discover'):
         if any((args.cleanup, args.cleancache, args.yes, args.repo, args.runtime, args.team_workspace,
-                args.starter, args.agent, args.language, args.bridge is not None, args.issue,
+                args.starter, args.provider, args.language, args.bridge is not None, args.issue,
                 args.start_daemon, args.start_bridge, args.python_path, args.non_interactive,
                 args.mode == 'auth' and args.workspace)):
             raise SetupError('Auth/discover accept connection options only; discover also accepts --workspace.')
@@ -1352,7 +1390,7 @@ def validate_args(args):
         raise SetupError('--non-interactive requires setup dry-run/run without cleanup.')
     if args.cleanup or args.cleancache:
         if (args.mode not in ('dry-run', 'run') or any((args.repo, args.team_workspace, args.runtime,
-                args.starter, args.agent, args.language, args.bridge is not None, args.issue,
+                args.starter, args.provider, args.language, args.bridge is not None, args.issue,
                 args.start_daemon, args.start_bridge, args.python_path))):
             raise SetupError('Cleanup accepts dry-run/run and connection selectors only; omit setup/lifecycle flags.')
         if not args.cleanup and any((args.workspace, args.cli_path, args.api_url)):
@@ -1363,7 +1401,7 @@ def validate_args(args):
     if args.yes:
         raise SetupError('--yes requires cleanup with --mode run.')
     setup_flags = any((args.repo, args.workspace, args.team_workspace, args.runtime, args.starter,
-                       args.agent, args.language, args.bridge is not None))
+                       args.provider, args.language, args.bridge is not None))
     if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
         raise SetupError('Lifecycle/opt-in modes reject setup flags; run setup separately.')
     if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge)):

@@ -145,6 +145,8 @@ ERRORS = {
     'Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.': 'bridge-config 仅接受现有接单及连接选项，不接受产品仓库、路线或 Project 选择参数。',
     'Bridge-config requires an existing v3 bridge; run initial setup first.': 'bridge-config 需要现有 v3 桥接；请先完成初次设置。',
     'Finish pending bridge mappings before changing bridge-config; no resources changed.': '请先完成未处理的桥接映射，再修改接单配置；尚未修改资源。',
+    'Selected runtime provider does not match --provider.': '所选运行时的 provider 与 --provider 不匹配；请更换 --runtime 或调整 --provider。',
+    'No runtime matches the requested --provider.': '当前工作区没有匹配所选 --provider 的可用运行时；请先准备并授权对应 runtime。',
 }
 
 ERRORS.update({

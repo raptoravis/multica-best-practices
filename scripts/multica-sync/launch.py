@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap a Starter with scoped, verified Codex custom_args defaults."""
+"""Bootstrap a Starter with scoped, verified runtime and custom_args defaults."""
 import sys
 
 if __name__ == '__main__':
@@ -19,6 +19,8 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_state
+
+SUPPORTED_PROVIDERS = ('codex', 'antigravity')
 
 
 class LaunchError(Exception):
@@ -98,11 +100,33 @@ def launch(args):
         raise LaunchError('No valid selected workspace; run scripts/multica-login.py --workspace <slug> first.') from None
     workspace = selected
     print('Workspace: ' + workspace)
+    runtime = args.runtime
+    if args.provider:
+        runtimes = call(['runtime', 'list', '--output', 'json'])
+        if not isinstance(runtimes, list) or any(not isinstance(x, dict) for x in runtimes):
+            raise LaunchError('Malformed runtime inventory; raw output suppressed.')
+        active = [x for x in runtimes if not x.get('archived_at') and x.get('workspace_id') in (None, workspace)]
+        if runtime:
+            matches = [x for x in active if x.get('id') == runtime or x.get('name') == runtime]
+            if len(matches) != 1:
+                raise LaunchError('Selected --runtime was not uniquely found in the workspace.')
+            if matches[0].get('provider') != args.provider:
+                raise LaunchError('Selected runtime provider does not match --provider.')
+            runtime = matches[0].get('id')
+        else:
+            matches = [x for x in active if x.get('provider') == args.provider]
+            if not matches:
+                raise LaunchError('No runtime matches the requested --provider.')
+            if len(matches) > 1:
+                raise LaunchError('Multiple runtimes match --provider; specify --runtime.')
+            runtime = matches[0].get('id')
+        if not isinstance(runtime, str) or not runtime:
+            raise LaunchError('Matched runtime is missing a valid id.')
     command = [args.python_path or sys.executable, '-B', HERE / 'bootstrap_squad.py',
                '--config', HERE / 'squad-bootstrap.example.json', '--workspace', workspace,
                '--starter', args.starter]
-    if args.runtime:
-        command += ['--runtime', args.runtime]
+    if runtime:
+        command += ['--runtime', runtime]
     if args.mode == 'dry-run':
         command.append('--dry-run')
     child(command, env)
@@ -113,7 +137,8 @@ def main(argv=None):
     parser.add_argument('--mode', choices=('dry-run', 'run'), default='dry-run')
     parser.add_argument('--starter', choices=('software-development', 'software-development-reviewed', 'bug-fix'),
                         default='software-development')
-    for key in ('agent', 'cli-path', 'python-path', 'runtime'):
+    parser.add_argument('--provider', choices=SUPPORTED_PROVIDERS)
+    for key in ('cli-path', 'python-path', 'runtime'):
         parser.add_argument('--' + key)
     try:
         launch(parser.parse_args(argv))

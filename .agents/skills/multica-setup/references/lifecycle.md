@@ -46,9 +46,9 @@ Workspace association here means cross-workspace bridging, not the `MULTICA.md` 
 | 原生 CLI profile 登录 / Saved native CLI-profile login | 当前原生 daemon 启动所需的已保存登录 / Saved login required by the current native daemon | API / profile 必须匹配；环境凭据不能替代 / Matching API/profile; environment credentials are not a substitute |
 | 模型 runtime 授权 / Model runtime authorization | 选中 runtime 的模型账号授权 / Model account authorization for the selected runtime | 目标工作区可见性、监视范围与真实执行记录 / Target workspace visibility, watch scope and actual execution records |
 
-只处理当前缺失的一项；不要因原生 daemon 未登录而要求用户重建双队、重填产品上下文或重置初始化 API Token。原生登录会保存 Multica CLI profile，不能把它当只读预检自动执行；保留 Codex 配置。
+只处理当前缺失的一项；不要因原生 daemon 未登录而要求用户重建双队、重填产品上下文或重置初始化 API Token。原生登录会保存 Multica CLI profile，不能把它当只读预检自动执行；保留日常 Codex / Antigravity 配置。
 
-Address only the missing prerequisite. Native daemon login failure does not require recreating Squads, repeating product context or resetting setup API credentials. Native login saves the Multica CLI profile, so do not perform it automatically as read-only preflight; preserve Codex configuration.
+Address only the missing prerequisite. Native daemon login failure does not require recreating Squads, repeating product context or resetting setup API credentials. Native login saves the Multica CLI profile, so do not perform it automatically as read-only preflight; preserve daily Codex/Antigravity configuration.
 
 ## 按已有 runtime 选择启动方式 / Choose startup for the existing runtime
 

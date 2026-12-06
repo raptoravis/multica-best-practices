@@ -46,7 +46,16 @@ from repo_paths import agents_dir, resolve_template_file
 from sync_agents import extract_instructions
 from sync_skills import build_payload, collect_skill_dirs, index_skills_by_name
 from starter_names import DEVELOPMENT_STEMS, STARTER_NAMES, STARTER_STEMS, squad_name
-from agent_args import CODEX_ARGS, arguments, codex_runtime, read_agent, runtime_index, verify_or_fill
+from agent_args import (
+    arguments,
+    default_args_for_provider,
+    managed_args_for_transition,
+    read_agent,
+    runtime_index,
+    runtime_provider,
+    switch_runtime_and_args,
+    verify_or_fill,
+)
 import local_state
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -276,6 +285,7 @@ def ensure_agents(
     runtime_id: str,
     dry_run: bool,
     only: set[str] | None,
+    explicit_runtime: bool = False,
 ) -> dict[str, str]:
     """Create/update agents. Returns stem -> agent id."""
     defaults = config.get("defaults") or {}
@@ -292,13 +302,33 @@ def ensure_agents(
         if missing:
             raise MulticaError('BLOCKED: unresolved required skills: ' + ', '.join(sorted(missing)))
     runtimes = runtime_index(client, workspace)
+    snapshots: dict[str, dict] = {}
+    for spec in specs:
+        stem = spec["stem"]
+        name = spec.get("name") or stem
+        if not (AGENTS_DIR / f"{stem}.md").is_file():
+            raise MulticaError(f'BLOCKED: required Agent template missing: {stem}')
+        if name in existing:
+            snapshot = read_agent(client, workspace, existing[name]["id"], name)
+            snapshots[name] = snapshot
+            current_runtime = snapshot.get('runtime_id')
+            target_runtime = spec.get('runtime_id') or (runtime_id if explicit_runtime and runtime_id else current_runtime)
+            if target_runtime != current_runtime:
+                new_provider = runtime_provider(runtimes, target_runtime, workspace)
+                old_provider = runtime_provider(runtimes, current_runtime, workspace) if current_runtime in runtimes else None
+                configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
+                desired_args = configured_args if configured_args else default_args_for_provider(new_provider)
+                managed_args_for_transition(snapshot['custom_args'], old_provider, new_provider, desired_args)
+            else:
+                runtime_provider(runtimes, current_runtime, workspace)
+        else:
+            target_runtime = spec.get("runtime_id") or runtime_id
+            runtime_provider(runtimes, target_runtime, workspace)
 
     for spec in specs:
         stem = spec["stem"]
         name = spec.get("name") or stem
         template_path = AGENTS_DIR / f"{stem}.md"
-        if not template_path.is_file():
-            raise MulticaError(f'BLOCKED: required Agent template missing: {stem}')
 
         try:
             instructions = read_instructions(template_path)
@@ -309,22 +339,52 @@ def ensure_agents(
 
         if name in existing:
             agent_id = existing[name]["id"]
-            snapshot = read_agent(client, workspace, agent_id, name)
-            is_codex = codex_runtime(runtimes, snapshot.get('runtime_id'), workspace)
-            if dry_run:
-                print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
-                print(f"[DRY-RUN] custom_args {name}: " + ('preserve existing' if arguments(snapshot['custom_args'])
-                      else 'fill Codex defaults' if is_codex else 'preserve non-Codex arguments'))
+            snapshot = snapshots[name]
+            current_runtime = snapshot.get('runtime_id')
+            target_runtime = spec.get('runtime_id') or (runtime_id if explicit_runtime and runtime_id else current_runtime)
+            switching = target_runtime != current_runtime
+            if switching:
+                new_provider = runtime_provider(runtimes, target_runtime, workspace)
+                old_provider = runtime_provider(runtimes, current_runtime, workspace) if current_runtime in runtimes else None
+                configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
+                desired_args = configured_args if configured_args else default_args_for_provider(new_provider)
+                wanted_args = managed_args_for_transition(snapshot['custom_args'], old_provider, new_provider, desired_args)
+                if dry_run:
+                    print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
+                    print(f"[DRY-RUN] runtime {name}: switch -> {target_runtime} ({new_provider})")
+                    print(f"[DRY-RUN] custom_args {name}: " + (
+                        f'fill {new_provider} defaults' if wanted_args
+                        else 'clear managed Codex defaults' if arguments(snapshot['custom_args'])
+                        else f'keep empty {new_provider} defaults'))
+                else:
+                    try:
+                        changed = snapshot.get('instructions') != instructions
+                        if changed:
+                            client.update_agent_instructions(workspace, agent_id, instructions)
+                        switch_runtime_and_args(
+                            client, workspace, snapshot, target_runtime, old_provider, new_provider, desired_args,
+                        )
+                        print(f"[VERIFIED] runtime/custom_args {name}: switched to {new_provider} and read-back verified")
+                        print(f"[UPDATE] agent {name} ({agent_id})")
+                    except MulticaError as e:
+                        raise MulticaError(f"agent {name}: {e}") from e
             else:
-                try:
-                    changed = snapshot.get('instructions') != instructions
-                    if changed:
-                        client.update_agent_instructions(workspace, agent_id, instructions)
-                    verify_or_fill(client, workspace, snapshot, CODEX_ARGS if is_codex else None)
-                    print(f"[VERIFIED] custom_args {name}: read-back verified; existing nonempty arguments preserved")
-                    print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id})")
-                except MulticaError as e:
-                    raise MulticaError(f"agent {name}: {e}") from e
+                provider = runtime_provider(runtimes, current_runtime, workspace)
+                desired_args = default_args_for_provider(provider)
+                if dry_run:
+                    print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
+                    print(f"[DRY-RUN] custom_args {name}: " + ('preserve existing' if arguments(snapshot['custom_args'])
+                          else 'fill Codex defaults' if provider == 'codex' else f'preserve {provider} arguments'))
+                else:
+                    try:
+                        changed = snapshot.get('instructions') != instructions
+                        if changed:
+                            client.update_agent_instructions(workspace, agent_id, instructions)
+                        verify_or_fill(client, workspace, snapshot, desired_args if desired_args else None)
+                        print(f"[VERIFIED] custom_args {name}: read-back verified; existing nonempty arguments preserved")
+                        print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id})")
+                    except MulticaError as e:
+                        raise MulticaError(f"agent {name}: {e}") from e
         else:
             body = {
                 "name": name,
@@ -335,11 +395,12 @@ def ensure_agents(
                 "visibility": spec.get("visibility", defaults.get("visibility", "workspace")),
                 "skill_ids": desired,
             }
-            is_codex = codex_runtime(runtimes, body['runtime_id'], workspace)
+            provider = runtime_provider(runtimes, body['runtime_id'], workspace)
+            default_args = default_args_for_provider(provider)
             desired_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
-            if not desired_args and is_codex:
-                desired_args = list(CODEX_ARGS)
-            if desired_args or is_codex:
+            if not desired_args and default_args:
+                desired_args = list(default_args)
+            if desired_args or provider == 'codex':
                 body['custom_args'] = desired_args
             if dry_run:
                 print(
@@ -624,7 +685,10 @@ def _bootstrap() -> int:
         print(f"[WARN] {e}")
 
     # 3. Agents
-    agent_ids = ensure_agents(client, workspace, config, skill_ids, runtime_id, args.dry_run, only)
+    agent_ids = ensure_agents(
+        client, workspace, config, skill_ids, runtime_id, args.dry_run, only,
+        explicit_runtime=bool(args.runtime),
+    )
 
     # 4. Squad
     try:
