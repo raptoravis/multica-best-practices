@@ -132,8 +132,8 @@ def target(cli, data, cached, base_name=None, bridge_path=None):
         plan.update(bridge_path=bridge_path, bridge_config=config)
     validate_target(cli, plan)
     marker = '<!-- multica-create-issue:' + data['request_id'] + ' -->'
-    gate = ('G0: 待人类确认范围；本次仅创建并分配，不启动模型。' if data['language'] == 'zh_CN'
-            else 'G0: human scope approval pending; creation and assignment only, no model start.')
+    gate = ('G0: 默认确认（仅遇高风险改动、范围冲突或关键信息缺失时请人类确认）；本次仅创建并分配，不启动模型。' if data['language'] == 'zh_CN'
+            else 'G0: default-approved (human confirmation only for high-risk changes, scope conflicts or missing essential input); creation and assignment only, no model start.')
     plan['body'] = data['description'].rstrip() + '\n\n' + gate + '\n\n' + marker + '\n'
     plan['marker'] = marker
     return plan
@@ -201,7 +201,7 @@ def execute(cli, plan, state, save, mode, enroll=None):
         current = issue(cli, plan, matches[0]['id']) if matches else None
     report = {'request_id': plan['request_id'], 'workspace_id': plan['workspace_id'],
               'squad_id': plan['squad_id'], 'squad_name': plan['squad_name'],
-              'model_started': False, 'g0': 'PENDING', 'created': False, 'assigned': False,
+              'model_started': False, 'g0': 'DEFAULT_APPROVED_UNLESS_HIGH_RISK', 'created': False, 'assigned': False,
               'delivery': plan['delivery']}
     if current:
         report.update(issue_id=current['id'], identifier=current.get('identifier'), status=current['status'])

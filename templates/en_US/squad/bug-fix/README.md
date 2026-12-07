@@ -2,7 +2,7 @@
 
 **Optional external implementation (experimental)**: add `external` (member intake retains `hand-off`; Agent intake adds `external` before assignment), copy requirements externally and wait blocked. Authorized human completion is G4 without required PR/commit hash or another acceptance reply; all other work stays external. Internal stages are `SKIPPED_EXTERNAL`; unselected tasks retain defaults below. See the [manual handoff protocol](../../skills/leader/multica-verification/references/external-implementation.md); live validation is pending.
 
-> **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. G0/G4 remain human decisions. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
+> **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or acceptance uncertainty. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
 
 > The minimal squad combination: **bug fixes don't go through the Architect.**
 > Reuses the Agents under [`../../agents/`](../../agents/) (Leader / FrontendDev / BackendDev / Tester / Reviewer); only the orchestration changes.
@@ -17,15 +17,15 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter bug-fix` from the repository root to preview the 5-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, human G0/G4 and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty) and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
 Default squad name: `BugfixSquad`.
 
 ```text
-Bug Issue → human G0 → implementer (reproduce / root cause / fix / self-test)
-          → Leader independent verification → in_review → human G4 acceptance → Done
+Bug Issue → G0 default-approved (human only for high risk / conflict / missing input) → implementer (reproduce / root cause / fix / self-test)
+          → Leader independent verification → push branch & open PR → G4 (auto-pass when objectively confirmed; human only for high risk / uncertainty) → Done
 ```
 
 Default to the Leader and necessary implementers. Tester fills verification gaps; Reviewer is enabled for required risks, never merely because roles exist. Reusable independent evidence must match this revision / scope / environment and be checked by the Leader. Author-only self-tests or evidence gaps require independent reruns.
@@ -72,7 +72,7 @@ Alternatively, describe the failure, reproduction and expected behavior to exper
 
 ## Important reminder
 
-Keep short notes and log references in the current Issue, full logs in attachments / agreed repo locations. Ordinary bugs need no new contracts or multi-phase reports. Humans confirm G0/G4; cite applicable prior G0 approval.
+Keep short notes and log references in the current Issue, full logs in attachments / agreed repo locations. Ordinary bugs need no new contracts or multi-phase reports. G0 is default-approved, human only for high risk / scope conflict / missing input; G4 auto-passes after independent verification when objectively confirmed with no high risk (human only for high risk or acceptance uncertainty); cite applicable prior G0 approval.
 
 Fix tasks are especially prone to "skipping verification to ship fast." CI, regression tests, and human approval must stay in the engineering system — don't rely on agent self-discipline.
 

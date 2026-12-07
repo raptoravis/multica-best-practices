@@ -28,9 +28,9 @@ See the [manual handoff guide](single-task-bridge.md) for actions, responsibilit
 
 ## Default development / fix short flow
 
-software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → push non-protected branch & open PR/MR → in_review → human G4 acceptance & merge confirmation → Done. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact. Code-changing internal tasks must never push directly to protected branches or auto-merge without authorization, and must never be marked Done while changes remain local-only without a pushed branch/PR.
+software-development and bug-fix default to G0 default-approved (pause for human G0 only for real high-risk changes, scope conflicts or missing essential input) → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → push non-protected branch & open PR/MR → G4 (auto-pass when objectively verified with no real high risk; in_review human G4 only for real high risk or acceptance uncertainty) → Done. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact. Code-changing internal tasks must never push directly to protected branches or auto-merge without authorization, and must never be marked Done while changes remain local-only without a pushed branch/PR.
 
-Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign G0/G4.
+Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign an escalated human G0 or G4.
 
 Independently check trustworthy same-revision, scope and environment CI / non-producer execution evidence; rerun gaps without repeating covered checks. Recheck only affected work after changes, retaining revision-based reasons for unaffected evidence. Short notes stay in the current Issue; reference full logs. Enable G2.5 / deployed T3 only for deployment acceptance; missing environments cannot be replaced by mocks.
 
@@ -41,7 +41,7 @@ The two-layer loops, work-package table and full diagrams below apply to explici
 | Layer | What it answers | Where |
 | --- | --- | --- |
 | **Method layer** | Deliverables and risk decide the **work packages**; governance rules decide review and human gates | §1–§8 |
-| **Reviewed Starter config layer** | Every enabled **standard deliverable** defaults to two layers (generic verification + dedicated Reviewer); DevOps is the **exception** (Leader verification only); G0 / G4 are **human**; failures escalate after **3** | §0.1, §4, Appendix A |
+| **Reviewed Starter config layer** | Every enabled **standard deliverable** defaults to two layers (generic verification + dedicated Reviewer); DevOps is the **exception** (Leader verification only); G0 and G4 auto-pass when objectively confirmed (**human** only for real high risk or uncertainty); failures escalate after **3** | §0.1, §4, Appendix A |
 
 **The point of this document:** correct the misconception that "every producing role must appear in sequence" — **not** to remove the quality gates the Starter already configures.
 
@@ -52,7 +52,8 @@ See the default short flow above. The following sections describe reviewed inter
 ```text
 ● Enabled standard deliverable → Leader multica-verification → dedicated multica-review-*
   (DevOps has no Reviewer layer)
-● G0 / G4 → human confirmation (agents cannot sign for humans)
+● G0 → default-approved; human confirmation only for real high-risk changes, scope conflicts or missing essential input
+● G4 → auto-pass after independent PASS when objectively confirmed with no real high risk; human confirmation only for real high risk or acceptance uncertainty
 ● Generic-verification FAIL and professional-review FAIL → counted separately,
   sharing a limit of 3 → escalate to a human
 ● Trimming roles ≠ trimming gates: not enabling Designer skips the UI work package;
@@ -102,7 +103,7 @@ flowchart TB
   ISSUE(["Issue"]) --> L0["🎯 @Leader<br/>read Issue · fill work-package table §6<br/>mark Required / N/A"]
 
   L0 --> G0W["Work package: scope ready"]
-  G0W --> G0H["👤 G0 human confirmation<br/>AC · Owner · risk · deploy branch"]
+  G0W --> G0H["G0 default-approved (👤 human only for high risk / conflict / missing input)<br/>AC · Owner · risk · deploy branch"]
 
   G0H --> L1["Leader dispatches Required only<br/>(multiple packages may run in parallel)"]
 
@@ -141,7 +142,7 @@ flowchart TB
   SKIP3 --> MERGE
 
   MERGE --> LEND["Leader confirms evidence covers the ACs"]
-  LEND --> G4H["👤 G4 human acceptance · Done"]
+  LEND --> G4H["👤 G4 auto-pass / human for high risk · Done"]
 
   classDef leader fill:#d1ecf1,stroke:#0c5460,stroke-width:2px
   classDef human fill:#fff3cd,stroke:#856404
@@ -283,7 +284,7 @@ sequenceDiagram
 
 | Gate | Exists when | Release condition | Skippable / lightweight |
 | --- | --- | --- | --- |
-| **G0 scope** | Every task | Scope, ACs, Owner, work-package table are clear | Never skipped; can be very light |
+| **G0 scope** | Every task | Scope, ACs, Owner, work-package table are clear | Never skipped; default-approved, human only for high risk / conflict / missing input |
 | **G1 solution** | PRD / technical / UI deliverables are needed | **Required** solution evidence passes both layers | Packages with no new solution are marked N/A |
 | **G2 implementation** | There is an implementation change | Affected implementation + necessary cases are Ready | Doc-only tasks have no implementation |
 | **G2.5 environment** | Post-deployment verification is needed | **Reachable environment + version identifier** | N/A when deployment verification is not needed |

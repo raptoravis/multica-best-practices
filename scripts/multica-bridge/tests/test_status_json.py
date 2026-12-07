@@ -110,7 +110,8 @@ class StatusFixture:
         self.config_path.write_text(json.dumps(self.config), encoding="utf-8")
 
     def state(self, phases=PHASES):
-        keys = {k: v for k, v in self.config.items() if k not in ("poll_seconds", "timeout_seconds", "cli_path")}
+        keys = {k: v for k, v in self.config.items()
+                if k not in ("poll_seconds", "timeout_seconds", "cli_path", "runtime_id", "intake_runtime_id")}
         digest = hashlib.sha256(json.dumps(keys, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         mappings = {}
         for n, phase in enumerate(phases):
@@ -279,7 +280,7 @@ class StatusContract(StatusFixture):
 
     def test_changed_routing_identity_fails_without_false_zero(self):
         self.save_state(self.state())
-        for field in ("team_workspace_id", "private_workspace_id", "member_id", "private_intake_agent_id", "runtime_id", "label"):
+        for field in ("team_workspace_id", "private_workspace_id", "member_id", "private_intake_agent_id", "label"):
             with self.subTest(field=field):
                 original = self.config[field]
                 self.config[field] = "FAKE-ONLY-changed-label" if field == "label" else FAKE_IDS[39]

@@ -22,13 +22,14 @@ def configure(args, path, api):
            for key, actor in actors.items()):
         raise api.BridgeError('Fixed Leader identity is invalid.')
     leader = actors['development']
+    current = api.config_load(path) if path.exists() else None
     runtime_id = api.uid(args.runtime or leader.get('runtime_id'))
     if runtime_id != leader.get('runtime_id'):
-        raise api.BridgeError('Selected runtime differs from the fixed development Leader; no retargeting performed.')
+        if not (args.setup_mode == 'dry-run' and current and leader.get('runtime_id') == current.get('runtime_id')):
+            raise api.BridgeError('Selected runtime differs from the fixed development Leader; no retargeting performed.')
     runtime = api.select_record(cli.call(private, ['runtime', 'list']), runtime_id, 'id')
     if runtime.get('workspace_id') != private or runtime.get('archived_at'):
         raise api.BridgeError('Invalid execution runtime.')
-    current = api.config_load(path) if path.exists() else None
     enabled = args.agent_intake if args.agent_intake is not None else bool(current.get('intake_agent_id')) if current else True
     if getattr(args, 'intake_runtime', None) and not enabled:
         raise api.BridgeError('--intake-runtime requires Agent intake enabled.')
@@ -40,37 +41,42 @@ def configure(args, path, api):
         value['project_id'] = api.uid(project)
     private_name = getattr(args, 'private_intake_name', private_intake.DEFAULT_NAME)
     private_selector = getattr(args, 'private_intake_agent', None) or (current or {}).get('private_intake_agent_id')
-    private_plan = private_intake.prepare(cli, value, runtime, args.language, private_name, private_selector, api)
+    private_plan = private_intake.prepare(cli, value, runtime, args.language, private_name, private_selector, api,
+                                          current_runtime_id=(current or {}).get('runtime_id'),
+                                          allow_any_runtime=not bool(current))
     if private_plan['existing']:
         value['private_intake_agent_id'] = private_plan['existing']['id']
     api.config_validate(dict(value, private_intake_agent_id=value.get('private_intake_agent_id') or str(uuid.UUID(int=1))))
     plan = None
     record = expected = None
     if enabled:
-        plan = intake_agent.prepare(cli, value, runtime, args.language,
-                                    args.intake_runtime or (current or {}).get('intake_runtime_id'), api)
+        intake_selector = args.intake_runtime or ((current or {}).get('intake_runtime_id')
+                                                  if (current or {}).get('runtime_id') == runtime_id else None)
+        plan = intake_agent.prepare(cli, value, runtime, args.language, intake_selector, api)
         plan['allow_replace_stale'] = not bool(current)
+        if current and current.get('intake_runtime_id'):
+            plan['current_runtime_id'] = current['intake_runtime_id']
         value['intake_runtime_id'] = plan['runtime_id']
         if plan['existing']:
             existing_record = cli.call(team, ['agent', 'get', plan['existing']['id']])
             expected = intake_agent.instructions(args.language, value, api)
             if current:
                 value['intake_agent_id'] = plan['existing']['id']
-                record = intake_agent.validate(existing_record, value, api)
+                switching = (current.get('intake_runtime_id')
+                             and current['intake_runtime_id'] != plan['runtime_id']
+                             and existing_record.get('runtime_id') == current['intake_runtime_id'])
+                check_config = dict(value, intake_runtime_id=current['intake_runtime_id']) if switching else value
+                record = intake_agent.validate(existing_record, check_config, api)
                 if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
                     raise api.BridgeError('Existing intake Agent has another binding; explicit owner reconciliation required.')
             else:
                 if not intake_agent.is_owned_intake(existing_record, value):
                     raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
                 if not existing_record.get('archived_at'):
-                    try:
-                        candidate = dict(value, intake_agent_id=existing_record['id'])
-                        intake_agent.validate(existing_record, candidate, api)
-                        if existing_record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] == expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
-                            value['intake_agent_id'] = existing_record['id']
-                            record = existing_record
-                    except api.BridgeError:
-                        pass
+                    if not intake_agent.can_update_in_place(existing_record, value):
+                        raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
+                    value['intake_agent_id'] = existing_record['id']
+                    record = existing_record
     if project:
         item = cli.call(private, ['project', 'get', project])
         if item.get('id') != project or item.get('workspace_id') != private or item.get('archived_at'):

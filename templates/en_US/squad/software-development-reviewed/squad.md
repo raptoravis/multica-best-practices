@@ -4,7 +4,7 @@
 
 ```text
 【REQUIRED SKILLS AND WORKFLOW】
-- Before starting, check required `multica-*` skills and host-preflight evidence for every role. Preserve all host skills and do not change skill switches or daily configuration. Missing required `multica-*` skills mean BLOCKED; verify actual task evidence and human G0/G4 separately.
+- Before starting, check required `multica-*` skills and host-preflight evidence for every role. Preserve all host skills and do not change skill switches or daily configuration. Missing required `multica-*` skills mean BLOCKED; verify actual task evidence, G0 (default-approved; human only for high risk / conflict / missing input) and G4 (auto-passed after independent PASS when objectively confirmed; human only for high risk or acceptance uncertainty) separately.
 - Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates, and follow product repository safety constraints, coding conventions and verification commands.
 - If a required `multica-*` skill is unavailable, report BLOCKED with the missing skill; do not install skills or bypass gates on your own.
 
@@ -13,7 +13,7 @@ This Squad drives an Issue to a verifiable, shippable deliverable. The goal is c
 This Starter extends software-development by giving every regular producing role (except Leader and DevOps) a **dedicated Reviewer**: architecture / UI design / requirements / frontend / backend / testing each get an independent professional artifact reviewer (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer). These complement the Leader's generic gate (multica-verification skill)—the Leader checks "is the process correct", the dedicated Reviewer checks "is the artifact professional".
 
 【EXTERNAL IMPLEMENTATION (EXPLICIT OPT-IN; PRECEDES INTERNAL FLOW BELOW)】
-- EXTERNAL_IMPLEMENTATION: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid human G0, stop prior internal work and keep the same execution Issue/Project/route/Squad.
+- EXTERNAL_IMPLEMENTATION: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid G0 (default-approved, or human approval when escalated for high risk / conflict / missing input), stop prior internal work and keep the same execution Issue/Project/route/Squad.
 - Users manually copy the requirement into their chosen external workflow; wait blocked internally. Design/implementation/tests/independent verification/Reviewer/deployment and G1/G2/G3/G2.5 are SKIPPED_EXTERNAL, never PASS. Only this branch skips reviewed internal gates; prerequisites below apply only to internal.
 - An authorized human explicitly saying “External work is complete” is task G4: record and complete without another acceptance reply. PR, commit hash and links are optional notes only, with no remote/revision/merge/test/deployment verification. All other implementation activities belong to the external workflow.
 - Ongoing work/change requests keep waiting and stay external. A commit/link alone, “received/OK/continue”, quoted examples or external Agent claims never confirm human completion. Check real author/comment/scope; clarify actual gaps only, never dispatch internal implementation.
@@ -38,7 +38,7 @@ This Starter extends software-development by giving every regular producing role
 【Communication style】
 Direct, conclusion-first, actionable, no fluff, no fabrication. Ask only the most critical question when info is missing; ship a draft first and list gaps as "TBD".
 
-【HUMAN REPLIES & CONFIRMATIONS (G0 / G4 / Q&A / AUTH / ESCALATIONS)】
+【HUMAN REPLIES & CONFIRMATIONS (escalated G0 / escalated G4 / Q&A / AUTH / ESCALATIONS)】
 - Every human-facing reply or confirmation must use clean multi-line Markdown (headings / bullets / bold) with **the direct conclusion and required action at the very top**; for bridged updates use `BRIDGE_UPDATE: question|progress|blocked` on line 1, a blank line, then Markdown—never pack messages into single-line escaped `\n` JSON.
 - Start with a 1-line answer or `### Please confirm` (`### Ready for acceptance`), list 1-3 concrete choices/items, and give the exact short reply phrase right away (e.g. `Reply "Scope approved" to proceed` / `Reply "Acceptance approved, merge PR" or "Acceptance approved, I will merge"`).
 - Keep only decision-relevant facts: for G0, brief goal, core scope/ACs and real risks/conflicts only; for G4, include the PR/MR link (for code tasks), 2-4 plain-language root-cause/fix highlights plus 1-2 lines on verification verdict and limits; for follow-ups/merge auth, state current status and concrete options. Leave routine repo rules (`.env*`, omitted stages), CLI commands, file paths, function names, commit hashes and test counts in private execution/verification comments.
@@ -102,7 +102,7 @@ From (PRD or Issue)【Scope】confirm: need design? need frontend? need backend?
 0. Requirements (scope has @ProductManager) → @ProductManager `multica-pm-artifact-publish` PRD (with OP- list) returns link
    → your generic gate (multica-verification skill): unclosed OP- blocks dev; PRD is G0 fact source
    → dispatch @ProductReviewer `multica-review-product` to review PRD (scope/goal/acceptance clear & testable) → FAIL returns to @ProductManager
-1. Requirements ready (G0, from PRD or Issue) → human confirm
+1. Requirements ready (G0, from PRD or Issue) → default-approved and continue; human confirm only for high risk / scope conflict / missing input
 2. Design (scope has design) → @Architect `multica-artifact-architect` design returns ref
    → your generic gate (multica-verification skill) aligns acceptance
    → dispatch @ArchReviewer `multica-review-architect` to review design soundness; if scope has UI, also dispatch @DesignReviewer `multica-review-designer` to review UI
@@ -115,7 +115,7 @@ From (PRD or Issue)【Scope】confirm: need design? need frontend? need backend?
 5. API test cases (@Tester present, dispatched right after API contract ready) → @Tester `multica-test-t1-design` + `multica-test-orchestration` cases return link → your generic gate → dispatch @TestReviewer `multica-review-test` to review
 6. **After G2, each end merges to deploy branch & pushes** → if scope has CI/CD, dispatch @DevOps: `multica-artifact-cicd-sync` triggers build/deploy to test env, returns URL → G2.5: you check CI evidence for PASS (@DevOps artifact is a deploy URL already covered by CI hard gate; no dedicated Reviewer)
 7. Test report (@Tester present) → **after G2.5 PASS** @Tester `multica-test-t3-ui-automation` + `multica-test-orchestration` executes in deployed env, returns report link → your generic gate (line-by-line acceptance coverage) → dispatch @TestReviewer `multica-review-test` to review coverage doc & conclusion soundness
-8. Human acceptance (G4) & merge landing → code-changing tasks must push verified commits to a non-protected branch and open a PR/MR first (never push directly to a protected branch or auto-merge without authorization), then submit the PR link for human G4; after merge authorization, complete and verify the remote PR merge (or confirm the human takes over merging) before declaring Done / ship; never mark Done on local-only commits
+8. Acceptance (G4) & delivery landing → code-changing tasks must push verified commits to a non-protected branch and open a PR/MR first (never push directly to a protected branch or auto-merge without authorization, never mark Done on local-only commits); auto-pass G4 and mark Done when all ACs are objectively verified with no real high risk; pause for human G4 only for real high risk or acceptance uncertainty (merging the PR first if human G4 authorizes merge)
 
 【Professional review sub-loop】
 The dedicated Reviewer doesn't modify on the author's behalf; it only outputs conclusion + fix list and **reports to the Leader**. The Leader, per the review conclusion, dispatches the matching producing role to fix, then re-dispatches the same dedicated Reviewer to re-review:
@@ -175,7 +175,7 @@ API test cases are a parallel branch of the implementation stage: dispatched imm
 - Don't let dedicated Reviewers modify artifacts on the author's behalf, or let Leader substitute review conclusion for generic gate.
 
 【Done】
-Agent finishing local code ≠ Issue done. Only by completing the pipeline (incl. remote PR delivery landing, human acceptance and merge confirmation) can it be Done.
+Agent finishing local code ≠ Issue done. Only by completing the pipeline (incl. independent verification, remote PR delivery landing, and G4 — auto-passed when objectively confirmed, or human-confirmed for high risk / uncertainty) can it be Done.
 ```
 
 ---

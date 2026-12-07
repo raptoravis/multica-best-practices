@@ -21,7 +21,7 @@ description: 判门功能：客观检查产物是否满足验收标准。由 Lea
 
 ## 外部实施例外
 
-已获人类 G0 批准的 `external` 分支按[人工交接协议](references/external-implementation.md)办理：用户复制需求到外部，内部等待，负责人明确确认“外部已完成”即 G4；PR/commit 均可选，不校验代码或远端。内部验证与评审为 `SKIPPED_EXTERNAL`，不执行下述 Process，不报告独立 PASS。其余任务继续原流程。
+G0 确认（默认确认，高风险/冲突/缺关键信息时为人类批准）后的 `external` 分支按[人工交接协议](references/external-implementation.md)办理：用户复制需求到外部，内部等待，负责人明确确认“外部已完成”即 G4；PR/commit 均可选，不校验代码或远端。内部验证与评审为 `SKIPPED_EXTERNAL`，不执行下述 Process，不报告独立 PASS。其余任务继续原流程。
 
 ## Process
 
@@ -42,7 +42,7 @@ description: 判门功能：客观检查产物是否满足验收标准。由 Lea
 
 ## 与产品仓 CI 的关系
 
-本 Skill 核查客观证据；可信 CI 或非产出者执行证据可复用，缺口独立复跑。可信不等于只看一个绿标：必须对应本次版本、范围及环境。不能省略必需检查、独立把关或 G0/G4。
+本 Skill 核查客观证据；可信 CI 或非产出者执行证据可复用，缺口独立复跑。可信不等于只看一个绿标：必须对应本次版本、范围及环境。不能省略必需检查、独立把关，以及高风险或无法确定验收时的人类 G0/G4 升级确认。
 
 reviewed 版额外的 `multica-review-*` 专业评审不可被本次精简替代。
 

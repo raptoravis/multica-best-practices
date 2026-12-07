@@ -70,7 +70,8 @@ def validate_config(value, api):
 
 
 def identity(config):
-    return digest({k: v for k, v in config.items() if k not in ('poll_seconds', 'timeout_seconds', 'cli_path')})
+    return digest({k: v for k, v in config.items()
+                   if k not in ('poll_seconds', 'timeout_seconds', 'cli_path', 'runtime_id', 'intake_runtime_id')})
 
 
 def marker(config, source_id):
@@ -178,7 +179,7 @@ class SingleBridge:
         self.cli.check_version(self.config['team_workspace_id'])
         self.validate()
 
-    def validate(self):
+    def validate(self, allowed_runtimes=(), allowed_intake_runtimes=()):
         c = self.config
         private = c['private_workspace_id']
         for workspace in (c['team_workspace_id'], private):
@@ -192,8 +193,9 @@ class SingleBridge:
         profile = self.cli.call(c['team_workspace_id'], ['user', 'profile', 'get'])
         if profile.get('id') != c['member_id']:
             raise self.api.BridgeError('Authenticated member differs from the fixed bridge owner.')
-        private_actor = private_intake.validate(self.cli, c, self.api)
+        private_actor = private_intake.validate(self.cli, c, self.api, allowed_runtimes=allowed_runtimes)
         self.names.append(private_actor.get('name'))
+        valid_runtimes = {c['runtime_id']} | set(allowed_runtimes or ())
         for route, pinned in c['routes'].items():
             squad = self.api.squad_record(self.cli.call(private, ['squad', 'get', pinned['squad_id']]), private, pinned['squad_id'])
             if squad['leader_id'] != pinned['leader_id']:
@@ -201,7 +203,7 @@ class SingleBridge:
             actor = self.cli.call(private, ['agent', 'get', pinned['leader_id']])
             if actor.get('id') != pinned['leader_id'] or actor.get('workspace_id') != private or actor.get('archived_at'):
                 raise self.api.BridgeError('Invalid fixed Leader.')
-            if route == 'development' and actor.get('runtime_id') != c['runtime_id']:
+            if route == 'development' and actor.get('runtime_id') not in valid_runtimes:
                 raise self.api.BridgeError('Fixed development runtime changed; writes held.')
             self.names.extend([squad.get('name'), actor.get('name')])
             members = self.cli.call(private, ['squad', 'member', 'list', pinned['squad_id']])
@@ -213,7 +215,7 @@ class SingleBridge:
         if c.get('intake_agent_id'):
             import intake_agent
             intake_record = self.cli.call(c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']])
-            intake_agent.validate(intake_record, c, self.api)
+            intake_agent.validate(intake_record, c, self.api, allowed_runtimes=allowed_intake_runtimes)
             if intake_record['instructions'] not in {intake_agent.instructions(lang, c, self.api) for lang in ('zh_CN', 'en_US')}:
                 raise self.api.BridgeError('Shared intake Agent instructions/binding changed; writes held.')
 
@@ -340,47 +342,63 @@ class SingleBridge:
         if not isinstance(receipt, dict):
             raise self.api.BridgeError('Completion held: delivery receipt must be a JSON object.')
         external = receipt.get('mode') == 'external'
-        required = {'mode', 'g0_ref', 'g4_ref', 'ready_ref'} | (set() if external else {'verified_ref', 'producer_ref'})
-        if set(receipt) != required or receipt['mode'] not in ('internal', 'external'):
+        if receipt.get('mode') not in ('internal', 'external'):
+            raise self.api.BridgeError('Completion held: invalid delivery gate references.')
+        if external:
+            required = {'mode', 'g0_ref', 'g4_ref', 'ready_ref'}
+            human_g4 = True
+        else:
+            auto_keys = {'mode', 'g0_ref', 'producer_ref', 'verified_ref'}
+            human_keys = auto_keys | {'ready_ref', 'g4_ref'}
+            if set(receipt) == auto_keys:
+                required, human_g4 = auto_keys, False
+            elif set(receipt) == human_keys:
+                required, human_g4 = human_keys, True
+            else:
+                raise self.api.BridgeError('Completion held: invalid delivery gate references.')
+        if set(receipt) != required:
             raise self.api.BridgeError('Completion held: invalid delivery gate references.')
         try:
             for key in required - {'mode'}:
                 receipt[key] = self.api.uid(receipt[key])
         except self.api.BridgeError:
-            raise self.api.BridgeError('Completion held: valid human G0/G4 and evidence UUID references are required.') from None
+            raise self.api.BridgeError('Completion held: valid G0/G4 and evidence UUID references are required.') from None
         if external != bool(e.get('external')):
             raise self.api.BridgeError('Completion held: execution mode differs from the explicit external opt-in.')
-        original = self.get(self.config['team_workspace_id'], source)
+        # Default G0 auto-approval references the source UUID; explicit human G0 (for high risk / scope conflict / missing input) is also accepted.
+        default_g0 = receipt['g0_ref'] == source
         g0 = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g0_ref']), None)
         private_g0 = by_id.get(receipt['g0_ref'], {})
-        if not ((receipt['g0_ref'] == source and original.get('creator_type') == 'member'
-                 and original.get('creator_id') == self.config['member_id'] and scope_approved(original.get('description')))
-                or g0 and scope_approved(g0['source_text']) or private_g0.get('author_type') == 'member'
-                and private_g0.get('author_id') == self.config['member_id'] and scope_approved(private_g0.get('content'))):
-            raise self.api.BridgeError('Completion held: actual human G0 scope approval is required.')
-        ready = by_id.get(receipt['ready_ref'])
-        ready_event = e['outbound'].get(receipt['ready_ref'], {})
-        if (not ready or ready.get('author_id') != leader or ready_event.get('kind') != 'question' or not ready_event.get('returned_id')):
-            raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
-        forwarded = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g4_ref']), None)
-        private_g4 = by_id.get(receipt['g4_ref'], {})
-        direct = (private_g4.get('author_type') == 'member' and private_g4.get('author_id') == self.config['member_id']
-                  and accepted(private_g4.get('content', ''), external) and not forwarded)
-        if not direct and (not forwarded or not accepted(forwarded['source_text'], external)):
-            raise self.api.BridgeError('Completion held: explicit human G4 is required.')
-        approval = private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None)
-        if not approval:
-            raise self.api.BridgeError('Completion held: original human acceptance is missing.')
+        if not (default_g0 or (g0 and scope_approved(g0['source_text']))
+                or (private_g0.get('author_type') == 'member'
+                    and private_g0.get('author_id') == self.config['member_id']
+                    and scope_approved(private_g0.get('content')))):
+            raise self.api.BridgeError('Completion held: valid G0 reference (source UUID or actual human G0 approval) is required.')
         human_rows = [x for x in public + comments if x.get('author_type') == 'member' and x.get('author_id') == self.config['member_id']
                       and not self.api.is_note(x.get('content', '')) and not x.get('content', '').startswith('Authorized source member reply')]
         # Exclude bridge-authored private forwards, whose author is also the configured transport member.
         transported = {x.get('returned_id') for x in e['inbound'].values()} | {e.get('mode_change', {}).get('returned_id')}
         human_rows = [x for x in human_rows if x['id'] not in transported]
-        if any(self.order(x) > self.order(approval) for x in human_rows):
-            raise self.api.BridgeError('Completion held: a newer member reply requires renewed acceptance.')
-        posted = ready if direct else next((x for x in public if x['id'] == ready_event['returned_id']), None)
-        if not posted or self.order(approval) <= self.order(posted):
-            raise self.api.BridgeError('Completion held: G4 predates delivered evidence.')
+        ready, approval = None, None
+        if human_g4:
+            ready = by_id.get(receipt['ready_ref'])
+            ready_event = e['outbound'].get(receipt['ready_ref'], {})
+            if (not ready or ready.get('author_id') != leader or ready_event.get('kind') != 'question' or not ready_event.get('returned_id')):
+                raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
+            forwarded = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g4_ref']), None)
+            private_g4 = by_id.get(receipt['g4_ref'], {})
+            direct = (private_g4.get('author_type') == 'member' and private_g4.get('author_id') == self.config['member_id']
+                      and accepted(private_g4.get('content', ''), external) and not forwarded)
+            if not direct and (not forwarded or not accepted(forwarded['source_text'], external)):
+                raise self.api.BridgeError('Completion held: explicit human G4 is required.')
+            approval = private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None)
+            if not approval:
+                raise self.api.BridgeError('Completion held: original human acceptance is missing.')
+            if any(self.order(x) > self.order(approval) for x in human_rows):
+                raise self.api.BridgeError('Completion held: a newer member reply requires renewed acceptance.')
+            posted = ready if direct else next((x for x in public if x['id'] == ready_event['returned_id']), None)
+            if not posted or self.order(approval) <= self.order(posted):
+                raise self.api.BridgeError('Completion held: G4 predates delivered evidence.')
         if not external:
             verified = by_id.get(receipt['verified_ref'])
             producer = by_id.get(receipt['producer_ref'])
@@ -388,8 +406,10 @@ class SingleBridge:
                     or not re.match(r'^BRIDGE_VERIFIED:\s+PASS(?:\s|[，。:;（(：；—-]|$)', verified.get('content', '')) or not producer
                     or producer.get('author_type') != 'agent' or producer.get('author_id') == leader
                     or producer.get('author_id') not in self.pool[e['route']] or self.order(producer) >= self.order(verified)
-                    or self.order(verified) > self.order(ready)):
+                    or (ready is not None and self.order(verified) > self.order(ready))):
                 raise self.api.BridgeError('Completion held: independent verification and producer evidence are required.')
+            if not human_g4 and self.order(result) <= self.order(verified):
+                raise self.api.BridgeError('Completion held: final result predates independent verification.')
         else:
             try:
                 execution = json.loads((task.get('metadata') or {}).get('external_execution', ''))
@@ -403,8 +423,12 @@ class SingleBridge:
         latest = max((self.order({'id': x['returned_id'], 'created_at': x['sent_at']}) for x in e['inbound'].values() if x.get('returned_id')), default=None)
         if latest and self.order(result) <= latest:
             raise self.api.BridgeError('Completion held: a fresh final result must follow the latest member reply.')
-        if self.order(result) <= self.order(approval):
+        latest_direct = max((self.order(x) for x in human_rows if x['id'] in by_id), default=None)
+        if latest_direct and self.order(result) <= latest_direct:
+            raise self.api.BridgeError('Completion held: a fresh final result must follow the latest member reply.')
+        if approval is not None and self.order(result) <= self.order(approval):
             raise self.api.BridgeError('Completion held: final result predates human acceptance.')
+        return human_g4
 
     def _binding(self, source, route):
         hint = (source.get('metadata') or {}).get('bridge_route_hint')
@@ -569,11 +593,13 @@ class SingleBridge:
             if not finals:
                 continue
             result = max(finals, key=self.order)
-            self.gates(source_id, e, task, comments, public, result)
+            human_g4 = self.gates(source_id, e, task, comments, public, result)
             text = result['content'][len('BRIDGE_RESULT:'):].strip()
             if not self.safe(text, task):
                 raise self.api.BridgeError('Unsafe final result held.')
-            body = public_body('Bridge completion summary (verification and human acceptance recorded):\n\n' + text)
+            header = ('Bridge completion summary (verification and human acceptance recorded):\n\n' if human_g4
+                      else 'Bridge completion summary (independent verification passed):\n\n')
+            body = public_body(header + text)
             if 'final' not in e or e['final']['origin_id'] != result['id']:
                 e['final'] = {'origin_id': result['id'], 'body': body}
                 e['phase'] = 'result_pending'
@@ -595,4 +621,5 @@ class SingleBridge:
             self.cli.call(team, ['issue', 'status', source_id, 'done', '--no-start'])
             e['phase'] = 'synced'
             self.save()
-            print('Single execution and shared source completed after independent verification and human G4.')
+            print('Single execution and shared source completed after independent verification and human G4.' if human_g4
+                  else 'Single execution and shared source completed after independent verification (auto-G4).')

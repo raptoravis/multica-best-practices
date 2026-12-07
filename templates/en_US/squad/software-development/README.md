@@ -2,7 +2,7 @@
 
 **Optional external implementation (experimental)**: add `external` (member intake retains `hand-off`; Agent intake adds `external` before assignment), copy requirements externally and wait blocked. Authorized human completion is G4 without required PR/commit hash or another acceptance reply; all other work stays external. Internal stages are `SKIPPED_EXTERNAL`; unselected tasks retain defaults below. See the [manual handoff protocol](../../skills/leader/multica-verification/references/external-implementation.md); live validation is pending.
 
-> **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. G0/G4 remain human decisions. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
+> **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or acceptance uncertainty. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
 
 > An out-of-the-box Multica squad for regular software feature development.
 > **Copy → Paste → Run**, up and running in 5 minutes.
@@ -17,7 +17,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter software-development` from the repository root to preview the 9-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, human G0/G4 and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty) and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
@@ -31,8 +31,8 @@ Add by risk: PM / Architect / Designer / Tester / Reviewer / DevOps
 ## Workflow
 
 ```text
-Issue → human G0 → minimum implementers (brief plan + implementation + self-test)
-      → Leader independent verification → in_review → human G4 acceptance → Done
+Issue → G0 default-approved (human only for high risk / conflict / missing input) → minimum implementers (brief plan + implementation + self-test)
+      → Leader independent verification → push branch & open PR → G4 (auto-pass when objectively confirmed; human only for high risk / uncertainty) → Done
 ```
 
 Dispatch only implementers needed for this change. A created role need not appear on every task. Complete plan, implementation and tests in one assignment without gating every intermediate note. G2 implementation and G3 acceptance evidence may converge in the same independent verification pass.
@@ -41,7 +41,7 @@ Dispatch only implementers needed for this change. A created role need not appea
 
 | Required item | Content | Owner |
 | --- | --- | --- |
-| G0 | Goal, scope, non-goals, ACs, Owner, verification and risk; cite applicable prior approval | Human confirms, Leader records |
+| G0 | Goal, scope, non-goals, ACs, Owner, verification and risk; cite applicable prior approval | Default-approved, Leader records; human confirms only for high risk / scope conflict / missing input |
 | Implementation delivery | Code and relevant tests, changed files, brief plan, per-AC results, revision and log references | Responsible implementers |
 | Independent verification | Inspect diff; check trustworthy same-revision / scope / environment CI or non-producer evidence; independently rerun gaps | Leader (`multica-verification`) |
 | G4 | Accept after reviewing evidence; agents cannot sign or automatically declare Done / ship | Human |

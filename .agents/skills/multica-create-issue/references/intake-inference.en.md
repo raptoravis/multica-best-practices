@@ -26,7 +26,7 @@ Do not invent full-host isolation proofs, global zero-change audits or new platf
 
 Ask one most consequential business question only when remaining ambiguity changes behavior, delivery scope, routing, permissions, irreversible actions or acceptance. Supply a recommended default and its reason. Do not request a whole form of type, scope, solution, reproduction and acceptance. State the known goal and available read-only work while awaiting decisions. BLOCKED requires an actual decision blocking the next step, a missing required skill or unavailable permission.
 
-Inference and dispatch never approve G0/G4. Todo, labels and completed template fields are not human implementation approval; retain existing scope gates, human acceptance and independent verification. Preserve prior explicit authorization without asking again. Recover an existing mirror task; new inference must not change its fixed route/ownership or create duplicates.
+Inference and dispatch never approve an escalated human G0/G4. Todo, labels and completed template fields are not human implementation approval; G0 is default-approved (human confirmation only for high-risk changes, scope conflicts or missing essential input); retain independent verification, and auto-pass G4 when objectively confirmed with no real high risk (human confirmation only for high risk or acceptance uncertainty). Preserve prior explicit authorization without asking again. Recover an existing mirror task; new inference must not change its fixed route/ownership or create duplicates.
 
 ## Why it works and common failures
 

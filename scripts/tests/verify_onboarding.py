@@ -199,7 +199,7 @@ def verify_case(folder, cli, bridge, known=True):
                 or report.get('roles', {}).get('status') != 'DECLARED'
                 or report.get('actual_task') != 'UNOBSERVED'
                 or report.get('execution_ready') is not False
-                or report.get('human_gates') != dict(G0='AWAITING_HUMAN_SCOPE', G4='AFTER_DELIVERY_HUMAN_ACCEPTANCE')):
+                or report.get('human_gates') != dict(G0='DEFAULT_APPROVED_UNLESS_HIGH_RISK', G4='AUTO_PASS_AFTER_VERIFICATION_UNLESS_HIGH_RISK_OR_UNCERTAIN')):
             raise RuntimeError('Host report lost selected-role checks, preserved skill availability or evidence/human-gate boundaries.')
     with Fixture() as fixture:
         env = isolated_env(folder, cli, fixture.url)

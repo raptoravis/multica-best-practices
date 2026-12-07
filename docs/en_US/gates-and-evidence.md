@@ -6,16 +6,16 @@ Completion requires evidence and non-producer gating; reduce intermediate handof
 
 ## What is a gate
 
-Default software-development / bug-fix use a short flow: human G0 → one delivery by minimum implementers → Leader independent verification → in_review → human G4. A gate label does not require another agent session.
+Default software-development / bug-fix use a short flow: G0 default-approved (human only for high risk / conflict / missing input) → one delivery by minimum implementers → Leader independent verification → G4 (auto-pass when objectively confirmed with no high risk; in_review human G4 only for high risk or uncertainty). A gate label does not require another agent session.
 
 | Gate | When needed | Decision |
 | --- | --- | --- |
-| G0 | Every task; cite applicable existing explicit human approval | Human confirms goal, scope, non-goals, ACs, Owner, verification and risk |
+| G0 | Every task; default-approved: the Leader records goal, scope, non-goals, ACs, Owner, verification and risk, then proceeds | Human confirms only for real high-risk changes, scope conflicts or missing essential input; cite applicable existing explicit human approval |
 | G1 | Risk or dependencies require a separate plan / contract | Necessary plan covers constraints and ACs; add independent Reviewer by risk |
 | G2 | Implementation delivery | Leader checks diff and implementation evidence |
 | G2.5 | Acceptance needs a real deployed environment | Reachable same-revision URL and deployment evidence; BLOCKED if missing |
 | G3 | Acceptance evidence | Leader checks per-AC evidence, by default together with G2; local regression needs no deployment |
-| G4 | Every delivery | Human acceptance; agents cannot sign or automatically declare Done / ship |
+| G4 | Every delivery | Auto-pass after independent verification when objectively confirmed with no real high risk; human acceptance only for real high risk, acceptance uncertainty, or `external` handoff; agents cannot sign an escalated human G4 or ship without authorization |
 
 Gate only Required work. Do not create artifacts or per-role N/A round trips for unused roles; record omitted steps and reasons once at G0. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases and major architecture risks escalate to humans first, then add necessary design, independent review and regression. Missing required capability means BLOCKED. Explicitly selected reviewed retains its two-layer gates.
 
@@ -24,7 +24,7 @@ Gate only Required work. Do not create artifacts or per-role N/A round trips for
 - The Leader does not implement; independently inspect diff and per-AC evidence, never PASS from author self-report.
 - Check revision, scope, environment and log provenance of trustworthy CI or non-producer Tester execution records. Do not repeat covered checks. With author-only self-tests, missing independent evidence, contradictions or gaps, independently rerun relevant commands.
 - Tester-produced cases still need a non-producer to check coverage and evidence; another role saying PASS is not itself independence.
-- Changes invalidate affected evidence only, which must be rechecked. Record revision-based reasons that unaffected evidence still applies. Scope / AC changes return to G0. Independent PASS still waits for human G4.
+- Changes invalidate affected evidence only, which must be rechecked. Record revision-based reasons that unaffected evidence still applies. Scope / AC changes return to G0. Independent PASS auto-passes G4 when objectively confirmed with no high risk; wait for human G4 only for real high risk or acceptance uncertainty.
 
 ## Verification and review are two different kinds of checks
 
@@ -127,10 +127,10 @@ Don't rely on "the agent was asked not to do this."
 
 For a CSV export missing-row bug that reuses existing APIs:
 
-1. Human G0 confirms scope and ACs; cite still-applicable prior approval.
+1. G0 is default-approved for scope and ACs; human confirms only for high risk / scope conflict / missing input (cite still-applicable prior approval).
 2. BackendDev completes reproduction, root cause, brief plan, minimal fix and regression self-tests in one assignment, returning diff / revision and evidence without a new unchanged-interface contract.
 3. The Leader independently inspects trustworthy same-revision CI or reruns relevant regression, mapping implementation / acceptance verdicts to ACs without full T1/T2/T3 dispatches.
-4. Enter in_review after independent verification, then human G4 accepts. If permission / data-leak risks emerge, escalate to humans and add independent review and targeted checks before delivery.
+4. After independent verification passes and the branch/PR is open, auto-pass G4 and mark Done when all ACs are objectively confirmed with no high risk. If permission / data-leak risks or acceptance uncertainty emerge, escalate to humans, add independent review and targeted checks, and pause in `in_review` for human G4.
 
 Recheck affected work only after changes; retain revision-based reasons for unaffected evidence. Scope / AC changes require G0 reconfirmation. Deployed acceptance still requires G2.5, never local-mock substitution.
 

@@ -14,7 +14,7 @@ flowchart LR
   B --> M{"external?"}
   M -->|No| PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
   M -->|Yes| E2["Exempt template intake<br/>direct fixed-Squad assignment"]
-  PI --> G0["Human G0 scope approval"]
+  PI --> G0["G0 default-approved (human only for high risk / conflict / missing input)"]
   E2 --> G0
   G0 --> M2{"external?"}
   M2 -->|No| W["Minimum implementers/self-tests → independent Leader verification"]
@@ -45,10 +45,10 @@ Implementers combine a brief plan, implementation and relevant self-tests in one
 ## Correctness constraints
 
 - **Creation/recovery:** persist intent before creation and UUID before assignment. Recover lost responses by a unique marker. Uncertain outcomes without a discovered Issue block instead of allowing another creation. Multiple matches or changed ownership/route/Project/preflight stop relevant writes.
-- **G0:** require actual human scope approval. Reference a forwarded authorized-member confirmation, or a member-authored source UUID whose description explicitly records real `G0_APPROVED:` authorization. An Agent must never invent this marker.
+- **G0:** default-approved so work proceeds automatically without a routine scope question, using the source UUID as `g0_ref`. Pause for explicit human G0 ONLY for real high-risk changes (security, billing/refund rules, data deletion, production/protected branches), scope conflicts or missing essential input, and reference the actual human approval when escalated. An Agent must never fabricate human approval.
 - **Internal verification:** producer evidence and the independent Leader report remain on the same Issue; only a complete passing conclusion starts `BRIDGE_VERIFIED: PASS`. Partial/pending reports cannot release delivery. Code checks real authors, fixed-Squad membership and ordering; producers cannot approve themselves.
 - **G4:** after verification PASS, for code-changing internal tasks the Leader pushes verified commits to a non-protected branch and opens a PR/MR first (never pushing directly to a protected branch or auto-merging without authorization), then publishes one safe acceptance request with the PR link. Only an explicit authorized-member approval after public evidence delivery counts (e.g. "Acceptance approved, merge PR" or "Acceptance approved, I will merge"; "Acceptance approved" for no-code tasks). Automated probes, vague acknowledgements and prior acceptance do not. A newer member reply invalidates the earlier G4 and requires renewed acceptance.
-- **Completion:** after human merge authorization, the Leader merges the PR and verifies the remote merge first (or confirms the human takes over merging; never marking a code-changing task done while commits remain local-only), records existing gate references once in `bridge_delivery`, publishes a fresh `BRIDGE_RESULT:` (with PR/merge status) after the latest member reply and completes this same execution Issue. The bridge requires done, human G0/G4, independent evidence and a valid summary before completing the source. Persist exact write intents and retry stable idempotency keys; comment/status writes recover separately. Cancellation is not completion.
+- **Completion:** after human merge authorization, the Leader merges the PR and verifies the remote merge first (or confirms the human takes over merging; never marking a code-changing task done while commits remain local-only), records existing gate references once in `bridge_delivery`, publishes a fresh `BRIDGE_RESULT:` (with PR/merge status) after the latest member reply and completes this same execution Issue. The bridge requires done, G0, independent evidence, G4 (auto-passed for verified internal work; human G4 required when escalated or in `external` mode) and a valid summary before completing the source. Persist exact write intents and retry stable idempotency keys; comment/status writes recover separately. Cancellation is not completion.
 
 `bridge_delivery` is internal Leader bookkeeping that references existing evidence/approval rather than adding another review stage or user form. See the [execution protocol](../../scripts/multica-bridge/single-task-protocol.md) for JSON. Only the fixed Leader's explicit public-protocol comments return; implementation/verification discussion, private identifiers/links, credentials and reasoning stay private.
 

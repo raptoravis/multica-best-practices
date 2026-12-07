@@ -399,8 +399,72 @@ class SingleTaskTests(unittest.TestCase):
         task, receipt = self.ready()
         receipt['g0_ref'] = 'scope was probably approved'
         task['metadata']['bridge_delivery'] = json.dumps(receipt)
-        with self.assertRaisesRegex(bridge.BridgeError, 'human G0'):
+        with self.assertRaisesRegex(bridge.BridgeError, 'G0/G4'):
             self.cycle()
+
+    def test_default_g0_is_auto_approved_with_source_uuid(self):
+        self.cli.records[TEAM][0]['description'] = 'Plain requirement without any scope approval marker'
+        self.ready()
+        self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_unrelated_uuid_cannot_satisfy_g0_gate(self):
+        task, receipt = self.ready()
+        receipt['g0_ref'] = str(bridge.uuid.UUID(int=9999))
+        task['metadata']['bridge_delivery'] = json.dumps(receipt)
+        with self.assertRaisesRegex(bridge.BridgeError, 'G0'):
+            self.cycle()
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_internal_auto_g4_completes_after_independent_verification_without_human_wait(self):
+        self.cli.records[TEAM][0]['description'] = 'Plain requirement'
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+        verified = self.cli.add('BRIDGE_VERIFIED: PASS\nAll ACs objectively verified.', stamp='2026-12-06T10:02:00Z')
+        receipt = dict(mode='internal', g0_ref=SOURCE, producer_ref=producer['id'], verified_ref=verified['id'])
+        task['metadata']['bridge_delivery'] = json.dumps(receipt)
+        self.cli.add('BRIDGE_RESULT: PR opened and all ACs independently verified.', stamp='2026-12-06T10:03:00Z')
+        task['status'] = 'done'
+        self.cli.now = '2026-12-06T10:04:00Z'
+        self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        finals = [x for x in self.cli.issue_comments[SOURCE]
+                  if x.get('content', '').startswith('/note\nBridge completion summary (independent verification passed):')]
+        self.assertEqual(len(finals), 1)
+
+    def test_internal_auto_g4_still_blocks_without_independent_verification(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+        receipt = dict(mode='internal', g0_ref=SOURCE, producer_ref=producer['id'], verified_ref=producer['id'])
+        task['metadata']['bridge_delivery'] = json.dumps(receipt)
+        self.cli.add('BRIDGE_RESULT: Trying to skip independent verification.', stamp='2026-12-06T10:03:00Z')
+        task['status'] = 'done'
+        with self.assertRaisesRegex(bridge.BridgeError, 'independent verification'):
+            self.cycle()
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_internal_auto_g4_holds_when_newer_direct_private_member_comment_arrives(self):
+        self.cli.records[TEAM][0]['description'] = 'Plain requirement'
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+        verified = self.cli.add('BRIDGE_VERIFIED: PASS\nAll ACs objectively verified.', stamp='2026-12-06T10:02:00Z')
+        receipt = dict(mode='internal', g0_ref=SOURCE, producer_ref=producer['id'], verified_ref=verified['id'])
+        task['metadata']['bridge_delivery'] = json.dumps(receipt)
+        self.cli.add('BRIDGE_RESULT: PR opened and all ACs independently verified.', stamp='2026-12-06T10:03:00Z')
+        self.cli.add('Wait, hold on before closing this task.', MEMBER, human=True, stamp='2026-12-06T10:03:30Z')
+        task['status'] = 'done'
+        with self.assertRaisesRegex(bridge.BridgeError, 'latest member reply'):
+            self.cycle()
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
 
     def test_lost_final_comment_response_retries_without_duplicate(self):
         self.ready()

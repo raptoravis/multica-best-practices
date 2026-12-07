@@ -26,7 +26,7 @@ class IntakeCLI(SingleCLI):
 
     def call(self, workspace, args, body=None, raw=False):
         if workspace == TEAM and args[:2] == ['runtime', 'list']:
-            return copy.deepcopy([self.shared_runtime])
+            return copy.deepcopy(getattr(self, 'shared_runtimes', [self.shared_runtime]))
         if workspace == TEAM and args[:2] == ['agent', 'list']:
             if '--include-archived' in args:
                 return copy.deepcopy(self.shared_agents)
@@ -59,6 +59,8 @@ class IntakeCLI(SingleCLI):
                 actor['instructions'] = args[args.index('--instructions') + 1]
             if '--name' in args:
                 actor['name'] = args[args.index('--name') + 1]
+            if '--runtime-id' in args:
+                actor['runtime_id'] = args[args.index('--runtime-id') + 1]
             return copy.deepcopy(actor)
         if workspace == PRIVATE and args[:2] == ['agent', 'create']:
             self.calls.append((workspace, args, body))
@@ -73,6 +75,8 @@ class IntakeCLI(SingleCLI):
             actor = next(x for x in self.agents if x['id'] == args[2])
             if '--instructions' in args:
                 actor['instructions'] = args[args.index('--instructions') + 1]
+            if '--runtime-id' in args:
+                actor['runtime_id'] = args[args.index('--runtime-id') + 1]
             if '--custom-args' in args:
                 actor['custom_args'] = json.loads(args[args.index('--custom-args') + 1])
             return copy.deepcopy(actor)
@@ -207,10 +211,10 @@ class AgentIntakeSetupTests(unittest.TestCase):
             self.run_setup()
         self.assertEqual(self.path.read_bytes(), before)
 
-    def test_fresh_setup_archives_and_renames_stale_owned_intake_agent(self):
-        stale_id = str(bridge.uuid.UUID(int=99))
+    def test_fresh_setup_updates_active_owned_intake_agent_in_place(self):
+        existing_id = str(bridge.uuid.UUID(int=99))
         self.cli.shared_agents.append(dict(
-            id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+            id=existing_id, workspace_id=TEAM, name='raptoravis接单Agent',
             owner_id=MEMBER, runtime_id=RUNTIME,
             instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
             permission_mode='public_to',
@@ -223,12 +227,96 @@ class AgentIntakeSetupTests(unittest.TestCase):
 
         self.args.setup_mode = 'run'
         self.run_setup()
-        stale = next(x for x in self.cli.shared_agents if x['id'] == stale_id)
-        created = next(x for x in self.cli.shared_agents if x['id'] == INTAKE)
-        self.assertTrue(stale.get('archived_at'))
-        self.assertNotEqual(stale['name'], 'raptoravis接单Agent')
-        self.assertEqual(created['name'], 'raptoravis接单Agent')
-        self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], INTAKE)
+        self.assertEqual(len(self.cli.shared_agents), 1)
+        updated = self.cli.shared_agents[0]
+        self.assertEqual(updated['id'], existing_id)
+        self.assertFalse(updated.get('archived_at'))
+        self.assertEqual(updated['name'], 'raptoravis接单Agent')
+        self.assertEqual(updated['runtime_id'], SHARED_RUNTIME)
+        self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], existing_id)
+        self.assertFalse(any(x[1][:2] == ['agent', 'archive'] for x in self.writes()))
+
+    def test_existing_bridge_switches_provider_and_intake_runtime_in_place(self):
+        self.run_setup()
+        before = bridge.config_load(self.path)
+        before_identity = bridge.identity(before)
+        alt_private_rt = str(bridge.uuid.UUID(int=84))
+        alt_shared_rt = str(bridge.uuid.UUID(int=85))
+        self.cli.runtimes.append(dict(id=alt_private_rt, name='Private Antigravity', provider='antigravity',
+                                      daemon_id=DAEMON, workspace_id=PRIVATE))
+        self.cli.shared_runtimes = [
+            self.cli.shared_runtime,
+            dict(id=alt_shared_rt, name='Shared Antigravity', provider='antigravity',
+                 daemon_id=DAEMON, workspace_id=TEAM),
+        ]
+
+        # Dry-run before bootstrap switches Leader must succeed without writes.
+        self.args.runtime = alt_private_rt
+        self.args.setup_mode = 'dry-run'
+        writes = list(self.writes())
+        self.run_setup()
+        self.assertEqual(self.writes(), writes)
+
+        # Simulate bootstrap switching Leader to the new runtime.
+        leader = next(x for x in self.cli.agents if x['id'] == DEV_LEADER)
+        leader['runtime_id'] = alt_private_rt
+
+        # Running bridge must refuse runtime switch until stopped.
+        self.args.setup_mode = 'run'
+        with bridge.Lock(bridge.runtime_path(self.path) / 'process.lock'):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Stop the bridge'):
+                self.run_setup()
+
+        # Stopped bridge switches PrivateIntake and shared intake Agent in-place.
+        self.run_setup()
+        after = bridge.config_load(self.path)
+        self.assertEqual(bridge.identity(after), before_identity)
+        self.assertEqual(after['runtime_id'], alt_private_rt)
+        self.assertEqual(after['intake_runtime_id'], alt_shared_rt)
+        self.assertEqual(after['intake_agent_id'], INTAKE)
+        self.assertEqual(after['private_intake_agent_id'], PRIVATE_INTAKE)
+        self.assertEqual(len(self.cli.shared_agents), 1)
+        self.assertEqual(self.cli.shared_agents[0]['runtime_id'], alt_shared_rt)
+        self.assertFalse(self.cli.shared_agents[0].get('archived_at'))
+        priv = next(x for x in self.cli.agents if x['id'] == PRIVATE_INTAKE)
+        self.assertEqual(priv['runtime_id'], alt_private_rt)
+        self.assertEqual(priv['custom_args'], [])
+        self.assertFalse(any(x[1][:2] == ['agent', 'archive'] for x in self.writes()))
+
+        # Switching back to Codex restores managed CODEX_ARGS on PrivateIntake in-place.
+        leader['runtime_id'] = RUNTIME
+        self.args.runtime = RUNTIME
+        self.run_setup()
+        restored = bridge.config_load(self.path)
+        self.assertEqual(bridge.identity(restored), before_identity)
+        self.assertEqual(restored['runtime_id'], RUNTIME)
+        self.assertEqual(restored['intake_runtime_id'], SHARED_RUNTIME)
+        self.assertEqual(self.cli.shared_agents[0]['runtime_id'], SHARED_RUNTIME)
+        self.assertEqual(priv['runtime_id'], RUNTIME)
+        self.assertEqual(priv['custom_args'], bridge.CODEX_ARGS)
+
+    def test_partial_runtime_switch_validates_only_old_or_target_runtimes(self):
+        self.run_setup()
+        saved = bridge.config_load(self.path)
+        alt_private_rt = str(bridge.uuid.UUID(int=84))
+        alt_shared_rt = str(bridge.uuid.UUID(int=85))
+        foreign_rt = str(bridge.uuid.UUID(int=86))
+        leader = next(x for x in self.cli.agents if x['id'] == DEV_LEADER)
+        priv = next(x for x in self.cli.agents if x['id'] == PRIVATE_INTAKE)
+        # Simulate partial switch where Leader and PrivateIntake already switched before config save.
+        leader['runtime_id'] = alt_private_rt
+        priv['runtime_id'] = alt_private_rt
+        priv['custom_args'] = []
+        runner = bridge.Bridge(saved, bridge.runtime_path(self.path), self.cli)
+        # Normal bridge polling must still reject drift.
+        with self.assertRaisesRegex(bridge.BridgeError, 'runtime'):
+            runner.validate()
+        # Setup recovery explicitly allows old or target runtime.
+        runner.validate(allowed_runtimes=(alt_private_rt,), allowed_intake_runtimes=(alt_shared_rt,))
+        # Foreign runtime is still rejected even during recovery.
+        leader['runtime_id'] = foreign_rt
+        with self.assertRaisesRegex(bridge.BridgeError, 'runtime'):
+            runner.validate(allowed_runtimes=(alt_private_rt,), allowed_intake_runtimes=(alt_shared_rt,))
 
     def test_fresh_setup_renames_already_archived_same_name_intake_agent(self):
         stale_id = str(bridge.uuid.UUID(int=98))

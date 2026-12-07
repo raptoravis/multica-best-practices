@@ -21,7 +21,7 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## External implementation exception
 
-For human-G0-approved `external`, follow the [manual handoff protocol](references/external-implementation.md): users copy requirements externally; wait internally, then an authorized human completion confirmation is G4. PR/commit are optional, without code/remote verification. Internal verification/review is `SKIPPED_EXTERNAL`; do not run the Process below or claim independent PASS. Other tasks retain their flow.
+For G0-approved `external` (default-approved unless escalated for high risk / conflict / missing input), follow the [manual handoff protocol](references/external-implementation.md): users copy requirements externally; wait internally, then an authorized human completion confirmation is G4. PR/commit are optional, without code/remote verification. Internal verification/review is `SKIPPED_EXTERNAL`; do not run the Process below or claim independent PASS. Other tasks retain their flow.
 
 ## Process
 
@@ -42,7 +42,7 @@ For human-G0-approved `external`, follow the [manual handoff protocol](reference
 
 ## Relationship to CI hard gates
 
-Reuse trustworthy CI or non-producer execution evidence and independently rerun gaps. A green badge alone is insufficient: verify this revision, scope and environment. Required checks, independent gating and human G0/G4 remain mandatory. The reviewed variant retains its additional `multica-review-*` professional review.
+Reuse trustworthy CI or non-producer execution evidence and independently rerun gaps. A green badge alone is insufficient: verify this revision, scope and environment. Required checks, independent gating, and escalated human G0/G4 (when high risk or unable to confirm) remain mandatory. The reviewed variant retains its additional `multica-review-*` professional review.
 
 ## Why this works
 

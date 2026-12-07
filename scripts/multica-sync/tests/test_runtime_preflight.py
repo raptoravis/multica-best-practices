@@ -168,7 +168,7 @@ class SelectedHostTests(unittest.TestCase):
             self.assertNotIn('non_multica_count', result['inventory'])
             self.assertNotIn('isolation', result)
             self.assertFalse(result['execution_ready'])
-            self.assertEqual(result['human_gates']['G0'], 'AWAITING_HUMAN_SCOPE')
+            self.assertEqual(result['human_gates']['G0'], 'DEFAULT_APPROVED_UNLESS_HIGH_RISK')
             self.assertNotIn('SECRET', json.dumps(result))
         self.assertEqual((fixture.agent, fixture.runtime, fixture.daemon, fixture.record), original)
         permitted = {'list_squads', 'get_squad', 'list_squad_members', 'get_agent', 'list_agent_skills',

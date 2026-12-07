@@ -232,9 +232,9 @@ python multica-setup.py --mode start --start-bridge
 
 终端运行会在写入配置和同步小队前收集并校验各仓库的必要答案。未知可以明确暂缓，但实际开发 / 测试前仍须补齐必需事实。并发改动、字段冲突或不安全路径会停止；取消不留下半填写的上下文。非终端仅采用可靠事实与建议，缺项如实报告；预览始终不提问、不写入。
 
-初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 由人类在实现前确认范围，G4 在交付后人工验收；初始化不代签。
+初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」；初始化不代签。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置单任务桥接时，先用 `--mode stop` 停止桥接，再用 `--mode run --bridge --provider <provider>` 即可原地切换个人区小队、`PrivateIntake` 与共享区 `<用户名>接单Agent` 的 runtime（保留既有 Agent 身份与映射，不归档重建活动接单 Agent）；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
 

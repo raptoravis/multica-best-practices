@@ -50,9 +50,9 @@ python '<SKILL_DIR>/scripts/create_issue.py' --request-file '<REQUEST.local.json
 python '<SKILL_DIR>/scripts/create_issue.py' --request-file '<REQUEST.local.json>' --mode run
 ```
 
-默认 dry-run 只读。`run` 先验证工作区、小队与 Leader，再创建未分配的 `todo` Issue，使用 UTF-8 stdin 传递多行正文，随后通过精确 `--to-id` 与 `--no-start` 分配，回读归属与状态。脚本附加稳定请求标记和 G0 待确认说明，不更改需求主体。它不会调用模型启动命令、执行测试或修改状态来触发运行。
+默认 dry-run 只读。`run` 先验证工作区、小队与 Leader，再创建未分配的 `todo` Issue，使用 UTF-8 stdin 传递多行正文，随后通过精确 `--to-id` 与 `--no-start` 分配，回读归属与状态。脚本附加稳定请求标记和 G0 默认确认说明（仅高风险/冲突/缺关键信息时请人类确认），不更改需求主体。它不会调用模型启动命令、执行测试或修改状态来触发运行。
 
-The default dry run is read-only. Run validates workspace/Squad/Leader identities, creates an unassigned `todo` Issue with multiline UTF-8 stdin, assigns the exact `--to-id` using `--no-start` and reads back ownership/status. It appends a stable request marker and pending-G0 note without changing requirement content. It does not start models, run tests or change status to trigger execution.
+The default dry run is read-only. Run validates workspace/Squad/Leader identities, creates an unassigned `todo` Issue with multiline UTF-8 stdin, assigns the exact `--to-id` using `--no-start` and reads back ownership/status. It appends a stable request marker and a default-G0 note (human confirmation only for high risk / conflict / missing input) without changing requirement content. It does not start models, run tests or change status to trigger execution.
 
 依据：[Multica 创建 / 分配命令参考](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md)、[无启动归属分配](https://github.com/multica-ai/multica/blob/main/apps/docs/content/docs/assigning-issues.mdx)。本机 `--help` 是实际可用参数的核对依据。
 

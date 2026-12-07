@@ -79,6 +79,7 @@ ERRORS = {
     'Saved/explicit Project was not found; no replacement was created.': '缓存或指定的 Project 已失效；未创建替代项目，请核对身份。',
     'Local repository requires a verified same-device runtime; use a GitHub origin or select the local runtime.': '本地仓库需要经同机核验的 runtime；请配置 GitHub origin 或选择本机 runtime。',
     'Stop the bridge with --mode stop before adding/changing its Project binding.': '新增或更改 Project 绑定前，请先用 --mode stop 停止桥接。',
+    'Stop the bridge with --mode stop before switching provider or runtime.': '切换 provider 或 runtime 前，请先用 --mode stop 停止桥接。',
     'Existing bridge mappings require explicit Project reconciliation; no silent retargeting.': '已有桥接映射需要明确核对 Project 归属；不会自动移动旧任务。',
     'Project recovery identity changed; reconcile before setup.': 'Project 恢复身份发生变化；请先核对原记录。',
     'Project recovery ID differs; no silent retargeting is allowed.': 'Project ID 与恢复记录不符；不会自动改派，请先核对。',

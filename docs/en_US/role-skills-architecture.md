@@ -22,13 +22,13 @@ Check scope and evidence:
 1. Check identities and required `multica-*` bindings for selected Squads, Leaders, members and the owned private-intake Agent. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
 2. Match workspace, runtime and daemon identities exactly, never by name or hostname. A stopped local daemon, profile mismatch or remote runtime has explicit evidence gaps; do not start or switch environments automatically.
 3. Read the runtime skill inventory and distinguish completed, empty, unsupported and timed-out responses. Its user-level coverage is not a complete inventory of repository, plugin, bundled or actual task evidence. See the [official Codex skill rules](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills); initialization does not change them.
-4. Report checked bindings and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Humans confirm scope and unresolved items at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
+4. Report checked bindings and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or uncertainty; initialization signs neither gate.
 
 **Why it works**: collect checkable host evidence mechanically while preserving everyday skills and repository workflows without artificial skill-conflict blocks; incomplete evidence is not promoted to approval.
 
 **Common failures**: treating an inventory, template update or online runtime as verified actual execution; changing daily configuration to pass preflight. Repository updates do not automatically verify existing execution sessions.
 
-Default development / fix Squads use the short flow. The binding matrix lists capabilities, not mandatory invocations on every task. At G0 select minimum implementers, adding design, Tester, Reviewer and deployment by dependencies / risk while retaining independent verification and human G0/G4. Formal reviewed work packages retain two layers. Reuse still-valid setup preflight evidence instead of repeating host discovery on every dispatch.
+Default development / fix Squads use the short flow. The binding matrix lists capabilities, not mandatory invocations on every task. At G0 select minimum implementers, adding design, Tester, Reviewer and deployment by dependencies / risk while retaining independent verification and G0/G4 gates (auto-pass when objectively confirmed; human confirmation for high risk or uncertainty). Formal reviewed work packages retain two layers. Reuse still-valid setup preflight evidence instead of repeating host discovery on every dispatch.
 
 ## 1. Why layering at all
 

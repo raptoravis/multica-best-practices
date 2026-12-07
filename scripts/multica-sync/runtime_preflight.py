@@ -202,7 +202,7 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
                   runtime_status='UNOBSERVED', local_ownership='UNOBSERVED', daemon_status='UNOBSERVED',
                   local_evidence=dict(workspace_runtime_match=False, daemon_match=False, api_origin_match=False),
                   actual_task='UNOBSERVED', execution_ready=False,
-                  human_gates=dict(G0='AWAITING_HUMAN_SCOPE', G4='AFTER_DELIVERY_HUMAN_ACCEPTANCE'))
+                  human_gates=dict(G0='DEFAULT_APPROVED_UNLESS_HIGH_RISK', G4='AUTO_PASS_AFTER_VERIFICATION_UNLESS_HIGH_RISK_OR_UNCERTAIN'))
     runtime, online = {}, False
     try:
         runtimes = native_call(workspace, ['runtime', 'list'])

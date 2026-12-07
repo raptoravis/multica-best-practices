@@ -2,7 +2,7 @@
 
 EXTERNAL_IMPLEMENTATION
 
-This branch hands the entire execution Issue to the user's chosen external workflow. The user copies the requirement and owns external implementation. Internally use only **human G0 → blocked waiting → explicit human confirmation that external work is complete (G4) → Done**. No PR, commit hash or artifact link is required; supplied references are optional notes without remote/revision verification. Do not dispatch internal design, implementation, Tester, Reviewer or DevOps, or run Leader verification/G1/G2/G3/G2.5. Record `SKIPPED_EXTERNAL`, never PASS. Unselected tasks retain their workflow, including reviewed internal layers.
+This branch hands the entire execution Issue to the user's chosen external workflow. The user copies the requirement and owns external implementation. Internally use only **G0 (default-approved; human only for high risk / conflict / missing input) → blocked waiting → explicit human confirmation that external work is complete (G4) → Done**. No PR, commit hash or artifact link is required; supplied references are optional notes without remote/revision verification. Do not dispatch internal design, implementation, Tester, Reviewer or DevOps, or run Leader verification/G1/G2/G3/G2.5. Record `SKIPPED_EXTERNAL`, never PASS. Unselected tasks retain their workflow, including reviewed internal layers.
 
 ## Trigger and handoff
 

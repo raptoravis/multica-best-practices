@@ -60,6 +60,27 @@ def _binding_matches(record, expected):
             == expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1])
 
 
+def can_update_in_place(record, config):
+    targets = record.get('invocation_targets') if isinstance(record, dict) else None
+    return (is_owned_intake(record, config)
+            and not record.get('archived_at')
+            and record.get('permission_mode') == 'public_to'
+            and isinstance(targets, list)
+            and any(isinstance(x, dict) and x.get('target_type') == 'workspace'
+                    and x.get('target_id') == config['team_workspace_id'] for x in targets)
+            and record.get('custom_args') in (None, []))
+
+
+def _update_in_place(cli, team, record, runtime_id, expected):
+    argv = ['agent', 'update', record['id']]
+    if record.get('runtime_id') != runtime_id:
+        argv += ['--runtime-id', runtime_id]
+    if record.get('instructions') != expected:
+        argv += ['--instructions', expected]
+    if len(argv) > 3:
+        cli.call(team, argv)
+
+
 def _retire_stale(cli, team, record, name, api):
     """Archive and rename an owned stale shared intake Agent so the exact name is freed."""
     aid = api.uid(record.get('id'))
@@ -73,12 +94,13 @@ def _retire_stale(cli, team, record, name, api):
         raise api.BridgeError('Failed to archive and rename stale shared intake Agent.')
 
 
-def validate(record, config, api, expected=None):
+def validate(record, config, api, expected=None, allowed_runtimes=()):
     targets = record.get('invocation_targets') if isinstance(record, dict) else None
+    valid_runtimes = {config['intake_runtime_id']} | set(allowed_runtimes or ())
     if (not isinstance(record, dict) or record.get('workspace_id') != config['team_workspace_id']
             or (config.get('intake_agent_id') and record.get('id') != config['intake_agent_id'])
             or record.get('archived_at') or record.get('owner_id') != config['member_id']
-            or record.get('runtime_id') != config['intake_runtime_id']
+            or record.get('runtime_id') not in valid_runtimes
             or record.get('permission_mode') != 'public_to' or not isinstance(targets, list)
             or not any(isinstance(x, dict) and x.get('target_type') == 'workspace'
                        and x.get('target_id') == config['team_workspace_id'] for x in targets)
@@ -119,26 +141,23 @@ def provision(cli, config, plan, api):
         if plan.get('allow_replace_stale'):
             if not is_owned_intake(record, config):
                 raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
-            reusable = False
             if not record.get('archived_at'):
-                try:
-                    validate(record, config, api)
-                    reusable = _binding_matches(record, expected)
-                except api.BridgeError:
-                    reusable = False
-            if reusable:
-                if record['instructions'] != expected:
-                    cli.call(team, ['agent', 'update', record['id'], '--instructions', expected])
+                if not can_update_in_place(record, config):
+                    raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
+                _update_in_place(cli, team, record, plan['runtime_id'], expected)
             else:
                 _retire_stale(cli, team, record, plan['name'], api)
                 create_new = True
         else:
-            validate(record, config, api)
+            current_runtime = plan.get('current_runtime_id')
+            switching = (current_runtime and current_runtime != plan['runtime_id']
+                         and record.get('runtime_id') == current_runtime)
+            check_config = dict(config, intake_runtime_id=current_runtime) if switching else config
+            validate(record, check_config, api)
             # A binding mismatch must never retarget an existing shared entry point.
             if not _binding_matches(record, expected):
                 raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
-            if record['instructions'] != expected:
-                cli.call(team, ['agent', 'update', record['id'], '--instructions', expected])
+            _update_in_place(cli, team, record, plan['runtime_id'], expected)
     if create_new:
         record = cli.call(team, ['agent', 'create', '--name', plan['name'], '--runtime-id', plan['runtime_id'],
                          '--instructions', expected, '--permission-mode', 'public_to', '--public-to-workspace',

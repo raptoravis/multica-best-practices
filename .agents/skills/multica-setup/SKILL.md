@@ -97,7 +97,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常 Codex / Antigravity 配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接按所选 runtime 的 provider 配置目标 Agent 并回读：新建 / 空参数 Codex Agent 写入默认 `custom_args`，其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）保持默认空 `custom_args`；已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity 或 Claude）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止，不手工修改无关 Agent；若已配置单任务桥接，桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接。宿主预检仍只读。
+认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常 Codex / Antigravity 配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接按所选 runtime 的 provider 配置目标 Agent 并回读：新建 / 空参数 Codex Agent 写入默认 `custom_args`，其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）保持默认空 `custom_args`；已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity 或 Claude）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止，不手工修改无关 Agent；若已配置单任务桥接，先用 `--mode stop` 停止桥接，再执行 `--mode run --bridge --provider <provider>` 即可原地切换个人区小队、`PrivateIntake` 与共享区 `<用户名>接单Agent` 的 runtime，保留既有 Agent 身份与映射，不再归档重建活动接单 Agent。宿主预检仍只读。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
@@ -119,7 +119,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 需要给出桥接 / 服务 / 任务的下一步，或遇到 daemon `not logged in` 时，按需读取[桥接启动与任务接入](references/lifecycle.md)。区分初始化 API Token、原生 CLI profile 登录和模型 runtime 授权；已有可用 runtime 时优先仅启动桥接，opt-in 不直接启动模型。隔离 CLI / 进程回放不代表此 skill 的真实接入或模型业务执行已验证。
 
-后续只在用户明确要求时启动 daemon / 桥接或对指定 Issue 做 opt-in；实施前 G0 与交付后 G4 仍由人类确认，验证与评审由非产出者执行。必需技能缺失或高优先级宿主流程冲突保持 `BLOCKED`，不自动安装其他框架来消除冲突。不提交、不推送、不发布。
+后续只在用户明确要求时启动 daemon / 桥接或对指定 Issue 做 opt-in；G0 与 G4 均遵循「能客观确认则自动放行，仅遇真实高风险改动或无法确定时请人类确认」，验证与评审由非产出者执行。必需技能缺失或高优先级宿主流程冲突保持 `BLOCKED`，不自动安装其他框架来消除冲突。不提交、不推送、不发布。
 
 ## 单任务桥接与幂等
 

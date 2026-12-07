@@ -1139,17 +1139,24 @@ class Wizard:
             api.select_record(self.cli.call(team, ['workspace', 'member', 'list', team]), member, 'user_id')
             if old_config and member != old_config['member_id']:
                 raise SetupError('Current member differs from the saved bridge member.')
-            if old_config:
-                old_bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
-                api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate()
             if agent_intake:
                 # Read-only discovery before product/bootstrap writes; no cross-workspace runtime guessing.
                 import importlib
                 intake = importlib.import_module('intake_agent')
                 intake.name_for(profile, member, api)
-                cached_intake_runtime = cached.get('intake_runtime_id') if cached.get('runtime_id') == runtime else None
+                cached_intake_runtime = (
+                    old_config.get('intake_runtime_id') if old_config and old_config.get('runtime_id') == runtime
+                    else cached.get('intake_runtime_id') if cached.get('runtime_id') == runtime else None
+                )
                 intake_runtime = intake.runtime(self.cli, team, runtime_record,
                     args.intake_runtime or cached_intake_runtime, api)['id']
+            if old_config:
+                old_bridge_path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+                extra_runtimes = (runtime,) if runtime != old_config['runtime_id'] else ()
+                extra_intake = ((intake_runtime,) if agent_intake and intake_runtime
+                                and intake_runtime != old_config.get('intake_runtime_id') else ())
+                api.Bridge(old_config, api.runtime_path(old_bridge_path), self.cli).validate(
+                    allowed_runtimes=extra_runtimes, allowed_intake_runtimes=extra_intake)
         self.env['MULTICA_WORKSPACE_ID'] = workspace
         bootstrap = read_object(self.sync / 'squad-bootstrap.example.json')
         names = {key: squad_name(bootstrap['squad'].get('name'), key) for key in (starter, 'bug-fix')}
@@ -1186,6 +1193,11 @@ class Wizard:
                 for secret in self.used_tokens:
                     value = value.replace(secret, '[redacted]')
                 self.console.item(label, ''.join(c for c in value if c.isprintable()))
+        if old_config and (old_config['runtime_id'] != runtime
+                           or (agent_intake and old_config.get('intake_runtime_id') != intake_runtime)):
+            old_runtime = api.runtime_path(local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root))
+            if args.mode == 'run' and api.is_running(old_runtime):
+                raise SetupError('Stop the bridge with --mode stop before switching provider or runtime.')
         if old_config and (not old_config.get('project_id') or old_config.get('project_id') != project_plan['project_id']):
             old_runtime = api.runtime_path(local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root))
             if api.is_running(old_runtime):

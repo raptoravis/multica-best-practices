@@ -28,8 +28,8 @@ def collect(config, source, cli):
                   collection='READ_ONLY',
                   existing_host_skills='PRESERVED', host_configuration_modified=False,
                   actual_task='UNOBSERVED', execution_ready=False,
-                  human_gates={'G0':'HUMAN_SCOPE_REQUIRED_OR_REUSE_VALID_APPROVAL',
-                               'G4':'AFTER_DELIVERY_HUMAN_ACCEPTANCE_REQUIRED'})
+                  human_gates={'G0':'DEFAULT_APPROVED_UNLESS_HIGH_RISK_OR_AMBIGUOUS',
+                               'G4':'AUTO_PASS_AFTER_VERIFICATION_UNLESS_HIGH_RISK_OR_UNCERTAIN'})
     try:
         private_actor = cli.call(workspace, ['agent', 'get', config['private_intake_agent_id']]) if config.get('private_intake_agent_id') else None
         runtime_id = config.get('runtime_id') or (private_actor or {}).get('runtime_id')

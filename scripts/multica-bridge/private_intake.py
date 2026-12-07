@@ -27,17 +27,21 @@ def _details(cli, private, agent_id, api):
     return value
 
 
-def _validate_owned(candidate, runtime_id, desired_args, api):
+def _validate_owned(candidate, runtime_id, desired_args, api, allowed_runtimes=None, allow_any_runtime=False):
     instructions = candidate.get('instructions')
     if not isinstance(instructions, str) or MARKER not in instructions:
         raise api.BridgeError('Existing private Agent is not owned by the mirror-intake template; choose a different name.')
-    if candidate.get('custom_args') not in (None, [], desired_args):
+    current_runtime = api.uid(candidate.get('runtime_id'))
+    switching = current_runtime != runtime_id and (allow_any_runtime or current_runtime in set(allowed_runtimes or ()))
+    allowed_args = (None, [], desired_args, api.CODEX_ARGS) if switching else (None, [], desired_args)
+    if candidate.get('custom_args') not in allowed_args:
         raise api.BridgeError('Existing private mirror-intake Agent has unmanaged runtime args; choose a separate Agent.')
-    if candidate.get('permission_mode') != 'private' or api.uid(candidate.get('runtime_id')) != runtime_id:
+    if candidate.get('permission_mode') != 'private' or (current_runtime != runtime_id and not switching):
         raise api.BridgeError('Owned private mirror-intake Agent has different runtime or permission mode.')
 
 
-def prepare(cli, config, runtime_record, language, name, agent_selector, api):
+def prepare(cli, config, runtime_record, language, name, agent_selector, api,
+            current_runtime_id=None, allow_any_runtime=False):
     private = config['private_workspace_id']
     runtime_id = api.uid(runtime_record.get('id'))
     if not isinstance(name, str) or not name.strip() or len(name) > 200 or any(not x.isprintable() for x in name):
@@ -55,12 +59,15 @@ def prepare(cli, config, runtime_record, language, name, agent_selector, api):
         if matches:
             selected = _details(cli, private, api.uid(matches[0].get('id')), api)
     desired_args = list(api.CODEX_ARGS) if runtime_record.get('provider') == 'codex' else []
+    allowed_runtimes = [current_runtime_id] if current_runtime_id else None
     if selected:
-        _validate_owned(selected, runtime_id, desired_args, api)
+        _validate_owned(selected, runtime_id, desired_args, api,
+                        allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
     instructions = template_instructions(language, api)
     mirror_intake_skill.provision(cli, private, language, api, dry_run=True)
     return dict(name=name, runtime_id=runtime_id, desired_args=desired_args,
-                instructions=instructions, existing=selected, language=language)
+                instructions=instructions, existing=selected, language=language,
+                current_runtime_id=current_runtime_id, allow_any_runtime=allow_any_runtime)
 
 
 def provision(cli, config, plan, api):
@@ -69,6 +76,8 @@ def provision(cli, config, plan, api):
     desired_args = plan['desired_args']
     instructions = plan['instructions']
     selected = plan['existing']
+    allowed_runtimes = [plan['current_runtime_id']] if plan.get('current_runtime_id') else None
+    allow_any_runtime = bool(plan.get('allow_any_runtime'))
     if not selected:
         agents = cli.call(private, ['agent', 'list'])
         if not isinstance(agents, list) or any(not isinstance(x, dict) for x in agents):
@@ -78,7 +87,8 @@ def provision(cli, config, plan, api):
             raise api.BridgeError('Private intake name became ambiguous during provisioning; no config saved.')
         if matches:
             selected = _details(cli, private, api.uid(matches[0].get('id')), api)
-            _validate_owned(selected, runtime_id, desired_args, api)
+            _validate_owned(selected, runtime_id, desired_args, api,
+                            allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
     skill_id = mirror_intake_skill.provision(cli, private, plan['language'], api)
     if not selected:
         created = cli.call(private, ['agent', 'create', '--name', plan['name'], '--runtime-id', runtime_id,
@@ -93,13 +103,19 @@ def provision(cli, config, plan, api):
                 or selected.get('custom_args') not in (None, [], desired_args)):
             raise api.BridgeError('Created private mirror-intake Agent does not match the owned template; no config saved.')
     selected = _details(cli, private, api.uid(selected['id']), api)
-    _validate_owned(selected, runtime_id, desired_args, api)
-    if not selected.get('custom_args') and desired_args:
-        cli.call(private, ['agent', 'update', selected['id'], '--custom-args', json.dumps(desired_args)])
+    _validate_owned(selected, runtime_id, desired_args, api,
+                    allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
+    update_argv = ['agent', 'update', selected['id']]
+    if api.uid(selected.get('runtime_id')) != runtime_id:
+        update_argv += ['--runtime-id', runtime_id]
+    if api.arguments(selected.get('custom_args')) != desired_args:
+        update_argv += ['--custom-args', json.dumps(desired_args)]
+    if len(update_argv) > 3:
+        cli.call(private, update_argv)
         selected = _details(cli, private, selected['id'], api)
         _validate_owned(selected, runtime_id, desired_args, api)
-    if api.arguments(selected.get('custom_args')) != desired_args:
-        raise api.BridgeError('Private mirror-intake custom_args read-back failed; no bridge config saved.')
+    if api.uid(selected.get('runtime_id')) != runtime_id or api.arguments(selected.get('custom_args')) != desired_args:
+        raise api.BridgeError('Private mirror-intake runtime/custom_args read-back failed; no bridge config saved.')
     if selected.get('instructions') != instructions:
         cli.call(private, ['agent', 'update', selected['id'], '--instructions', instructions])
         selected = _details(cli, private, selected['id'], api)
@@ -112,7 +128,7 @@ def provision(cli, config, plan, api):
     return selected
 
 
-def validate(cli, config, api):
+def validate(cli, config, api, allowed_runtimes=()):
     private = config['private_workspace_id']
     agent_id = api.uid(config.get('private_intake_agent_id'))
     agent = cli.call(private, ['agent', 'get', agent_id])
@@ -123,9 +139,10 @@ def validate(cli, config, api):
         argv = api.arguments(agent['custom_args'])
     except (KeyError, api.MulticaError):
         raise api.BridgeError('Private mirror-intake custom_args are unavailable or malformed; writes held.') from None
+    valid_runtimes = {config['runtime_id']} | set(allowed_runtimes or ())
     if (not isinstance(agent.get('instructions'), str) or MARKER not in agent['instructions']
             or agent.get('permission_mode') != 'private' or argv not in ([], api.CODEX_ARGS)
-            or api.uid(agent.get('runtime_id')) != config['runtime_id']):
+            or api.uid(agent.get('runtime_id')) not in valid_runtimes):
         raise api.BridgeError('Private mirror-intake ownership, runtime, permission mode or arguments changed; writes held.')
     bindings = cli.call(private, ['agent', 'skills', 'list', agent_id])
     if not isinstance(bindings, list) or any(not isinstance(x, dict) for x in bindings):
