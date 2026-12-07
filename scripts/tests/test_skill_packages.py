@@ -34,7 +34,7 @@ class SkillPackageTests(unittest.TestCase):
             for role, name in (('tester', 'multica-test-t1-design'), ('tester', 'multica-test-orchestration'),
                                ('reviewer', 'multica-review-test')):
                 text = (ROOT/'templates'/language/'skills'/role/name/'SKILL.md').read_text(encoding='utf-8')
-                self.assertIn('CONTROL_PLANE_READONLY_V1', text)
+                self.assertIn('CONTROL_PLANE_READONLY', text)
                 self.assertIn('G0/G4', text)
                 self.assertIn('UNOBSERVED', text)
                 self.assertIn('BLOCKED', text)

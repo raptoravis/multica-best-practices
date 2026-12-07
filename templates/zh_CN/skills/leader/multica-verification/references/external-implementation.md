@@ -1,6 +1,6 @@
 # 外部实施：人工完成确认（实验性）
 
-EXTERNAL_IMPLEMENTATION_V1
+EXTERNAL_IMPLEMENTATION
 
 本分支把整个执行 Issue 交给用户选择的外部流程。用户手工复制需求并负责外部实施；内部只做 **人类 G0 → blocked 等待 → 人类明确确认外部已完成（即 G4）→ Done**。无需 PR、commit hash 或其他产物链接，提交了也仅作可选备注；不读取远端或核验代码版本。不派内部设计、实现、Tester、Reviewer、DevOps，不运行 Leader 独立验证或 G1/G2/G3/G2.5；统一记 `SKIPPED_EXTERNAL`，不能伪称 PASS。未选择外部模式的任务保留原流程，包括 reviewed 的内部两层门禁。
 
@@ -30,14 +30,12 @@ EXTERNAL_IMPLEMENTATION_V1
 Leader 在原执行任务的 string metadata `external_execution` 保存一个 JSON，用户不填写。最少记录：
 
 ```json
-{"version":2,"mode":"external","phase":"awaiting_external","g0_ref":"<approval-comment-id>","completion_ref":null,"commit":null,"processed_events":[],"history":[]}
+{"mode":"external","phase":"awaiting_external","g0_ref":"<approval-comment-id>","completion_ref":null,"commit":null,"processed_events":[],"history":[]}
 ```
 
 `phase` 仅 awaiting_external / accepted。处理获授权人类完成确认时保存 `completion_ref`、`phase=accepted` 和事件历史；有 commit 才记录，没有就保持 null。先读最新记录、持久化事件与目标阶段、再更新状态并回读；重复评论 ID 不重复推进。写入未知先恢复原记录，损坏/身份冲突保持 BLOCKED，不清空重建。
 
-兼容旧记录：旧 `mode=external_pr`、PR/head/分支及旧阶段只作历史，不再构成完成门槛。首次按新协议写 version=2 前，把旧记录保存在 history，保留原 Issue、桥接事件、授权和来源引用；不自动重新派发或要求补 PR/hash。旧 EXTERNAL_PR/EXTERNAL_REWORK 评论仅作进度/修改信息；获授权人类的明确 EXTERNAL_ACCEPT 可作为完成决定，仍无需链接。
-
-完成同一执行任务时核验 G0 引用、`mode=external`/`phase=accepted` 与有权人类的 `completion_ref`；不核验 PR、hash、合并、测试或部署。v3 桥接由 Leader 记录一次 bridge_delivery（ready_ref、g0_ref、g4_ref），其中 external_execution 的 g0_ref/completion_ref 必须分别匹配 g0_ref/g4_ref；发布新的 `BRIDGE_RESULT:` 并完成同一任务。后台验证真实批准引用、执行任务 done 和有效摘要后回传并关闭源，无接口父镜像/子任务。新增成员意见使旧验收失效，须处理并重新确认。公开结果如实写“人类确认外部已完成；内部环节 SKIPPED_EXTERNAL”，可选 commit 不代表独立验证或合并证明。
+完成同一执行任务时核验 G0 引用、`mode=external`/`phase=accepted` 与有权人类的 `completion_ref`；不核验 PR、hash、合并、测试或部署。桥接任务由 Leader 记录一次 bridge_delivery（ready_ref、g0_ref、g4_ref），其中 external_execution 的 g0_ref/completion_ref 必须分别匹配 g0_ref/g4_ref；发布新的 `BRIDGE_RESULT:` 并完成同一任务。后台验证真实批准引用、执行任务 done 和有效摘要后回传并关闭源，无接口父镜像/子任务。新增成员意见使旧验收失效，须处理并重新确认。公开结果如实写“人类确认外部已完成；内部环节 SKIPPED_EXTERNAL”，可选 commit 不代表独立验证或合并证明。
 
 ## 为什么有效与常见失败
 

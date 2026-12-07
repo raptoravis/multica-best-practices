@@ -553,8 +553,7 @@ class Wizard:
                 raise SetupError('Bridge config is missing; existing state was preserved. Run explicit setup first.')
             return api, None
         config = api.config_load(path)
-        if config['version'] != 3:
-            raise SetupError('Single-task setup requires v3; preserve historical configuration/state and configure fresh. No compatibility migration.')
+        # Single-task bridge configuration validated by config_load above.
         api.Bridge(config, api.runtime_path(path), None)
         return api, config
 
@@ -1015,7 +1014,7 @@ class Wizard:
         selected_starters = [starter, 'bug-fix']
         self.console.print('  2. Starter: ' + ' + '.join(selected_starters))
         if bridge:
-            self.console.say('  3. 配置 v3 单任务桥接', '  3. Configure v3 single-task bridging')
+            self.console.say('  3. 配置单任务桥接', '  3. Configure single-task bridging')
         if missing:
             for requirement in missing:
                 self.console.print(self.console.text('缺少: ', 'Missing: ') + requirement)
@@ -1263,8 +1262,8 @@ class Wizard:
                            self.console.text('；本机归属: ', '; local ownership: ') + report['local_ownership'])
         self.console.print(self.console.text('技能清单: ', 'Inventory: ') + report.get('inventory', {}).get('status', 'UNOBSERVED') +
                            self.console.text('；选中角色: ', '; selected roles: ') + report.get('roles', {}).get('status', 'UNOBSERVED'))
-        self.console.say('技能可用性与任务调用边界分别报告；只读预检保留现有技能及配置。实际任务证据 UNOBSERVED。',
-                         'Skill availability and task boundaries are separate; read-only preflight preserves existing skills/settings. Actual task evidence: UNOBSERVED.')
+        self.console.say('只读预检保留现有技能及配置，核对必需 multica-* 技能绑定。实际任务证据 UNOBSERVED。',
+                         'Read-only preflight preserves existing skills/settings and checks required multica-* bindings. Actual task evidence: UNOBSERVED.')
         self.console.say('G0: 等待人工范围确认；G4: 交付后人工验收。execution_ready=false。',
                          'G0: awaiting human scope approval; G4: human acceptance after delivery. execution_ready=false.')
         if mode == 'run':
@@ -1313,8 +1312,8 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--mode', choices=MODES, default='dry-run',
                         help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue；bridge-config：只预览现有接单配置，加 --apply 执行。',
                                'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in; bridge-config: preview existing intake, add --apply to execute.'))
-    result.add_argument('--apply',action='store_true',help=t('仅 bridge-config：刷新已有 v3 单任务配置；省略为只读预览，不迁移旧协议或触发产品/Project 初始化。',
-                         'Bridge-config only: refresh existing v3 single-task configuration; omitted means read-only preview without legacy migration or product/Project setup.'))
+    result.add_argument('--apply',action='store_true',help=t('仅 bridge-config：刷新已有单任务桥接配置；省略为只读预览，不触发产品/Project 初始化。',
+                         'Bridge-config only: refresh existing single-task bridge configuration; omitted means read-only preview without product/Project setup.'))
     result.add_argument('--non-interactive', action='store_true', help=t('仅 dry-run/run：禁止所有终端提问。供 coding agent 在对话中收集选择后传入参数；缺少选择时退出。', 'Dry-run/run only: disable all terminal prompts. Coding agents collect choices in chat and pass selectors; missing selections stop execution.'))
     result.add_argument('--cleanup', action='store_true', help=t('预览配置执行区的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系。--mode run 确认后清理 Squad / Agent / Skill。', 'Preview creation receipts and corroborated legacy candidates in the configured execution workspace. Recover older resources through templates, bindings and memberships; --mode run cleans confirmed Squads/Agents/Skills.'))
     result.add_argument('--cleancache', action='store_true', help=t('预览本地重置；--mode run 清除连接凭据、.cache 中的选择 / 预检、旧缓存和桥接配置，转存旧映射，让下次从头配置。保留创建记录；可与 --cleanup 同用。', 'Preview local reset; --mode run clears saved connection credentials, .cache selections/preflight, legacy caches and bridge config, archiving old mappings for fresh setup. Keep creation receipts; may combine with --cleanup.'))
@@ -1333,7 +1332,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t('按 provider（codex / antigravity）筛选或校验 runtime；建队为新建 / 空参数 Codex Agent 写入默认 custom_args，Antigravity 默认保持空 custom_args，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并回读，保留非受管自定义参数，不遍历无关 Agent。', 'Filter or verify the runtime by provider (codex / antigravity). Bootstrap sets and reads back target Codex custom_args, keeps Antigravity default custom_args empty, switches existing target Agents to the selected runtime while clearing managed Codex defaults, preserves nonempty unmanaged arguments and never sweeps unrelated Agents.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
-    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置 v3 单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure v3 single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))
+    group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))
     group.add_argument('--no-bridge', dest='bridge', action='store_false', help=t('覆盖缓存 true，关闭本次桥接；保留已有配置。', 'Disable bridging, overriding cached true; retain existing configuration.'))
     result.set_defaults(bridge=None)
     intake = result.add_mutually_exclusive_group()

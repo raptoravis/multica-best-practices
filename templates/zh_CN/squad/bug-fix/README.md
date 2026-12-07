@@ -2,7 +2,7 @@
 
 **可选外部实施（实验性）**：加 `external`（成员入口保留 `hand-off`；Agent 入口先加 `external` 再指派），复制需求给外部，内部 blocked 等待。负责人明确说“外部已完成”即 G4，无需 PR、commit hash 或额外验收回复；其他工作全部由外部负责。内部环节 `SKIPPED_EXTERNAL`，未选择的任务保持以下原流程。见[人工交接协议](../../skills/leader/multica-verification/references/external-implementation.md)，真实联调待验证。
 
-> **流程隔离**：小队任务只调用 `multica-*` skills，Squad 与全部成员均携带此边界。初始化只读检查宿主证据，保留所有已启用技能和日常配置；技能存在不等于调用，清单与模板不等于实际任务验证。G0/G4 保留人工确认。见[隔离检查](../../../../docs/zh_CN/role-skills-architecture.md#小队流程隔离)。
+> **宿主预检与必需技能**：初始化只读核对角色必需 `multica-*` 技能绑定与宿主证据，保留所有已启用技能和日常配置，不限制任务使用其他技能；缺少必需 `multica-*` 技能时报告 BLOCKED。G0/G4 保留人工确认。见[预检说明](../../../../docs/zh_CN/role-skills-architecture.md#宿主预检与必需技能)。
 
 > 最小小队组合：**Bug 修复不需要经过 Architect。**
 > 复用 [`../../agents/`](../../agents/) 的 Agents（Leader / FrontendDev / BackendDev / Tester / Reviewer），只换编排。
@@ -17,7 +17,7 @@
 
 自动建队：在仓库根目录运行 `python scripts/multica-sync/launch.py --starter bug-fix`，默认预览 5 人组合；加 `--mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
-可选共享区 → 个人区使用 v3 单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人执行任务，后台直接分配固定小队，保留独立核验、人类 G0/G4 与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
+可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人执行任务，后台直接分配固定小队，保留独立核验、人类 G0/G4 与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
 
 默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 

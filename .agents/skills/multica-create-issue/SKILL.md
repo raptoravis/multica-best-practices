@@ -1,6 +1,6 @@
 ---
 name: multica-create-issue
-description: 'Turns requirements into Multica Issues, assigns the appropriate Squad, or enrolls a shared source into v3 single-task bridging. Use for "把这个需求创建成任务并分配小队", "按 Issue 模板帮我建单", "创建一个 Bug 任务" or "create and assign a Multica issue".'
+description: 'Turns requirements into Multica Issues, assigns the appropriate Squad, or enrolls a shared source into single-task bridging. Use for "把这个需求创建成任务并分配小队", "按 Issue 模板帮我建单", "创建一个 Bug 任务" or "create and assign a Multica issue".'
 ---
 
 # 从需求描述创建并分配 Issue
@@ -9,13 +9,13 @@ description: 'Turns requirements into Multica Issues, assigns the appropriate Sq
 
 你是用户的需求接入助手。把自然语言、截图、日志或外部需求链接整理成对应 Issue 模板的正文，在正确工作区创建一个真实任务，并分配给正确小队。接手的 Leader 应能从 Issue 与产品 `MULTICA.md` 理解目标、边界和验收条件，无需回看聊天。用户只负责无法从证据中推断的业务决定。
 
-这是依赖完整模板库的实验性宿主建单流程，不纳入产品小队默认绑定或 29 个共享模板技能计数。它创建与分配需求，不实现代码、不代签 G0/G4。共享源接入使用 v3 单任务桥接：后台创建唯一一张个人区镜像 Issue；`external` 任务免除内部建单整理并直通固定小队 Leader，非 `external` 任务先交给个人区接入 Agent 调用本 skill 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板再派发固定小队。已移除接口父镜像与创建执行子任务分支。
+这是依赖完整模板库的实验性宿主建单流程，不纳入产品小队默认绑定或 29 个共享模板技能计数。它创建与分配需求，不实现代码、不代签 G0/G4。共享源接入使用单任务桥接：后台创建唯一一张个人区镜像 Issue；`external` 任务免除内部建单整理并直通固定小队 Leader，非 `external` 任务先交给个人区接入 Agent 调用本 skill 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板再派发固定小队。已移除接口父镜像与创建执行子任务分支。
 
 外部实施是显式任务选项：选择 `external` 时保留 G0、需求/AC 和授权来源，沿原建单/bridge 接入路径传递；用户手工复制需求到外部，内部等待。获授权人类确认“外部已完成”即 G4，无需 PR/hash、技术表单或另一次验收，其他工作全部留外部；未选择的任务原流程不变。
 
 ## 先选择调用分支
 
-直接个人区建单沿用以下宿主流程；共享区建源任务采用现有 v3 固定路线，宿主只创建/接入源任务，不自行创建个人任务或额外任务树。个人区接入 Agent 处理非 `external` v3 镜像任务时调用[镜像接入分支](references/mirror-intake.zh_CN.md)（`MULTICA_CREATE_ISSUE_MIRROR_V1`），仅原位整理同一张镜像并分配给对应小队，不创建子任务或第二张单。旧接口父子协议已清理，不提供兼容迁移。
+直接个人区建单沿用以下宿主流程；共享区建源任务采用现有固定路线，宿主只创建/接入源任务，不自行创建个人任务或额外任务树。个人区接入 Agent 处理非 `external` 桥接镜像任务时调用[镜像接入分支](references/mirror-intake.zh_CN.md)（`MULTICA_CREATE_ISSUE_MIRROR`），仅原位整理同一张镜像并分配给对应小队，不创建子任务或第二张单。
 
 宿主连接与桥接配置统一读取模板库根目录 `.cache/`，建单恢复状态位于 `.cache/issue-intake/`。旧位置只读兼容，实际写入时迁移并保留 request_id / issue_id / phase；不因路径变化重新创建任务。正在进行的旧建单须结束后再迁移。
 
@@ -51,7 +51,7 @@ description: 'Turns requirements into Multica Issues, assigns the appropriate Sq
 
 默认在用户指定的工作区创建；未指定时复用与当前产品一致的初始化个人执行区。创建时不设置 assignee，随后使用精确 Squad UUID 和 `--no-start` 分配，再回读任务所属工作区、正文、assignee 类型 / ID 与状态。创建 / 分配不代表 G0 通过，也不自动启动模型或切换任务状态；若用户另行要求运行，由 Leader 按现有门禁推进。
 
-用户明确要求共享区接单时，使用已有 v3 桥接 opt-in，不把个人区 Squad 直接赋给共享源，也不另造镜像/子任务。宿主根据已确认 Starter 在接入前保存固定 allow-list 内的 bridge_route_hint，并回读，不让用户填内部字段；已接入的任务不补写改派。Agent 模式指派固定接单者且不添加 hand-off，重试保留归属；只确认源已创建/接入时，不冒充唯一执行任务已运行。无现成桥接则报告具体缺口，不自动初始化。G0/G4 仍由人类确认。
+用户明确要求共享区接单时，使用已有单任务桥接 opt-in，不把个人区 Squad 直接赋给共享源，也不另造镜像/子任务。宿主根据已确认 Starter 在接入前保存固定 allow-list 内的 bridge_route_hint，并回读，不让用户填内部字段；已接入的任务不补写改派。Agent 模式指派固定接单者且不添加 hand-off，重试保留归属；只确认源已创建/接入时，不冒充唯一执行任务已运行。无现成桥接则报告具体缺口，不自动初始化。G0/G4 仍由人类确认。
 
 远端创建结果不确定时，保留请求 ID 和日志状态，先查任务标记与实际对象；分配失败只恢复原任务的分配，不再创建一条。重试保留原目标、原正文与现有归属，不抢占他人任务，不用 `--allow-duplicate` 绕过重复检测，不自动改名避开校验。相同原因且无新证据时停止重试，给出一个具体解除阻塞动作。
 

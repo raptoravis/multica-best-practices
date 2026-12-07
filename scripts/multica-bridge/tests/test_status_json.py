@@ -87,9 +87,13 @@ class StatusFixture:
         self.config_path = self.base / "synthetic config.local.json"
         self.runtime = self.config_path.with_suffix(".runtime")
         self.state_path = self.runtime / "state.json"
-        self.config = dict(version=1, team_workspace_id=FAKE_IDS[0],
+        self.config = dict(team_workspace_id=FAKE_IDS[0],
                            private_workspace_id=FAKE_IDS[1], member_id=FAKE_IDS[2],
-                           agent_id=FAKE_IDS[3], squad_id=FAKE_IDS[4],
+                           private_intake_agent_id=FAKE_IDS[34], runtime_id=FAKE_IDS[35],
+                           routes={
+                               "development": {"squad_id": FAKE_IDS[4], "leader_id": FAKE_IDS[5]},
+                               "bug_fix": {"squad_id": FAKE_IDS[36], "leader_id": FAKE_IDS[37]},
+                           },
                            label="FAKE-ONLY-private-label", cli_path=str(self.base / "no-cli.exe"))
         self.save_config()
         guard = self.base / "guard"
@@ -106,17 +110,16 @@ class StatusFixture:
         self.config_path.write_text(json.dumps(self.config), encoding="utf-8")
 
     def state(self, phases=PHASES):
-        keys = ["team_workspace_id", "private_workspace_id", "member_id", "agent_id", "label"]
-        if "squad_id" in self.config:
-            keys.append("squad_id")
-        digest = hashlib.sha256(json.dumps([self.config[k] for k in keys]).encode()).hexdigest()
+        keys = {k: v for k, v in self.config.items() if k not in ("poll_seconds", "timeout_seconds", "cli_path")}
+        digest = hashlib.sha256(json.dumps(keys, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         mappings = {}
         for n, phase in enumerate(phases):
-            entry = dict(mirror_id=FAKE_IDS[20 + n], phase=phase)
+            entry = dict(mirror_id=FAKE_IDS[20 + n], phase=phase, route="development",
+                         scope_digest="abc", inbound={}, outbound={})
             if phase in {"result_pending", "commented", "synced"}:
-                entry["result"] = SUMMARY
+                entry["final"] = {"origin_id": FAKE_IDS[38], "body": SUMMARY}
             mappings[FAKE_IDS[6 + n]] = entry
-        return dict(version=1, identity=digest, mappings=mappings)
+        return dict(identity=digest, mappings=mappings)
 
     def save_state(self, value):
         self.runtime.mkdir(exist_ok=True)
@@ -217,8 +220,7 @@ class StatusContract(StatusFixture):
                 self.save_state(self.state(phases))
                 self.check_json(self.execute(), [phases.count(p) for p in PHASES])
 
-    def test_legacy_config_without_squad_or_optional_settings(self):
-        del self.config["squad_id"]
+    def test_config_without_optional_settings(self):
         del self.config["cli_path"]
         self.save_config()
         self.save_state(self.state())
@@ -260,13 +262,13 @@ class StatusContract(StatusFixture):
 
     def test_invalid_state_schema_and_mappings_fail_closed(self):
         base = self.state()
-        invalid = [[], None, {}, dict(base, version=2), dict(base, mappings=[])]
+        invalid = [[], None, {}, dict(base, extra=1), dict(base, mappings=[])]
         for mutate in (lambda s: s["mappings"].update({"not-a-uuid": next(iter(s["mappings"].values()))}),
                        lambda s: s["mappings"][FAKE_IDS[6]].update(phase="unknown-" + SECRET),
                        lambda s: s["mappings"][FAKE_IDS[6]].update(phase=[]),
                        lambda s: s["mappings"][FAKE_IDS[6]].update(mirror_id="bad-" + SECRET),
                        lambda s: s["mappings"][FAKE_IDS[7]].update(mirror_id=FAKE_IDS[20]),
-                       lambda s: s["mappings"][FAKE_IDS[8]].pop("result")):
+                       lambda s: s["mappings"][FAKE_IDS[8]].pop("scope_digest")):
             value = copy.deepcopy(base)
             mutate(value)
             invalid.append(value)
@@ -277,7 +279,7 @@ class StatusContract(StatusFixture):
 
     def test_changed_routing_identity_fails_without_false_zero(self):
         self.save_state(self.state())
-        for field in ("team_workspace_id", "private_workspace_id", "member_id", "agent_id", "squad_id", "label"):
+        for field in ("team_workspace_id", "private_workspace_id", "member_id", "private_intake_agent_id", "runtime_id", "label"):
             with self.subTest(field=field):
                 original = self.config[field]
                 self.config[field] = "FAKE-ONLY-changed-label" if field == "label" else FAKE_IDS[39]
@@ -288,8 +290,7 @@ class StatusContract(StatusFixture):
         self.check_json(self.execute(), [1] * 5)
 
     def test_json_rejects_every_other_supported_mode_before_side_effects(self):
-        modes = ("dry-run", "once", "run", "start", "stop")
-        modes += ("setup", "_worker")
+        modes = ("dry-run", "once", "run", "start", "stop", "single-setup", "_worker")
         for mode in modes:
             with self.subTest(mode=mode):
                 result = self.execute(mode=mode)

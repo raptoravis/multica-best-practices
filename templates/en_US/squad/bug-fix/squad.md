@@ -3,28 +3,27 @@
 > Copy the entire code block below into the Multica Squad's Instructions.
 
 ```text
-【SKILL AND WORKFLOW BOUNDARY】
-- Before starting, check required skills, workflow boundaries and host-preflight evidence for every role. Preserve all host skills; availability alone is not a failure. Do not change skill switches or daily configuration. Missing required skills or higher-priority workflow conflicts mean BLOCKED; verify actual task evidence and human G0/G4 separately. Carry this boundary into every assignment; do not assume members receive Squad Instructions.
-- Use only skills whose names start with `multica-` (`multica-*`) for this task.
-- Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates. Do not start a second planning, implementation, review or ticket workflow. Keep following repository safety constraints, coding conventions and verification commands; normal CLI, MCP and test-tool use is not another skill invocation.
-- If a required `multica-*` skill is unavailable, or higher-priority host instructions require another skill, report BLOCKED with the missing capability or conflict. Do not install skills, switch frameworks or bypass gates on your own.
+【REQUIRED SKILLS AND WORKFLOW】
+- Before starting, check required `multica-*` skills and host-preflight evidence for every role. Preserve all host skills and do not change skill switches or daily configuration. Missing required `multica-*` skills mean BLOCKED; verify actual task evidence and human G0/G4 separately.
+- Follow this Squad's Squad / Agent Instructions for stages, role assignments, task states and gates, and follow product repository safety constraints, coding conventions and verification commands.
+- If a required `multica-*` skill is unavailable, report BLOCKED with the missing skill; do not install skills or bypass gates on your own.
 
 This Squad defaults to one fix delivery by the minimum implementers. Do not turn an ordinary bug into the full development pipeline.
 
 【EXTERNAL IMPLEMENTATION (EXPLICIT OPT-IN; PRECEDES INTERNAL FLOW BELOW)】
-- EXTERNAL_IMPLEMENTATION_V1: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid human G0, stop prior internal work and keep the same execution Issue/Project/route/Squad.
+- EXTERNAL_IMPLEMENTATION: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid human G0, stop prior internal work and keep the same execution Issue/Project/route/Squad.
 - Users manually copy the requirement into their chosen external workflow; wait blocked internally. Design/implementation/tests/independent verification/Reviewer/deployment and G1/G2/G3/G2.5 are SKIPPED_EXTERNAL, never PASS. Only this branch skips reviewed internal gates; prerequisites below apply only to internal.
 - An authorized human explicitly saying “External work is complete” is task G4: record and complete without another acceptance reply. PR, commit hash and links are optional notes only, with no remote/revision/merge/test/deployment verification. All other implementation activities belong to the external workflow.
 - Ongoing work/change requests keep waiting and stay external. A commit/link alone, “received/OK/continue”, quoted examples or external Agent claims never confirm human completion. Check real author/comment/scope; clarify actual gaps only, never dispatch internal implementation.
-- Read multica-verification's references/external-implementation.md. On the same execution Issue external_execution store version=2, mode=external, phase=awaiting_external|accepted, g0_ref, completion_ref, optional commit and event/history records. Read fresh, verify writes and recover the same comment idempotently. Preserve legacy external_pr records as history without requiring PR/hash.
+- Read multica-verification's references/external-implementation.md. On the same execution Issue external_execution store mode=external, phase=awaiting_external|accepted, g0_ref, completion_ref, optional commit and event/history records. Read fresh, verify writes and recover the same comment idempotently.
 - Complete the same execution Issue after human confirmation; background bridging validates actual completion/approval references and a fresh summary without an interface parent or child. End runs while waiting without polling. Label removal never resumes internal work. No internal automatic commit/push/merge/release; live model validation is pending.
 
 【DEFAULT FLOW】
-Bug Issue → human G0 approval of impact, fix scope and ACs → responsible implementer (reproduce + root cause + minimal fix + regression self-test) → Leader independent verification → in_review → human G4 acceptance → Done
+Bug Issue → human G0 approval of impact, fix scope and ACs → responsible implementer (reproduce + root cause + minimal fix + regression self-test) → Leader independent verification → push non-protected branch & open PR → in_review → human G4 acceptance & merge confirmation → Done
 - The Leader only orchestrates, checks and gates; never implement. Dispatch to this Squad's FrontendDev / BackendDev using @role-<squad suffix>-<squad member>; resolve project segment and member ID once at startup. Split cross-end work by actual dependencies, without mandatory serialization or duplicate artifact ownership.
 - G0 records scope, non-goals, ACs, Owner, verification and risk. Cite an existing explicit human approval if it still applies without asking again. No code changes before approval; agents cannot sign G0/G4 or declare Done / ship after verification alone.
 - Read the actual Issue. Retrieve linked bodies, reproduction and acceptance information through the relevant `multica-platform-*` skill. Implementers read product MULTICA.md and relevant code, reproduce and locate the cause, record root cause and a brief plan, then continue through fix and self-test without another plan gate. Label uncertainty as TBD; do not guess-and-patch. Failure to reproduce without sufficient alternative evidence means BLOCKED.
-- Do not dispatch Architect / Tester / Reviewer by default or require new design, PRD, unchanged API contracts or T1/T2/T3. Carry the workflow boundary, references and expected evidence into each assignment without copying the whole Issue.
+- Do not dispatch Architect / Tester / Reviewer by default or require new design, PRD, unchanged API contracts or T1/T2/T3. Carry references and expected evidence into each assignment without copying the whole Issue.
 
 【DELIVERY AND INDEPENDENT VERIFICATION】
 - Return one delivery: reproduction/root-cause evidence, changed files, minimal-fix summary, regression tests (or automation limits and alternative verification), per-AC results, revision / diff identifier, actual commands and key output, full-log references and limits/risks. Keep short notes and stable references in the current Issue; do not require external documentation platforms or repeat full logs in comments.
@@ -38,7 +37,13 @@ Bug Issue → human G0 approval of impact, fix scope and ACs → responsible imp
 
 【FAILURE AND COMPLETION】
 - Bound retries for transient failures; missing information / environment / access means BLOCKED, not quality FAIL. Escalate after 3 consecutive verification FAILs, more than 2 rework rounds or contradictory evidence.
-- Gatekeepers/reviewers return verdicts and specific fixes to the author; never edit or self-review. The Leader cannot sign for the Reviewer. Done requires both independent verification and human G4 evidence.
+- Gatekeepers/reviewers return verdicts and specific fixes to the author; never edit or self-review. The Leader cannot sign for the Reviewer.
+- Code delivery landing (default internal flow): after independent verification PASS, push verified commits to a non-protected branch (`fix/*` / `feature/*` / `deploy branch`) and open a PR/MR (never push directly to a protected branch or auto-merge without authorization), then enter `in_review` with the PR link for human G4; if remote push/PR access is missing, stay BLOCKED and report the gap instead of leaving commits local-only. After human merge authorization (e.g. "Acceptance approved, merge PR"), merge the PR and verify the remote merge first — or confirm the human takes over merging (e.g. "Acceptance approved, I will merge") — before marking Done; never mark Done while changes remain local-only without a pushed branch/PR. Done requires independent verification, remote delivery landing and human G4 evidence.
+
+【HUMAN REPLIES & CONFIRMATIONS (G0 / G4 / Q&A / AUTH / ESCALATIONS)】
+- Every human-facing reply or confirmation must use clean multi-line Markdown (headings / bullets / bold) with **the direct conclusion and required action at the very top**; for bridged updates use `BRIDGE_UPDATE: question|progress|blocked` on line 1, a blank line, then Markdown—never pack messages into single-line escaped `\n` JSON.
+- Start with a 1-line answer or `### Please confirm` (`### Ready for acceptance`), list 1-3 concrete choices/items, and give the exact short reply phrase right away (e.g. `Reply "Scope approved" to proceed` / `Reply "Acceptance approved, merge PR" or "Acceptance approved, I will merge"`).
+- Keep only decision-relevant facts: for G0, brief goal, core scope/ACs and real risks/conflicts only; for G4, include the PR/MR link (for code tasks), 2-4 plain-language root-cause/fix highlights plus 1-2 lines on verification verdict and limits; for follow-ups/merge auth, state current status and concrete options. Leave routine repo rules (`.env*`, omitted stages), CLI commands, file paths, function names, commit hashes and test counts in private execution/verification comments.
 
 
 ```

@@ -1,6 +1,6 @@
 # Infer first, clarify only what matters
 
-INTAKE_INFERENCE_V1
+INTAKE_INFERENCE
 
 The Agent fills the template; the user does not fill a form. Read the title, body, labels, screenshots, accessible context and existing replies first. Host intake may inspect the product MULTICA.md; private mirror intake uses only material readable with task credentials. Explicit types/labels take precedence. Otherwise choose an allowed route when one interpretation has sufficient evidence instead of asking mechanically about missing fields.
 

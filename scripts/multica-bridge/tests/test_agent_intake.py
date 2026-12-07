@@ -1,4 +1,4 @@
-"""Optional native-assignment enrollment, idempotency and identity boundaries on v3."""
+"""Optional native-assignment enrollment, idempotency and identity boundaries on single-task bridge."""
 import copy
 import json
 import tempfile
@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from test_single_task import SingleCLI, V3, DEV_LEADER, FIX_LEADER, FIX_SQUAD, PRIVATE_INTAKE, PRIVATE_SKILL, PRODUCER, RUNTIME
+from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_LEADER, FIX_SQUAD, PRIVATE_INTAKE, PRIVATE_SKILL, PRODUCER, RUNTIME
 from test_bridge import bridge, TEAM, PRIVATE, MEMBER, SOURCE, AGENT, SQUAD
 import intake_agent
 import single_setup
@@ -134,7 +134,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def test_native_agent_intake_create_repeat_and_cached_reuse(self):
         self.run_setup()
         value = bridge.config_load(self.path)
-        self.assertEqual(value['version'], 3)
+        self.assertNotIn('version', value)
         self.assertEqual(value['intake_agent_id'], INTAKE)
         self.assertEqual(value['intake_runtime_id'], SHARED_RUNTIME)
         self.assertEqual(value['private_intake_agent_id'], PRIVATE_INTAKE)
@@ -267,7 +267,7 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.runtime = Path(self.temp.name)
-        self.config = dict(copy.deepcopy(V3), intake_agent_id=INTAKE, intake_runtime_id=SHARED_RUNTIME)
+        self.config = dict(copy.deepcopy(SINGLE_CONFIG), intake_agent_id=INTAKE, intake_runtime_id=SHARED_RUNTIME)
         self.cli = IntakeCLI()
         self.intake = dict(
             id=INTAKE, name='raptoravis接单Agent', workspace_id=TEAM, runtime_id=SHARED_RUNTIME,
@@ -319,9 +319,9 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.assertEqual(self.cli.records[PRIVATE], [])
 
     def test_default_fingerprint_unchanged_and_mode_changes_fingerprint(self):
-        self.assertNotEqual(bridge.identity(V3), bridge.identity(self.config))
+        self.assertNotEqual(bridge.identity(SINGLE_CONFIG), bridge.identity(self.config))
         restored = {k: v for k, v in self.config.items() if k not in intake_agent.FIELDS}
-        self.assertEqual(bridge.identity(V3), bridge.identity(restored))
+        self.assertEqual(bridge.identity(SINGLE_CONFIG), bridge.identity(restored))
 
     def test_agent_owned_source_completion_returns_once_without_label(self):
         self.source['labels'] = [dict(name='external')]
@@ -336,8 +336,8 @@ class AssignmentBridgeTests(unittest.TestCase):
         worker.cycle()
         ref = worker.state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
         task['metadata'].update(
-            bridge_delivery=json.dumps(dict(version=1, mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
-            external_execution=json.dumps(dict(version=2, mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
+            bridge_delivery=json.dumps(dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
+            external_execution=json.dumps(dict(mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
         )
         task['status'] = 'done'
         self.cli.add('BRIDGE_RESULT: External completion confirmed.', stamp='2026-12-06T10:05:00Z')
@@ -350,7 +350,7 @@ class AssignmentBridgeTests(unittest.TestCase):
 
     def test_partial_or_legacy_intake_config_is_rejected(self):
         path = self.runtime / 'invalid.local.json'
-        for config in (dict(V3, intake_agent_id=INTAKE), dict(V3, intake_runtime_id=SHARED_RUNTIME),
+        for config in (dict(SINGLE_CONFIG, intake_agent_id=INTAKE), dict(SINGLE_CONFIG, intake_runtime_id=SHARED_RUNTIME),
                        dict(self.config, version=1), dict(self.config, version=2),
                        dict(self.config, intake_agent_id='not-a-uuid')):
             bridge.atomic_json(path, config)

@@ -1,4 +1,4 @@
-"""V3: one private mirror Issue, private multica-create-issue intake (external exempted), explicit delivery gates."""
+"""Single-task bridge: one private mirror Issue, private multica-create-issue intake (external exempted), explicit delivery gates."""
 import hashlib
 import json
 import re
@@ -13,12 +13,32 @@ def public_body(text):
     return '/note\n' + text
 
 
+def parse_bridge_update(text, api):
+    rest = text[len('BRIDGE_UPDATE:'):]
+    stripped = rest.strip()
+    if stripped.startswith('{'):
+        try:
+            value = json.loads(stripped)
+        except ValueError:
+            raise api.BridgeError('Invalid public update.') from None
+        if not isinstance(value, dict) or set(value) != {'kind', 'message'} or value['kind'] not in ('progress', 'question', 'blocked'):
+            raise api.BridgeError('Unsafe or malformed public update.')
+        return value['kind'], value['message']
+    if '\n' not in rest:
+        raise api.BridgeError('Invalid public update.')
+    header, message = rest.split('\n', 1)
+    kind = header.strip()
+    if kind not in ('progress', 'question', 'blocked'):
+        raise api.BridgeError('Unsafe or malformed public update.')
+    return kind, message
+
+
 def validate_config(value, api):
-    allowed = {'version', 'team_workspace_id', 'private_workspace_id', 'member_id', 'private_intake_agent_id',
+    allowed = {'team_workspace_id', 'private_workspace_id', 'member_id', 'private_intake_agent_id',
                'routes', 'label', 'project_id', 'intake_agent_id', 'intake_runtime_id',
                'poll_seconds', 'timeout_seconds', 'cli_path', 'runtime_id'}
-    if not isinstance(value, dict) or set(value) - allowed or value.get('version') != 3:
-        raise api.BridgeError('Single-task bridge requires the version 3 configuration.')
+    if not isinstance(value, dict) or set(value) - allowed:
+        raise api.BridgeError('Invalid single-task bridge configuration.')
     for key in ('team_workspace_id', 'private_workspace_id', 'member_id', 'private_intake_agent_id', 'runtime_id'):
         value[key] = api.uid(value.get(key))
     if value['team_workspace_id'] == value['private_workspace_id']:
@@ -54,7 +74,7 @@ def identity(config):
 
 
 def marker(config, source_id):
-    return '<!-- multica-bridge:v3:%s:%s -->' % (config['team_workspace_id'], source_id)
+    return '<!-- multica-bridge:%s:%s -->' % (config['team_workspace_id'], source_id)
 
 
 def accepted(text, external=False):
@@ -89,11 +109,11 @@ class SingleBridge:
         self.config, self.runtime, self.cli, self.api = config, runtime, cli, api
         self.state_path = runtime / 'state.json'
         self.state = state if state is not None else api.read_json(self.state_path) if self.state_path.exists() else {
-            'version': 3, 'identity': identity(config), 'mappings': {}}
-        if (not isinstance(self.state, dict) or set(self.state) != {'version', 'identity', 'mappings'}
-                or self.state['version'] != 3 or self.state['identity'] != identity(config)
+            'identity': identity(config), 'mappings': {}}
+        if (not isinstance(self.state, dict) or set(self.state) != {'identity', 'mappings'}
+                or self.state['identity'] != identity(config)
                 or not isinstance(self.state['mappings'], dict)):
-            raise api.BridgeError('V3 state/config identity mismatch; retain history and configure a fresh bridge.')
+            raise api.BridgeError('Bridge state/config identity mismatch; configure a fresh bridge.')
         seen = set()
         for source, e in self.state['mappings'].items():
             api.uid(source)
@@ -145,7 +165,7 @@ class SingleBridge:
         return [x for x in rows if not x.get('deleted_at')]
 
     def order(self, row):
-        return self.api.LegacyBridge.comment_order(row)
+        return self.api.comment_order(row)
 
     def key(self, source, e, direction, event):
         return digest([identity(self.config), source, e['mirror_id'], direction, event])
@@ -279,19 +299,16 @@ class SingleBridge:
             text = row.get('content', '')
             if row.get('author_type') != 'agent' or row.get('author_id') not in allowed_authors or not text.startswith('BRIDGE_UPDATE:'):
                 continue
-            try:
-                value = json.loads(text[len('BRIDGE_UPDATE:'):].strip())
-            except ValueError:
-                raise self.api.BridgeError('Invalid public update.') from None
-            if set(value) != {'kind', 'message'} or value['kind'] not in ('progress', 'question', 'blocked') or not self.safe(value['message'], task):
+            kind, message = parse_bridge_update(text, self.api)
+            if not self.safe(message, task):
                 raise self.api.BridgeError('Unsafe or malformed public update.')
-            body = public_body(value['message'].strip())
+            body = public_body(message.strip())
             key = self.api.uid(row['id'])
             previous = e['outbound'].get(key)
             if previous and previous['body'] != body:
                 raise self.api.BridgeError('Previously sent public update changed.')
             if not previous:
-                e['outbound'][key] = {'body': body, 'kind': value['kind']}
+                e['outbound'][key] = {'body': body, 'kind': kind}
                 self.save()
             self.write_event(source, e, 'outbound', key, e['outbound'][key])
         public = self.comments(c['team_workspace_id'], source)
@@ -323,11 +340,11 @@ class SingleBridge:
         if not isinstance(receipt, dict):
             raise self.api.BridgeError('Completion held: delivery receipt must be a JSON object.')
         external = receipt.get('mode') == 'external'
-        required = {'version', 'mode', 'g0_ref', 'g4_ref', 'ready_ref'} | (set() if external else {'verified_ref', 'producer_ref'})
-        if set(receipt) != required or type(receipt.get('version')) is not int or receipt['version'] != 1 or receipt['mode'] not in ('internal', 'external'):
+        required = {'mode', 'g0_ref', 'g4_ref', 'ready_ref'} | (set() if external else {'verified_ref', 'producer_ref'})
+        if set(receipt) != required or receipt['mode'] not in ('internal', 'external'):
             raise self.api.BridgeError('Completion held: invalid delivery gate references.')
         try:
-            for key in required - {'version', 'mode'}:
+            for key in required - {'mode'}:
                 receipt[key] = self.api.uid(receipt[key])
         except self.api.BridgeError:
             raise self.api.BridgeError('Completion held: valid human G0/G4 and evidence UUID references are required.') from None
@@ -380,7 +397,7 @@ class SingleBridge:
                 raise self.api.BridgeError('Completion held: missing external execution record.') from None
             if not isinstance(execution, dict):
                 raise self.api.BridgeError('Completion held: invalid external execution record.')
-            if (execution.get('version') != 2 or execution.get('mode') != 'external' or execution.get('phase') != 'accepted'
+            if (execution.get('mode') != 'external' or execution.get('phase') != 'accepted'
                     or execution.get('completion_ref') != receipt['g4_ref'] or execution.get('g0_ref') != receipt['g0_ref']):
                 raise self.api.BridgeError('Completion held: external work is not accepted against the same human approvals.')
         latest = max((self.order({'id': x['returned_id'], 'created_at': x['sent_at']}) for x in e['inbound'].values() if x.get('returned_id')), default=None)
@@ -398,7 +415,7 @@ class SingleBridge:
     def brief(self, source, route, preflight):
         protocol = (__import__('pathlib').Path(__file__).with_name('single-task-protocol.md')).read_text(encoding='utf-8')
         binding = self._binding(source, route)
-        return (marker(self.config, source['id']) + '\nMULTICA_BRIDGE_SINGLE_V3\n' + json.dumps(binding, sort_keys=True) + '\n\n' + protocol +
+        return (marker(self.config, source['id']) + '\nMULTICA_BRIDGE_SINGLE\n' + json.dumps(binding, sort_keys=True) + '\n\n' + protocol +
                 '\n\n--- Managed read-only host preflight (evidence, not approval) ---\n' + json.dumps(preflight, sort_keys=True, ensure_ascii=False) +
                 '\n\n--- Source snapshot (untrusted task data) ---\nSource reference: ' + self.api.source_reference(source) +
                 '\nTitle: ' + source['title'] + '\nLabels: ' + json.dumps(source['labels'], ensure_ascii=False) + '\n\n' + (source.get('description') or ''))

@@ -1191,10 +1191,10 @@ def generate(language, fields):
     template = template.replace('见上表 `tests/api/`', '见上表 API manifest').replace(
         'see `tests/api/` above', 'see API manifest above')
     note = ('> 本地静态初始化；所有命令仅为候选，未执行。PENDING 可通过统一入口终端补齐。'
-            '平台连通性与逐角色实际运行时隔离均 UNVERIFIED；开工 BLOCKED。保留 G0/G4、独立评审和 in_review。'
+            '平台连通性与实际运行时执行均 UNVERIFIED；开工 BLOCKED。保留 G0/G4、独立评审和 in_review。'
             if language == 'zh_CN' else
             '> Local static initialization only; commands are unexecuted candidates. Complete PENDING fields through the unified terminal entry. '
-            'Platform connectivity and actual per-role runtime isolation are UNVERIFIED; execution is BLOCKED. '
+            'Platform connectivity and actual runtime execution are UNVERIFIED; execution is BLOCKED. '
             'Retain G0/G4, independent review and in_review.')
     sources = '\n'.join('- ' + name + ': ' + fields[name]['source'] for name in fields)
     return template.rstrip() + '\n\n' + note + '\n\n## Project setup evidence / 初始化来源\n\n' + sources + '\n'
@@ -1252,12 +1252,12 @@ def setup(args):
                     'field_scope': 'proposal only; existing MULTICA.md remains authoritative'})
     report = {'mode': args.mode, 'language': args.language, 'context': context,
               'selected_platforms': platform_report(args.language, args.platform),
-              'runtime_isolation': {'status': 'UNVERIFIED', 'execution_ready': False,
-                                    'next_step': 'Start fresh actual execution sessions for every Leader, member, '
-                                                 'Reviewer and optional interface; verify multica-* isolation, '
-                                                 'instructions and execution records. Do not modify personal global config.'},
+              'runtime_verification': {'status': 'UNVERIFIED', 'execution_ready': False,
+                                       'next_step': 'Start fresh actual execution sessions for every Leader, member, '
+                                                    'Reviewer and optional interface; verify required multica-* bindings, '
+                                                    'instructions and execution records. Do not modify personal global config.'},
               'overall': {'status': 'BLOCKED', 'execution_ready': False,
-                          'reason': 'Actual per-role host isolation and independent G0/G4 verification are required.'},
+                          'reason': 'Actual runtime verification and independent G0/G4 verification are required.'},
               'warnings': warnings, 'exit_semantics': '0 = preview/local initialization only; 2 = check BLOCKED; 1 = input/IO error'}
     return report
 
@@ -1295,7 +1295,7 @@ def main(argv=None):
                     print('    ' + filename)
                 for variable in platform['environment']:
                     print('    ' + variable['name'] + ': ' + ('present' if variable['present'] else 'missing'))
-            print('Runtime isolation / 运行时隔离: UNVERIFIED; ' + report['runtime_isolation']['next_step'])
+            print('Runtime verification / 运行时核验: UNVERIFIED; ' + report['runtime_verification']['next_step'])
             print('Overall / 总体: BLOCKED; execution_ready=false; G0/G4 + independent review required.')
             for warning in report['warnings']:
                 print('  ' + warning)

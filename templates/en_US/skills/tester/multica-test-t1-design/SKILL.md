@@ -18,7 +18,7 @@ metadata:
 
 ## Task-local delivery for control-plane read-only checks
 
-CONTROL_PLANE_READONLY_V1
+CONTROL_PLANE_READONLY
 
 Use this branch only for an explicitly bounded bridge/dispatch/task-record check excluding business implementation, product automation, configuration changes and deployment, with scope and applicable gates recorded by the Leader. It takes precedence over product-test external-publication examples below and in attachments.
 

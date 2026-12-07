@@ -2,7 +2,7 @@
 
 **Optional external implementation (experimental)**: add `external` (member intake retains `hand-off`; Agent intake adds `external` before assignment), copy requirements externally and wait blocked. Authorized human completion is G4 without required PR/commit hash or another acceptance reply; all other work stays external. Internal stages are `SKIPPED_EXTERNAL`; unselected tasks retain defaults below. See the [manual handoff protocol](../../skills/leader/multica-verification/references/external-implementation.md); live validation is pending.
 
-> **Workflow isolation**: Squad tasks invoke only `multica-*` skills, declared in Squad and all member Instructions. Setup reads host evidence while preserving all enabled skills and daily configuration. Availability is not invocation; inventory and templates do not verify actual tasks. G0/G4 remain human decisions. See [isolation checks](../../../../docs/en_US/role-skills-architecture.md#workflow-isolation).
+> **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. G0/G4 remain human decisions. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
 
 > An out-of-the-box Multica squad for regular software feature development.
 > **Copy → Paste → Run**, up and running in 5 minutes.
@@ -17,7 +17,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter software-development` from the repository root to preview the 9-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private v3 bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, human G0/G4 and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, human G0/G4 and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 

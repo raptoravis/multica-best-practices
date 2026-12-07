@@ -1,14 +1,14 @@
 # Single execution Issue / 单任务执行协议
 
-MULTICA_BRIDGE_SINGLE_V3
+MULTICA_BRIDGE_SINGLE
 
 This is the ONE private mirror Issue in the personal execution workspace. Never create an interface parent or a child task (`parent_issue_id`), create a second execution Issue, or split this into a multi-task tree.
-- **External (`external` label)**: Exempt from private `multica-create-issue` template intake; routed directly to the fixed Squad Leader under `EXTERNAL_IMPLEMENTATION_V1` (`G0 → blocked → human external completion as G4 → done`).
-- **Non-external (internal)**: Routed first to the private mirror-intake Agent (`MULTICA_PRIVATE_INTAKE_V1`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to format this SAME Issue's template (preserving the top `<!-- multica-bridge:v3:... -->` marker, binding JSON and `task_preflight` verbatim), record `bridge_route` / `bridge_route_reason`, and assign this SAME Issue to the matching fixed Squad (`development` or `bug_fix`). Once assigned to the Squad, never reassign it back or create a second Issue.
+- **External (`external` label)**: Exempt from private `multica-create-issue` template intake; routed directly to the fixed Squad Leader under `EXTERNAL_IMPLEMENTATION` (`G0 → blocked → human external completion as G4 → done`).
+- **Non-external (internal)**: Routed first to the private mirror-intake Agent (`MULTICA_PRIVATE_INTAKE`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to format this SAME Issue's template (preserving the top `<!-- multica-bridge:... -->` marker, binding JSON and `task_preflight` verbatim), record `bridge_route` / `bridge_route_reason`, and assign this SAME Issue to the matching fixed Squad (`development` or `bug_fix`). Once assigned to the Squad, never reassign it back or create a second Issue.
 
 这就是个人区唯一一张镜像执行任务；绝不创建接口父镜像、执行子任务（禁止 `parent_issue_id`）或第二张任务。
 - **external 分支**：免除个人区 `multica-create-issue` 模板整理，直接由固定小队 Leader 按外部实施分支推进（`G0 → blocked → 人类外部完成确认即 G4 → done`）。
-- **非 external 分支**：先交给个人区接入 Agent（`MULTICA_PRIVATE_INTAKE_V1`）调用 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理同一张镜像的正文模板（完整保留顶部 marker、绑定 JSON 与只读预检），写 `bridge_route` / `bridge_route_reason` 后精确分配给对应的固定 Squad。分配给小队后不得再新建任务或改回接口。
+- **非 external 分支**：先交给个人区接入 Agent（`MULTICA_PRIVATE_INTAKE`）调用 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理同一张镜像的正文模板（完整保留顶部 marker、绑定 JSON 与只读预检），写 `bridge_route` / `bridge_route_reason` 后精确分配给对应的固定 Squad。分配给小队后不得再新建任务或改回接口。
 
 The bridge uses an explicit native Bug type for the fixed fix route; otherwise the configured regular development Squad receives the task. This is deterministic routing, not a semantic implementation verdict. The Leader checks actual scope and required capabilities before G0. If the fixed Squad is unsuitable or task scope conflicts, BLOCKED and ask one concrete question; never silently change the route or manufacture another Issue. Use the smallest actual implementer set, not the installed roster. Keep implementation, relevant self-tests, independent Leader verification and human G4. Add Tester/design/review/deployment only for real dependency or risk; required reviewed layers and high-risk escalation remain mandatory. Reuse independently inspected same-scope/environment evidence and recheck only affected evidence.
 
@@ -16,21 +16,38 @@ The bridge uses an explicit native Bug type for the fixed fix route; otherwise t
 
 ## Evidence and human gates / 证据与人类门禁
 
-Managed preflight below is read-only, task-bound evidence, never approval or proof of complete isolation. Keep unknowns/UNOBSERVED/UNVERIFIED/execution_ready=false. Each actual participant checks higher-priority inputs and required skill bindings. Necessary gaps or actual conflicts remain BLOCKED; preserve host skills/configuration, never install another framework to bypass them. Scope-changing source edits require explicit reconciliation rather than silently replaying stale requirements.
+Managed preflight below is read-only, task-bound evidence, never approval or proof of actual execution readiness. Keep unknowns/UNOBSERVED/execution_ready=false. Missing required `multica-*` skill bindings remain BLOCKED; preserve host skills/configuration and never install skills or bypass gates on your own. Scope-changing source edits require explicit reconciliation rather than silently replaying stale requirements.
 
 G0 is a real human scope approval before implementation; reuse a valid existing approval and record its reference. A source requirement or transport probe alone is not automatic scope acceptance. Work must remain blocked if G0 is missing. Human G4 follows delivery of actual evidence; neither producer completion, a model summary, online status, a transport reply nor this protocol can sign it.
 
 For the gate receipt, use the forwarded authorized member's actual scope-confirmation comment ID (for example “确认范围，同意实施”). A member-authored source description explicitly recording `G0_APPROVED:` may instead be referenced by its source UUID. That marker must record an actual human approval, never be inferred or inserted by an implementer. After any newer member reply, do not reuse a prior G4 without renewed acceptance.
 
-After an actual non-Leader producer posts the result/evidence on this SAME task, the Leader independently checks it. Only a COMPLETE passing independent conclusion starts `BRIDGE_VERIFIED: PASS`, followed by actual scope, methods, results, evidence references and limitations. Partial/BLOCKED reports must not use PASS and cannot be the delivery verification reference. This is the normal verification report, not an extra review stage. Never let an implementer approve their own work. For a no-code task, a distinct non-Leader executor's real observation is the producer evidence. These comments stay private.
+After an actual non-Leader producer posts the result/evidence on this SAME task, the Leader independently checks it. Only a COMPLETE passing independent conclusion starts `BRIDGE_VERIFIED: PASS`, followed by actual scope, methods, results, evidence references and limitations. Partial/BLOCKED reports must not use PASS and cannot be the delivery verification reference. This is the normal verification report, not an extra review stage. Never let an implementer approve their own work. For a no-code task, a distinct non-Leader executor's real observation is the producer evidence. These comments stay private. For code-changing internal tasks, after `BRIDGE_VERIFIED: PASS` and before requesting human G4, push the verified commits to a non-protected branch (`feature/*`, `fix/*`, or `deploy branch`) and open a PR/MR (never push directly to a protected branch or auto-merge without human authorization; if remote push/PR permissions are missing, stay `BLOCKED` and report the gap instead of leaving commits local-only).
 
-完成证据仍留在同一张任务：非 Leader 产出者发布实际结果/证据；只有全部适用项完成独立核验并明确通过，正常核验报告才以 `BRIDGE_VERIFIED: PASS` 开头，列出范围、实际方法/结果、依据与限制。部分结论或 BLOCKED 不能作为最终放行引用。这只是现有报告的明确判定，不增加评审轮次。无代码任务也须有非 Leader 执行者的实际观察，不能拿自己的报告批准自己。
+完成证据仍留在同一张任务：非 Leader 产出者发布实际结果/证据；只有全部适用项完成独立核验并明确通过，正常核验报告才以 `BRIDGE_VERIFIED: PASS` 开头，列出范围、实际方法/结果、依据与限制。部分结论或 BLOCKED 不能作为最终放行引用。这只是现有报告的明确判定，不增加评审轮次。无代码任务也须有非 Leader 执行者的实际观察，不能拿自己的报告批准自己。对有代码变更的内部任务，在 `BRIDGE_VERIFIED: PASS` 后、发起人类 G4 验收前，须先将已验证提交推送到非保护分支（`feature/*` / `fix/*` / `deploy branch`）并创建 PR / MR（严禁直接 push 保护分支或未经人类授权自动 merge；若缺少远端推送/建 PR 权限则保持 `BLOCKED` 并说明，不得静默滞留本地）。
 
-Then the Leader publishes ONE safe acceptance request comment beginning `BRIDGE_UPDATE:` with strict JSON:
+Then the Leader publishes ONE safe, concise, Markdown acceptance request comment starting with `BRIDGE_UPDATE: question` on line 1, followed by a blank line and clean Markdown (legacy single-line JSON `{"kind":"question","message":"..."}` remains parser-compatible, but **always write multi-line Markdown** so comments are readable without escaped `\n`):
 
-```text
-BRIDGE_UPDATE: {"kind":"question","message":"Safe delivery facts and limits; please confirm acceptance."}
+```markdown
+BRIDGE_UPDATE: question
+
+### 请确认验收
+<1-sentence summary of what is ready; include the PR / MR link for code-changing tasks>
+
+> 确认无误请回复：**验收通过，同意合入** 或 **验收通过，由我自行合入**（无代码任务回复 **验收通过**；如需调整请直接说明）
+
+### 已完成内容
+- <2-4 plain-language outcome/fix highlights; keep commit hashes, file paths, function names and test counts in private BRIDGE_VERIFIED: PASS>
+
+### 验证结论与限制
+- <PASS verdict + real coverage limits only>
 ```
+
+Apply the same decision-first multi-line Markdown style to **ALL** `BRIDGE_UPDATE: question|progress|blocked` comments (G0 scope confirmation, G4 acceptance, follow-up Q&A, push/PR/merge authorization, blocked escalations and progress updates): line 1 is `BRIDGE_UPDATE: <kind>`, followed by a blank line and native Markdown — never single-line escaped `\n` JSON. Put the direct answer / `### 需要您确认` (1–3 concrete decisions + exact short reply phrase such as `确认范围，同意实施` or `验收通过，同意合入` / `验收通过，由我自行合入`) at the very top, followed only by essential bullets (omit routine repo discipline, `.env*` boilerplate, omitted-stage lists, internal file paths, commit hashes and CLI commands).
+
+面向人类的**所有** `BRIDGE_UPDATE: question|progress|blocked`（含 G0 范围确认、G4 验收、追问回复、push/PR/合并授权、进度与阻塞升级）**一律采用多行 Markdown**（首行 `BRIDGE_UPDATE: <kind>`，空一行后直接写标准 Markdown 标题与列表；禁止把正文塞进带 `\n` 的单行 JSON）：
+- **结论与动作置顶**：先给一句话直接回答或 `### 需要您确认` / `### 请确认验收`，直接给出 1-3 个待决项与明确回复方式（如 `确认范围，同意实施`、`验收通过，同意合入` / `验收通过，由我自行合入` 或可选操作编号）。
+- **只留决策信息**：G0 只写简短目标/核心范围/AC 及真实风险冲突；G4 附 PR / MR 链接（代码任务）+ 2-4 条业务/效果层面的根因与修复结论 + 1-2 句验证结论与限制；日常追问/授权只写当前状态与可选动作。常规仓库纪律（如不改 `.env*`、未启用环节）、具体测试命令、代码文件路径、函数名、commit hash 与单测条数留在私有记录或 `BRIDGE_VERIFIED: PASS` 中，不要堆砌到人类消息里。
 
 The bridge returns it publicly without waking the shared intake Agent. Keep the task `in_review` while awaiting human G4. The authorized member replies on the shared Issue, normally “验收通过” / “Acceptance approved”; the bridge forwards the actual reply to this execution Issue. Its comment ID is the G4 reference. Reuse that approval without a second acceptance round. A vague acknowledgement, quote, PROBE_REPLY or explicit non-acceptance does not count.
 
@@ -41,21 +58,21 @@ The same authorized human may instead confirm scope/G4 directly on this private 
 After human G4, save string metadata `bridge_delivery` once using the CLI's supported metadata command. For internal execution it is JSON:
 
 ```json
-{"version":1,"mode":"internal","g0_ref":"actual human scope approval reference","producer_ref":"non-Leader producer comment UUID","verified_ref":"Leader BRIDGE_VERIFIED comment UUID","ready_ref":"Leader BRIDGE_UPDATE question comment UUID","g4_ref":"bridge-forwarded authorized human G4 comment UUID"}
+{"mode":"internal","g0_ref":"actual human scope approval reference","producer_ref":"non-Leader producer comment UUID","verified_ref":"Leader BRIDGE_VERIFIED comment UUID","ready_ref":"Leader BRIDGE_UPDATE question comment UUID","g4_ref":"bridge-forwarded authorized human G4 comment UUID"}
 ```
 
-The bridge verifies real comment authors/ordering, fixed Squad membership, evidence delivery and human reply. The Leader then writes `BRIDGE_RESULT: safe final summary` as a NEW comment after the latest forwarded member reply and marks this SAME execution Issue `done`. The bridge requires both that done state and valid referenced gates, sends one durable idempotent final result and completes the original shared Issue. Cancellation, missing evidence, changed ownership/Project, stale results and uncertain writes cannot complete the source. Do not poll or start a daemon from this task.
+The bridge verifies real comment authors/ordering, fixed Squad membership, evidence delivery and human reply. For code-changing internal tasks, before marking `done`: when human G4 grants merge authorization (e.g. “验收通过，同意合入” / “Acceptance approved, merge PR”), merge the PR into the target branch and verify the remote merge first; when the human explicitly takes over merging (e.g. “验收通过，由我自行合入” / “Acceptance approved, I will merge”), verify the PR is open and ready on remote. Never mark a code-changing internal task `done` while changes remain local-only without a pushed branch/PR. The Leader then writes `BRIDGE_RESULT: safe final summary` (including PR/merge status) as a NEW comment after the latest forwarded member reply and marks this SAME execution Issue `done`. The bridge requires both that done state and valid referenced gates, sends one durable idempotent final result and completes the original shared Issue. Cancellation, missing evidence, changed ownership/Project, stale results and uncertain writes cannot complete the source. Do not poll or start a daemon from this task.
 
-最终只需保存一次门禁引用，不另建验收任务：真实 G0、非 Leader 证据、Leader 独立核验、已公开交付的待验收摘要与真实人类 G4。随后 Leader 发布晚于最新成员回复的 `BRIDGE_RESULT:` 并完成本单。后台按真实作者、先后关系、固定小队成员身份及 done 状态核验后，幂等回传并完成共享源。取消、旧摘要、缺证、改派或 Project 改变不能冒充完成。不得在任务中轮询或启动后台服务。
+最终只需保存一次门禁引用，不另建验收任务：真实 G0、非 Leader 证据、Leader 独立核验、已公开交付的待验收摘要与真实人类 G4。对有代码变更的内部任务，标 `done` 前须完成远端交付落地：人类授权合入（如「验收通过，同意合入」）时先合入 PR 并核对远端合入结果；人类确认自行合入（如「验收通过，由我自行合入」）时确认远端 PR 已就绪；严禁仅本地提交、未推远端/未建 PR 就标为 `done`。随后 Leader 发布晚于最新成员回复的 `BRIDGE_RESULT:`（附 PR/合入结论）并完成本单。后台按真实作者、先后关系、固定小队成员身份及 done 状态核验后，幂等回传并完成共享源。取消、旧摘要、缺证、改派或 Project 改变不能冒充完成。不得在任务中轮询或启动后台服务。
 
 ## External implementation / 外部实施
 
 Exact `external` on the source selects manual external implementation. Reuse G0, stop prior internal dispatch, keep this SAME task and fixed route, and wait `blocked`. The user copies the requirement externally and later explicitly confirms “外部已完成”. This is human G4; PR/hash/artifact links are optional. Internal implementation/testing/review/deployment are `SKIPPED_EXTERNAL`, never false PASS. Do not watch external artifacts, validate a PR or ask for a second acceptance.
 
-Before waiting, publish the safe external-handoff request as `BRIDGE_UPDATE` kind `question`. After authorized human completion, record `external_execution` version=2, mode=external, phase=accepted with g0_ref matching the delivery receipt and completion_ref matching its g4_ref (the actual forwarded human completion comment). Store `bridge_delivery` as:
+Before waiting, publish the safe external-handoff request as `BRIDGE_UPDATE` kind `question`. After authorized human completion, record `external_execution` with `mode=external`, `phase=accepted`, `g0_ref` matching the delivery receipt and `completion_ref` matching its `g4_ref` (the actual forwarded human completion comment). Store `bridge_delivery` as:
 
 ```json
-{"version":1,"mode":"external","g0_ref":"actual human scope approval reference","ready_ref":"Leader public handoff question comment UUID","g4_ref":"forwarded authorized human external-completion comment UUID"}
+{"mode":"external","g0_ref":"actual human scope approval reference","ready_ref":"Leader public handoff question comment UUID","g4_ref":"forwarded authorized human external-completion comment UUID"}
 ```
 
 No producer/independent internal verification receipt is required ONLY in this explicitly opted-in external branch. Label removal does not restart internal execution. Preserve human approval, original task/route/Project, acceptance records and limitations.

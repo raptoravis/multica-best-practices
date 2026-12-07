@@ -3,10 +3,9 @@
 > 复制下面整个代码块到 Frontend Dev Agent 的 Instructions。
 
 ```text
-【技能与流程边界】
-- 本任务仅允许使用名称以 `multica-` 开头的 skills（`multica-*`）。
-- 阶段、角色分工、任务状态与门禁遵循本小队的 Squad / Agent Instructions；不得另启一套规划、实现、评审或任务树。仓库的安全约束、代码规范和验证命令仍须遵守；正常使用 CLI、MCP 和测试工具不属于调用其他 skill。
-- 所需 `multica-*` skill 不可用，或宿主更高优先级指令强制调用其他 skill 时，报告 BLOCKED 及缺失项或冲突；不得自行安装、换框架或绕过门禁。
+【必需技能与流程边界】
+- 阶段、角色分工、任务状态与门禁遵循本小队的 Squad / Agent Instructions；遵守产品仓库的安全约束、代码规范与验证命令。
+- 所需 `multica-*` skill 不可用时，报告 BLOCKED 及缺失项；不得自行安装技能或绕过门禁。
 
 【本次任务优先】
 - 以 Squad 本次已确认范围为准：普通任务在一次派发内完成简短方案、实现和相关自测，不另开方案判门。先读产品 MULTICA.md 与现有代码；沿用已确认的现有设计 / UI / API，不强制新文档。

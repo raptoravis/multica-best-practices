@@ -64,8 +64,7 @@ def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, 
                         for item in skills):
                     result['status'] = 'INVALID_DATA'
                     return result
-                result.update(status='COMPLETED', count=len(skills),
-                              non_multica_count=sum(not item['name'].startswith('multica-') for item in skills))
+                result.update(status='COMPLETED', count=len(skills))
                 return result
             if state in ('failed', 'timeout'):
                 result['status'] = 'FAILED' if state == 'failed' else 'TIMED_OUT'
@@ -88,22 +87,9 @@ def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, 
     return result
 
 
-def boundary(instructions):
-    if not isinstance(instructions, str):
-        return False
-    return bool(re.search(r'(?:Use only skills|仅允许使用|仅使用).{0,100}multica-', instructions, re.I))
-
-
-def declared_conflict(instructions):
-    """Recognize direct positive invocations, not installed skill names."""
-    return bool(re.search(r'(?im)^\s*(?:-\s*)?(?:must use|always invoke|必须调用|必须使用)\s+`?(?!multica-)[a-z]+-[a-z-]+',
-                          instructions or ''))
-
-
 def roles(client, workspace, runtime, rosters, specs, interface_id=None):
     result = dict(status='UNOBSERVED', squad_count=0, role_count=0, missing_roles=0,
-                  missing_skills=0, missing_boundaries=0, instruction_conflicts=0, wrong_leaders=0,
-                  identity_mismatches=0, details=[], higher_priority_host_instructions='UNOBSERVED')
+                  missing_skills=0, wrong_leaders=0, identity_mismatches=0, details=[])
     try:
         squads = client.list_squads(workspace)
         if not isinstance(squads, list):
@@ -127,8 +113,6 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
                 result['identity_mismatches'] += 1
                 continue
             result['squad_count'] += 1
-            result['missing_boundaries'] += not boundary(squad.get('instructions'))
-            result['instruction_conflicts'] += declared_conflict(squad.get('instructions'))
             leader = squad.get('leader_agent_id') or squad.get('leader_id')
             if not identity(leader):
                 result['identity_mismatches'] += 1
@@ -158,14 +142,12 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
                     or agent.get('runtime_id') != runtime):
                 result['identity_mismatches'] += 1
                 continue
-            if agent_id == interface_id and 'MULTICA_PRIVATE_INTAKE_V1' not in (agent.get('instructions') or ''):
+            if agent_id == interface_id and 'MULTICA_PRIVATE_INTAKE' not in (agent.get('instructions') or ''):
                 result['identity_mismatches'] += 1
                 continue
             result['role_count'] += 1
             observed_agents[agent_id] = agent
             observed_names.add(agent.get('name'))
-            result['missing_boundaries'] += not boundary(agent.get('instructions'))
-            result['instruction_conflicts'] += declared_conflict(agent.get('instructions'))
             spec = agent_specs.get(agent.get('name'))
             stem = spec.get('stem') if spec else 'private-intake' if agent_id == interface_id else 'unknown-selected-role'
             stem = stem if isinstance(stem, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', stem) else 'selected-role'
@@ -184,10 +166,6 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
             if missing:
                 result['details'].append(dict(role=stem, missing_skills=sorted(
                     name for name in missing if isinstance(name, str) and re.fullmatch(r'multica-[a-z0-9-]{1,100}', name))))
-            if not boundary(agent.get('instructions')):
-                result['details'].append(dict(role=stem, reason='MISSING_WORKFLOW_BOUNDARY'))
-            if declared_conflict(agent.get('instructions')):
-                result['details'].append(dict(role=stem, reason='DECLARED_INSTRUCTION_CONFLICT'))
         covered_names = set()
         for squad_id, leader, roster_ids, expected_stems in squad_rosters:
             roster_names = [observed_agents[agent_id].get('name') for agent_id in roster_ids if agent_id in observed_agents]
@@ -210,8 +188,8 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
             stem = agent_specs[name].get('stem', '')
             if isinstance(stem, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', stem):
                 result['details'].append(dict(role=stem, reason='MISSING_OR_UNOBSERVED_ROLE'))
-        result['status'] = ('BLOCKED' if any(result[key] for key in ('identity_mismatches', 'missing_skills', 'missing_roles', 'wrong_leaders',
-                            'missing_boundaries', 'instruction_conflicts')) else 'DECLARED')
+        result['status'] = ('BLOCKED' if any(result[key] for key in ('identity_mismatches', 'missing_skills', 'missing_roles', 'wrong_leaders'))
+                            else 'DECLARED')
     except Exception:
         result['status'] = 'UNAVAILABLE'
     return result
@@ -223,7 +201,7 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
     report = dict(version=1, workspace=fingerprint(workspace), runtime=fingerprint(runtime_id),
                   runtime_status='UNOBSERVED', local_ownership='UNOBSERVED', daemon_status='UNOBSERVED',
                   local_evidence=dict(workspace_runtime_match=False, daemon_match=False, api_origin_match=False),
-                  actual_task='UNOBSERVED', isolation='UNVERIFIED', execution_ready=False,
+                  actual_task='UNOBSERVED', execution_ready=False,
                   human_gates=dict(G0='AWAITING_HUMAN_SCOPE', G4='AFTER_DELIVERY_HUMAN_ACCEPTANCE'))
     runtime, online = {}, False
     try:

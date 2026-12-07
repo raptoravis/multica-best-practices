@@ -39,7 +39,7 @@ class FakeMultica {
   static Dictionary<string,object> Record(string id, string runtime, object args) {
     return new Dictionary<string,object> { {"id",id}, {"name",id == "a" ? "设计师" : "BackendDev"},
       {"workspace_id","11111111-1111-1111-1111-111111111111"}, {"runtime_id",runtime},
-      {"custom_args",args}, {"instructions", ((string)state["mode"] == "interface" || (string)state["mode"] == "interface_only" || ((string)state["mode"] == "interface_race" && state.ContainsKey("reads_a") && Convert.ToInt32(state["reads_a"]) >= 2)) && id == "a" ? "MULTICA_PRIVATE_INTAKE_V1" : "regular"},
+      {"custom_args",args}, {"instructions", ((string)state["mode"] == "interface" || (string)state["mode"] == "interface_only" || ((string)state["mode"] == "interface_race" && state.ContainsKey("reads_a") && Convert.ToInt32(state["reads_a"]) >= 2)) && id == "a" ? "MULTICA_PRIVATE_INTAKE" : "regular"},
       {"mcp_config",new { token = "DO_NOT_LEAK_RECORD" }} };
   }
   static int Main(string[] argv) {
@@ -109,7 +109,7 @@ if args[:1]==['--workspace-id']:
     args=args[2:]
 def output(value): print(json.dumps(value,ensure_ascii=False))
 def record(agent_id):
-    return dict(id=agent_id,name='设计师' if agent_id=='a' else 'BackendDev',workspace_id='11111111-1111-1111-1111-111111111111',runtime_id='other-runtime' if mode=='runtime_changed' and state.get('reads_'+agent_id)==2 else 'codex-runtime',custom_args=state[agent_id],instructions='MULTICA_PRIVATE_INTAKE_V1' if (mode in ('interface','interface_only') or mode=='interface_race' and state.get('reads_a',0)>=2) and agent_id=='a' else 'regular',mcp_config=dict(token='DO_NOT_LEAK_RECORD'))
+    return dict(id=agent_id,name='设计师' if agent_id=='a' else 'BackendDev',workspace_id='11111111-1111-1111-1111-111111111111',runtime_id='other-runtime' if mode=='runtime_changed' and state.get('reads_'+agent_id)==2 else 'codex-runtime',custom_args=state[agent_id],instructions='MULTICA_PRIVATE_INTAKE' if (mode in ('interface','interface_only') or mode=='interface_race' and state.get('reads_a',0)>=2) and agent_id=='a' else 'regular',mcp_config=dict(token='DO_NOT_LEAK_RECORD'))
 if args[0] in ('config','login','auth') or args[:2]==['workspace','switch']:
     stage='switch' if args[0]=='workspace' else args[0]
     sys.exit(7 if mode==stage+'_failed' else 0)

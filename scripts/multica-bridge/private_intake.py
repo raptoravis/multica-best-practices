@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import mirror_intake_skill
 
-MARKER = 'MULTICA_PRIVATE_INTAKE_V1'
+MARKER = 'MULTICA_PRIVATE_INTAKE'
 DEFAULT_NAME = 'PrivateIntake'
 
 

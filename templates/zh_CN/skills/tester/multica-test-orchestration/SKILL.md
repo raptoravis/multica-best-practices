@@ -22,7 +22,7 @@ metadata:
 
 ## 控制面只读检查的任务内交付
 
-CONTROL_PLANE_READONLY_V1
+CONTROL_PLANE_READONLY
 
 仅当用户明确限定为桥接 / 派发 / 任务记录等控制面只读检查，排除业务实现、产品自动化、配置修改与部署，且 Leader 已记录范围和适用门禁时，使用此分支；它优先于下文及附件中针对产品测试的外部发布示例。
 
@@ -35,7 +35,7 @@ CONTROL_PLANE_READONLY_V1
 
 ## 普通任务的针对性回归（默认）
 
-本节适用于 software-development / bug-fix 已在 G0 确认的针对性验证，优先于下文及附件中的完整 T1/T2/T3 示例；CONTROL_PLANE_READONLY_V1 的特定范围约束保持不变。reviewed 的 Required 阶段与专业评审不得通过本节跳过。
+本节适用于 software-development / bug-fix 已在 G0 确认的针对性验证，优先于下文及附件中的完整 T1/T2/T3 示例；CONTROL_PLANE_READONLY 的特定范围约束保持不变。reviewed 的 Required 阶段与专业评审不得通过本节跳过。
 
 1. 从当前 Issue / 稳定引用读取 AC、diff / 版本、产品 MULTICA.md 与已有测试证据；只补具体缺口，不强制创造 PRD、T1/T2 文档或外部用例平台。
 2. 按 MULTICA.md 运行相关真实回归与必需检查；回传命令、版本 / 环境、关键输出、完整日志引用、逐项 AC 和限制。短报告放当前 Issue；作者自测不作为独立证据。Leader 核验非产出者实际执行记录与覆盖，可信已覆盖部分不重复跑。

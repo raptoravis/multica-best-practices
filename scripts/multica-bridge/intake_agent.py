@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-MARKER = 'MULTICA_BRIDGE_INTAKE_V1'
+MARKER = 'MULTICA_BRIDGE_INTAKE'
 FIELDS = ('intake_agent_id', 'intake_runtime_id')
 
 

@@ -50,36 +50,6 @@ sys.addaudithook(pretty_audit)
     def pretty(self):
         return ("--pretty",)
 
-    def use_config(self, version):
-        self.config = {k: v for k, v in self.config.items() if k not in ("routes", "squad_id", "private_intake_agent_id", "runtime_id")}
-        if version == "v3":
-            self.config.pop("agent_id", None)
-            self.config["version"] = 3
-            self.config["private_intake_agent_id"] = FAKE_IDS[34]
-            self.config["runtime_id"] = FAKE_IDS[35]
-            self.config["routes"] = {
-                "development": {"squad_id": FAKE_IDS[4], "leader_id": FAKE_IDS[5]},
-                "bug_fix": {"squad_id": FAKE_IDS[36], "leader_id": FAKE_IDS[37]},
-            }
-        else:
-            self.config["version"] = 1
-            self.config["agent_id"] = FAKE_IDS[5]
-            if version == "v1-squad":
-                self.config["squad_id"] = FAKE_IDS[4]
-        self.save_config()
-
-    def state(self, phases=PHASES):
-        if self.config["version"] == 3:
-            keys = {k: v for k, v in self.config.items() if k not in ("poll_seconds", "timeout_seconds", "cli_path")}
-            digest = hashlib.sha256(json.dumps(keys, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            mappings = {}
-            for n, phase in enumerate(phases):
-                mappings[FAKE_IDS[6 + n]] = dict(
-                    mirror_id=FAKE_IDS[20 + n], phase=phase,
-                    route="development", scope_digest="abc", inbound={}, outbound={})
-            return dict(version=3, identity=digest, mappings=mappings)
-        return super().state(phases)
-
     def assert_pair(self, counts, running=False):
         compact = self.execute()
         pretty = self.execute(extra=self.pretty)
@@ -101,22 +71,17 @@ sys.addaudithook(pretty_audit)
         return pretty
 
     def test_missing_state_exact_two_spaces_and_no_runtime_creation(self):
-        for version in ("v1-agent", "v1-squad", "v3"):
-            with self.subTest(config=version):
-                self.use_config(version)
-                self.assert_pair([0] * 5)
-                self.assertFalse(self.runtime.exists())
+        self.assert_pair([0] * 5)
+        self.assertFalse(self.runtime.exists())
 
-    def test_empty_each_phase_and_mixed_counts_v1_v3(self):
+    def test_empty_each_phase_and_mixed_counts(self):
         cases = [(), ("created",), ("assigned",), ("result_pending",),
                  ("commented",), ("synced",),
                  ("created", "created", "assigned", "result_pending", "commented", "synced", "synced")]
-        for version in ("v1-agent", "v1-squad", "v3"):
-            self.use_config(version)
-            for phases in cases:
-                with self.subTest(config=version, phases=phases):
-                    self.save_state(self.state(phases))
-                    self.assert_pair([phases.count(p) for p in PHASES])
+        for phases in cases:
+            with self.subTest(phases=phases):
+                self.save_state(self.state(phases))
+                self.assert_pair([phases.count(p) for p in PHASES])
 
     def test_live_lock_then_stale_lock_preserves_types_and_text(self):
         self.save_state(self.state())
@@ -136,15 +101,11 @@ sys.addaudithook(pretty_audit)
             self.assertEqual(result.stdout.replace(b"\r\n", b"\n"), (word + "\n").encode())
             self.assertEqual(result.stderr, b"")
 
-    def test_default_and_explicit_text_v1_v3(self):
-        for version in ("v1-agent", "v1-squad", "v3"):
-            with self.subTest(config=version):
-                self.use_config(version)
-                self.assert_text("stopped")
+    def test_default_and_explicit_text(self):
+        self.assert_text("stopped")
 
     def test_invalid_combinations_fail_before_config_or_any_mode(self):
-        modes = ["status", "dry-run", "once", "run", "start", "stop"]
-        modes += ["setup", "single-setup", "_worker"]
+        modes = ["status", "dry-run", "once", "run", "start", "stop", "single-setup", "_worker"]
         self.env["PRETTY_REJECT_CONFIG_READ"] = "1"
         for mode in modes:
             for output in (None, "text", "json"):
@@ -166,8 +127,7 @@ sys.addaudithook(pretty_audit)
                 self.assertFalse(self.runtime.exists())
                 self.assertFalse(self.config_path.exists())
 
-    def test_sensitive_v3_state_is_redacted_and_repeat_queries_are_read_only(self):
-        self.use_config("v3")
+    def test_sensitive_state_is_redacted_and_repeat_queries_are_read_only(self):
         value = self.state()
         entry = value["mappings"][FAKE_IDS[8]]
         entry["final"] = {"origin_id": FAKE_IDS[38], "body": SUMMARY + " " + SECRET + " " + str(self.base)}

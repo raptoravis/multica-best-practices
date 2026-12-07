@@ -7,26 +7,26 @@ It extends the three artifact-landing layers in [artifact-conventions](./artifac
 
 ---
 
-## Workflow isolation
+## Host preflight and required skills
 
-These Squads may use only skills whose names start with `multica-` (`multica-*`). Squad / Agent Instructions control stages, role assignments, task states and gates; skill eligibility is determined by the name prefix. Normal CLI, MCP, compiler and test-tool use, and repository safety constraints, coding conventions and verification commands remain applicable.
+Squad / Agent Instructions in this repository control stages, role assignments, task states and gates, and **do not restrict or forbid non-`multica-*` skills**. Tasks may freely use repository/host skills, CLI, MCP, compilers and test tools alongside repository safety constraints, coding conventions and verification commands.
 
-**Verify workflow boundaries separately from actual host evidence.** Squad Instructions reach only the Leader and cannot replace each member's boundary. Every shared role, including dedicated Reviewers and the optional private mirror-intake Agent, declares the restriction inside its copyable block; the Leader carries it into assignments. Missing required `multica-*` skills mean BLOCKED without installing skills or switching frameworks.
+**Missing required `multica-*` skills still mean BLOCKED.** Every shared role (including dedicated Reviewers and the optional private mirror-intake Agent) declares inside its copyable block: when a required `multica-*` skill is unavailable, report BLOCKED with the missing skill without installing skills or bypassing gates on its own.
 
-Host preflight in unified setup is read-only: preserve daily Codex configuration, Agent arguments, skill switches and daemon state. All host skills remain available. Availability is not invocation and does not itself fail the check. Report higher-priority instructions that force another framework instead of bypassing them.
+Host preflight in unified setup is read-only: preserve daily Codex / Antigravity configuration, Agent arguments, skill switches and daemon state, keeping all host skills intact.
 
-The optional private mirror-intake Agent (`PrivateIntake`) must also bind and invoke the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`). Explicit v3 bridge setup installs that package/templates; read-only host preflight checks its binding without installing or proving real invocation. It stays outside default development/fix Squads and the 29 shared skills below.
+The optional private mirror-intake Agent (`PrivateIntake`) must also bind and invoke the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`). Explicit bridge setup installs that package/templates; read-only host preflight checks its binding without installing or proving real invocation. It stays outside default development/fix Squads and the 29 shared skills below.
 
 Check scope and evidence:
 
-1. Check identities, Instructions and required `multica-*` bindings for selected Squads, Leaders, members and the owned private-intake Agent. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
+1. Check identities and required `multica-*` bindings for selected Squads, Leaders, members and the owned private-intake Agent. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
 2. Match workspace, runtime and daemon identities exactly, never by name or hostname. A stopped local daemon, profile mismatch or remote runtime has explicit evidence gaps; do not start or switch environments automatically.
-3. Read the runtime skill inventory and distinguish completed, empty, unsupported and timed-out responses. Its user-level coverage is not a complete inventory of repository, plugin, bundled or actual task skills, so it cannot establish actual task isolation. See the [official Codex skill rules](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills); initialization does not change them.
-4. Inspect each role's boundary declaration, then check invocation records from actual execution. Report checked bindings, declared boundaries and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Humans confirm scope and unresolved items at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
+3. Read the runtime skill inventory and distinguish completed, empty, unsupported and timed-out responses. Its user-level coverage is not a complete inventory of repository, plugin, bundled or actual task evidence. See the [official Codex skill rules](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills); initialization does not change them.
+4. Report checked bindings and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Humans confirm scope and unresolved items at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
 
-**Why it works**: collect checkable host evidence mechanically while preserving everyday skills. Stages, artifacts and acceptance retain one source of control; incomplete evidence is not promoted to approval.
+**Why it works**: collect checkable host evidence mechanically while preserving everyday skills and repository workflows without artificial skill-conflict blocks; incomplete evidence is not promoted to approval.
 
-**Common failures**: updating only the Squad; treating available skills as violations; treating an inventory, template update or online runtime as verified task isolation; changing daily Codex configuration to pass preflight. Repository updates do not automatically verify existing execution sessions.
+**Common failures**: treating an inventory, template update or online runtime as verified actual execution; changing daily configuration to pass preflight. Repository updates do not automatically verify existing execution sessions.
 
 Default development / fix Squads use the short flow. The binding matrix lists capabilities, not mandatory invocations on every task. At G0 select minimum implementers, adding design, Tester, Reviewer and deployment by dependencies / risk while retaining independent verification and human G0/G4. Formal reviewed work packages retain two layers. Reuse still-valid setup preflight evidence instead of repeating host discovery on every dispatch.
 

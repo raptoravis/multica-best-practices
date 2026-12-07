@@ -28,7 +28,7 @@ See the [manual handoff guide](single-task-bridge.md) for actions, responsibilit
 
 ## Default development / fix short flow
 
-software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → in_review → human G4. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact.
+software-development and bug-fix default to human G0 → minimum implementers completing plan / implementation / self-test in one assignment (bugs first reproduce and locate root cause) → Leader independent verification → push non-protected branch & open PR/MR → in_review → human G4 acceptance & merge confirmation → Done. Check G2 and G3 together without extra dispatches for labels. No default full work-package table or gate for every intermediate artifact. Code-changing internal tasks must never push directly to protected branches or auto-merge without authorization, and must never be marked Done while changes remain local-only without a pushed branch/PR.
 
 Enable design, contracts, specialized testing and business review by actual dependencies / risk: cross-system work, major constraints and hard-to-reverse decisions need relevant design; changed API behavior needs contract updates; verification gaps need Tester. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases or major architecture risks escalate to humans first, then add independent review and necessary regression. Missing required capability means BLOCKED. Cite applicable existing G0 approval; agents cannot sign G0/G4.
 

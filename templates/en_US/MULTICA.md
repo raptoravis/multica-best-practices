@@ -3,7 +3,7 @@
 > **Copy this to the root of the product repo** (with split frontend/backend repos, **one copy per repo**).
 > Default setup discovers project manifests/configuration and fills reliable facts, asking only about unresolved required fields without an extra switch. Explicitly deferred facts remain PENDING, not inapplicable or execution-ready.
 > @Tester / @FrontendDev / @BackendDev / Leader: **read this before starting**. Paths come from this file — **never guess them**.
-> **Squad skill boundary**: tasks invoke only `multica-*` skills and every role carries this boundary. Host preflight is read-only, preserving all skills and daily Codex configuration; availability is not invocation. Check required skills, workflow boundaries and actual task evidence separately. G0/G4 remain human decisions; missing required skills or higher-priority workflow conflicts mean BLOCKED.
+> **Host preflight and required skills**: Host preflight is read-only, preserving all skills and daily configuration without restricting other skills. Missing required `multica-*` skills mean BLOCKED; G0/G4 remain human decisions.
 
 ---
 

@@ -316,9 +316,9 @@ class CleanupTests(unittest.TestCase):
         wizard_path.write_text(json.dumps(dict(private_workspace_id=WORKSPACE)), encoding='utf-8')
         interface, skill = str(uuid.UUID(int=8)), str(uuid.UUID(int=9))
         self.cli.values['agent'][interface] = dict(id=interface, name='OldCustomPrivateIntake',
-            workspace_id=WORKSPACE, instructions='MULTICA_PRIVATE_INTAKE_V1')
+            workspace_id=WORKSPACE, instructions='MULTICA_PRIVATE_INTAKE')
         self.cli.values['skill'][skill] = dict(id=skill, name='multica-create-issue',
-            workspace_id=WORKSPACE, content='MULTICA_CREATE_ISSUE_MIRROR_V1')
+            workspace_id=WORKSPACE, content='MULTICA_CREATE_ISSUE_MIRROR')
         self.cli.bindings[interface] = [dict(id=skill, name='multica-create-issue')]
         code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
         self.assertEqual(code, 0, output)

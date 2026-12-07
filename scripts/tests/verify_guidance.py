@@ -428,7 +428,7 @@ def verify_guidance(cli, folder, asset_version=None):
                 cli_version=version, cases=[verify_case(folder / language, cli, language) for language in ('chs', 'en')],
                 limitations=['Native daemon/bridge starts intercepted; actual bridge dry-run executed.',
                              'Loopback task only; no model/product execution or public result return.',
-                             'Actual task isolation and independent human G0/G4 remain unverified.'])
+                             'Actual runtime execution and independent human G0/G4 remain unverified.'])
 
 
 def main(argv=None):

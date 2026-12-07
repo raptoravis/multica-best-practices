@@ -22,7 +22,7 @@ Verify actual behavior. Default to the targeted-regression route below for speci
 
 ## Task-local delivery for control-plane read-only checks
 
-CONTROL_PLANE_READONLY_V1
+CONTROL_PLANE_READONLY
 
 Use this branch only for an explicitly bounded bridge/dispatch/task-record check excluding business implementation, product automation, configuration changes and deployment, with scope and applicable gates recorded by the Leader. It takes precedence over product-test external-publication examples below and in attachments.
 
@@ -35,7 +35,7 @@ Other business tasks retain required product-testing, team-platform and import-a
 
 ## Targeted regression for ordinary tasks (default)
 
-Use this route for targeted verification approved at G0 in software-development / bug-fix. It takes precedence over full T1/T2/T3 examples below and in attachments; the specific CONTROL_PLANE_READONLY_V1 scope remains unchanged. This route cannot skip reviewed Required phases or professional review.
+Use this route for targeted verification approved at G0 in software-development / bug-fix. It takes precedence over full T1/T2/T3 examples below and in attachments; the specific CONTROL_PLANE_READONLY scope remains unchanged. This route cannot skip reviewed Required phases or professional review.
 
 1. Read ACs, diff / revision, product MULTICA.md and existing evidence from the current Issue / stable references. Fill specific gaps without requiring new PRDs, T1/T2 documents or external case platforms.
 2. Run relevant real regressions and required checks from MULTICA.md. Return commands, revision / environment, key output, full-log references, per-AC results and limits. Keep a short report in the current Issue; author self-tests are not independent evidence. The Leader checks non-producer execution records and coverage without repeating covered trustworthy checks.

@@ -3,6 +3,42 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.106 - 2026-12-07 · 补齐 PR 驱动的代码交付闭环，禁止仅本地提交即 Done / Enforce PR-driven delivery landing before Done
+
+### Changed / 变更
+
+- 更新中英文 Leader 模板、三个 Squad Starter（`bug-fix` / `software-development` / `software-development-reviewed`）、`docs/{zh_CN,en_US}/FLOW.md`、`docs/{zh_CN,en_US}/single-task-bridge.md` 与 `scripts/multica-bridge/single-task-protocol.md`：明确有代码变更的内部任务在独立验证 PASS 后须先将已验证提交推送到非保护分支（`feature/*` / `fix/*` / `deploy branch`）并创建 PR / MR（禁止直接 push 保护分支或未经授权自动 merge），再携 PR 链接发起人类 G4 验收（回复口令明确区分「验收通过，同意合入」与「验收通过，由我自行合入」）；获得合入授权后先完成 PR 合入并核对远端结果，或确认人类接管自行合入，方可发 `BRIDGE_RESULT:` 并标为 `Done`，杜绝“仅本地提交未推远端即关单”的假闭环。/ Update bilingual Leader and three Squad Starter templates (`bug-fix`, `software-development`, `software-development-reviewed`), `docs/{zh_CN,en_US}/FLOW.md`, `docs/{zh_CN,en_US}/single-task-bridge.md`, and `scripts/multica-bridge/single-task-protocol.md`: require code-changing internal tasks to push verified commits to a non-protected branch (`feature/*` / `fix/*` / `deploy branch`) and open a PR/MR after independent verification PASS (never pushing directly to a protected branch or auto-merging without authorization), include the PR link in the human G4 acceptance request (distinguishing `"Acceptance approved, merge PR"` vs `"Acceptance approved, I will merge"`), and complete/verify the remote merge (or confirm human merge handoff) before publishing `BRIDGE_RESULT:` and marking `Done`, preventing local-only commits from closing Issues prematurely.
+
+## v0.0.105 - 2026-12-07 · 移除桥接 V1/V2/V3 版本概念与旧版向后兼容逻辑 / Remove V1/V2/V3 versioning and legacy backward-compatibility code
+
+### Removed / 移除
+
+- 从 `scripts/multica-bridge/bridge.py` 中移除旧版 `LegacyBridge`、旧 `setup` 子命令、`--agent`/`--squad`/`--starter`/`--interactive` 旧参数及 `config.legacy.example.json`，仅保留单任务桥接实现。/ Remove `LegacyBridge`, the old `setup` subcommand, legacy `--agent`/`--squad`/`--starter`/`--interactive` flags and `config.legacy.example.json` from `scripts/multica-bridge/`, retaining only the single-task bridge implementation.
+- 移除桥接配置/状态、`bridge_delivery`、`external_execution` 中的 `version=1/2/3` 及旧 `external_pr` 兼容规则，去掉所有内部协议标记的 `_V1`/`_V3` 后缀（`MULTICA_BRIDGE_SINGLE`、`MULTICA_PRIVATE_INTAKE`、`MULTICA_BRIDGE_INTAKE`、`MULTICA_CREATE_ISSUE_MIRROR`、`EXTERNAL_IMPLEMENTATION`、`INTAKE_INFERENCE`、`CONTROL_PLANE_READONLY`）以及 HTML 标记中的 `:v1:`/`:v3:`。/ Remove `version=1/2/3` fields from bridge config/state, `bridge_delivery`, and `external_execution`, drop legacy `external_pr` compatibility, strip `_V1`/`_V3` suffixes from internal protocol markers and `:v1:`/`:v3:` from HTML markers.
+
+### Changed / 变更
+
+- 同步重写 `docs/{zh_CN,en_US}/workspace-bridge.md` 并清理所有模板、技能、文档、`AGENTS.md`、`ROADMAP.md` 与离线回归测试中的 V1/V2/V3 说法与旧兼容分支。/ Rewrite `docs/{zh_CN,en_US}/workspace-bridge.md` and clean V1/V2/V3 wording and legacy branches across templates, skills, docs, `AGENTS.md`, `ROADMAP.md`, and offline regression tests.
+- **不兼容升级说明 / Breaking change**: 已有本地桥接配置（`.cache/bridge.local.json` / `state.json` 含 `version: 3`）、旧标记镜像（`<!-- multica-bridge:v3:... -->`）或旧接单 Agent（`MULTICA_PRIVATE_INTAKE_V1` / `MULTICA_BRIDGE_INTAKE_V1`）不再兼容，需在活跃任务结束后停止桥接、执行 `--cleancache` 并重新配置。/ Existing local bridge configs/state containing `version: 3`, legacy `:v3:` mirror markers, or `_V1` intake Agent instructions are no longer accepted; after active tasks finish, stop the bridge, run `--cleancache`, and reconfigure fresh.
+
+## v0.0.104 - 2026-12-07 · 优化面向人类确认的消息格式与信息密度 / Improve human confirmation formatting and signal-to-noise ratio
+
+### Changed / 变更
+
+- `scripts/multica-bridge/single_task.py` 支持多行 Markdown 格式的 `BRIDGE_UPDATE:`（首行 `BRIDGE_UPDATE: question|progress|blocked`，换行后直接写标准 Markdown 正文），同时保持对旧单行 JSON 格式的向后兼容，避免在任务评论中出现大段带 `\n` 转义符的原始 JSON。/ Support multi-line Markdown `BRIDGE_UPDATE:` (`BRIDGE_UPDATE: question|progress|blocked` on line 1 followed by native Markdown) in `scripts/multica-bridge/single_task.py` while keeping legacy single-line JSON backward-compatible, eliminating raw `\n`-escaped JSON walls in Issue comments.
+- 更新 `single-task-protocol.md`、中英文 Leader / PrivateIntake / 三个 Squad Starter 模板、`mirror-intake` 参考文档与 `scripts/multica-bridge/README.md`：明确面向人类确认（G0 / G4 / 澄清升级）采用“结论与动作置顶 + 明确回复口令 + 精简决策要点”的多行 Markdown 写法，把常规仓库纪律、具体测试命令、代码路径、函数名、commit hash 与单测条数留在私有记录或 `BRIDGE_VERIFIED: PASS` 中。/ Update `single-task-protocol.md`, bilingual Leader / PrivateIntake / three Squad Starter templates, `mirror-intake` references, and `scripts/multica-bridge/README.md` to require decision-first multi-line Markdown for human confirmations (G0 / G4 / escalations) with concrete action items and reply phrases at the top, keeping routine repo boilerplate, CLI commands, file paths, function names, commit hashes, and test counts in private execution/verification records.
+
+## v0.0.103 - 2026-12-06 · 移除小队 `multica-*` 技能白名单隔离规则 / Remove Squad `multica-*`-only skill isolation rule
+
+### Removed / 移除
+
+- 移除所有中英文 Agent / Squad / `MULTICA.md` 模板中的「仅允许使用 `multica-*` 技能」及高优先级外部技能冲突阻塞规则，不再限制小队任务使用仓库或宿主中的非 `multica-*` 技能。/ Remove the `multica-*`-only skill restriction and external-skill conflict blocking rule from all Chinese and English Agent, Squad, and `MULTICA.md` templates; Squad tasks are no longer restricted from using repository or host non-`multica-*` skills.
+- 移除 `runtime_preflight.py` 与 `task_preflight.py` 中对非 `multica-*` 技能计数（`non_multica_count`）、`boundary` / `declared_conflict` 声明校验、`allowed_task_skills` 与 `isolation` 字段的检查，仅保留角色身份与必需 `multica-*` 技能缺失检查。/ Remove `non_multica_count`, `boundary` / `declared_conflict` instruction checks, `allowed_task_skills`, and `isolation` fields from `runtime_preflight.py` and `task_preflight.py`, retaining role-identity and missing required `multica-*` skill checks.
+
+### Changed / 变更
+
+- 同步更新 `AGENTS.md`、双语 `README`、`QUICK-START`、`role-skills-architecture.md`、`workspace-bridge.md`、`single-task-protocol.md`、`scripts/multica-sync/README.md`、`project_setup.py`、`setup_wizard.py` 及离线回归测试。/ Align `AGENTS.md`, bilingual `README`, `QUICK-START`, `role-skills-architecture.md`, `workspace-bridge.md`, `single-task-protocol.md`, `scripts/multica-sync/README.md`, `project_setup.py`, `setup_wizard.py`, and offline regression tests.
+
 ## v0.0.102 - 2026-12-06 · 支持 Antigravity runtime 设置与已有 Agent 受控切换 / Add Antigravity runtime support and safe runtime switching
 
 ### Added / 新增

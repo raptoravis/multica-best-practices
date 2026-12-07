@@ -21,7 +21,7 @@ python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https
 python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 ```
 
-`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有 v3 桥接调整 Project 绑定前先停止桥接；v1/v2 旧配置不自动升级迁移，须保留历史任务后再配置新的 v3，不自动移动旧任务。初始化成功不代表实际模型执行通过。
+`dry-run` 不创建 Project / 资源或保存绑定。创建与关联逐步回读，未知写入结果保存在 `.cache/project-bindings.local.json`，锁位于 `.cache/project-bindings.runtime/`；只恢复原操作，不盲目重试。`cleancache` 保留此恢复记录，`cleanup` 不删除 Project 或仓库资源。已有单任务桥接调整 Project 绑定前先停止桥接；旧配置不自动升级迁移，须保留历史任务后再配置新的，不自动移动旧任务。初始化成功不代表实际模型执行通过。
 
 ## 先选工作区模式
 
@@ -66,7 +66,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-  SETUP["配置 v3 与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
+  SETUP["配置单任务桥接与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
   R --> S["共享 Issue 指派 用户名接单Agent<br/>外部实施先加 external"]
   S --> B["后台：预检、创建意图与唯一个人区镜像"]
   B --> EXT{"external？"}
@@ -85,7 +85,7 @@ flowchart TB
 
 已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 
-桥接配置会从本库安装 `multica-create-issue` 的镜像接入包（`MULTICA_CREATE_ISSUE_MIRROR_V1`）及三份 Issue 模板，仅绑定个人区接入 Agent（`PrivateIntake`），不加入默认开发 / 修复小队。非 `external` 镜像任务先交给该接入 Agent 调用 `multica-create-issue` 原位整理模板并精确派发固定小队（无接口父镜像或子任务）；`external` 任务免除模板整理直接分配固定小队。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。
+桥接配置会从本库安装 `multica-create-issue` 的镜像接入包（`MULTICA_CREATE_ISSUE_MIRROR`）及三份 Issue 模板，仅绑定个人区接入 Agent（`PrivateIntake`），不加入默认开发 / 修复小队。非 `external` 镜像任务先交给该接入 Agent 调用 `multica-create-issue` 原位整理模板并精确派发固定小队（无接口父镜像或子任务）；`external` 任务免除模板整理直接分配固定小队。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。
 
 源任务与个人区唯一镜像通过后台映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
 
@@ -107,7 +107,7 @@ python multica-setup.py --mode run --bridge --no-agent-intake
 
 ### 只修改旧桥接接单方式
 
-已有 v3 配置仅需刷新时使用 `--mode bridge-config`：默认预览，`--apply` 执行，不重复产品初始化。固定身份/路线存在映射时不允许改派。旧协议不兼容迁移；保留历史任务与证据后显式配置新的 v3。
+已有桥接配置仅需刷新时使用 `--mode bridge-config`：默认预览，`--apply` 执行，不重复产品初始化。固定身份/路线存在映射时不允许改派。旧协议不兼容迁移；保留历史任务与证据后显式配置新的。
 
 ```sh
 python multica-setup.py --mode bridge-config --agent-intake
@@ -208,7 +208,7 @@ python multica-setup.py --mode start --start-bridge
 
 最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式接入：可直接在 Multica 将活动 Issue 指派桥接配置成员并加 `hand-off`，无需逐条运行 CLI。首次外部实施先加 `external` 再加 `hand-off`。
 
-后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或逐角色技能隔离检查。
+后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或必需技能绑定核验。
 
 自建环境可加 `--api-url 'https://your-api.example.com'`；用 `--repo '<PRODUCT_REPO>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'` 明确选择，或交互选择一次。分仓可重复传 `--repo '<FRONTEND_REPO>' --repo '<BACKEND_REPO>'`。不要把 Token 写进命令参数；已有环境变量与本地配置可直接复用。完整参数见[统一初始化](./scripts/multica-sync/README.md#统一初始化--unified-setup)。
 
@@ -231,7 +231,7 @@ python multica-setup.py --mode start --start-bridge
 
 初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 由人类在实现前确认范围，G4 在交付后人工验收；初始化不代签。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置的 v3 桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
 
@@ -352,7 +352,7 @@ python multica-setup.py --cleanup --cleancache --mode run --yes
 | `Agent custom_args read-back verification failed` | 保留原 Agent 与现有参数，核对 API 实际返回后重跑；不会自动覆盖非空自定义参数或重复建人 |
 | 缺少桥接路线、同名接口不受管 | 首次桥接使用统一入口 `--mode run --bridge` 自动补齐两队；同名接口冲突按桥接指南选择独立接口，不覆盖无关 Agent |
 | 提示已有不同路由配置 | 用统一入口 `--mode stop` 停止旧桥接并核对映射；需要独立 `--config` 时按桥接指南操作，保留原状态 |
-| 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、技能隔离及门禁；按桥接指南检查已脱敏的本地日志 |
+| 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、必需技能绑定及门禁；按桥接指南检查已脱敏的本地日志 |
 
 详细参数和独立辅助脚本用法见[同步与项目初始化](./scripts/multica-sync/README.md)及[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 

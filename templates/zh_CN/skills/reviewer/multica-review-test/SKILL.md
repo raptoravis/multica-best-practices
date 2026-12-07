@@ -10,7 +10,7 @@ description: 测试产物专属评审框架：T1 用例 Block/Revise/Pass、T2 �
 
 ## 控制面只读检查的任务内交付
 
-CONTROL_PLANE_READONLY_V1
+CONTROL_PLANE_READONLY
 
 仅当用户明确限定为桥接 / 派发 / 任务记录等控制面只读检查，排除业务实现、产品自动化、配置修改与部署，且 Leader 已记录范围和适用门禁时，使用此分支；它优先于下文及附件中针对产品测试的外部发布示例。
 

@@ -21,7 +21,7 @@ python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https
 python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
 ```
 
-Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before updating a Project binding on an existing v3 bridge; legacy v1/v2 configurations are never auto-migrated—retain historical tasks before configuring fresh v3 without moving old tasks. Setup success does not establish actual model execution.
+Dry-run creates no Projects/resources or saved bindings. Each write is read back; uncertain outcomes remain in `.cache/project-bindings.local.json`, guarded by `.cache/project-bindings.runtime/`. Recover the original operation without blind retries. Cleancache retains this recovery record; cleanup does not delete Projects/resources. Stop bridging before updating a Project binding on an existing bridge; legacy configurations are never auto-migrated—retain historical tasks before configuring fresh without moving old tasks. Setup success does not establish actual model execution.
 
 ## Choose a workspace mode
 
@@ -66,7 +66,7 @@ Start with `python multica-setup.py --mode run --no-bridge --output-lang en`, th
 
 ```mermaid
 flowchart TB
-  SETUP["Configure v3 and both Squads; Agent intake defaults on<br/>python multica-setup.py --mode run --bridge"] --> R["Reuse authenticated online runtime<br/>Start bridging as needed, no daily setup"]
+  SETUP["Configure and both Squads; Agent intake defaults on<br/>python multica-setup.py --mode run --bridge"] --> R["Reuse authenticated online runtime<br/>Start bridging as needed, no daily setup"]
   R --> S["Assign shared Issue to username接单Agent<br/>Add external first for external implementation"]
   S --> B["Background: preflight, create intent, single private mirror"]
   B --> EXT{"external?"}
@@ -85,7 +85,7 @@ flowchart TB
 
 With a usable existing runtime, start only the bridge. Before explicitly adding `--start-daemon` for a separate native CLI daemon, complete native login for that profile. `opt-in` only sets membership and a label while preserving status; it does not directly start a model. Pending acceptance or a missing valid summary prevents completion return. See the [bridge guide](./docs/en_US/single-task-bridge.md) for the full conditions.
 
-Bridge setup installs this repository's mirror-intake `multica-create-issue` package (`MULTICA_CREATE_ISSUE_MIRROR_V1`) and three Issue templates, binding it only to the private mirror-intake Agent (`PrivateIntake`) rather than default development/fix Squads. Non-`external` mirrors pass through `PrivateIntake` to format the template in place and assign that same Issue to the matching Squad (no interface parent or child tasks), whereas `external` tasks skip template intake directly to the fixed Squad Leader. This branch uses private task-scoped credentials without host setup credentials or ordinary host intake's `--no-start`.
+Bridge setup installs this repository's mirror-intake `multica-create-issue` package (`MULTICA_CREATE_ISSUE_MIRROR`) and three Issue templates, binding it only to the private mirror-intake Agent (`PrivateIntake`) rather than default development/fix Squads. Non-`external` mirrors pass through `PrivateIntake` to format the template in place and assign that same Issue to the matching Squad (no interface parent or child tasks), whereas `external` tasks skip template intake directly to the fixed Squad Leader. This branch uses private task-scoped credentials without host setup credentials or ordinary host intake's `--no-start`.
 
 Fixed mappings link the source and single private mirror. Public returns exclude private discussion and triage reasons. Bridging provides controlled task enrollment and feedback rather than full bidirectional workspace synchronization.
 
@@ -107,7 +107,7 @@ Repeated setup reuses managed identities and unchanged config/bindings. Match sh
 
 ### Change only an existing bridge's intake
 
-Use `--mode bridge-config` only to preview/refresh v3, with explicit --apply and no product setup. Fixed identity/route changes with recorded mappings are refused. No old-protocol compatibility migration: retain historical tasks/evidence before explicitly configuring fresh v3.
+Use `--mode bridge-config` only to preview/refresh, with explicit --apply and no product setup. Fixed identity/route changes with recorded mappings are refused. No old-protocol compatibility migration: retain historical tasks/evidence before explicitly configuring fresh.
 
 ```sh
 python multica-setup.py --mode bridge-config --agent-intake --output-lang en
@@ -203,7 +203,7 @@ Use `python multica-setup.py --mode start --start-daemon --start-bridge --output
 
 Then enroll the shared task with `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` and inspect bridge status with `--mode status`. Opt-in assigns membership and adds a label while preserving task status; **it does not directly start model execution**. The owned interface and execution Squad subsequently advance the workflow. Configured bridging skips repeat configuration, and each task still requires explicit enrollment: alternatively, assign an active Issue to the configured member and add `hand-off` directly in Multica, without a per-task CLI command. For external work from the outset, add `external` before `hand-off`.
 
-No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or per-role skill-isolation verification.
+No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or required skill-binding verification.
 
 For self-hosting, pass `--api-url 'https://your-api.example.com'`. Explicit selectors are `--repo '<PRODUCT_REPO>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'`; otherwise select interactively once. For split repos, repeat `--repo '<FRONTEND_REPO>' --repo '<BACKEND_REPO>'`. Keep Tokens out of command arguments; existing environment/local settings are reused. See [unified setup](./scripts/multica-sync/README.md#统一初始化--unified-setup) for all options.
 
@@ -226,7 +226,7 @@ Terminal run collects and validates each repo's necessary answers before config 
 
 Initialization also performs read-only host preflight: report selected runtime identity, selected-role required skills and workflow boundaries, user-level skill inventory and unavailable actual-task evidence separately. Preserve all existing skills, daily Codex/Antigravity configuration, Agent arguments and daemon state. Availability is not invocation, and online is not verified execution. Humans approve scope at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
 
-Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex` and `antigravity` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; Antigravity Agents keep empty default `custom_args` (Multica daemon's `antigravity` backend already hardcodes `--dangerously-skip-permissions`); existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing v3 bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
+Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex` and `antigravity` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; Antigravity Agents keep empty default `custom_args` (Multica daemon's `antigravity` backend already hardcodes `--dangerously-skip-permissions`); existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
 
 At the end, read “Initialization and host preflight results” and “Installation complete”. Use `python multica-setup.py --output-lang en` for a read-only check. The local preflight report listed above contains details:
 
@@ -347,7 +347,7 @@ Preview remains the default. Only `--mode run` cleans; terminals require confirm
 | `Agent custom_args read-back verification failed` | Keep the Agent and its current arguments, inspect API read-back and rerun; nonempty custom arguments are never overwritten and Agents are reused by name |
 | Missing routes or an unowned same-name interface | Use unified run mode with Bridge in a terminal to bootstrap both Squads; resolve interface-name conflicts through the bridge guide without overwriting unrelated Agents |
 | Existing config has different routing | Stop the old bridge with unified stop mode and reconcile mappings; use the bridge guide for a separate `--config`, preserving original state |
-| Bridge runs but tasks are not picked up / returned | Check member, label, status, daemon workspace, isolation, and gates; inspect redacted local logs as described in the bridge guide |
+| Bridge runs but tasks are not picked up / returned | Check member, label, status, daemon workspace, required skill bindings, and gates; inspect redacted local logs as described in the bridge guide |
 
 For detailed options and standalone helpers, see [sync and project setup](./scripts/multica-sync/README.md) and the [bridge guide](./docs/en_US/single-task-bridge.md).
 

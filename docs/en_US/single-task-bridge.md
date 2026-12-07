@@ -3,10 +3,10 @@
 English | [中文](../zh_CN/single-task-bridge.md)
 
 Each shared Issue creates exactly one private mirror Issue titled `[APP-123] Original title`. Background code owns mapping, idempotent transport and recovery. There is no `BridgeInterface` parent mirror, child task (`parent_issue_id`) or interface-Agent relay.
-- **Non-`external` tasks**: after syncing to the private workspace, routed first to the private mirror-intake Agent (`PrivateIntake`), which invokes the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to structure the template and fixed route in place, then dispatches that **SAME** mirror Issue to the matching Squad.
+- **Non-`external` tasks**: after syncing to the private workspace, routed first to the private mirror-intake Agent (`PrivateIntake`), which invokes the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to structure the template and fixed route in place, then dispatches that **SAME** mirror Issue to the matching Squad.
 - **`external` tasks**: exempt from `multica-create-issue` template intake; routed directly to the fixed Squad Leader for manual external handoff.
 
-Version 3 uses fresh state without v1/v2 compatibility or migration; retain completed historical tasks, configurations and evidence.
+Single-task bridging uses fresh state without legacy-protocol compatibility or migration; retain completed historical tasks, configurations and evidence.
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ In the private workspace, search the shared source identifier and open the singl
 ## Fewer steps
 
 The bridge creates one private mirror Issue carrying a complete source snapshot and task-bound preflight:
-- **Non-`external` tasks** go first to the private mirror-intake Agent (`PrivateIntake`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR_V1`) to fill the Issue template, derive testable ACs and assign that same Issue to the matching configured Squad (strictly respecting any `bridge_route_hint` or native Bug type).
+- **Non-`external` tasks** go first to the private mirror-intake Agent (`PrivateIntake`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to fill the Issue template, derive testable ACs and assign that same Issue to the matching configured Squad (strictly respecting any `bridge_route_hint` or native Bug type).
 - **`external` tasks** skip `multica-create-issue` template formatting and go straight to the fixed Squad Leader; if `external` is added mid-flight while still in intake, `PrivateIntake` immediately hands the Issue to the fixed Squad without running internal template intake.
 
 This is configured routing/template structuring, not a verdict on actual required capability or human G0/G4. The Leader blocks and identifies a concrete mismatch instead of guessing, seizing ownership or creating another Issue. Shared intake stays tool-free and silent; all public bridge messages use `/note` without interface-parent relays.
@@ -47,8 +47,8 @@ Implementers combine a brief plan, implementation and relevant self-tests in one
 - **Creation/recovery:** persist intent before creation and UUID before assignment. Recover lost responses by a unique marker. Uncertain outcomes without a discovered Issue block instead of allowing another creation. Multiple matches or changed ownership/route/Project/preflight stop relevant writes.
 - **G0:** require actual human scope approval. Reference a forwarded authorized-member confirmation, or a member-authored source UUID whose description explicitly records real `G0_APPROVED:` authorization. An Agent must never invent this marker.
 - **Internal verification:** producer evidence and the independent Leader report remain on the same Issue; only a complete passing conclusion starts `BRIDGE_VERIFIED: PASS`. Partial/pending reports cannot release delivery. Code checks real authors, fixed-Squad membership and ordering; producers cannot approve themselves.
-- **G4:** after verification, the Leader publishes one safe acceptance request. Only an explicit authorized-member approval after public evidence delivery counts. Automated probes, vague acknowledgements and prior acceptance do not. A newer member reply invalidates the earlier G4 and requires renewed acceptance.
-- **Completion:** Leader records existing gate references once in `bridge_delivery`, publishes a fresh `BRIDGE_RESULT:` after the latest member reply and completes this same execution Issue. The bridge requires done, human G0/G4, independent evidence and a valid summary before completing the source. Persist exact write intents and retry stable idempotency keys; comment/status writes recover separately. Cancellation is not completion.
+- **G4:** after verification PASS, for code-changing internal tasks the Leader pushes verified commits to a non-protected branch and opens a PR/MR first (never pushing directly to a protected branch or auto-merging without authorization), then publishes one safe acceptance request with the PR link. Only an explicit authorized-member approval after public evidence delivery counts (e.g. "Acceptance approved, merge PR" or "Acceptance approved, I will merge"; "Acceptance approved" for no-code tasks). Automated probes, vague acknowledgements and prior acceptance do not. A newer member reply invalidates the earlier G4 and requires renewed acceptance.
+- **Completion:** after human merge authorization, the Leader merges the PR and verifies the remote merge first (or confirms the human takes over merging; never marking a code-changing task done while commits remain local-only), records existing gate references once in `bridge_delivery`, publishes a fresh `BRIDGE_RESULT:` (with PR/merge status) after the latest member reply and completes this same execution Issue. The bridge requires done, human G0/G4, independent evidence and a valid summary before completing the source. Persist exact write intents and retry stable idempotency keys; comment/status writes recover separately. Cancellation is not completion.
 
 `bridge_delivery` is internal Leader bookkeeping that references existing evidence/approval rather than adding another review stage or user form. See the [execution protocol](../../scripts/multica-bridge/single-task-protocol.md) for JSON. Only the fixed Leader's explicit public-protocol comments return; implementation/verification discussion, private identifiers/links, credentials and reasoning stay private.
 
@@ -69,7 +69,7 @@ python multica-setup.py --mode start --start-bridge --output-lang en
 python multica-setup.py --mode stop --output-lang en
 ```
 
-Use preview-by-default `--mode bridge-config` and explicit `--apply` to refresh existing v3 configuration without product/Project setup. Fixed identity/route changes with recorded mappings are refused. Old protocols are not imported: retain their tasks/local history before explicitly configuring fresh v3 state. Do not delete historical tasks or claim reset state is a successful migration. Stopping bridging cancels neither dispatched work nor the daemon.
+Use preview-by-default `--mode bridge-config` and explicit `--apply` to refresh existing configuration without product/Project setup. Fixed identity/route changes with recorded mappings are refused. Old protocols are not imported: retain their tasks/local history before explicitly configuring fresh state. Do not delete historical tasks or claim reset state is a successful migration. Stopping bridging cancels neither dispatched work nor the daemon.
 
 For standalone setup, install development/fix Squads first and supply validated native selectors:
 

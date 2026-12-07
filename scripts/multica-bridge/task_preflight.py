@@ -25,12 +25,11 @@ def collect(config, source, cli):
     workspace = config['private_workspace_id']
     report = dict(version=1, source_id=source['id'], workspace_id=workspace,
                   config_identity=bridge.identity(config), generated_at=datetime.now(timezone.utc).isoformat(),
-                  collection='READ_ONLY', allowed_task_skills='multica-*',
+                  collection='READ_ONLY',
                   existing_host_skills='PRESERVED', host_configuration_modified=False,
-                  actual_task='UNOBSERVED', isolation='UNVERIFIED', execution_ready=False,
+                  actual_task='UNOBSERVED', execution_ready=False,
                   human_gates={'G0':'HUMAN_SCOPE_REQUIRED_OR_REUSE_VALID_APPROVAL',
-                               'G4':'AFTER_DELIVERY_HUMAN_ACCEPTANCE_REQUIRED'},
-                  higher_priority_host_instructions='ACTUAL_TASK_CONTEXT_CHECK_REQUIRED')
+                               'G4':'AFTER_DELIVERY_HUMAN_ACCEPTANCE_REQUIRED'})
     try:
         private_actor = cli.call(workspace, ['agent', 'get', config['private_intake_agent_id']]) if config.get('private_intake_agent_id') else None
         runtime_id = config.get('runtime_id') or (private_actor or {}).get('runtime_id')
@@ -79,12 +78,10 @@ def collect(config, source, cli):
             facts.append(dict(agent_id=identifier, runtime_id=actor['runtime_id'],
                 role='private_intake' if identifier == config.get('private_intake_agent_id') else spec['stem'] if spec else 'UNMAPPED_ROLE',
                 required_bindings=required, missing_skills=sorted(set(required or [])-available),
-                boundary_declared=rp.boundary(actor.get('instructions')),
-                instruction_conflict_observed=rp.declared_conflict(actor.get('instructions')),
                 instructions_sha256=digest(actor.get('instructions')),
                 enabled_binding_names=sorted(x for x in available if isinstance(x,str))))
         report['roles']=dict(status='DECLARED' if all(x['required_bindings'] is not None and not x['missing_skills']
-             and x['boundary_declared'] and not x['instruction_conflict_observed'] for x in facts)
+             for x in facts)
              else 'REQUIRES_TASK_ASSESSMENT', role_count=len(facts), details=facts,
              scope='Installed selected capability pools, not a mandatory per-task roster; optional unselected reviewers are excluded.')
         url=os.environ.get('MULTICA_API_URL') or os.environ.get('MULTICA_SERVER_URL')

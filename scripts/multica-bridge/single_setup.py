@@ -1,4 +1,4 @@
-"""Configure the v3 single-task bridge with private mirror intake; no child tasks."""
+"""Configure the single-task bridge with private mirror intake; no child tasks."""
 import uuid
 import intake_agent
 import mirror_intake_skill
@@ -29,12 +29,10 @@ def configure(args, path, api):
     if runtime.get('workspace_id') != private or runtime.get('archived_at'):
         raise api.BridgeError('Invalid execution runtime.')
     current = api.config_load(path) if path.exists() else None
-    if current and current['version'] != 3:
-        raise api.BridgeError('V3 setup does not migrate old protocols; preserve history and configure fresh state.')
     enabled = args.agent_intake if args.agent_intake is not None else bool(current.get('intake_agent_id')) if current else True
     if getattr(args, 'intake_runtime', None) and not enabled:
         raise api.BridgeError('--intake-runtime requires Agent intake enabled.')
-    value = {'version': 3, 'team_workspace_id': team, 'private_workspace_id': private, 'member_id': api.uid(member),
+    value = {'team_workspace_id': team, 'private_workspace_id': private, 'member_id': api.uid(member),
              'routes': routes, 'runtime_id': runtime_id, 'label': args.label, 'poll_seconds': args.poll_seconds,
              'timeout_seconds': current['timeout_seconds'] if current else 60, 'cli_path': cli.path}
     project = args.project or (current or {}).get('project_id')
@@ -82,7 +80,7 @@ def configure(args, path, api):
         if 'private_intake_agent_id' in value and api.identity(value) != api.identity(current):
             raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
     if args.setup_mode == 'dry-run':
-        print('Dry-run: v3 single mirror Issue per shared source; non-external uses private intake + multica-create-issue, external bypasses to Squad. No writes.')
+        print('Dry-run: single mirror Issue per shared source; non-external uses private intake + multica-create-issue, external bypasses to Squad. No writes.')
         return
     if current and api.is_running(api.runtime_path(path)):
         if (current == value and (not plan or (record and record['instructions'] == expected))
@@ -104,4 +102,4 @@ def configure(args, path, api):
             raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
         if not path.exists() or api.read_json(path) != value:
             api.atomic_json(path, value)
-    print('V3 single-task bridge configured; private mirror intake and multica-create-issue provisioned without child tasks.')
+    print('Single-task bridge configured; private mirror intake and multica-create-issue provisioned without child tasks.')

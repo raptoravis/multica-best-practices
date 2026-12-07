@@ -4,7 +4,7 @@ There are **29 shared skills** grouped by role. A skill is a subdirectory contai
 
 **Translation status:** all 29 skill names exist in both languages, but some English skills still lack scripts, configuration and references from the Chinese source. In particular, Jira, Confluence, Jenkins, PRD publication and CI/CD contain interface examples whose supporting files are pending. Import uploads only files in the selected language tree; it does not merge Chinese attachments. Use the Chinese source package when those implementations are required, or supply and validate your own platform adapter. See [ROADMAP](../../../ROADMAP.md) for pending work. This inventory does not establish live validation.
 
-The experimental host skills `multica-setup` and `multica-create-issue` are outside this inventory and default Squad bindings. `multica-create-issue` also has a portable mirror-intake branch bound only to the private mirror-intake Agent (`PrivateIntake`) during explicit v3 bridge setup. See [getting started](../../../GET-STARTED.en.md).
+The experimental host skills `multica-setup` and `multica-create-issue` are outside this inventory and default Squad bindings. `multica-create-issue` also has a portable mirror-intake branch bound only to the private mirror-intake Agent (`PrivateIntake`) during explicit bridge setup. See [getting started](../../../GET-STARTED.en.md).
 
 ## Platform (6)
 

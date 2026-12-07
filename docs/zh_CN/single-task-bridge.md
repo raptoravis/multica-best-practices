@@ -3,10 +3,10 @@
 [English](../en_US/single-task-bridge.md) | 中文
 
 每个共享 Issue 只创建一张个人区镜像执行任务，标题为 `[APP-123] 原任务标题`。后台保存映射、幂等投递和恢复记录；不再创建接口父镜像、执行子任务或 `BridgeInterface` 转述。
-- **非 `external` 任务**：同步后先交给个人区接入 Agent（`PrivateIntake`），由它调用 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板正文与固定路线，再把**同一张镜像 Issue** 派发给对应 Squad。
+- **非 `external` 任务**：同步后先交给个人区接入 Agent（`PrivateIntake`），由它调用 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板正文与固定路线，再把**同一张镜像 Issue** 派发给对应 Squad。
 - **`external` 任务**：免除个人区模板整理，后台直接将镜像 Issue 派发给固定 Squad Leader，按人工外部交接推进。
 
-没有 v1/v2 兼容或迁移分支；旧任务、配置及证据保留为历史，新流程使用 version=3 和新的状态记录。
+没有旧协议兼容或迁移分支；旧任务、配置及证据保留为历史，新流程使用独立的新状态记录。
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ flowchart LR
 ## 为什么更少环节
 
 后台先建立完整源快照和任务绑定预检，在个人区生成唯一镜像 Issue：
-- **非 `external` 任务**先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR_V1`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。
+- **非 `external` 任务**先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。
 - **`external` 任务**免除 `multica-create-issue` 模板整理，后台直接交给固定小队 Leader。中途加 `external` 时，若尚未派给小队，接入 Agent 也会立即跳过模板整理并转交固定小队。
 
 这是配置化入口与模板整理，不替 Leader 判断实际能力或代替人类确认 G0/G4。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。共享接单 Agent 无工具静默，桥接公开消息统一使用 `/note`，不再经接口父镜像转述结果。
@@ -47,8 +47,8 @@ flowchart LR
 - **创建与恢复**：创建前持久化意图，成功后保存 UUID 再分配；丢失响应优先按唯一 marker 恢复。结果不明且找不到任务时阻断，不把空列表当作重新创建的许可。多匹配、归属/路线/Project/预检被改动均停止相关写入。
 - **G0**：必须有真实人类范围批准。引用已转入任务的授权成员确认；成员原始需求正文明确记录真实 `G0_APPROVED:` 时也可引用源 UUID。Agent 不得自行添加该标记冒充批准。
 - **内部核验**：非 Leader 产出者的实际证据和 Leader 的独立核验报告均在同一任务，只有完整通过报告才以 `BRIDGE_VERIFIED: PASS` 开头；部分通过或待补报告不能用于放行。后台核对真实作者、小队成员身份及先后关系，不能自批。
-- **G4**：Leader 在独立核验后发一次安全待验收摘要；桥接公开投递后，授权成员明确回复“验收通过”。后台验证实际成员回复和时间；自动回包、模糊应答或旧验收不能替代。新增成员意见后旧 G4 失效，必须重新验收。
-- **完成回传**：Leader 保存一次 `bridge_delivery` 门禁引用，发晚于最新成员回复的 `BRIDGE_RESULT:` 并完成同一任务。桥接同时核对 done、G0/G4、独立证据和有效摘要才完成共享源。最终正文先持久化，再按固定幂等键投递，评论与状态各自恢复；取消不算成功。
+- **G4**：Leader 在独立核验 PASS 后，对有代码变更的内部任务先将已验证提交推送到非保护分支并创建 PR / MR（禁止直接 push 保护分支或未经授权自动 merge），再发一次附 PR 链接的安全待验收摘要；桥接公开投递后，授权成员明确回复“验收通过，同意合入”或“验收通过，由我自行合入”（无代码任务回复“验收通过”即可）。后台验证实际成员回复和时间；自动回包、模糊应答或旧验收不能替代。新增成员意见后旧 G4 失效，必须重新验收。
+- **完成回传**：获得人类合入授权后，Leader 先完成 PR 合入并核对远端结果（或确认由人类接管自行合入；严禁仅本地提交、未推远端/未建 PR 就标为 Done），再保存一次 `bridge_delivery` 门禁引用，发晚于最新成员回复的 `BRIDGE_RESULT:`（含 PR/合入结论）并完成同一任务。桥接同时核对 done、G0/G4、独立证据和有效摘要才完成共享源。最终正文先持久化，再按固定幂等键投递，评论与状态各自恢复；取消不算成功。
 
 `bridge_delivery` 由 Leader 内部记录，用户无需填写；它引用现有证据和批准，不另增评审环节。具体 JSON 与执行协议见 [single-task-protocol](../../scripts/multica-bridge/single-task-protocol.md)。只有固定 Leader 显式发布的公开协议消息可回传，普通实现/核验讨论、私有标识/链接、凭据和推理均不公开。
 
@@ -69,7 +69,7 @@ python multica-setup.py --mode start --start-bridge
 python multica-setup.py --mode stop
 ```
 
-仅刷新已有 v3 配置用 `--mode bridge-config`，默认预览，`--apply` 执行，不重复产品/Project 初始化。固定身份/路线存在映射时不允许修改。旧协议不自动导入；先保留其任务和本地历史，再显式配置新的 v3，不删除历史任务或清空后冒充迁移成功。停止桥接不取消已派发任务，不停止 daemon。
+仅刷新已有桥接配置用 `--mode bridge-config`，默认预览，`--apply` 执行，不重复产品/Project 初始化。固定身份/路线存在映射时不允许修改。旧协议不自动导入；先保留其任务和本地历史，再显式配置新的，不删除历史任务或清空后冒充迁移成功。停止桥接不取消已派发任务，不停止 daemon。
 
 需要独立配置辅助时，先有开发/修复小队，再用原生 CLI 可验证的 selector：
 

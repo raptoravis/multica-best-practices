@@ -144,7 +144,7 @@ class SelectedHostTests(unittest.TestCase):
     def test_interface_requires_create_issue_binding_without_changing_other_roles(self):
         fixture = HostFixture()
         interface = dict(fixture.agent, id=OTHER, name='PrivateIntake',
-                         instructions=BOUNDARY + '\nMULTICA_PRIVATE_INTAKE_V1')
+                         instructions=BOUNDARY + '\nMULTICA_PRIVATE_INTAKE')
         fixture.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(
             interface if ident == OTHER else fixture.agent)
         for enabled in (False, True):
@@ -157,15 +157,16 @@ class SelectedHostTests(unittest.TestCase):
             if not enabled:
                 self.assertEqual(result['roles']['details'], [dict(role='private-intake', missing_skills=['multica-create-issue'])])
 
-    def test_exact_identity_and_enabled_external_skills_preserve_args_and_never_prove_task_isolation(self):
+    def test_exact_identity_and_enabled_external_skills_preserve_args_and_never_prove_execution_ready(self):
         fixture = HostFixture()
         original = copy.deepcopy((fixture.agent, fixture.runtime, fixture.daemon, fixture.record))
         for _ in range(2):
             result = fixture.collect()
             self.assertEqual(result['local_ownership'], 'EXACT_LOCAL')
             self.assertEqual(result['roles']['status'], 'DECLARED')
-            self.assertEqual(result['inventory']['non_multica_count'], 1)
-            self.assertEqual(result['isolation'], 'UNVERIFIED')
+            self.assertEqual(result['inventory']['count'], 2)
+            self.assertNotIn('non_multica_count', result['inventory'])
+            self.assertNotIn('isolation', result)
             self.assertFalse(result['execution_ready'])
             self.assertEqual(result['human_gates']['G0'], 'AWAITING_HUMAN_SCOPE')
             self.assertNotIn('SECRET', json.dumps(result))
@@ -205,13 +206,11 @@ class SelectedHostTests(unittest.TestCase):
             fixture.client.get_squad.assert_not_called()
             fixture.client.get_agent.assert_not_called()
 
-    def test_selected_roles_missing_bindings_boundaries_identities_and_actual_conflicts(self):
+    def test_selected_roles_missing_bindings_and_identities(self):
         for change, field in [(lambda f: f.client.list_agent_skills.__setattr__('return_value', []), 'missing_skills'),
                               (lambda f: f.client.list_agent_skills.__setattr__('return_value', [dict(name='multica-verification', enabled=False)]), 'missing_skills'),
-                              (lambda f: f.agent.update(instructions='No boundary'), 'missing_boundaries'),
                               (lambda f: f.agent.update(workspace_id=OTHER), 'identity_mismatches'),
                               (lambda f: f.agent.update(runtime_id=OTHER), 'identity_mismatches'),
-                              (lambda f: f.agent.update(instructions=BOUNDARY + '\nMust use example-skill'), 'instruction_conflicts'),
                               (lambda f: f.specs.append(dict(name='Backend', stem='backend', skills=[])), 'missing_roles')]:
             with self.subTest(field=field):
                 fixture = HostFixture(); change(fixture)
@@ -220,6 +219,12 @@ class SelectedHostTests(unittest.TestCase):
                 self.assertGreater(result[field], 0)
                 if field == 'missing_skills':
                     self.assertEqual(result['details'][0], dict(role='leader', missing_skills=['multica-verification']))
+
+    def test_non_multica_skills_in_instructions_do_not_block(self):
+        fixture = HostFixture()
+        fixture.agent.update(instructions='Must use doki-feature-workflow')
+        result = fixture.collect()['roles']
+        self.assertEqual(result['status'], 'DECLARED')
 
     def test_each_squad_requires_its_own_members_and_actual_leader(self):
         from starter_names import STARTER_STEMS

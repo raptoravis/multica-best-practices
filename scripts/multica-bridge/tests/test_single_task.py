@@ -1,4 +1,4 @@
-"""V3 creates one mirror Issue, uses private multica-create-issue intake (external exempted) and enforces real delivery gates."""
+"""Single-task bridge creates one mirror Issue, uses private multica-create-issue intake (external exempted) and enforces real delivery gates."""
 import copy
 import json
 import tempfile
@@ -12,8 +12,7 @@ DEV_LEADER = AGENT
 FIX_SQUAD, FIX_LEADER, PRIVATE_INTAKE, PRIVATE_SKILL, RUNTIME, PRODUCER = [
     str(bridge.uuid.UUID(int=n)) for n in (115, 116, 117, 118, 31, 120)
 ]
-V3 = dict(
-    version=3,
+SINGLE_CONFIG = dict(
     team_workspace_id=TEAM,
     private_workspace_id=PRIVATE,
     member_id=MEMBER,
@@ -173,7 +172,7 @@ class SingleTaskTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.runtime = Path(self.temp.name) / 'bridge.runtime'
         self.cli = SingleCLI()
-        self.config = bridge.config_validate(copy.deepcopy(V3))
+        self.config = bridge.config_validate(copy.deepcopy(SINGLE_CONFIG))
 
     def make(self):
         return bridge.Bridge(self.config, self.runtime, self.cli)
@@ -184,7 +183,7 @@ class SingleTaskTests(unittest.TestCase):
 
     def report(self):
         import single_task
-        value = dict(version=1, source_id=SOURCE, workspace_id=PRIVATE, config_identity=bridge.identity(self.config),
+        value = dict(source_id=SOURCE, workspace_id=PRIVATE, config_identity=bridge.identity(self.config),
                      execution_ready=False, host_configuration_modified=False, actual_task='UNOBSERVED')
         return dict(value, evidence_id=single_task.digest(value))
 
@@ -214,7 +213,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.now = '2026-12-06T10:06:00Z'
         self.cycle()
         ref = g4['id'] if private_g4 else self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
-        receipt = dict(version=1, mode='internal', g0_ref=SOURCE, producer_ref=producer['id'],
+        receipt = dict(mode='internal', g0_ref=SOURCE, producer_ref=producer['id'],
                        verified_ref=verified['id'], ready_ref=ready['id'], g4_ref=ref)
         task['metadata']['bridge_delivery'] = json.dumps(receipt)
         self.cli.add('BRIDGE_RESULT: Delivered with actual checks and human acceptance.', stamp='2026-12-06T10:07:00Z')
@@ -285,8 +284,8 @@ class SingleTaskTests(unittest.TestCase):
         self.cycle()
         ref = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
         task['metadata'].update(
-            bridge_delivery=json.dumps(dict(version=1, mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
-            external_execution=json.dumps(dict(version=2, mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
+            bridge_delivery=json.dumps(dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
+            external_execution=json.dumps(dict(mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
         )
         task['status'] = 'done'
         self.cli.add('BRIDGE_RESULT: External work confirmed complete.', stamp='2026-12-06T10:05:00Z')
@@ -375,9 +374,9 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.now = '2026-12-06T10:04:00Z'
         self.cycle()
         ref = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
-        receipt = dict(version=1, mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)
+        receipt = dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)
         task['metadata'].update(bridge_delivery=json.dumps(receipt), external_execution=json.dumps(dict(
-            version=2, mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)))
+            mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)))
         task['status'] = 'done'
         self.cli.add('BRIDGE_RESULT: Human confirmed external completion.', author=FIX_LEADER, stamp='2026-12-06T10:05:00Z')
         self.cycle()
@@ -451,6 +450,48 @@ class SingleTaskTests(unittest.TestCase):
         with self.assertRaisesRegex(bridge.BridgeError, 'Unsafe'):
             self.cycle()
         self.assertFalse(self.cli.issue_comments.get(SOURCE))
+
+    def test_multiline_markdown_bridge_update_relays_cleanly_and_satisfies_g4_gate(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        g0 = self.cli.add('确认范围，同意实施', MEMBER, SOURCE, '2026-12-06T10:00:30Z', human=True)
+        self.cycle()
+        g0_forwarded = self.make().state['mappings'][SOURCE]['inbound'][g0['id']]['returned_id']
+        producer = self.cli.add('Fixed issue and ran tests.', PRODUCER, MIRROR, '2026-12-06T10:01:00Z')
+        verified = self.cli.add('BRIDGE_VERIFIED: PASS\nIndependently repeated checks.', DEV_LEADER, MIRROR, '2026-12-06T10:02:00Z')
+        markdown_body = '### 请确认验收\n问题已修复。\n\n> 回复：**验收通过**'
+        ready = self.cli.add('BRIDGE_UPDATE: question\n\n' + markdown_body, DEV_LEADER, MIRROR, '2026-12-06T10:03:00Z')
+        self.cycle()
+        source_comments = self.cli.issue_comments.get(SOURCE, [])
+        self.assertEqual(source_comments[-1]['content'], '/note\n' + markdown_body)
+        g4 = self.cli.add('验收通过', MEMBER, SOURCE, '2026-12-06T10:05:00Z', human=True)
+        self.cycle()
+        g4_forwarded = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
+        task = self.cli.records[PRIVATE][0]
+        task['metadata']['bridge_delivery'] = json.dumps({
+            'mode': 'internal', 'g0_ref': g0_forwarded, 'producer_ref': producer['id'],
+            'verified_ref': verified['id'], 'ready_ref': ready['id'], 'g4_ref': g4_forwarded})
+        self.cli.add('BRIDGE_RESULT:\nDone after verification and human acceptance.', DEV_LEADER, MIRROR, '2026-12-06T10:06:00Z')
+        task['status'] = 'done'
+        self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_malformed_or_unsafe_markdown_bridge_update_is_rejected(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        for bad in (
+            'BRIDGE_UPDATE: question',
+            'BRIDGE_UPDATE: question\n   \n',
+            'BRIDGE_UPDATE: unknown\nHello',
+            'BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
+        ):
+            self.cli.issue_comments[MIRROR] = []
+            self.cli.add(bad, DEV_LEADER, MIRROR, '2026-12-06T10:03:00Z')
+            with self.subTest(bad=bad), self.assertRaises(bridge.BridgeError):
+                self.cycle()
+            self.assertFalse(self.cli.issue_comments.get(SOURCE))
 
     def test_changed_login_blocks_dispatch_before_any_creation(self):
         self.cli.profile['id'] = PRODUCER

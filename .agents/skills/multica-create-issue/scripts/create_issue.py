@@ -75,7 +75,7 @@ def request(path):
             raise IntakeError('Request text and selectors must be nonempty strings.')
     if len(data['title']) > 300 or len(data['description'].encode('utf-8')) > 1024 * 1024:
         raise IntakeError('Title or description exceeds the supported size.')
-    if 'multica-create-issue:v1:' in data['description']:
+    if 'multica-create-issue:' in data['description']:
         raise IntakeError('Request description contains a reserved intake marker.')
     return data
 
@@ -100,8 +100,8 @@ def available(cli, workspace=None):
 
 def target(cli, data, cached, base_name=None, bridge_path=None):
     config = bridge.config_load(bridge_path) if data.get('delivery') == 'bridge' and bridge_path else None
-    if data.get('delivery') == 'bridge' and (not config or config['version'] != 3):
-        raise IntakeError('Team intake requires verified v3 single-task bridging; no compatibility migration.')
+    if data.get('delivery') == 'bridge' and not config:
+        raise IntakeError('Team intake requires verified single-task bridging.')
     default_workspace = config['team_workspace_id'] if config else cached.get('workspace_id')
     discovery = available(cli, data.get('workspace') or default_workspace)
     if 'workspace' not in discovery:
@@ -131,7 +131,7 @@ def target(cli, data, cached, base_name=None, bridge_path=None):
     if config:
         plan.update(bridge_path=bridge_path, bridge_config=config)
     validate_target(cli, plan)
-    marker = '<!-- multica-create-issue:v1:' + data['request_id'] + ' -->'
+    marker = '<!-- multica-create-issue:' + data['request_id'] + ' -->'
     gate = ('G0: 待人类确认范围；本次仅创建并分配，不启动模型。' if data['language'] == 'zh_CN'
             else 'G0: human scope approval pending; creation and assignment only, no model start.')
     plan['body'] = data['description'].rstrip() + '\n\n' + gate + '\n\n' + marker + '\n'

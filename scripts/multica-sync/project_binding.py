@@ -213,7 +213,7 @@ def _provision(wizard, value):
 
     ws, cli = value['workspace_id'], wizard.cli
     identifier = value['project_id']
-    marker = '<!-- multica-project-setup:v1:' + key + ' -->'
+    marker = '<!-- multica-project-setup:' + key + ' -->'
     if state['creating'] and identifier and not state['project_id']:
         previous = project(cli, ws, identifier)
         if previous.get('description') != marker:

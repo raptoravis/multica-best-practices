@@ -1,4 +1,4 @@
-"""Automatic evidence binds one source/configuration without claiming isolation."""
+"""Automatic evidence binds one source/configuration without claiming execution readiness."""
 import copy
 import json
 import os
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_single_task import SingleCLI, V3, DEV_LEADER, FIX_LEADER, PRIVATE_INTAKE, RUNTIME
+from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_LEADER, PRIVATE_INTAKE, RUNTIME
 from test_bridge import bridge, TEAM, PRIVATE, SOURCE, AGENT
 import task_preflight
 
@@ -20,7 +20,7 @@ class PreflightTests(unittest.TestCase):
         self.cli = SingleCLI()
 
     def collect_installed_pool(self, missing=False):
-        config = copy.deepcopy(V3)
+        config = copy.deepcopy(SINGLE_CONFIG)
         leader_skills = ['multica-verification', 'multica-manage-skills', 'multica-platform-knowledge-base']
         calls = []
 
@@ -37,7 +37,7 @@ class PreflightTests(unittest.TestCase):
                 return [dict(name=name, enabled=not (missing and name == 'multica-verification')) for name in names]
             if args[:2] == ['agent', 'get']:
                 actor = next(copy.deepcopy(x) for x in self.cli.agents if x['id'] == args[2])
-                actor.update(runtime_id=RUNTIME, instructions='Use only skills multica-*',
+                actor.update(runtime_id=RUNTIME, instructions='Follow Squad Instructions.',
                              name='PrivateIntake' if actor['id'] == PRIVATE_INTAKE else 'Leader')
                 return actor
             return self.cli.call(workspace, args, body, raw)
@@ -55,7 +55,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(report['roles']['role_count'], 3)
         self.assertEqual(report['inventory']['status'], 'UNOBSERVED')
         self.assertEqual(report['actual_task'], 'UNOBSERVED')
-        self.assertEqual(report['isolation'], 'UNVERIFIED')
+        self.assertNotIn('isolation', report)
+        self.assertNotIn('allowed_task_skills', report)
         self.assertFalse(report['execution_ready'])
         self.assertNotIn('reviewer', json.dumps(report['roles']['details']).lower())
 
@@ -84,33 +85,33 @@ class PreflightTests(unittest.TestCase):
 
         self.cli.call = call
         with patch.dict(os.environ, {}, clear=True):
-            bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli).cycle()
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         self.assertEqual(observed, [True])
         self.assertEqual(len(self.cli.records[PRIVATE]), 1)
-        bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli).cycle()
+        bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         self.assertEqual(len(self.cli.records[PRIVATE]), 1)
 
     def test_modified_mirror_evidence_and_corrupt_state_are_held(self):
-        bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli).cycle()
+        bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         mirror = self.cli.records[PRIVATE][0]
         mirror['description'] = mirror['description'].replace('READ_ONLY', 'CHANGED', 1)
         with self.assertRaisesRegex(bridge.BridgeError, 'preflight changed'):
-            bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli).cycle()
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         state = bridge.read_json(self.runtime / 'state.json')
         state['mappings'][SOURCE]['preflight']['source_id'] = AGENT
         bridge.atomic_json(self.runtime / 'state.json', state)
         with self.assertRaises(bridge.BridgeError):
-            bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli)
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli)
 
     def test_source_text_cannot_forge_a_preflight_snapshot(self):
         fake = task_preflight.HEADER + json.dumps({'status': 'PASS'})
         self.assertIsNone(task_preflight.extract('brief\n' + task_preflight.SOURCE_HEADER + '\n' + fake))
 
     def test_history_keeps_its_original_evidence_across_completed_mode_change(self):
-        bridge.Bridge(copy.deepcopy(V3), self.runtime, self.cli).cycle()
+        bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         mirror_id = self.cli.records[PRIVATE][0]['id']
         report = dict(bridge.read_json(self.runtime / 'state.json')['mappings'][SOURCE]['preflight'], mirror_id=mirror_id)
-        config = dict(V3, label='another-opt-in')
+        config = dict(SINGLE_CONFIG, label='another-opt-in')
         task_preflight.validate(report, config, mirror_id, bridge.BridgeError, SOURCE,
                                 current_configuration=False)
         with self.assertRaises(bridge.BridgeError):

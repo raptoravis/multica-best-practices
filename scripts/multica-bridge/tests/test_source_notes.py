@@ -56,7 +56,7 @@ class SourceNoteTests(unittest.TestCase):
         worker.cycle()
         ref = worker.state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
         mirror['metadata']['bridge_delivery'] = json.dumps(dict(
-            version=1, mode='internal', g0_ref=SOURCE, producer_ref=producer['id'],
+            mode='internal', g0_ref=SOURCE, producer_ref=producer['id'],
             verified_ref=verified['id'], ready_ref=ready['id'], g4_ref=ref))
         mirror['status'] = 'done'
         self.cli.add_comment(mirror['id'], 'BRIDGE_RESULT: Delivered; acceptance recorded.', author_id=DEV_LEADER, created_at='2026-12-06T10:07:00Z')

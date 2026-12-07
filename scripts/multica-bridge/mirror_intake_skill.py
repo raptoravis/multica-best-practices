@@ -2,7 +2,7 @@
 from pathlib import Path
 
 NAME = 'multica-create-issue'
-MARKER = 'MULTICA_CREATE_ISSUE_MIRROR_V1'
+MARKER = 'MULTICA_CREATE_ISSUE_MIRROR'
 
 
 def payload(language, api):
@@ -81,7 +81,7 @@ def provision(cli, workspace, language, api, dry_run=False):
         current = inspect(cli, workspace, api)
     if not current:
         created = cli.call(workspace, ['skill', 'create', '--name', NAME, '--content', content,
-                                       '--description', 'Owned v3 mirror Issue intake'])
+                                       '--description', 'Owned mirror Issue intake'])
         if not isinstance(created, dict):
             raise api.BridgeError('Mirror-intake skill creation outcome is uncertain; rediscover before retrying.')
         identifier = api.uid(created.get('id'))

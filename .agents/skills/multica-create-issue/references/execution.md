@@ -76,13 +76,13 @@ State lives at `.cache/issue-intake/<request_id>.runtime/state.local.json`, prot
 
 ## 用户明确要求团队桥接时 / Explicit team-bridge intake
 
-普通请求默认个人区同区直派。用户明确要求共享源接入时才设 delivery=bridge，使用已有 v3 团队来源区与固定路线；bug-fix 对应修复，其余 Starter 对应开发。宿主在接入前自动保存并回读 bridge_route_hint，用户不填内部字段；禁止接入后改派。旧协议不兼容迁移。
+普通请求默认个人区同区直派。用户明确要求共享源接入时才设 delivery=bridge，使用已有团队来源区与固定路线；bug-fix 对应修复，其余 Starter 对应开发。宿主在接入前自动保存并回读 bridge_route_hint，用户不填内部字段；禁止接入后改派。
 
-Ordinary requests default to same-workspace private assignment. Explicit shared intake uses delivery=bridge with existing v3 source/fixed routes: bug-fix selects fix, other Starters development. The host records/read-backs bridge_route_hint before enrollment without a user form or later retargeting. No old-protocol compatibility migration.
+Ordinary requests default to same-workspace private assignment. Explicit shared intake uses delivery=bridge with existing source/fixed routes: bug-fix selects fix, other Starters development. The host records/read-backs bridge_route_hint before enrollment without a user form or later retargeting.
 
-脚本校验 v3 固定双路线及成员身份，创建共享源并按已有 Agent 或成员/标签模式 opt-in。后台负责唯一个人执行任务；宿主不跨区分配 Squad，不创建父镜像/子任务。桥接缺失、非 v3 或身份/路线冲突时保留草稿并指出缺口，不自动配置、迁移或启动服务。
+脚本校验固定双路线及成员身份，创建共享源并按已有 Agent 或成员/标签模式 opt-in。后台负责唯一个人执行任务；宿主不跨区分配 Squad，不创建父镜像/子任务。桥接缺失或身份/路线冲突时保留草稿并指出缺口，不自动配置、迁移或启动服务。
 
-Validate v3 fixed routes/member identity, create the shared source and use existing Agent or member/label enrollment. Background code owns the single private execution; host intake never cross-assigns a Squad or creates interface parents/children. Missing/non-v3 bridging or identity/route conflicts retain the draft with a concrete gap, without automatic configuration/migration/startup.
+Validate fixed routes/member identity, create the shared source and use existing Agent or member/label enrollment. Background code owns the single private execution; host intake never cross-assigns a Squad or creates interface parents/children. Missing/non-bridging or identity/route conflicts retain the draft with a concrete gap, without automatic configuration/migration/startup.
 
 返回 enrolled=true、assignment_pending=true 仅表示源已接入，不能当作个人任务已分配/执行。若桥接运行，可只读检查其唯一执行任务、固定小队及实际运行；看不到就报告等待后台接入，不重复建单、伪造完成或强制启动。G0/G4 与独立验证保留。
 

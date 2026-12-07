@@ -330,7 +330,7 @@ class ProjectSetupTests(ProjectSetupFixture):
         report = self.report('--mode', 'check', code=2)
         self.assertEqual(report['context']['status'], 'STATIC_OK', report['context']['issues'])
         self.assertEqual(report['overall']['status'], 'BLOCKED')
-        self.assertFalse(report['runtime_isolation']['execution_ready'])
+        self.assertFalse(report['runtime_verification']['execution_ready'])
 
     def test_optional_platform_and_draft_fields_do_not_block_local_context(self):
         self.report('--mode', 'run', *self.complete_args())
@@ -377,7 +377,7 @@ class ProjectSetupTests(ProjectSetupFixture):
         code, out, err = self.call('--output', 'text', '--platform', 'figma')
         self.assertEqual(code, 0, err)
         self.assertIn('Selected platforms', out)
-        self.assertIn('Runtime isolation', out)
+        self.assertIn('Runtime verification', out)
         self.assertIn('execution_ready=false', out)
         (self.root / 'package.json').write_bytes(b'\xff')
         self.assertEqual(self.call()[0], 1)

@@ -97,7 +97,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常 Codex / Antigravity 配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接按所选 runtime 的 provider 配置目标 Agent 并回读：新建 / 空参数 Codex Agent 写入默认 `custom_args`，Antigravity Agent 保持默认空 `custom_args`（Multica daemon 后端已内置 `--dangerously-skip-permissions`）；已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止，不手工修改无关 Agent；若已配置 v3 桥接，桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接。宿主预检仍只读。
+认证前不写产品上下文。补齐后再由统一入口收敛配置并刷新预检；如果只更改了上下文，不另走一套平台 API 同步实现。保留所有现有宿主技能、日常 Codex / Antigravity 配置、非空 Agent 自定义参数和 daemon 状态。统一入口在建队阶段直接按所选 runtime 的 provider 配置目标 Agent 并回读：新建 / 空参数 Codex Agent 写入默认 `custom_args`，Antigravity Agent 保持默认空 `custom_args`（Multica daemon 后端已内置 `--dangerously-skip-permissions`）；已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止，不手工修改无关 Agent；若已配置单任务桥接，桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接。宿主预检仍只读。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
@@ -123,9 +123,9 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 ## 单任务桥接与幂等
 
-当前只配置 v3：每条共享 Issue 对应一张个人执行任务，标题带共享源编号；后台保存映射和幂等回传，不创建私有接口 Agent、父镜像、执行子任务或便携子任务 skill。新桥接默认 Agent 接单，用户名 + 接单Agent；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 --intake-runtime；不改 Agent 自定义参数、日常宿主配置或 daemon。
+当前只配置单任务桥接：每条共享 Issue 对应一张个人执行任务，标题带共享源编号；后台保存映射和幂等回传，不创建私有接口 Agent、父镜像、执行子任务或便携子任务 skill。新桥接默认 Agent 接单，用户名 + 接单Agent；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 --intake-runtime；不改 Agent 自定义参数、日常宿主配置或 daemon。
 
-重跑复用相同身份/配置，正文/附件不变跳过写入，成员和绑定只补缺口。--mode bridge-config 默认预览现有 v3，--apply 刷新，不重复产品/Project 初始化；相同配置只读复用，固定身份/路线改变需要显式新配置。旧协议不兼容迁移；历史任务、配置、映射和证据保留，不静默删除或清空后冒充迁移成功。运行中的配置更新须无未完成任务，保留恢复记录并恢复原服务状态。
+重跑复用相同身份/配置，正文/附件不变跳过写入，成员和绑定只补缺口。--mode bridge-config 默认预览现有桥接配置，--apply 刷新，不重复产品/Project 初始化；相同配置只读复用，固定身份/路线改变需要显式新配置。旧协议不兼容迁移；历史任务、配置、映射和证据保留，不静默删除或清空后冒充迁移成功。运行中的配置更新须无未完成任务，保留恢复记录并恢复原服务状态。
 
 后台在唯一任务首次分配小队前自动附上任务绑定只读预检；UNKNOWN/UNOBSERVED/UNVERIFIED/execution_ready=false 保持未知，不代签 G0/G4。最少实现者完成简短方案/实施/相关自测，Leader 独立核验；真实依赖/风险才增派设计、Tester、Reviewer、部署，显式 reviewed 和高风险所需门禁保留。实际必要缺失或冲突仍 BLOCKED，不安装框架或禁用宿主技能。
 

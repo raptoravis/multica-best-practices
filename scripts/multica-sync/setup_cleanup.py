@@ -246,7 +246,7 @@ def fingerprint(wizard, kind, record):
     fields = {'agent': ('instructions', 'runtime_id', 'permission_mode', 'custom_args'),
               'squad': ('instructions', 'leader_id'), 'skill': ('content', 'files')}
     value = {key: record.get(key) for key in fields[kind]}
-    if kind == 'agent' and 'MULTICA_BRIDGE_INTAKE_V1' in (record.get('instructions') or ''):
+    if kind == 'agent' and 'MULTICA_BRIDGE_INTAKE' in (record.get('instructions') or ''):
         value.update(owner_id=record.get('owner_id'), invocation_targets=record.get('invocation_targets'))
     if kind == 'squad':
         members = helpers().records(wizard.cli.call(record['workspace_id'],
@@ -339,7 +339,7 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
         if record is None:
             continue
         text = record.get('instructions') or ''
-        if 'MULTICA_PRIVATE_INTAKE_V1' in text:
+        if 'MULTICA_PRIVATE_INTAKE' in text:
             agents[record['id']] = record
             bindings[record['id']] = api.records(wizard.cli.call(workspace, ['agent', 'skills', 'list', record['id']]))
             add('agent', record)
@@ -408,7 +408,7 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
         content = record.get('content') or ''
         declared = re.search(r'^name:\s*[\'\"]?([a-z0-9-]+)', content, re.MULTILINE)
         heading = re.search(r'^# .+', content, re.MULTILINE)
-        managed = name == 'multica-create-issue' and 'MULTICA_CREATE_ISSUE_MIRROR_V1' in content
+        managed = name == 'multica-create-issue' and 'MULTICA_CREATE_ISSUE_MIRROR' in content
         matches = (declared and declared.group(1) == name and heading
                    and (name in attached or heading.group(0).strip() in headings.get(name, set())))
         if managed or matches:

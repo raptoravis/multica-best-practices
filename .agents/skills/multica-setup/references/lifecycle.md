@@ -82,9 +82,9 @@ After native login, perform the authorized startup; this login does not authoriz
 python multica-setup.py --mode start --start-daemon --start-bridge
 ```
 
-如果只是原生登录缺失，保留已完成的初始化并修复对应前提；已有可用目标 runtime 时可改用仅启动桥接的分支。进程已运行只证明进程状态，不证明工作区监视、技能隔离或模型执行通过。
+如果只是原生登录缺失，保留已完成的初始化并修复对应前提；已有可用目标 runtime 时可改用仅启动桥接的分支。进程已运行只证明进程状态，不证明工作区监视或模型执行通过。
 
-For missing native login, preserve completed initialization and resolve that prerequisite; an existing usable target runtime allows the bridge-only branch. A running process establishes process state, not workspace monitoring, skill isolation or successful model execution.
+For missing native login, preserve completed initialization and resolve that prerequisite; an existing usable target runtime allows the bridge-only branch. A running process establishes process state, not workspace monitoring or successful model execution.
 
 ## 接入指定任务并复核 / Enroll a named task and verify
 
@@ -97,9 +97,9 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'
 python multica-setup.py --mode status
 ```
 
-opt-in 按当前配置设置接单 Agent 或成员/标签，不直接启动模型；v3 后台创建/恢复唯一个人执行任务并直接分配固定小队，无接口父镜像或子任务。`status` 不证明实际执行通过；查看同一任务中的产出、明确 PASS 的独立核验及真实人类 G0/G4 引用。用户可在共享源或该个人任务确认，不重复跨区验收。缺证、身份/范围变化和未完成均不得冒充成功，也不强制启动模型绕过阻塞。
+opt-in 按当前配置设置接单 Agent 或成员/标签，不直接启动模型；后台创建/恢复唯一个人执行任务并直接分配固定小队，无接口父镜像或子任务。`status` 不证明实际执行通过；查看同一任务中的产出、明确 PASS 的独立核验及真实人类 G0/G4 引用。用户可在共享源或该个人任务确认，不重复跨区验收。缺证、身份/范围变化和未完成均不得冒充成功，也不强制启动模型绕过阻塞。
 
-Opt-in sets the configured intake Agent or member/label without directly starting a model. V3 background code creates/recovers one private execution and directly assigns its fixed Squad without interface parents/children. Status is not execution proof: inspect actual production, explicit independent PASS and human G0/G4 references on the same Issue. Humans may confirm on the source or that private Issue without duplicate cross-workspace acceptance. Missing evidence, changed identity/scope and unfinished work never count as success or justify forced model startup.
+Opt-in sets the configured intake Agent or member/label without directly starting a model. background code creates/recovers one private execution and directly assigns its fixed Squad without interface parents/children. Status is not execution proof: inspect actual production, explicit independent PASS and human G0/G4 references on the same Issue. Humans may confirm on the source or that private Issue without duplicate cross-workspace acceptance. Missing evidence, changed identity/scope and unfinished work never count as success or justify forced model startup.
 
 ## 可选 Agent 接单 / Optional Agent intake
 
@@ -109,14 +109,14 @@ Agent intake defaults on for new unified bridges and requires --bridge, preservi
 
 ### 更换个人区 / provider 重配接单 Agent 排障 / Troubleshooting shared intake Agent replacement
 
-切换新个人执行区或切换 provider（如 Codex → Antigravity）重新关联团队工作区（新建 v3 桥接、无现存 `bridge.local.json`）时，若团队区已存在同名的受管 `<用户名>接单Agent`（含归属当前成员、带 `MULTICA_BRIDGE_INTAKE_V1` 标记的旧绑定或已归档项）：
+切换新个人执行区或切换 provider（如 Codex → Antigravity）重新关联团队工作区（新建单任务桥接、无现存 `bridge.local.json`）时，若团队区已存在同名的受管 `<用户名>接单Agent`（含归属当前成员、带 `MULTICA_BRIDGE_INTAKE` 标记的旧绑定或已归档项）：
 
 1. **Multica 原生 CLI 对 Agent 仅提供 `archive` / `restore`，没有永久 `delete` 命令**；且归档后的 Agent 在服务端仍占用原名称唯一约束（重建同名会报 `Request conflict: an agent named "..." already exists`）。
-2. 新建桥接（`single-setup --setup-mode run`）会在核验该同名 Agent 确属当前成员且带 `MULTICA_BRIDGE_INTAKE_V1` 标记后，**自动将其归档（如未归档）并改名为 `<原名>-archived-<id前8位>`** 以释放名称，再创建新的 `<用户名>接单Agent`；`dry-run` 保持只读不写入。若同名 Agent 不归当前成员或不含受管标记，或已有现存 `bridge.local.json` 发生漂移，仍拒绝覆盖并停止，绝不误操作无关团队 Agent。
+2. 新建桥接（`single-setup --setup-mode run`）会在核验该同名 Agent 确属当前成员且带 `MULTICA_BRIDGE_INTAKE` 标记后，**自动将其归档（如未归档）并改名为 `<原名>-archived-<id前8位>`** 以释放名称，再创建新的 `<用户名>接单Agent`；`dry-run` 保持只读不写入。若同名 Agent 不归当前成员或不含受管标记，或已有现存 `bridge.local.json` 发生漂移，仍拒绝覆盖并停止，绝不误操作无关团队 Agent。
 3. 若此前 `agent create` 因冲突失败在 `.cache/setup-owned.local.json` 留下多条 `status: "pending", id: null` 回执，导致后续收敛报 `Ambiguous pending Agent creation receipts`：先只读核对 `agent list --include-archived` 与回执文件，**仅在确认这些 `id: null` 条目未在远端创建对应资源、且真实新建 Agent 身份明确后**，移除已确认失效的空 `pending` 条目再重跑 `--mode run --bridge` 完成 `.cache/bridge.local.json` 写入；禁止凭猜测清理或删除 `status: "created"` 记录。
 
-When freshly associating a team workspace for a new private workspace or a different provider (e.g. Codex → Antigravity, with no existing `bridge.local.json`), if the shared workspace already has a same-name owned `<username>接单Agent` (owned by the current member with `MULTICA_BRIDGE_INTAKE_V1`, active or already archived):
+When freshly associating a team workspace for a new private workspace or a different provider (e.g. Codex → Antigravity, with no existing `bridge.local.json`), if the shared workspace already has a same-name owned `<username>接单Agent` (owned by the current member with `MULTICA_BRIDGE_INTAKE`, active or already archived):
 
 1. **Native Multica CLI provides only `archive` / `restore` for Agents (no permanent `delete`)**, and archived Agents still hold workspace-wide name uniqueness server-side (`Request conflict: an agent named "..." already exists`).
-2. Fresh `single-setup --setup-mode run` verifies the Agent is owned by the current member and carries `MULTICA_BRIDGE_INTAKE_V1`, then **automatically archives it (if active) and renames it to `<name>-archived-<id[:8]>`** to free the exact name before creating the new `<username>接单Agent`; `dry-run` stays read-only. Unowned/unmanaged same-name Agents and drift on an existing `bridge.local.json` remain rejected without touching unrelated team Agents.
+2. Fresh `single-setup --setup-mode run` verifies the Agent is owned by the current member and carries `MULTICA_BRIDGE_INTAKE`, then **automatically archives it (if active) and renames it to `<name>-archived-<id[:8]>`** to free the exact name before creating the new `<username>接单Agent`; `dry-run` stays read-only. Unowned/unmanaged same-name Agents and drift on an existing `bridge.local.json` remain rejected without touching unrelated team Agents.
 3. If earlier failed `agent create` attempts left multiple `status: "pending", id: null` entries in `.cache/setup-owned.local.json` causing `Ambiguous pending Agent creation receipts`, inspect remote reality (`agent list --include-archived`) and the journal read-only first; **only after confirming those `id: null` entries created no remote resource and verifying the real Agent identity**, remove the confirmed-dead `pending` entries and rerun `--mode run --bridge` to converge `.cache/bridge.local.json`. Never guess or delete `status: "created"` records.
