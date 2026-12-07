@@ -200,6 +200,8 @@ Successful installation prints bridge configuration, service startup, task enrol
 python multica-setup.py --mode start --start-bridge --output-lang en
 ```
 
+By default this starts a background worker (recording a redacted `.cache/bridge.local.runtime/health.json` snapshot and sending deduplicated desktop notifications on repeated failures, recovery, or crashes); add `--foreground` to stream live heartbeats and errors in the current terminal until `Ctrl+C`.
+
 Use `python multica-setup.py --mode start --start-daemon --start-bridge --output-lang en` only when a local native CLI daemon must also start. **That CLI profile must first have a saved native login**. Unified setup does not write its API Token to native CLI login configuration, and environment credentials do not replace the saved login required by the current native daemon. If needed, run `multica --server-url '<API_URL>' login --token` for the matching API/profile and enter the Token at its masked prompt. This saves Multica CLI login without changing Codex configuration.
 
 Then enroll the shared task with `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` and inspect bridge status with `--mode status`. Opt-in assigns membership and adds a label while preserving task status; **it does not directly start model execution**. The owned interface and execution Squad subsequently advance the workflow. Configured bridging skips repeat configuration, and each task still requires explicit enrollment: alternatively, assign an active Issue to the configured member and add `hand-off` directly in Multica, without a per-task CLI command. For external work from the outset, add `external` before `hand-off`.

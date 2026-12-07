@@ -1,0 +1,94 @@
+"""Tests for setup_wizard --foreground validation and --mode status health display."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import setup_wizard
+
+
+class ForegroundAndHealthStatusTests(unittest.TestCase):
+    def test_foreground_argument_validation(self):
+        parser = setup_wizard.parser(output_lang='en')
+        # Valid combinations
+        for argv in (
+            ['--mode', 'start', '--foreground'],
+            ['--mode', 'start', '--start-bridge', '--foreground'],
+            ['--mode', 'start', '--start-daemon', '--start-bridge', '--foreground'],
+            ['--mode', 'run', '--start-bridge', '--foreground'],
+        ):
+            args = parser.parse_args(argv)
+            setup_wizard.validate_args(args)
+        # Invalid combinations
+        for argv in (
+            ['--foreground'],
+            ['--mode', 'status', '--foreground'],
+            ['--mode', 'stop', '--foreground'],
+            ['--mode', 'run', '--foreground'],
+            ['--mode', 'run', '--no-bridge', '--start-bridge', '--foreground'],
+            ['--mode', 'start', '--start-daemon', '--foreground'],
+            ['--mode', 'bridge-config', '--foreground'],
+        ):
+            args = parser.parse_args(argv)
+            with self.assertRaises(setup_wizard.SetupError, msg=f'should reject {argv}'):
+                setup_wizard.validate_args(args)
+
+    def test_show_bridge_status_prints_health_details(self):
+        wizard = object.__new__(setup_wizard.Wizard)
+        wizard.console = setup_wizard.Console('en')
+        status = {'running': False, 'pending': 2, 'synced': 1}
+        health = {
+            'status': 'crashed',
+            'last_heartbeat_at': '2026-12-07T02:00:00+00:00',
+            'consecutive_failures': 3,
+            'last_error': 'Crashed (RuntimeError)',
+        }
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            wizard.show_bridge_status(status, health)
+        out = buf.getvalue()
+        self.assertIn('Bridge: stopped', out)
+        self.assertIn('Tasks: pending 2 / synced 1', out)
+        self.assertIn('Health: crashed', out)
+        self.assertIn('Last heartbeat: 2026-12-07T02:00:00+00:00', out)
+        self.assertIn('Consecutive failures: 3', out)
+        self.assertIn('Last error: Crashed (RuntimeError)', out)
+
+    def test_services_foreground_runs_bridge_run_directly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wizard = object.__new__(setup_wizard.Wizard)
+            wizard.root = root
+            wizard.console = setup_wizard.Console('en')
+            wizard.python = sys.executable
+            wizard.bridge_script = root / 'bridge.py'
+            wizard.bridge_path = root / '.cache' / 'bridge.local.json'
+            wizard.legacy_bridge_path = root / 'legacy.json'
+            wizard.env = {}
+            wizard.cli = SimpleNamespace(path='multica.exe')
+            wizard.completed = []
+            wizard.bridge_status = mock.Mock(return_value={'running': False, 'pending': 0, 'synced': 0})
+            called = []
+
+            def fake_run(cmd, env=None):
+                called.append(cmd)
+                return SimpleNamespace(returncode=0)
+
+            with mock.patch.object(setup_wizard.local_state, 'migrate_bridge'), \
+                 mock.patch.object(setup_wizard.subprocess, 'run', side_effect=fake_run):
+                wizard.services(daemon=False, bridge=True, foreground=True)
+
+            self.assertEqual(len(called), 1)
+            self.assertIn('run', called[0])
+            self.assertNotIn('start', called[0])
+            self.assertIn('bridge stopped', wizard.completed)
+
+
+if __name__ == '__main__':
+    unittest.main()

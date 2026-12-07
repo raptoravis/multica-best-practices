@@ -617,9 +617,44 @@ class Wizard:
             raise SetupError('Invalid local bridge status; no service was started.')
         return value
 
-    def services(self, daemon=False, bridge=False):
+    def bridge_health(self, config_path=None):
+        path = config_path or local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+        health_file = path.with_suffix('.runtime') / 'health.json'
+        if not health_file.exists():
+            return None
+        try:
+            value = json.loads(health_file.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def show_bridge_status(self, status, health):
+        ui = self.console
+        ui.say('桥接: ' + ('运行中' if status['running'] else '已停止'),
+               'Bridge: ' + ('running' if status['running'] else 'stopped'))
+        if isinstance(status.get('pending'), int) and isinstance(status.get('synced'), int):
+            ui.say('任务计数: 待处理 %d / 已同步 %d' % (status['pending'], status['synced']),
+                   'Tasks: pending %d / synced %d' % (status['pending'], status['synced']))
+        if not health:
+            return
+        state_name = health.get('status')
+        if isinstance(state_name, str) and state_name:
+            ui.say('健康状态: ' + state_name, 'Health: ' + state_name)
+        heartbeat = health.get('last_heartbeat_at')
+        if isinstance(heartbeat, str) and heartbeat:
+            ui.say('最近心跳: ' + heartbeat, 'Last heartbeat: ' + heartbeat)
+        failures = health.get('consecutive_failures')
+        if isinstance(failures, int) and failures > 0:
+            ui.say('连续失败次数: %d' % failures, 'Consecutive failures: %d' % failures)
+        last_error = health.get('last_error')
+        if isinstance(last_error, str) and last_error.strip():
+            ui.say('最近错误: ' + last_error.strip(), 'Last error: ' + last_error.strip())
+
+    def services(self, daemon=False, bridge=False, foreground=False):
         # Check local state before any connection settings or native CLI call.
         status = self.bridge_status() if bridge else None
+        if bridge and foreground and status['running']:
+            raise SetupError('Bridge is already running; run --mode stop before starting with --foreground.')
         if daemon:
             state = self.cli.call(None, ['daemon', 'status'])
             if not isinstance(state, dict) or state.get('status') not in ('running', 'stopped'):
@@ -632,11 +667,30 @@ class Wizard:
             self.stage('daemon running')
             self.console.say('仅 daemon 进程已就绪；工作区监控、模型认证和执行仍 UNVERIFIED。', 'Daemon process only: selected-workspace monitoring, model authentication and execution remain UNVERIFIED.')
         if bridge:
+            if foreground:
+                local_state.migrate_bridge(self.bridge_path, self.legacy_bridge_path, self.root)
+                self.console.say('正在前台启动桥接（持续输出心跳；按 Ctrl+C 停止）...',
+                                 'Starting bridge in foreground (streaming heartbeats; press Ctrl+C to stop)...')
+                command = [str(self.python), str(self.bridge_script), 'run', '--config', str(self.bridge_path),
+                           '--cli-path', str(self.cli.path)]
+                try:
+                    result = subprocess.run(command, env=self.env)
+                except KeyboardInterrupt:
+                    self.stage('bridge stopped')
+                    return
+                except OSError:
+                    raise ChildError('bridge service start', 'unavailable') from None
+                if result.returncode not in (0, 130):
+                    raise ChildError('bridge service start', 'command', result.returncode)
+                self.stage('bridge stopped')
+                return
             if not status['running']:
                 local_state.migrate_bridge(self.bridge_path, self.legacy_bridge_path, self.root)
                 run_child([self.python, self.bridge_script, 'start', '--config', self.bridge_path,
                            '--cli-path', self.cli.path], env=self.env, timeout=600, operation='bridge service start')
             self.stage('bridge running')
+            self.console.say('桥接已在后台运行（异常时将记录 health.json 并发送系统通知；可用 --mode status 查看心跳，或加 --foreground 前台运行）。',
+                             'Bridge running in background (failures record health.json and send desktop notifications; check --mode status or pass --foreground for live heartbeats).')
 
     def project_report(self, plan, index):
         ui = self.console
@@ -663,8 +717,9 @@ class Wizard:
         # status/stop intentionally do not read config.local.json or setup.local.json.
         if args.mode in ('status', 'stop'):
             if args.mode == 'status':
+                path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
                 status = self.bridge_status()
-                self.console.say('桥接: ' + ('运行中' if status['running'] else '已停止'), 'Bridge: ' + ('running' if status['running'] else 'stopped'))
+                self.show_bridge_status(status, self.bridge_health(path))
             else:
                 path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
                 safe_target(path, self.root)
@@ -672,8 +727,12 @@ class Wizard:
                 self.console.say('已请求停止桥接。', 'Bridge stop requested.')
             return 0
         bridge = args.start_bridge or not args.start_daemon
+        if args.foreground and not bridge:
+            raise SetupError('--foreground requires starting the bridge.')
         status = self.bridge_status() if bridge else None
         if bridge and status['running'] and not args.start_daemon:
+            if args.foreground:
+                raise SetupError('Bridge is already running; run --mode stop before starting with --foreground.')
             self.console.say('桥接已运行，已复用。', 'Bridge already running; reused.')
             return 0
         _, token, _ = self.connection()
@@ -683,7 +742,7 @@ class Wizard:
         self.python = executable(args.python_path or sys.executable, 'Python')
         self.cli = CLI(native_cli(args.cli_path or cached.get('cli_path')), self.env)
         self.cli.check_version()
-        self.services(args.start_daemon, bridge)
+        self.services(args.start_daemon, bridge, foreground=args.foreground)
         return 0
 
     def task(self, preview=False):
@@ -1267,7 +1326,7 @@ class Wizard:
         self.console.say('G0: 等待人工范围确认；G4: 交付后人工验收。execution_ready=false。',
                          'G0: awaiting human scope approval; G4: human acceptance after delivery. execution_ready=false.')
         if mode == 'run':
-            self.services(args.start_daemon, args.start_bridge)
+            self.services(args.start_daemon, args.start_bridge, foreground=args.foreground)
         if mode == 'run':
             self.next_steps(names, bridge)
         return 0
@@ -1348,6 +1407,7 @@ def parser(default_api_url=None, output_lang='chs'):
                                'Exact shared intake runtime name or UUID; reuse cache or match private runtime daemon/provider; ambiguity blocks.'))
     result.add_argument('--start-daemon', action='store_true', help=t('仅 run/start；默认 false。start 仅带此项时只启动 daemon。', 'Run/start only; default false. Start with only this flag starts daemon only.'))
     result.add_argument('--start-bridge', action='store_true', help=t('仅 run/start；默认 false。start 无启动标志时启动已有桥接；两个标志同用启动两者。', 'Run/start only; default false. Start without start flags starts the configured bridge; both flags start both services.'))
+    result.add_argument('--foreground', action='store_true', help=t('仅配合桥接启动（run --start-bridge 或 start）；前台持续运行并输出实时心跳与错误，按 Ctrl+C 停止。', 'Bridge start only (run --start-bridge or start); run in the foreground with live heartbeats and errors until Ctrl+C.'))
     result.add_argument('--issue', metavar='ISSUE', help=t('Issue key 或完整 UUID，如 APP-123；默认未设置。仅 dry-run/opt-in；不重置状态；任务预览不接受设置选项。', 'Issue key or full UUID, e.g. APP-123; default unset. Dry-run/opt-in only; no status reset; task preview rejects setup flags.'))
     result.add_argument('--project', help=t('执行区 Project 的精确名称或 UUID；默认复用缓存，否则取首个产品目录名；多个 --repo 归入同一产品 Project。', 'Exact execution Project title or UUID; reuse cache or first repository directory name. Repeated --repo belongs to one product Project.'))
     result.add_argument('--repo-url', action='append', help=t('仓库 GitHub URL，可重复；与 --repo 按顺序一一对应。默认缓存或 Git origin；URL 与本地目录均须关联并回读。', 'Repeatable GitHub repository URL, paired with --repo in order. Default: cache or Git origin. Both URL and local directory are attached and read back.'))
@@ -1358,7 +1418,7 @@ def validate_args(args):
     if args.mode=='bridge-config':
         if any((args.cleanup,args.cleancache,args.yes,args.repo,args.workspace,args.runtime,args.team_workspace,
                 args.starter,args.provider,args.bridge is not None,args.issue,args.start_daemon,args.start_bridge,
-                args.project,args.repo_url)):
+                args.foreground,args.project,args.repo_url)):
             raise SetupError('Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.')
         if args.intake_runtime and args.agent_intake is False:
             raise SetupError('--intake-runtime conflicts with --no-agent-intake.')
@@ -1381,7 +1441,7 @@ def validate_args(args):
     if args.mode in ('auth', 'discover'):
         if any((args.cleanup, args.cleancache, args.yes, args.repo, args.runtime, args.team_workspace,
                 args.starter, args.provider, args.language, args.bridge is not None, args.issue,
-                args.start_daemon, args.start_bridge, args.python_path, args.non_interactive,
+                args.start_daemon, args.start_bridge, args.foreground, args.python_path, args.non_interactive,
                 args.mode == 'auth' and args.workspace)):
             raise SetupError('Auth/discover accept connection options only; discover also accepts --workspace.')
         return
@@ -1390,7 +1450,7 @@ def validate_args(args):
     if args.cleanup or args.cleancache:
         if (args.mode not in ('dry-run', 'run') or any((args.repo, args.team_workspace, args.runtime,
                 args.starter, args.provider, args.language, args.bridge is not None, args.issue,
-                args.start_daemon, args.start_bridge, args.python_path))):
+                args.start_daemon, args.start_bridge, args.foreground, args.python_path))):
             raise SetupError('Cleanup accepts dry-run/run and connection selectors only; omit setup/lifecycle flags.')
         if not args.cleanup and any((args.workspace, args.cli_path, args.api_url)):
             raise SetupError('Cache cleanup is local and rejects connection selectors.')
@@ -1403,10 +1463,14 @@ def validate_args(args):
                        args.provider, args.language, args.bridge is not None))
     if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
         raise SetupError('Lifecycle/opt-in modes reject setup flags; run setup separately.')
-    if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge)):
+    if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge, args.foreground)):
         raise SetupError('Status/stop accept only local lifecycle settings.')
-    if args.mode not in ('run', 'start') and (args.start_daemon or args.start_bridge):
+    if args.mode not in ('run', 'start') and (args.start_daemon or args.start_bridge or args.foreground):
         raise SetupError('Start flags require explicit --mode run or --mode start.')
+    if args.foreground and args.mode == 'run' and not args.start_bridge:
+        raise SetupError('--foreground requires --start-bridge in --mode run.')
+    if args.foreground and args.mode == 'start' and args.start_daemon and not args.start_bridge:
+        raise SetupError('--foreground requires starting the bridge.')
     if args.mode == 'run' and args.start_bridge and args.bridge is False:
         raise SetupError('StartBridge conflicts with explicit --no-bridge.')
     if (args.mode == 'opt-in' and not args.issue) or (args.issue and args.mode not in ('opt-in', 'dry-run')):

@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.109 - 2026-12-07 · 桥接健康快照 `health.json`、后台桌面通知与 `--foreground` 前台心跳 / Bridge `health.json`, desktop alerts, and `--foreground` live heartbeats
+
+### Added / 新增
+
+- 在 `scripts/multica-bridge/bridge.py` 中新增脱敏健康快照 `.cache/bridge.local.runtime/health.json`（记录 `mode`、`last_heartbeat_at`、`last_ok_at`、`status`、`consecutive_failures`、`last_error`、`stopped_at`）、前台 `run` 模式实时时间戳心跳（`OK` / `RECOVERED` / `ERROR` / `STOPPED` / `CRASHED`）以及后台 `_worker` 模式的去重系统桌面通知（连续失败 ≥ 2 次、恢复或异常崩溃时提醒，可通过 `MULTICA_BRIDGE_NO_NOTIFY=1` 关闭），同时严格保持 `bridge.py status --output json` 原有五字段契约不变。/ Add redacted `.cache/bridge.local.runtime/health.json` tracking (`mode`, `last_heartbeat_at`, `last_ok_at`, `status`, `consecutive_failures`, `last_error`, `stopped_at`), foreground `run` live timestamped heartbeats (`OK` / `RECOVERED` / `ERROR` / `STOPPED` / `CRASHED`), and deduplicated background `_worker` desktop notifications (alerting on ≥ 2 consecutive failures, recovery, or crashes; disable via `MULTICA_BRIDGE_NO_NOTIFY=1`) in `scripts/multica-bridge/bridge.py`, while preserving the exact 5-key `bridge.py status --output json` contract.
+- 在 `scripts/multica-sync/setup_wizard.py` 中新增 `--foreground` 选项（保留 `--mode start --start-bridge` 默认后台启动，附加 `--foreground` 时前台持续输出心跳），并增强 `--mode status` 展示任务计数、健康状态、最近心跳、连续失败次数与最近一次脱敏错误。/ Add `--foreground` to `scripts/multica-sync/setup_wizard.py` (keeping `--mode start --start-bridge` background by default while allowing live foreground heartbeats) and enhance `--mode status` to display task counts, health state, last heartbeat, consecutive failures, and the latest redacted error.
+- 新增离线回归测试 `scripts/multica-bridge/tests/test_health_heartbeat.py` 与 `scripts/multica-sync/tests/test_foreground_status.py`，并同步更新双语 `GET-STARTED` 与 `QUICK-START`。/ Add offline regression tests (`scripts/multica-bridge/tests/test_health_heartbeat.py` and `scripts/multica-sync/tests/test_foreground_status.py`) and sync bilingual `GET-STARTED` and `QUICK-START`.
+
 ## v0.0.108 - 2026-12-07 · 扩展 `--provider` 支持 `claude`、`grok` 与 `omp` / Expand `--provider` support to `claude`, `grok`, and `omp`
 
 ### Changed / 变更

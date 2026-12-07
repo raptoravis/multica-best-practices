@@ -364,6 +364,86 @@ class Bridge:
         return SingleBridge(config, runtime, cli, SimpleNamespace(**globals()), state)
 
 
+def health_path(runtime):
+    return runtime / "health.json"
+
+
+def sanitize_health_text(text):
+    if not isinstance(text, str):
+        return None
+    cleaned = re.sub(r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "[id]", text)
+    cleaned = " ".join(cleaned.split())
+    cleaned = "".join(ch for ch in cleaned[:240] if ch.isprintable())
+    return cleaned or None
+
+
+def read_health(runtime):
+    path = health_path(runtime)
+    if not path.exists():
+        return None
+    try:
+        data = read_json(path)
+    except (BridgeError, OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_health(runtime, data):
+    try:
+        atomic_json(health_path(runtime), data)
+    except OSError:
+        pass
+
+
+def notify_user(title, message):
+    if os.environ.get("MULTICA_BRIDGE_NO_NOTIFY"):
+        return
+    safe_title = sanitize_health_text(title) or "Multica Bridge"
+    safe_message = sanitize_health_text(message) or "Bridge status changed."
+    try:
+        if os.name == "nt":
+            ps_title = safe_title.replace("'", "''")
+            ps_msg = safe_message.replace("'", "''")
+            script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$n = New-Object System.Windows.Forms.NotifyIcon; "
+                "$n.Icon = [System.Drawing.SystemIcons]::Warning; "
+                "$n.Visible = $true; "
+                f"$n.ShowBalloonTip(8000, '{ps_title}', '{ps_msg}', [System.Windows.Forms.ToolTipIcon]::Warning); "
+                "Start-Sleep -Seconds 9; $n.Dispose()"
+            )
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+            )
+        elif sys.platform == "darwin":
+            esc_title = safe_title.replace("\\", "\\\\").replace('"', '\\"')
+            esc_msg = safe_message.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.Popen(
+                ["osascript", "-e", f'display notification "{esc_msg}" with title "{esc_title}"'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            subprocess.Popen(
+                ["notify-send", safe_title, safe_message],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+    except OSError:
+        pass
+
+
+def _mapping_counts(bridge):
+    mappings = (getattr(bridge, "state", None) or {}).get("mappings") or {}
+    synced = sum(1 for entry in mappings.values() if isinstance(entry, dict) and entry.get("phase") == "synced")
+    total = len(mappings)
+    return total - synced, synced
+
+
+def _heartbeat_stamp():
+    return datetime.now().strftime("%H:%M:%S")
+
+
 def status_snapshot(config, runtime):
     # Reuse persisted-state validation without constructing a CLI client.
     state = Bridge(config, runtime, None).state
@@ -377,27 +457,78 @@ def status_snapshot(config, runtime):
 
 
 def worker(args, path, config, runtime, background=False):
+    foreground = args.mode == "run"
+    persistent = args.mode != "once"
+    started_at = datetime.now(timezone.utc).isoformat()
+    health = {
+        "mode": "background" if background else "foreground",
+        "started_at": started_at,
+        "last_heartbeat_at": started_at,
+        "last_ok_at": None,
+        "status": "starting",
+        "consecutive_failures": 0,
+        "last_error": None,
+        "last_error_at": None,
+        "stopped_at": None,
+    }
+    notified_error = None
     with Lock(runtime / "process.lock"):
         bridge = Bridge(config, runtime, CLI(args.cli_path or config.get("cli_path"), config["timeout_seconds"]))
         bridge.preflight()
         stop = runtime / "stop"
         ready = runtime / "ready.json"
         if background:
-            atomic_json(ready, {"nonce": args.nonce, "started_at": datetime.now(timezone.utc).isoformat()})
+            atomic_json(ready, {"nonce": args.nonce, "started_at": started_at})
+        if persistent:
+            health["status"] = "ok"
+            write_health(runtime, health)
+        if foreground:
+            print(f"[{_heartbeat_stamp()}] Bridge started in foreground (poll={config['poll_seconds']}s; press Ctrl+C to stop).", flush=True)
         stopped = False
         def on_signal(*_):
             nonlocal stopped
             stopped = True
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, on_signal)
+        crashed = False
         try:
             while not stopped and not stop.exists():
+                now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     bridge.cycle()
+                    was_failing = health["consecutive_failures"] > 0
+                    health["last_heartbeat_at"] = now_iso
+                    health["last_ok_at"] = now_iso
+                    health["status"] = "ok"
+                    health["consecutive_failures"] = 0
+                    health["last_error"] = None
+                    if persistent:
+                        write_health(runtime, health)
+                    if foreground:
+                        pending, synced = _mapping_counts(bridge)
+                        label = "RECOVERED" if was_failing else "OK"
+                        print(f"[{_heartbeat_stamp()}] {label} | pending={pending} synced={synced}", flush=True)
+                    if background and notified_error is not None:
+                        notify_user("Multica Bridge", "Bridge recovered and resumed normal polling.")
+                        notified_error = None
                 except BridgeError as exc:
                     if args.mode == "once":
                         raise
-                    print("Cycle failed: " + str(exc) + " Retrying next poll.", file=sys.stderr, flush=True)
+                    err_text = sanitize_health_text(str(exc)) or "Bridge cycle failed."
+                    health["last_heartbeat_at"] = now_iso
+                    health["status"] = "error"
+                    health["consecutive_failures"] += 1
+                    health["last_error"] = err_text
+                    health["last_error_at"] = now_iso
+                    write_health(runtime, health)
+                    if foreground:
+                        print(f"[{_heartbeat_stamp()}] ERROR (x{health['consecutive_failures']}): {err_text} (retrying in {config['poll_seconds']}s)",
+                              file=sys.stderr, flush=True)
+                    else:
+                        print("Cycle failed: " + str(exc) + " Retrying next poll.", file=sys.stderr, flush=True)
+                    if background and health["consecutive_failures"] >= 2 and notified_error != err_text:
+                        notify_user("Multica Bridge Error", f"Bridge failing (x{health['consecutive_failures']}): {err_text}")
+                        notified_error = err_text
                     # Reload persisted phases after an uncertain remote write or local save.
                     bridge = Bridge(config, runtime, bridge.cli)
                 if args.mode == "once":
@@ -405,7 +536,31 @@ def worker(args, path, config, runtime, background=False):
                 deadline = time.monotonic() + config["poll_seconds"]
                 while time.monotonic() < deadline and not stopped and not stop.exists():
                     time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+        except Exception as exc:
+            crashed = True
+            crash_iso = datetime.now(timezone.utc).isoformat()
+            crash_msg = sanitize_health_text(type(exc).__name__) or "UnexpectedError"
+            health["last_heartbeat_at"] = crash_iso
+            health["status"] = "crashed"
+            health["consecutive_failures"] += 1
+            health["last_error"] = f"Crashed ({crash_msg})"
+            health["last_error_at"] = crash_iso
+            health["stopped_at"] = crash_iso
+            if persistent:
+                write_health(runtime, health)
+            if foreground:
+                print(f"[{_heartbeat_stamp()}] CRASHED: {crash_msg}", file=sys.stderr, flush=True)
+            if background:
+                notify_user("Multica Bridge Crashed", f"Background bridge exited unexpectedly ({crash_msg}).")
+            raise
         finally:
+            if persistent and not crashed:
+                stop_iso = datetime.now(timezone.utc).isoformat()
+                health["status"] = "stopped"
+                health["stopped_at"] = stop_iso
+                write_health(runtime, health)
+                if foreground:
+                    print(f"[{_heartbeat_stamp()}] STOPPED", flush=True)
             if background and ready.exists():
                 ready.unlink()
 

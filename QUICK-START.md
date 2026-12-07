@@ -205,6 +205,8 @@ python multica-setup.py --mode run --bridge
 python multica-setup.py --mode start --start-bridge
 ```
 
+默认以后台进程运行（连续失败、恢复或异常崩溃时发送去重系统桌面通知，并将脱敏健康快照写入 `.cache/bridge.local.runtime/health.json`）；如需在当前终端持续查看实时心跳与错误，可附加 `--foreground`（按 `Ctrl+C` 停止）。
+
 只有需要另行启动本机原生 CLI daemon 时，才使用 `python multica-setup.py --mode start --start-daemon --start-bridge`。**该 CLI profile 须先完成原生登录**；统一入口保存的 API Token 不会写入原生 CLI 登录配置，环境变量也不能替代当前原生 daemon 所需的已保存登录。未登录时，在对应 API 服务完成 `multica --server-url '<API_URL>' login --token`，按隐藏提示输入 Token；这会保存 Multica CLI 登录，不修改 Codex 配置。
 
 最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式接入：可直接在 Multica 将活动 Issue 指派桥接配置成员并加 `hand-off`，无需逐条运行 CLI。首次外部实施先加 `external` 再加 `hand-off`。

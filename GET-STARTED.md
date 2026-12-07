@@ -94,7 +94,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 ## 设置完成后，日常还要运行什么
 
-不用每天重新运行设置。**独立工作区**通常不需终端命令：保持选定 runtime 已授权、在线，在同一工作区创建并分配 Issue 即可。**关联工作区**保持个人区 runtime 在线；桥接停止时运行 `python multica-setup.py --mode start --start-bridge`，每条新团队任务运行 `python multica-setup.py --mode opt-in --issue APP-123`，用 `--mode status` 查看、`--mode stop` 暂停桥接。
+不用每天重新运行设置。**独立工作区**通常不需终端命令：保持选定 runtime 已授权、在线，在同一工作区创建并分配 Issue 即可。**关联工作区**保持个人区 runtime 在线；桥接停止时运行 `python multica-setup.py --mode start --start-bridge`（默认后台运行并在连续失败或异常退出时发系统桌面通知；加 `--foreground` 可在前台持续查看心跳与错误），每条新团队任务运行 `python multica-setup.py --mode opt-in --issue APP-123`，用 `--mode status` 查看运行态、最近心跳与错误、用 `--mode stop` 暂停桥接。
 
 以上命令在模板库根目录执行，`APP-123` 替换为真实任务 key / UUID。已运行的桥接不用每条任务重复启动，电脑重启后按需恢复。只有另启原生 CLI daemon 才需要对应 profile 原生登录；已有 Desktop / daemon runtime 时直接复用。检查 / 更新命令和可复制清单见 [QUICK-START 日常使用](./QUICK-START.md#设置完成后日常怎么用)，Agent 在设置结束时也应交付这份说明，不自动执行。
 
