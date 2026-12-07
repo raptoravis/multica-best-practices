@@ -101,7 +101,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
-若旧缓存指向已失效工作区且曾启用桥接，切换到新执行区时先用 `--no-bridge` 完成独立初始化，再按需配置 `--bridge --team-workspace`。全量同步双队与桥接通常耗时 2–4 分钟，应等待单次命令结束，避免并发重跑造成锁冲突或重复 `pending` 回执。若遇团队区旧 `<用户名>接单Agent` 同名冲突或 `.cache/setup-owned.local.json` 中失效空 `pending` 回执阻塞，按[接单 Agent 排障](references/lifecycle.md#更换个人区--provider-重配接单-agent-排障--troubleshooting-shared-intake-agent-replacement)核验后处理。
+若旧缓存指向已失效工作区且曾启用桥接，切换到新执行区时先用 `--no-bridge` 完成独立初始化，再按需配置 `--bridge --team-workspace`。全量同步双队与桥接通常耗时 2–4 分钟，应等待单次命令结束，避免并发重跑造成锁冲突或重复 `pending` 回执。若遇团队区旧 `<用户名>[<机器名>]接单` 同名冲突或 `.cache/setup-owned.local.json` 中失效空 `pending` 回执阻塞，按[接单 Agent 排障](references/lifecycle.md#更换个人区--provider-重配接单-agent-排障--troubleshooting-shared-intake-agent-replacement)核验后处理。
 
 ## 交付与开工分开核验
 
@@ -123,7 +123,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 ## 单任务桥接与幂等
 
-当前只配置单任务桥接：每条共享 Issue 对应一张个人执行任务，标题带共享源编号；后台保存映射和幂等回传，不创建私有接口 Agent、父镜像、执行子任务或便携子任务 skill。新桥接默认 Agent 接单，用户名 + 接单Agent；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 `--intake-runtime`。按接单角色补齐模型及推理强度，保留手工参数、宿主设置与 daemon 状态。
+当前只配置单任务桥接：每条共享 Issue 对应一张个人执行任务，标题带共享源编号；后台保存映射和幂等回传，不创建私有接口 Agent、父镜像、执行子任务或便携子任务 skill。新桥接默认 Agent 接单，用户名[机器名]接单；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 `--intake-runtime`。按接单角色补齐模型及推理强度，保留手工参数、宿主设置与 daemon 状态。
 
 重跑复用相同身份/配置，正文/附件不变跳过写入，成员和绑定只补缺口。--mode bridge-config 默认预览现有桥接配置，--apply 刷新，不重复产品/Project 初始化；相同配置只读复用，固定身份/路线改变需要显式新配置。旧协议不兼容迁移；历史任务、配置、映射和证据保留，不静默删除或清空后冒充迁移成功。运行中的配置更新须无未完成任务，保留恢复记录并恢复原服务状态。
 

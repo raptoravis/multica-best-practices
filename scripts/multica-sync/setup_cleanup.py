@@ -128,6 +128,24 @@ def recover_owned_agent(record, workspace):
     recover_owned_resource('agent', record, workspace)
 
 
+def rename_owned_agent_receipt(record, workspace, previous_name):
+    """Reconcile a verified in-place rename, including a retry after a lost response."""
+    root = Path(__file__).resolve().parents[2]
+    if not any(p.exists() for p in (root / '.cache' / JOURNAL, root / 'scripts/multica-sync' / JOURNAL)):
+        return
+    journal = Journal(root)
+    changed = False
+    for entry in journal.data['resources']:
+        if (entry['status'] == 'created' and entry['kind'] == 'agent'
+                and entry['id'] == record.get('id') and entry['workspace_id'] == workspace
+                and entry['api_url'] == os.environ.get('MULTICA_API_URL', '').rstrip('/')
+                and entry['name'] == previous_name and entry['name'] != record.get('name')):
+            entry['name'] = record['name']
+            changed = True
+    if changed:
+        journal.save()
+
+
 def recover_owned_skill(record, workspace):
     recover_owned_resource('skill', record, workspace)
 

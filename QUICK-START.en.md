@@ -67,7 +67,7 @@ Start with `python multica-setup.py --mode run --no-bridge --output-lang en`, th
 ```mermaid
 flowchart TB
   SETUP["Configure and both Squads; Agent intake defaults on<br/>python multica-setup.py --mode run --bridge"] --> R["Reuse authenticated online runtime<br/>Start bridging as needed, no daily setup"]
-  R --> S["Assign shared Issue to username接单Agent<br/>Add external first for external implementation"]
+  R --> S["Assign shared Issue to username[hostname]接单<br/>Add external first for external implementation"]
   S --> B["Background: preflight, create intent, single private mirror"]
   B --> EXT{"external?"}
   EXT -->|No| PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
@@ -101,7 +101,9 @@ python multica-setup.py --mode run --bridge --agent-intake --output-lang en
 python multica-setup.py --mode run --bridge --no-agent-intake --output-lang en
 ```
 
-New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>接单Agent`, for example `raptoravis接单Agent`. Assign active shared Issues directly without `hand-off`; add `external` before assignment for initial external work. Preserve the private mirror intake/Squads/Project, G0/G4 and configured-member-only reply forwarding.
+New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>[<hostname>]接单`, for example `raptoravis[pc-work]接单`. Assign active shared Issues directly without `hand-off`; add `external` before assignment for initial external work. Preserve the private mirror intake/Squads/Project, G0/G4 and configured-member-only reply forwarding.
+
+The machine name comes from `socket.gethostname()` on the setup host. For an existing bridge, stop bridging and rerun setup or apply `--mode bridge-config --apply` to rename the saved legacy `username接单Agent` by its original Agent ID while preserving task mappings. Preview stays read-only; target-name conflicts or an existing name for another machine block the change. Fresh setup matches only the new name and does not adopt unlinked legacy entries.
 
 Repeated setup reuses managed identities and unchanged config/bindings. Match shared runtime by daemon/provider or exact --intake-runtime. One private source-prefixed execution Issue replaces interface parents/children, retaining independent verification, human G0/G4 and idempotent recovery. See [single-task guidance](./docs/en_US/single-task-bridge.md).
 
@@ -229,7 +231,41 @@ Terminal run collects and validates each repo's necessary answers before config 
 
 Initialization also performs read-only host preflight: report selected runtime identity, selected-role required skills and workflow boundaries, user-level skill inventory and unavailable actual-task evidence separately. Preserve all existing skills, daily Codex/Antigravity configuration, Agent arguments and daemon state. Availability is not invocation, and online is not verified execution. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or uncertainty; initialization signs neither gate.
 
-`--provider` filters or verifies the runtime for `codex`, `antigravity`, `claude`, `grok`, or `omp`. `dry-run` previews role models and reasoning effort. `run` applies and verifies them.
+### Set or switch provider (skill and CLI)
+
+Use `--provider` with `codex`, `antigravity`, `claude`, `grok`, or `omp` to filter or verify the runtime (`--provider` never installs or authorizes runtimes; prepare an authenticated runtime visible in the target workspace through Desktop / daemon first). `dry-run` previews target runtimes, role default models, reasoning effort, and argument changes read-only; `run` applies and verifies them while preserving unmanaged custom arguments, manual model settings, and host configuration.
+
+**Option 1: Set or switch via the `multica-setup` skill**
+
+Open this template repository in an Agent supporting project-local skills and state your target provider (for initial setup or switching existing Squads). The skill queries matching runtime candidates with `--mode discover` (asking you to pick a name in chat only if multiple runtimes share that provider) and runs unified setup with `--provider` and `--non-interactive`:
+
+```text
+# Initial setup with a chosen provider
+Use multica-setup to configure <PRODUCT_REPO> (GitHub repo: <REPO_URL>) following QUICK-START, using provider codex (or antigravity / claude / grok / omp).
+
+# Switch provider on existing Squads (stop bridging first if enabled)
+Use multica-setup to switch the current product's Multica Agent provider from antigravity to codex.
+```
+
+**Option 2: Set or switch via `multica-setup.py`**
+
+Run from the template-library root (cached repos and workspaces are reused automatically; if multiple runtimes share a provider, add `--runtime "<name-or-UUID>"` — inspect candidates with `python multica-setup.py --mode discover --workspace "<workspace>"`):
+
+```sh
+# 1. Initial setup or independent-mode switch (preview, then run)
+python multica-setup.py --output-lang en --provider codex                  # or antigravity / claude / grok / omp
+python multica-setup.py --output-lang en --mode run --provider codex
+
+# 2. In-place switch with single-task bridging enabled (preserves Agent IDs and mappings)
+python multica-setup.py --output-lang en --mode stop
+python multica-setup.py --output-lang en --mode run --bridge --provider codex
+python multica-setup.py --output-lang en --mode start --start-bridge
+
+# 3. Switch only the shared intake Agent runtime (optional)
+python multica-setup.py --output-lang en --mode bridge-config --intake-runtime "<shared-runtime-name-or-UUID>" --apply
+```
+
+Default models and reasoning effort by provider and role:
 
 | Provider | Leader / Architect / All Reviewers | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | Shared intake Agent |
 | --- | --- | --- | --- | --- |
@@ -241,9 +277,7 @@ Initialization also performs read-only host preflight: report selected runtime i
 
 Antigravity includes the reasoning level in its model ID. OMP uses the `openai-codex` backend and requires model access through that backend.
 
-With bridging enabled, provider setup also configures and verifies the lightweight model for the shared `<username>接单Agent` and the medium-effort model for `PrivateIntake`. Rerunning setup fills missing defaults and replaces managed models left over from a previous provider after a runtime switch.
-
-For an existing single-task bridge, run `--mode stop` before `--mode run --bridge --provider <provider>` to switch Squad Agents, `PrivateIntake`, and the shared `<username>接单Agent` in place with their IDs and task mappings intact. See [how setup handles defaults and manual settings](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort).
+With bridging enabled, provider setup also configures and verifies the lightweight model for the shared `<username>[<hostname>]接单` and the medium-effort model for `PrivateIntake`. Rerunning setup fills missing defaults and replaces managed models left over from a previous provider after a runtime switch. See [how setup handles defaults and manual settings](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort).
 
 At the end, read “Initialization and host preflight results” and “Installation complete”. Use `python multica-setup.py --output-lang en` for a read-only check. The local preflight report listed above contains details:
 
@@ -292,7 +326,7 @@ In the diagrams replace API_URL with the setup API endpoint and APP-123 with the
 | Before intake | `python multica-setup.py --mode status --output-lang en` | Inspect bridge process/local mappings only, not runtime readiness or execution success |
 | Bridge stopped and intake needed | `python multica-setup.py --mode start --start-bridge --output-lang en` | Reuse the existing runtime and start only the bridge |
 | Member enrollment (explicit / legacy choice) | Assign an active Issue to the configured member, then add `hand-off` | Enroll in the private workspace; for external work from the outset, add `external` before `hand-off` |
-| Agent intake (new bridge default) | Assign an active Issue to `<username>接单Agent` | No hand-off; add external before initial assignment for external work |
+| Agent intake (new bridge default) | Assign an active Issue to `<username>[<hostname>]接单` | No hand-off; add external before initial assignment for external work |
 | Optional CLI enrollment | `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` | Replace APP-123 with its real key/UUID; set membership and `hand-off` without resetting status |
 | Pause intake | `python multica-setup.py --mode stop --output-lang en` | Stop local bridging without stopping runtimes or cancelling dispatched tasks |
 
@@ -325,6 +359,7 @@ python multica-setup.py --mode start --start-daemon --start-bridge --output-lang
 | Read-only inspection of context, identities and bindings | `python multica-setup.py --mode dry-run --output-lang en` |
 | Synchronize templates or complete changed product facts | `python multica-setup.py --mode run --output-lang en` |
 | Add team association to previously independent setup | `python multica-setup.py --mode run --bridge --output-lang en` |
+| Switch provider (independent / stopped bridge) | `python multica-setup.py --output-lang en --mode run --provider <codex\|antigravity\|claude\|grok\|omp>` (add `--bridge` when bridged; see [Set or switch provider](#set-or-switch-provider-skill-and-cli)) |
 | Preview eligibility of a team task | `python multica-setup.py --issue APP-123 --output-lang en` |
 
 Saved selections are reused; daily use needs no repeated Token, paths or workspace selection. Retained bridge configuration is not validation of its routes. Verify fixed targets before enabling it; `--no-bridge` does not stop an existing bridge process.

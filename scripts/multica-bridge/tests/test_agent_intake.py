@@ -117,6 +117,9 @@ class IntakeCLI(SingleCLI):
 
 class AgentIntakeSetupTests(unittest.TestCase):
     def setUp(self):
+        hostname = patch.object(intake_agent.socket, 'gethostname', return_value='pc-work')
+        hostname.start()
+        self.addCleanup(hostname.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'bridge.local.json'
@@ -149,7 +152,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(value['intake_agent_id'], INTAKE)
         self.assertEqual(value['intake_runtime_id'], SHARED_RUNTIME)
         self.assertEqual(value['private_intake_agent_id'], PRIVATE_INTAKE)
-        self.assertEqual(self.cli.shared_agents[0]['name'], 'raptoravis接单Agent')
+        self.assertEqual(self.cli.shared_agents[0]['name'], 'raptoravis[pc-work]接单')
         self.assertEqual(model_settings(self.cli.shared_agents[0]), ('gpt-6-luna', 'low'))
         private = next(agent for agent in self.cli.agents if agent['id'] == PRIVATE_INTAKE)
         self.assertEqual(model_settings(private), ('gpt-6.2-sol', 'medium'))
@@ -161,6 +164,62 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(self.writes(), writes)
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(self.path.stat().st_mtime_ns, timestamp)
+
+    def test_legacy_name_migrates_in_place_only_after_stopping(self):
+        self.run_setup()
+        before = self.path.read_bytes()
+        actor = self.cli.shared_agents[0]
+        actor['name'] = 'raptoravis接单Agent'
+        writes = list(self.writes())
+        self.args.setup_mode = 'dry-run'
+        self.run_setup()
+        self.assertEqual(self.writes(), writes)
+        self.args.setup_mode = 'run'
+        with bridge.Lock(bridge.runtime_path(self.path) / 'process.lock'):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Stop the bridge'):
+                self.run_setup()
+        self.assertEqual(self.writes(), writes)
+        self.run_setup()
+        self.assertEqual(actor['name'], 'raptoravis[pc-work]接单')
+        self.assertEqual(actor['id'], INTAKE)
+        self.assertEqual(len(self.cli.shared_agents), 1)
+        self.assertEqual(self.path.read_bytes(), before)
+        writes = list(self.writes())
+        self.run_setup()
+        self.assertEqual(self.writes(), writes)
+
+    def test_existing_bridge_rejects_other_machine_and_name_conflict(self):
+        self.run_setup()
+        before = self.path.read_bytes()
+        writes = list(self.writes())
+        with patch.object(intake_agent.socket, 'gethostname', return_value='pc-other'):
+            with self.assertRaisesRegex(bridge.BridgeError, 'saved identity'):
+                self.run_setup()
+        self.cli.shared_agents[0]['name'] = 'raptoravis接单Agent'
+        self.cli.shared_agents.append(dict(self.cli.shared_agents[0],
+            id=str(bridge.uuid.UUID(int=99)), name='raptoravis[pc-work]接单'))
+        with self.assertRaisesRegex(bridge.BridgeError, 'saved identity'):
+            self.run_setup()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.writes(), writes)
+
+    def test_fresh_setup_keeps_other_machine_intake_separate(self):
+        self.cli.shared_agents.append(dict(id=str(bridge.uuid.UUID(int=99)),
+            name='raptoravis[pc-other]接单', workspace_id=TEAM))
+        self.run_setup()
+        self.assertEqual([x['name'] for x in self.cli.shared_agents],
+                         ['raptoravis[pc-other]接单', 'raptoravis[pc-work]接单'])
+
+    def test_name_uses_profile_fallback_and_validates_hostname_and_length(self):
+        self.assertEqual(intake_agent.name_for(dict(id=MEMBER, name=' Display '), MEMBER, bridge),
+                         'Display[pc-work]接单')
+        for host in ('', '  ', 'bad\nname', 'bad[name', 'x' * 200):
+            with self.subTest(host=host), patch.object(intake_agent.socket, 'gethostname', return_value=host):
+                with self.assertRaises(bridge.BridgeError):
+                    intake_agent.name_for(dict(id=MEMBER, username='user'), MEMBER, bridge)
+        with patch.object(intake_agent.socket, 'gethostname', side_effect=OSError):
+            with self.assertRaises(bridge.BridgeError):
+                intake_agent.name_for(dict(id=MEMBER, username='user'), MEMBER, bridge)
 
     def test_lost_intake_creation_recovers_exact_agent(self):
         self.cli.lose_intake = True
@@ -285,7 +344,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def test_fresh_setup_updates_active_owned_intake_agent_in_place(self):
         existing_id = str(bridge.uuid.UUID(int=99))
         self.cli.shared_agents.append(dict(
-            id=existing_id, workspace_id=TEAM, name='raptoravis接单Agent',
+            id=existing_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
             owner_id=MEMBER, runtime_id=RUNTIME,
             instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
             permission_mode='public_to',
@@ -302,7 +361,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         updated = self.cli.shared_agents[0]
         self.assertEqual(updated['id'], existing_id)
         self.assertFalse(updated.get('archived_at'))
-        self.assertEqual(updated['name'], 'raptoravis接单Agent')
+        self.assertEqual(updated['name'], 'raptoravis[pc-work]接单')
         self.assertEqual(updated['runtime_id'], SHARED_RUNTIME)
         self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], existing_id)
         self.assertFalse(any(x[1][:2] == ['agent', 'archive'] for x in self.writes()))
@@ -311,6 +370,12 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.run_setup()
         before = bridge.config_load(self.path)
         before_identity = bridge.identity(before)
+        from single_task import digest
+        legacy = digest({k: v for k, v in before.items()
+                         if k not in ('poll_seconds', 'timeout_seconds', 'cli_path')})
+        state_path = bridge.runtime_path(self.path) / 'state.json'
+        bridge.atomic_json(state_path, {'identity': legacy, 'mappings': {}})
+        original_state = state_path.read_bytes()
         alt_private_rt = str(bridge.uuid.UUID(int=84))
         alt_shared_rt = str(bridge.uuid.UUID(int=85))
         self.cli.runtimes.append(dict(id=alt_private_rt, name='Private Antigravity', provider='antigravity',
@@ -329,6 +394,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(self.writes(), writes)
 
         # Simulate bootstrap switching Leader to the new runtime.
+        self.assertEqual(state_path.read_bytes(), original_state)
         leader = next(x for x in self.cli.agents if x['id'] == DEV_LEADER)
         leader['runtime_id'] = alt_private_rt
 
@@ -342,6 +408,9 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.run_setup()
         after = bridge.config_load(self.path)
         self.assertEqual(bridge.identity(after), before_identity)
+        restored = bridge.Bridge(after, bridge.runtime_path(self.path), self.cli)
+        self.assertEqual(restored.state['identity'], legacy)
+        self.assertEqual(restored.state['config_identity'], before_identity)
         self.assertEqual(after['runtime_id'], alt_private_rt)
         self.assertEqual(after['intake_runtime_id'], alt_shared_rt)
         self.assertEqual(after['intake_agent_id'], INTAKE)
@@ -396,7 +465,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def test_fresh_setup_renames_already_archived_same_name_intake_agent(self):
         stale_id = str(bridge.uuid.UUID(int=98))
         self.cli.shared_agents.append(dict(
-            id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+            id=stale_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
             owner_id=MEMBER, runtime_id=RUNTIME, archived_at='2026-12-05T00:00:00Z',
             instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
             permission_mode='public_to',
@@ -406,15 +475,15 @@ class AgentIntakeSetupTests(unittest.TestCase):
         stale = next(x for x in self.cli.shared_agents if x['id'] == stale_id)
         created = next(x for x in self.cli.shared_agents if x['id'] == INTAKE)
         self.assertTrue(stale.get('archived_at'))
-        self.assertNotEqual(stale['name'], 'raptoravis接单Agent')
-        self.assertEqual(created['name'], 'raptoravis接单Agent')
+        self.assertNotEqual(stale['name'], 'raptoravis[pc-work]接单')
+        self.assertEqual(created['name'], 'raptoravis[pc-work]接单')
 
     def test_fresh_setup_still_rejects_unowned_or_unmanaged_same_name_agent(self):
         stale_id = str(bridge.uuid.UUID(int=97))
         for bad in (dict(owner_id=AGENT, instructions=intake_agent.MARKER),
                     dict(owner_id=MEMBER, instructions='custom unmanaged agent')):
             self.cli.shared_agents = [dict(
-                id=stale_id, workspace_id=TEAM, name='raptoravis接单Agent',
+                id=stale_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
                 runtime_id=RUNTIME, permission_mode='public_to',
                 invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[], **bad,
             )]
@@ -433,7 +502,7 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.config = dict(copy.deepcopy(SINGLE_CONFIG), intake_agent_id=INTAKE, intake_runtime_id=SHARED_RUNTIME)
         self.cli = IntakeCLI()
         self.intake = dict(
-            id=INTAKE, name='raptoravis接单Agent', workspace_id=TEAM, runtime_id=SHARED_RUNTIME,
+            id=INTAKE, name='raptoravis[pc-work]接单', workspace_id=TEAM, runtime_id=SHARED_RUNTIME,
             owner_id=MEMBER, permission_mode='public_to', custom_args=[],
             invocation_targets=[dict(target_type='workspace', target_id=TEAM)],
             instructions=intake_agent.instructions('zh_CN', self.config, bridge),

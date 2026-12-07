@@ -6,11 +6,13 @@ English | [中文](../zh_CN/workspace-bridge.md)
 
 ## Optional shared Agent intake (default on)
 
-Unified `--mode run --bridge` defaults to shared Agent intake; `--agent-intake` explicitly enables it and `--no-agent-intake` disables it, with omission reusing cache. Prefer `profile.username`, falling back to `name`, to create or reuse `<username>接单Agent` (never derived from email). Match the shared runtime by the private runtime's daemon/provider, or supply `--intake-runtime` with an exact name or UUID on ambiguity.
+Unified `--mode run --bridge` defaults to shared Agent intake; `--agent-intake` explicitly enables it and `--no-agent-intake` disables it, with omission reusing cache. Prefer `profile.username`, falling back to `name`, to create or reuse `<username>[<hostname>]接单` (never derived from email). Match the shared runtime by the private runtime's daemon/provider, or supply `--intake-runtime` with an exact name or UUID on ambiguity.
+
+The machine name comes from `socket.gethostname()` on the setup host. For an existing bridge, stop bridging and rerun setup or apply `--mode bridge-config --apply` to rename the saved legacy `username接单Agent` by its original Agent ID while preserving task mappings. Preview stays read-only; target-name conflicts or an existing name for another machine block the change. Fresh setup matches only the new name and does not adopt unlinked legacy entries.
 
 | Mode | Shared-workspace action |
 | --- | --- |
-| Agent intake (default) | Assign an active Issue to `<username>接单Agent`, without `hand-off` |
+| Agent intake (default) | Assign an active Issue to `<username>[<hostname>]接单`, without `hand-off` |
 | Agent intake with external work | Add `external` before assigning the intake Agent |
 | Member enrollment (`--no-agent-intake`) | Assign a `todo` / `in_progress` Issue to the configured member, then add `hand-off` |
 

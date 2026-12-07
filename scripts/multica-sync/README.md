@@ -57,7 +57,7 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | `--workspace` / `--team-workspace` | 准确名称、slug 或完整 UUID；只选择一次，后续固定 UUID / exact selectors; validated and pinned IDs thereafter |
 | `--runtime` | 准确名称或 UUID；不唯一时用交互菜单选择，之后复用 / exact runtime selector, numbered choice for ambiguity, cached reuse |
 | `--starter` | `software-development` 默认且推荐，或显式 `software-development-reviewed` / default regular development or explicit dedicated review |
-| `--agent-intake` / `--no-agent-intake` | 可选共享区接单，新桥接默认 true、省略保留缓存/旧桥接选择；需桥接。创建/复用 用户名接单Agent，指派替代成员 + hand-off；external 先于指派 / optional shared Agent intake, default on for new bridges, preserving saved/legacy choices; requires bridging; reuse username接单Agent and enroll by assignment with external set first |
+| `--agent-intake` / `--no-agent-intake` | 可选共享区接单，新桥接默认 true、省略保留缓存/旧桥接选择；需桥接。创建/复用 用户名[机器名]接单，指派替代成员 + hand-off；external 先于指派 / optional shared Agent intake, default on for new bridges, preserving saved/legacy choices; requires bridging; reuse username[hostname]接单 and enroll by assignment with external set first |
 | `--intake-runtime` | 精确共享 runtime 名称或 UUID；默认匹配同 daemon/provider，歧义停止 / exact shared runtime selector; default same daemon/provider match, ambiguity blocks |
 | `--bridge` | 配置跨区单任务桥接；省略复用已保存选择；`--no-bridge` 明确关闭本次配置中的桥接。两队始终安装 / configure cross-workspace single-task bridging; reuse saved choice when omitted; explicit false opts out of bridging. Both Squads always install |
 | `--api-url` | 显式 API 地址优先于环境与本地配置；自建无需改 JSON / explicit API URL overrides environment/local config |

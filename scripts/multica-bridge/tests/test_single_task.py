@@ -562,7 +562,17 @@ class SingleTaskTests(unittest.TestCase):
                          digest([legacy, SOURCE, MIRROR, 'outbound', 'final']))
         self.assertEqual(restored._binding(self.cli.records[TEAM][0], e['route'])['config_identity'], legacy)
         self.assertEqual(json.loads(restored.state_path.read_text())['identity'], legacy)
+        # Loading/status is read-only; an explicit save pins the stable identity.
+        self.assertNotIn('config_identity', json.loads(restored.state_path.read_text()))
         self.config['runtime_id'] = str(bridge.uuid.UUID(int=9999))
+        with self.assertRaisesRegex(bridge.BridgeError, 'identity mismatch'):
+            self.make()
+        restored.save()
+        switched = self.make()
+        self.assertEqual(switched.state['identity'], legacy)
+        self.assertEqual(switched.key(SOURCE, e, 'outbound', 'final'),
+                         digest([legacy, SOURCE, MIRROR, 'outbound', 'final']))
+        self.config['routes']['development']['leader_id'] = str(bridge.uuid.UUID(int=9998))
         with self.assertRaisesRegex(bridge.BridgeError, 'identity mismatch'):
             self.make()
 

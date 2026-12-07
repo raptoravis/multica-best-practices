@@ -67,7 +67,7 @@ flowchart TB
 ```mermaid
 flowchart TB
   SETUP["配置单任务桥接与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
-  R --> S["共享 Issue 指派 用户名接单Agent<br/>外部实施先加 external"]
+  R --> S["共享 Issue 指派 用户名[机器名]接单<br/>外部实施先加 external"]
   S --> B["后台：预检、创建意图与唯一个人区镜像"]
   B --> EXT{"external？"}
   EXT -->|否| PI["个人区 PrivateIntake<br/>multica-create-issue 原位整理模板 → 派发固定小队"]
@@ -101,7 +101,9 @@ python multica-setup.py --mode run --bridge --agent-intake
 python multica-setup.py --mode run --bridge --no-agent-intake
 ```
 
-新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
+新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名[机器名]接单”，如 `raptoravis[pc-work]接单`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
+
+机器名读取运行设置命令的本机 `socket.gethostname()`。已有桥接保存的旧 `用户名接单Agent` 在停止桥接后重跑设置或应用 `--mode bridge-config --apply` 时按原 Agent ID 改名，保留任务映射；预览不写入，目标名称冲突或已有名称属于其他机器时停止。全新设置只按新名称匹配，不接管无配置关联的旧入口。
 
 重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 `--intake-runtime`。个人区只有一张带共享源编号前缀的镜像执行任务，无接口父镜像或子任务；保持独立核验、人类 G0/G4 和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
 
@@ -234,7 +236,41 @@ python multica-setup.py --mode start --start-bridge
 
 初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」；初始化不代签。
 
-`--provider` 按 `codex`、`antigravity`、`claude`、`grok` 或 `omp` 筛选或核对 runtime。`dry-run` 预览角色默认模型和推理强度，`run` 写入并回读核对。
+### 设置或切换 Provider（skill 与命令行）
+
+支持通过 `--provider` 指定 `codex`、`antigravity`、`claude`、`grok` 或 `omp` 筛选并核对 runtime（不会安装或授权 runtime，须先在 Desktop / daemon 准备好已授权且目标区可见的 runtime）。`dry-run` 只读预览目标 runtime、角色默认模型、推理强度和参数变化；`run` 写入并逐项回读核对，保留非受管自定义参数与手工模型设置，不改动本机宿主配置。
+
+**方式一：通过 `multica-setup` skill 设置或切换**
+
+在支持项目级 skills 的 Agent 中打开本模板库，直接说明目标 Provider（首次配置或切换已有小队均可）；skill 会先用 `--mode discover` 查询目标工作区下匹配的 runtime 候选（同 Provider 有多个 runtime 时在对话中让你选择名称），再自动携带 `--provider` 与 `--non-interactive` 执行，无需手工拼命令：
+
+```text
+# 首次设置并指定 Provider
+用 multica-setup 按 QUICK-START 帮我设置 <PRODUCT_REPO>（GitHub 仓库：<REPO_URL>），Provider 使用 codex（或 antigravity / claude / grok / omp）。
+
+# 已有小队切换 Provider（已启用桥接时请先停止桥接）
+用 multica-setup 把当前产品的 Multica Agent Provider 从 antigravity 切换到 codex。
+```
+
+**方式二：通过 `multica-setup.py` 命令行设置或切换**
+
+在模板库根目录运行（已有缓存的仓库与工作区会自动复用；同一 Provider 下存在多个 runtime 时，附加 `--runtime "<名称或UUID>"` 精确指定，可先用 `python multica-setup.py --mode discover --workspace "<workspace>"` 查看可用 runtime）：
+
+```sh
+# 1. 首次设置或独立模式切换（先预览，再执行）
+python multica-setup.py --provider codex                  # 或 antigravity / claude / grok / omp
+python multica-setup.py --mode run --provider codex
+
+# 2. 已启用单任务桥接时原地切换（保留既有 Agent ID 与任务映射）
+python multica-setup.py --mode stop
+python multica-setup.py --mode run --bridge --provider codex
+python multica-setup.py --mode start --start-bridge
+
+# 3. 仅切换共享区接单 Agent 的 runtime（可选）
+python multica-setup.py --mode bridge-config --intake-runtime "<共享区runtime名称或UUID>" --apply
+```
+
+各 Provider 对应的角色默认模型与推理强度如下：
 
 | Provider | Leader / Architect / 各类 Reviewer | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | 共享接单 Agent |
 | --- | --- | --- | --- | --- |
@@ -246,9 +282,7 @@ python multica-setup.py --mode start --start-bridge
 
 Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端，运行账号需要相应模型权限。
 
-启用桥接时，设置 Provider 会同时配置共享 `<用户名>接单Agent` 的轻量模型与 `PrivateIntake` 的中档模型，并回读核对。重跑会补齐缺省值，以及 runtime 已切换后遗留的旧 Provider 受管模型。
-
-已配置单任务桥接时，先运行 `--mode stop`，再运行 `--mode run --bridge --provider <provider>`，即可保留已有 ID 和任务映射并原地切换小队、`PrivateIntake` 与共享 `<用户名>接单Agent`。详见[默认值与手工配置的处理规则](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
+启用桥接时，设置 Provider 会同时配置共享 `<用户名>[<机器名>]接单` 的轻量模型与 `PrivateIntake` 的中档模型，并回读核对。重跑会补齐缺省值，以及 runtime 已切换后遗留的旧 Provider 受管模型。详见[默认值与手工配置的处理规则](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
 
@@ -297,7 +331,7 @@ Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端�
 | 接单前检查 | `python multica-setup.py --mode status` | 只查看桥接进程与本地映射状态，不证明 runtime 或任务执行成功 |
 | 桥接未运行，需要接单 | `python multica-setup.py --mode start --start-bridge` | 复用已有 runtime，仅启动桥接 |
 | 成员入口（显式选择 / 旧配置） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；首次外部实施先加 `external` 再加 `hand-off` |
-| Agent 接单（新桥接默认） | 活动 Issue 指派给 `<用户名>接单Agent` | 无需 hand-off；首次外部实施先加 external 再指派 |
+| Agent 接单（新桥接默认） | 活动 Issue 指派给 `<用户名>[<机器名>]接单` | 无需 hand-off；首次外部实施先加 external 再指派 |
 | 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 
@@ -330,6 +364,7 @@ python multica-setup.py --mode start --start-daemon --start-bridge
 | 只读复查项目上下文、身份与绑定 | `python multica-setup.py --mode dry-run` |
 | 模板 / 产品事实变更后同步或补齐 | `python multica-setup.py --mode run` |
 | 原先独立，以后需要关联团队工作区 | `python multica-setup.py --mode run --bridge` |
+| 切换 Provider（独立模式 / 已停桥接） | `python multica-setup.py --mode run --provider <codex\|antigravity\|claude\|grok\|omp>`（桥接加 `--bridge`，见[设置或切换 Provider](#设置或切换-providerskill-与命令行)） |
 | 只预览某条团队任务是否可接入 | `python multica-setup.py --issue APP-123` |
 
 已有选择会复用，不需每天重复输入 Token、路径或工作区。保留的旧桥接配置不等于本次已核验；启用前先核对固定路线，不把 `--no-bridge` 当作停止旧进程的命令。

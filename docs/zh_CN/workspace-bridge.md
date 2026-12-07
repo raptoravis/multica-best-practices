@@ -6,11 +6,13 @@
 
 ## 共享区 Agent 接单（默认开启）
 
-统一入口 `--mode run --bridge` 默认开启共享区 Agent 接单，`--agent-intake` 显式开启，`--no-agent-intake` 显式关闭；省略参数优先复用缓存。当前用户 `profile.username` 优先、缺失回退 `name`，创建或复用 `<用户名>接单Agent`，不使用邮箱拼名。共享 runtime 默认按个人 runtime 的同 daemon/provider 解析，存在歧义时用 `--intake-runtime` 指定精确名称或 UUID。
+统一入口 `--mode run --bridge` 默认开启共享区 Agent 接单，`--agent-intake` 显式开启，`--no-agent-intake` 显式关闭；省略参数优先复用缓存。当前用户 `profile.username` 优先、缺失回退 `name`，创建或复用 `<用户名>[<机器名>]接单`，不使用邮箱拼名。共享 runtime 默认按个人 runtime 的同 daemon/provider 解析，存在歧义时用 `--intake-runtime` 指定精确名称或 UUID。
+
+机器名读取运行设置命令的本机 `socket.gethostname()`。已有桥接保存的旧 `用户名接单Agent` 在停止桥接后重跑设置或应用 `--mode bridge-config --apply` 时按原 Agent ID 改名，保留任务映射；预览不写入，目标名称冲突或已有名称属于其他机器时停止。全新设置只按新名称匹配，不接管无配置关联的旧入口。
 
 | 模式 | 共享区操作 |
 | --- | --- |
-| Agent 接单（默认） | 活动 Issue 指派 `<用户名>接单Agent`，不要求 `hand-off` |
+| Agent 接单（默认） | 活动 Issue 指派 `<用户名>[<机器名>]接单`，不要求 `hand-off` |
 | Agent 接单 + 外部实施 | 先加 `external`，再指派接单 Agent |
 | 成员接入（`--no-agent-intake`） | `todo` / `in_progress` Issue 指派配置成员，再加 `hand-off` |
 

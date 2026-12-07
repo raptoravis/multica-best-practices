@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart LR
-  S["共享 Issue<br/>指派 用户名接单Agent"] --> B["后台桥接<br/>唯一映射、只读预检、创建个人区镜像"]
+  S["共享 Issue<br/>指派 用户名[机器名]接单"] --> B["后台桥接<br/>唯一映射、只读预检、创建个人区镜像"]
   B --> M{"external？"}
   M -->|否| PI["个人区接入 Agent<br/>调用 multica-create-issue 原位整理模板 → 派发固定小队"]
   M -->|是| E2["免建单整理<br/>直接分配固定小队"]
@@ -28,7 +28,7 @@ flowchart LR
 
 ## 用户怎么操作
 
-新桥接默认启用 Agent 接单，名称为 profile.username（缺失回退 name）+ `接单Agent`。将共享区 `todo` / `in_progress` Issue 指派给该 Agent 即接入，不需要 `hand-off`。首次外部实施先加 `external` 再指派；普通内部流程不加该标签。用户正常在共享源回复范围、问题和验收，不需要操作 CLI、复制内部表单或填写门禁 metadata。
+新桥接默认启用 Agent 接单，名称为 `用户名[机器名]接单`（profile.username 缺失回退 name，机器名读取本机 hostname）。将共享区 `todo` / `in_progress` Issue 指派给该 Agent 即接入，不需要 `hand-off`。首次外部实施先加 `external` 再指派；普通内部流程不加该标签。用户正常在共享源回复范围、问题和验收，不需要操作 CLI、复制内部表单或填写门禁 metadata。
 
 个人区只需搜索共享编号，打开唯一执行任务。共享区和个人区仍有各自原生编号，标题前缀用于关联；后台身份和恢复依据是固定 UUID/marker，不按标题匹配。重复轮询不重复建单、指派或接单回执。
 
@@ -71,6 +71,8 @@ python multica-setup.py --mode stop
 ```
 
 仅刷新已有桥接配置用 `--mode bridge-config`，默认预览，`--apply` 执行，不重复产品/Project 初始化。固定身份/路线存在映射时不允许修改。旧协议不自动导入；先保留其任务和本地历史，再显式配置新的，不删除历史任务或清空后冒充迁移成功。停止桥接不取消已派发任务，不停止 daemon。
+
+旧单任务记录可能把 runtime ID 纳入身份指纹。设置流程仅在精确匹配原配置后、切换 runtime 前保存独立的稳定配置指纹，原身份仍用于远端绑定和回传去重；只读查询不写入。已经不匹配时不会自动重置，需要以可核验的原配置恢复，不能删除 `state.json` 绕过检查。
 
 需要独立配置辅助时，先有开发/修复小队，再用原生 CLI 可验证的 selector：
 

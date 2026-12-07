@@ -140,6 +140,7 @@ if args[:2] == ['agent','update']:
     record.update(agent_settings)
     if '--custom-args' in args: record['custom_args']=json.loads(args[args.index('--custom-args')+1])
     if '--instructions' in args: record['instructions']=args[args.index('--instructions')+1]
+    if '--name' in args: record['name']=args[args.index('--name')+1]
     save(); output(record); sys.exit(0)
 if args[:2] == ['skill','list']: output(list(state.get('skills',{}).values())); sys.exit(0)
 if args[:2] == ['skill','get']: output(state['skills'][args[2]]); sys.exit(0)
@@ -1496,7 +1497,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         config=json.loads((self.cache/'bridge.local.json').read_text(encoding='utf-8'))
         self.reload()
-        self.assertEqual(self.state['intake_agents'][0]['name'],'raptoravis接单Agent')
+        self.assertEqual(self.state['intake_agents'][0]['name'],f'raptoravis[{socket.gethostname()}]接单')
         self.assertEqual(config['intake_agent_id'],'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')
         self.assertIn('no hand-off',result.stdout)
         before=(self.cache/'bridge.local.json').read_bytes()
@@ -1570,6 +1571,37 @@ class NativeSetupTests(unittest.TestCase):
         import agent_args
         intake=next(x for x in self.state['agents'] if x['name']=='PrivateIntake')
         self.assertEqual(intake['custom_args'], agent_args.CODEX_ARGS)
+
+    def test_bridge_config_renames_legacy_intake_and_ownership_in_place(self):
+        result=self.run_setup(*self.base(bridge=True,agent_intake=None))
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        path=self.cache/'bridge.local.json'
+        before=path.read_bytes()
+        self.reload()
+        actor=self.state['intake_agents'][0]
+        actor['name']='raptoravis接单Agent'
+        self.save()
+        journal=self.cache/'setup-owned.local.json'
+        owned=json.loads(journal.read_text(encoding='utf-8'))
+        receipt=next(x for x in owned['resources'] if x['id']==actor['id'])
+        receipt['name']=actor['name']
+        journal.write_text(json.dumps(owned),encoding='utf-8')
+        remote=(self.folder/'state.json').read_bytes()
+        original=journal.read_bytes()
+        result=self.run_setup('--mode','bridge-config')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual((self.folder/'state.json').read_bytes(),remote)
+        self.assertEqual(journal.read_bytes(),original)
+        result=self.run_setup('--mode','bridge-config','--apply')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.reload()
+        self.assertEqual(len(self.state['intake_agents']),1)
+        updated=self.state['intake_agents'][0]
+        self.assertEqual(updated['id'],actor['id'])
+        self.assertEqual(updated['name'],f'raptoravis[{socket.gethostname()}]接单')
+        self.assertEqual(path.read_bytes(),before)
+        receipts=json.loads(journal.read_text(encoding='utf-8'))['resources']
+        self.assertEqual(next(x for x in receipts if x['id']==actor['id'])['name'],updated['name'])
 
     def test_agent_intake_lost_response_recovers_ownership_receipt(self):
         self.state['lose_intake_once']=True; self.save()

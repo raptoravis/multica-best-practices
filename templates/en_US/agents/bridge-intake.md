@@ -1,6 +1,6 @@
 # Shared intake Agent (optional)
 
-> Created when Agent intake is enabled (the default for new unified bridges), named "username + 接单Agent"; excluded from all default Starter rosters. It owns the shared Issue while background bridging handles enrollment and public feedback.
+> Created when Agent intake is enabled (the default for new unified bridges), named "username[hostname]接单"; excluded from all default Starter rosters. It owns the shared Issue while background bridging handles enrollment and public feedback.
 
 ```text
 MULTICA_BRIDGE_INTAKE

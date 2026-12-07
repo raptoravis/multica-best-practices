@@ -155,10 +155,19 @@ class SingleBridge:
         # that configuration and retain the journal identity/idempotency keys.
         legacy_identity = digest({k: v for k, v in config.items()
                                   if k not in ('poll_seconds', 'timeout_seconds', 'cli_path')})
-        if (not isinstance(self.state, dict) or set(self.state) != {'identity', 'mappings'}
-                or self.state['identity'] not in (identity(config), legacy_identity)
+        if (not isinstance(self.state, dict)
+                or set(self.state) not in ({'identity', 'mappings'}, {'identity', 'mappings', 'config_identity'})
+                or not isinstance(self.state.get('identity'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', self.state['identity'])
+                or (self.state.get('config_identity') != identity(config)
+                    if 'config_identity' in self.state
+                    else self.state['identity'] not in (identity(config), legacy_identity))
                 or not isinstance(self.state['mappings'], dict)):
             raise api.BridgeError('Bridge state/config identity mismatch; configure a fresh bridge.')
+        # Pin stable routing while the old configuration can still be proven.
+        # Keep identity untouched: remote bindings and event keys depend on it.
+        if self.state['identity'] == legacy_identity and legacy_identity != identity(config):
+            self.state.setdefault('config_identity', identity(config))
         seen = set()
         for source, e in self.state['mappings'].items():
             api.uid(source)

@@ -640,6 +640,28 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(fixture.external_attempts, 0)
 
 
+    def test_verified_intake_rename_updates_only_exact_ownership_receipt(self):
+        fake_script = self.sync / 'setup_cleanup.py'
+        fake_script.write_text('', encoding='utf-8')
+        actor = dict(id=AGENT, workspace_id=WORKSPACE, name='user[pc-work]接单')
+        with patch.object(cleanup, '__file__', str(fake_script)):
+            original = (self.cache / cleanup.JOURNAL).read_bytes()
+            cleanup.rename_owned_agent_receipt(dict(actor, id=RUNTIME), WORKSPACE, 'agent')
+            cleanup.rename_owned_agent_receipt(actor, OTHER, 'agent')
+            cleanup.rename_owned_agent_receipt(actor, WORKSPACE, 'different-name')
+            self.assertEqual((self.cache / cleanup.JOURNAL).read_bytes(), original)
+            cleanup.rename_owned_agent_receipt(actor, WORKSPACE, 'agent')
+            after = cleanup.Journal(self.root).data['resources']
+            self.assertEqual(next(x for x in after if x['id'] == AGENT)['name'], actor['name'])
+            self.assertEqual(next(x for x in after if x['id'] == SKILL)['name'], 'skill')
+            saved = (self.cache / cleanup.JOURNAL).read_bytes()
+            cleanup.rename_owned_agent_receipt(actor, WORKSPACE, 'agent')
+            self.assertEqual((self.cache / cleanup.JOURNAL).read_bytes(), saved)
+            self.cli.values['agent'][AGENT]['name'] = actor['name']
+            code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+            self.assertEqual(code, 0, output)
+            self.assertTrue(self.cli.values['agent'][AGENT].get('archived_at'))
+
     def test_recover_owned_skill_resolves_pending_mirror_intake_receipt(self):
         fake_script = self.sync / 'setup_cleanup.py'
         fake_script.write_text('', encoding='utf-8')

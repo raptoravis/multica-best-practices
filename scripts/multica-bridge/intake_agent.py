@@ -1,6 +1,7 @@
 """Optional shared-workspace intake identity; never dispatches implementation."""
 import hashlib
 import json
+import socket
 from pathlib import Path
 from agent_args import model_cli_args, model_settings
 
@@ -42,10 +43,19 @@ def name_for(profile, member, api):
     if not isinstance(profile, dict) or profile.get('id') != member:
         raise api.BridgeError('Shared intake must be owned by the configured current member.')
     name = profile.get('username') or profile.get('name')
-    if (not isinstance(name, str) or not name.strip() or len(name + '接单Agent') > 200
+    if (not isinstance(name, str) or not name.strip()
             or any(not c.isprintable() for c in name)):
         raise api.BridgeError('Current user has no usable username/name for the intake Agent.')
-    return name.strip() + '接单Agent'
+    try:
+        host = socket.gethostname()
+    except OSError:
+        raise api.BridgeError('Cannot resolve the local machine name for the intake Agent.') from None
+    if (not host or not host.strip() or any(not c.isprintable() or c in '[]' for c in host)):
+        raise api.BridgeError('No usable local machine name for the intake Agent.')
+    result = f'{name.strip()}[{host.strip()}]接单'
+    if len(result) > 200:
+        raise api.BridgeError('Shared intake Agent name exceeds 200 characters.')
+    return result
 
 
 def is_owned_intake(record, config):
@@ -72,8 +82,10 @@ def can_update_in_place(record, config):
             and record.get('custom_args') in (None, []))
 
 
-def _update_in_place(cli, team, record, runtime_id, expected, settings):
+def _update_in_place(cli, team, record, runtime_id, expected, settings, name):
     argv = ['agent', 'update', record['id']]
+    if record.get('name') != name:
+        argv += ['--name', name]
     if record.get('runtime_id') != runtime_id:
         argv += ['--runtime-id', runtime_id]
     if record.get('instructions') != expected:
@@ -115,9 +127,11 @@ def validate(record, config, api, expected=None, allowed_runtimes=()):
     return record
 
 
-def prepare(cli, config, private_runtime, language, selector, api):
+def prepare(cli, config, private_runtime, language, selector, api, current_agent_id=None):
     team = config['team_workspace_id']
-    name = name_for(cli.call(team, ['user', 'profile', 'get']), config['member_id'], api)
+    profile = cli.call(team, ['user', 'profile', 'get'])
+    name = name_for(profile, config['member_id'], api)
+    legacy_name = (profile.get('username') or profile.get('name')).strip() + '接单Agent'
     selected_runtime = runtime(cli, team, private_runtime, selector, api)
     values = cli.call(team, ['agent', 'list', '--include-archived'])
     if not isinstance(values, list) or any(not isinstance(x, dict) for x in values):
@@ -125,8 +139,15 @@ def prepare(cli, config, private_runtime, language, selector, api):
     matches = [x for x in values if x.get('name') == name]
     if len(matches) > 1:
         raise api.BridgeError('Shared intake Agent name is ambiguous.')
+    existing = matches[0] if matches else None
+    if current_agent_id:
+        saved = cli.call(team, ['agent', 'get', current_agent_id])
+        if (saved.get('id') != current_agent_id or saved.get('name') not in (name, legacy_name)
+                or (existing and existing.get('id') != current_agent_id)):
+            raise api.BridgeError('Shared intake Agent name or saved identity changed; no retargeting performed.')
+        existing = saved
     return dict(name=name, runtime_id=selected_runtime['id'], provider=selected_runtime.get('provider'),
-                existing=matches[0] if matches else None, language=language)
+                existing=existing, language=language, current_agent_id=current_agent_id, legacy_name=legacy_name)
 
 
 def provision(cli, config, plan, api):
@@ -137,6 +158,13 @@ def provision(cli, config, plan, api):
     matches = [x for x in cli.call(team, ['agent', 'list', '--include-archived']) if x.get('name') == plan['name']]
     if len(matches) > 1:
         raise api.BridgeError('Shared intake Agent name became ambiguous.')
+    if plan.get('current_agent_id'):
+        saved = cli.call(team, ['agent', 'get', plan['current_agent_id']])
+        if (saved.get('id') != plan['current_agent_id']
+                or saved.get('name') not in (plan['existing']['name'], plan['name'])
+                or (matches and matches[0].get('id') != saved['id'])):
+            raise api.BridgeError('Shared intake Agent name or saved identity changed; no retargeting performed.')
+        matches = [saved]
     create_new = not matches
     if matches:
         record = cli.call(team, ['agent', 'get', matches[0]['id']])
@@ -164,7 +192,7 @@ def provision(cli, config, plan, api):
                          '--instructions', expected, '--permission-mode', 'public_to', '--public-to-workspace',
                          '--custom-args', '[]', '--max-concurrent-tasks', '1'] + model_cli_args(settings))
     else:
-        _update_in_place(cli, team, record, plan['runtime_id'], expected, settings)
+        _update_in_place(cli, team, record, plan['runtime_id'], expected, settings, plan['name'])
     config['intake_agent_id'] = api.uid(record.get('id'))
     record = validate(cli.call(team, ['agent', 'get', config['intake_agent_id']]), config, api, expected)
     if record.get('name') != plan['name']:
@@ -172,6 +200,8 @@ def provision(cli, config, plan, api):
     if model_settings(record) != settings:
         raise api.BridgeError('Shared intake Agent model read-back failed; no bridge config saved.')
     config['intake_agent_id'] = record['id']
-    from setup_cleanup import recover_owned_agent
+    from setup_cleanup import recover_owned_agent, rename_owned_agent_receipt
+    if plan.get('current_agent_id'):
+        rename_owned_agent_receipt(record, team, plan['legacy_name'])
     recover_owned_agent(record, team)
     return record

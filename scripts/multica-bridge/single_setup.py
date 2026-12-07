@@ -53,7 +53,8 @@ def configure(args, path, api):
     if enabled:
         intake_selector = args.intake_runtime or ((current or {}).get('intake_runtime_id')
                                                   if (current or {}).get('runtime_id') == runtime_id else None)
-        plan = intake_agent.prepare(cli, value, runtime, args.language, intake_selector, api)
+        plan = intake_agent.prepare(cli, value, runtime, args.language, intake_selector, api,
+                                    current_agent_id=(current or {}).get('intake_agent_id'))
         plan['allow_replace_stale'] = not bool(current)
         if current and current.get('intake_runtime_id'):
             plan['current_runtime_id'] = current['intake_runtime_id']
@@ -96,7 +97,8 @@ def configure(args, path, api):
                       + (f" (effort={effort})" if effort else ""))
         return
     if current and api.is_running(api.runtime_path(path)):
-        if (current == value and (not plan or (record and record['instructions'] == expected
+        if (current == value and (not plan or (record and record.get('name') == plan['name']
+                                               and record['instructions'] == expected
                                                and model_settings(record) == plan['model']))
                 and private_plan['existing']
                 and private_plan['existing'].get('instructions') == private_plan['instructions']
@@ -109,6 +111,10 @@ def configure(args, path, api):
     with api.Lock(api.runtime_path(path) / 'process.lock'):
         if path.exists() and api.config_load(path) != current:
             raise api.BridgeError('Concurrent bridge configuration change.')
+        if current:
+            journal = api.Bridge(current, api.runtime_path(path), None)
+            if journal.state_path.exists() and journal.state != api.read_json(journal.state_path):
+                journal.save()
         verified_agents = [private_intake.provision(cli, value, private_plan, api)]
         if plan:
             verified_agents.append(intake_agent.provision(cli, value, plan, api))

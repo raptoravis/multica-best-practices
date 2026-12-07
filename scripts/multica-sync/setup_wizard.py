@@ -1449,8 +1449,8 @@ def parser(default_api_url=None, output_lang='chs'):
     result.set_defaults(bridge=None)
     intake = result.add_mutually_exclusive_group()
     intake.add_argument('--agent-intake', dest='agent_intake', action='store_true',
-                        help=t('共享区 Agent 接单；新桥接默认开启，已有缓存或旧桥接保留选择。需 --bridge；创建“用户名 + 接单Agent”，指派代替成员 + hand-off。',
-                               'Shared Agent intake; default cache -> true for new bridges, preserving saved/legacy choices. Requires --bridge; creates a user-named intake Agent; assignment replaces member + hand-off.'))
+                        help=t('共享区 Agent 接单；新桥接默认开启，已有缓存或旧桥接保留选择。需 --bridge；创建“用户名[机器名]接单”，指派代替成员 + hand-off。',
+                               'Shared Agent intake; default cache -> true for new bridges, preserving saved/legacy choices. Requires --bridge; creates username[hostname]接单; assignment replaces member + hand-off.'))
     intake.add_argument('--no-agent-intake', dest='agent_intake', action='store_false',
                         help=t('显式关闭 Agent 接单，恢复成员 + 标签；保留接单 Agent 历史，不自动归档。',
                                'Disable Agent intake in favor of member/label enrollment; preserve the Agent and history without automatic archival.'))

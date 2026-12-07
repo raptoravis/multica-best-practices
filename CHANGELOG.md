@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.119 - 2026-12-07 · 保留旧桥接身份并支持 runtime 切换 / Preserve legacy bridge identity across runtime switches
+
+### Changed / 变更
+
+- 旧桥接在精确匹配原配置后保存独立的稳定配置指纹，设置流程在切换 runtime 前落盘；保留原任务身份、远端绑定与回传去重键，继续拒绝固定路线等身份变化。补充只读加载、切换恢复与路线漂移回归。/ Pin a stable configuration fingerprint after an exact legacy match and persist it before runtime switching; preserve task identities, remote bindings and event keys while rejecting fixed-route drift. Cover read-only loading, runtime recovery and routing rejection.
+
+## v0.0.118 - 2026-12-07 · 接单 Agent 名称加入机器名 / Machine-qualified shared intake names
+
+### Changed / 变更
+
+- 共享接单 Agent 改用 `用户名[机器名]接单`（如 `raptoravis[pc-work]接单`），机器名读取设置宿主的 hostname，避免同一成员多机器入口重名。已有桥接停止后可按保存的 Agent ID 原地迁移旧名称，保留映射并同步归属回执；预览只读、冲突或其他机器名称阻塞，全新设置不接管未关联旧入口。同步中英文文档、模板与离线回归。/ Name shared intake Agents `username[hostname]接单` using the setup host hostname. Existing stopped bridges rename the saved legacy Agent in place, preserving IDs, mappings and ownership receipts; previews remain read-only, conflicts and other-machine names block changes, and fresh setups leave unlinked legacy entries alone. Sync bilingual docs, templates and offline regressions.
+
+## v0.0.117 - 2026-12-07 · 快速上手补充 skill 与命令行设置/切换 Provider 说明 / Document skill and CLI provider setup/switching in QUICK-START
+
+### Added / 新增
+
+- 在 `QUICK-START.md` 与 `QUICK-START.en.md` 中新增「设置或切换 Provider（skill 与命令行）」小节及按需操作速查条目，提供通过 `multica-setup` skill 提示词和 `multica-setup.py` 命令行（首次设置、独立模式切换、已启用单任务桥接原地切换及单独切换共享接单 runtime）直接可复制的示例。/ Add a dedicated "Set or switch provider (skill and CLI)" subsection and quick-reference row to `QUICK-START.md` and `QUICK-START.en.md`, with copy-pasteable examples for both `multica-setup` skill prompts and `multica-setup.py` commands (initial setup, independent switch, in-place bridged switch, and shared intake runtime-only switch).
+
 ## v0.0.116 - 2026-12-07 · 接单 Agent 补齐 Provider 模型 / Reconcile intake Agent provider models
 
 ### Changed / 变更

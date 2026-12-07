@@ -10,7 +10,7 @@ Single-task bridging uses fresh state without legacy-protocol compatibility or m
 
 ```mermaid
 flowchart LR
-  S["Shared Issue<br/>assign username接单Agent"] --> B["Background bridge<br/>unique mapping, read-only preflight, private mirror"]
+  S["Shared Issue<br/>assign username[hostname]接单"] --> B["Background bridge<br/>unique mapping, read-only preflight, private mirror"]
   B --> M{"external?"}
   M -->|No| PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
   M -->|Yes| E2["Exempt template intake<br/>direct fixed-Squad assignment"]
@@ -28,7 +28,7 @@ flowchart LR
 
 ## User actions
 
-New bridges enable Agent intake by default, named profile.username (name fallback) + `接单Agent`. Assign a shared `todo` / `in_progress` Issue directly without `hand-off`. For initial external work, add `external` before assignment; ordinary internal work needs no such label. Reply normally on the shared source for scope, questions and acceptance. Users need no CLI, internal form or gate metadata.
+New bridges enable Agent intake by default, named `username[hostname]接单` (profile.username with name fallback, using the local machine hostname). Assign a shared `todo` / `in_progress` Issue directly without `hand-off`. For initial external work, add `external` before assignment; ordinary internal work needs no such label. Reply normally on the shared source for scope, questions and acceptance. Users need no CLI, internal form or gate metadata.
 
 In the private workspace, search the shared source identifier and open the single execution Issue. Native identifiers remain workspace-specific; the title prefix makes the relationship visible. Identity/recovery use pinned UUIDs and markers rather than titles. Repeated cycles do not duplicate creation, assignment or receipt.
 
@@ -71,6 +71,8 @@ python multica-setup.py --mode stop --output-lang en
 ```
 
 Use preview-by-default `--mode bridge-config` and explicit `--apply` to refresh existing configuration without product/Project setup. Fixed identity/route changes with recorded mappings are refused. Old protocols are not imported: retain their tasks/local history before explicitly configuring fresh state. Do not delete historical tasks or claim reset state is a successful migration. Stopping bridging cancels neither dispatched work nor the daemon.
+
+Legacy single-task journals may include runtime IDs in their identity. Setup pins a separate stable configuration fingerprint only after an exact original-configuration match and before switching runtimes, preserving the original identity for remote bindings and event deduplication; read-only queries never persist it. An existing mismatch requires a verifiable original configuration for recovery, never deleting `state.json` to bypass validation.
 
 For standalone setup, install development/fix Squads first and supply validated native selectors:
 
