@@ -15,6 +15,76 @@ PROVIDER_DEFAULT_ARGS = {
     'omp': [],
 }
 
+# Ordered by responsibility: independent verification and architecture,
+# implementation and design, routine delivery, shared acknowledgement.
+ROLE_MODELS = {
+    'codex': (
+        ('gpt-6.2-astra', 'high'), ('gpt-6.2-sol', 'high'),
+        ('gpt-6.2-sol', 'medium'), ('gpt-6-luna', 'low'),
+    ),
+    'antigravity': (
+        ('gemini-4-neon-high', ''), ('gemini-4-carbon-high', ''),
+        ('gemini-4-carbon-medium', ''), ('gemini-4-hydrogen-low', ''),
+    ),
+    'claude': (
+        ('opus', 'high'), ('sonnet', 'high'),
+        ('sonnet', 'medium'), ('haiku', 'low'),
+    ),
+    'grok': (
+        ('grok-4.6', 'high'), ('grok-4.6', 'high'),
+        ('grok-4.6', 'medium'), ('grok-4.6', 'low'),
+    ),
+    'omp': (
+        ('openai-codex/gpt-5.5', 'high'), ('openai-codex/gpt-5.4', 'high'),
+        ('openai-codex/gpt-5.4', 'medium'), ('openai-codex/gpt-5-mini', 'low'),
+    ),
+}
+MODEL_FIELDS = ('model', 'thinking_level')
+EMPTY_MODEL = ('', '')
+
+
+def default_model(provider, role):
+    """Return the model ID and native effort for the role."""
+    role = role.lower().replace('-', '')
+    if role in ('leader', 'architect') or role.endswith('reviewer'):
+        index = 0
+    elif role in ('designer', 'frontenddev', 'frontenddeveloper', 'backenddev', 'backenddeveloper'):
+        index = 1
+    elif role == 'bridgeintake':
+        index = 3
+    else:
+        index = 2
+    return ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 4)[index]
+
+
+def model_settings(record):
+    return tuple(record.get(key) or '' for key in MODEL_FIELDS)
+
+
+def target_model(record, provider, role, *, switching_provider=False, old_provider=None, custom_args=()):
+    target = default_model(provider, role)
+    current = model_settings(record)
+    if current != EMPTY_MODEL and switching_provider:
+        previous_providers = (old_provider,) if old_provider is not None else ROLE_MODELS
+        previous_defaults = {default_model(previous, role) for previous in previous_providers}
+        if current != target and current not in previous_defaults:
+            raise MulticaError('Cannot switch Agent provider with unmanaged model or thinking_level.')
+    elif current != EMPTY_MODEL and current != (target[0], ''):
+        return current
+    # Older Agents may already select a model or effort with provider CLI flags.
+    if any(arg.split('=', 1)[0] in ('-m', '--model', '--effort', '--thinking', '--reasoning-effort')
+           or arg.startswith(('model=', 'model_reasoning_effort='))
+           or arg.split('=', 1)[0] in ('-c model', '-c model_reasoning_effort',
+                                      '--config model', '--config model_reasoning_effort')
+           for arg in custom_args):
+        return current if not switching_provider else EMPTY_MODEL
+    return target
+
+
+def model_cli_args(settings, previous=EMPTY_MODEL):
+    return [arg for key, value, before in zip(MODEL_FIELDS, settings, previous) if value != before
+            for arg in ('--' + key.replace('_', '-'), value)]
+
 
 def arguments(value):
     if value is not None and (not isinstance(value, list) or any(not isinstance(x, str) for x in value)):
@@ -89,35 +159,45 @@ def read_agent(client, workspace, identifier, name=None, runtime=None):
     return value
 
 
-def verify_or_fill(client, workspace, snapshot, desired=None):
+def verify_or_fill(client, workspace, snapshot, desired=None, model=None):
     """Preserve nonempty snapshots; fill empty ones only after a fresh read."""
     before = arguments(snapshot['custom_args'])
     wanted = before if before else arguments(desired)
     fresh = read_agent(client, workspace, snapshot['id'], snapshot['name'], snapshot['runtime_id'])
     current = arguments(fresh['custom_args'])
-    if current != before and current != wanted:
-        raise MulticaError('Concurrent custom_args change; preserved current arguments and stopped.')
-    if current != wanted:
-        client.update_agent_args(workspace, snapshot['id'], wanted)
+    before_model = model_settings(snapshot)
+    wanted_model = before_model if model is None else model
+    if (current, model_settings(fresh)) not in ((before, before_model), (wanted, wanted_model)):
+        raise MulticaError('Concurrent custom_args or model change; preserved current settings and stopped.')
+    if (current, model_settings(fresh)) != (wanted, wanted_model):
+        client.update_agent_runtime_settings(
+            workspace, snapshot['id'], wanted if wanted != before else None,
+            model=wanted_model if wanted_model != before_model else None,
+        )
     verified = read_agent(client, workspace, snapshot['id'], snapshot['name'], snapshot['runtime_id'])
-    if arguments(verified['custom_args']) != wanted:
-        raise MulticaError('Agent custom_args read-back verification failed; later stages stopped.')
+    if (arguments(verified['custom_args']), model_settings(verified)) != (wanted, wanted_model):
+        raise MulticaError('Agent custom_args or model read-back verification failed; later stages stopped.')
     return verified
 
 
-def switch_runtime_and_args(client, workspace, snapshot, target_runtime, old_provider, new_provider, desired=None):
+def switch_runtime_and_args(client, workspace, snapshot, target_runtime, old_provider, new_provider, desired=None,
+                            model=None):
     """Switch Agent runtime and managed custom_args after fresh identity/concurrency checks."""
     before_runtime = snapshot['runtime_id']
     before_args = arguments(snapshot['custom_args'])
     wanted = managed_args_for_transition(before_args, old_provider, new_provider, desired)
+    before_model = model_settings(snapshot)
+    wanted_model = before_model if model is None else model
     fresh = read_agent(client, workspace, snapshot['id'], snapshot['name'])
     current_runtime = fresh.get('runtime_id')
     current_args = arguments(fresh['custom_args'])
-    if (current_runtime, current_args) not in ((before_runtime, before_args), (target_runtime, wanted)):
-        raise MulticaError('Concurrent Agent runtime or custom_args change; preserved current settings and stopped.')
-    if (current_runtime, current_args) != (target_runtime, wanted):
-        client.update_agent_runtime_and_args(workspace, snapshot['id'], target_runtime, wanted)
+    current = current_runtime, current_args, model_settings(fresh)
+    if current not in ((before_runtime, before_args, before_model), (target_runtime, wanted, wanted_model)):
+        raise MulticaError('Concurrent Agent runtime, custom_args or model change; preserved current settings and stopped.')
+    if current != (target_runtime, wanted, wanted_model):
+        client.update_agent_runtime_settings(workspace, snapshot['id'], wanted, target_runtime,
+                                             model=wanted_model if wanted_model != before_model else None)
     verified = read_agent(client, workspace, snapshot['id'], snapshot['name'], target_runtime)
-    if arguments(verified['custom_args']) != wanted:
-        raise MulticaError('Agent runtime/custom_args read-back verification failed; later stages stopped.')
+    if (arguments(verified['custom_args']), model_settings(verified)) != (wanted, wanted_model):
+        raise MulticaError('Agent runtime/custom_args/model read-back verification failed; later stages stopped.')
     return verified

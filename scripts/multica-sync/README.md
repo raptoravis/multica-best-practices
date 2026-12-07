@@ -63,7 +63,7 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入
 | `--api-url` | 显式 API 地址优先于环境与本地配置；自建无需改 JSON / explicit API URL overrides environment/local config |
 | `--cli-path` / `--python-path` | 覆盖 CLI 路径或 Python 解释器；默认复用当前解释器，不使用旧缓存中的解释器路径 / explicit CLI/interpreter overrides; current interpreter by default, not a cached executable |
 | `--language` | 省略时复用缓存，首次 `zh_CN`；仅用于模板与上下文，终端语言另用 output-lang / reuse cached template/context language, fresh default zh_CN; output language is separate |
-| `--provider` | 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`，按 provider 筛选或校验 runtime；建队为 Codex 写入受管默认 `custom_args`，其他 provider 默认保持空 `custom_args`，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并保护非受管自定义参数 / supports `codex`, `antigravity`, `claude`, `grok`, `omp` to filter/verify runtimes by provider; bootstrap applies managed Codex defaults, keeps other providers' defaults empty, clears managed Codex defaults when switching target Agent runtimes, and blocks on unmanaged custom arguments |
+| `--provider` | 筛选或校验 runtime，按角色配置模型及推理强度并回读 / filter or verify the runtime and apply role model and effort defaults with read-back |
 | `--start-daemon` / `--start-bridge` | 仅显式启动；不注册开机任务；`--mode start` 无服务开关时启动已有桥接 / start only on request, no boot registration; start mode defaults to existing bridge |
 | `--issue` | 用已有桥接配置预览 / 接入指定活动任务 / preview or enroll an active task against fixed bridge config |
 
@@ -168,7 +168,23 @@ python scripts/multica-sync/launch.py --provider codex                 # 建队�
 python scripts/multica-sync/launch.py --provider antigravity --mode run # 同步并使用 Antigravity / sync with Antigravity
 ```
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime 时自动切换 `runtime_id` 并清理受管 Codex 默认参数，存在非受管自定义参数时停止保护；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不遍历修改无关 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。 / Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex`, `antigravity`, `claude`, `grok`, and `omp` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; other supported providers (`antigravity`, `claude`, `grok`, `omp`) keep empty default `custom_args`; existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime updates `runtime_id` and clears managed Codex defaults while blocking on unmanaged custom arguments. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
+### 各角色的模型与推理强度 / Role models and effort
+
+Leader、Architect 和各类 Reviewer 负责技术判断及独立核验，使用较高推理强度。Designer、FrontendDev 和 BackendDev 负责设计与实现。ProductManager、Tester、DevOps 和 PrivateIntake 使用中档。共享接单只需轻量确认，使用低档。
+
+Leader, Architect, and all Reviewers use high effort for technical decisions and independent verification. Designer, FrontendDev, and BackendDev use high effort for design and implementation. ProductManager, Tester, DevOps, and PrivateIntake use medium effort. The shared intake Agent uses low effort for acknowledgement.
+
+| Provider | Leader / Architect / Reviewers | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | 共享接单 / Shared intake |
+| --- | --- | --- | --- | --- |
+| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
+| `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
+| `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
+| `omp` | `openai-codex/gpt-5.5` · high | `openai-codex/gpt-5.4` · high | `openai-codex/gpt-5.4` · medium | `openai-codex/gpt-5-mini` · low |
+
+建队和桥接通过原生 `model`、`thinking_level` 字段写入并回读。Antigravity 的模型 ID 自带推理档位，`thinking_level` 留空。OMP 预设使用 `openai-codex` 后端，运行账号需有相应模型权限。已有 Agent 在原 runtime 上保留显式模型、推理配置或自定义模型参数。跨 Provider 切换时迁移预设，遇到手工模型、推理设置或非受管参数时停止。Codex 小队与个人区接单 Agent 沿用受管 `custom_args`；共享接单与其他 Provider 默认空参数。
+
+Bootstrap and bridge setup write and verify the native `model` and `thinking_level` fields. Antigravity carries effort in its model ID and leaves `thinking_level` empty. OMP defaults use the `openai-codex` backend and require model access through that backend. Existing Agents retain explicit model, effort, and legacy model arguments on the same runtime. Cross-provider switches replace preset values and stop on manual model, effort, or unmanaged arguments. Codex Squad and private intake Agents retain the managed `custom_args` behavior. Shared intake and other providers default to empty arguments.
 
 CLI 优先使用 `--cli-path` 或 `MULTICA_CLI_PATH`，否则查找 PATH；Windows 还查找 Desktop 附带 CLI。新流程不覆盖非空参数，因此不再生成参数覆盖备份；历史 `agent-args-backup-*.json` 保留并继续 Git 忽略。/ CLI lookup uses the explicit path/environment first, then PATH and the Windows Desktop bundle. Nonempty arguments are never replaced, so new overwrite backups are unnecessary; historical argument backups remain preserved and git-ignored.
 

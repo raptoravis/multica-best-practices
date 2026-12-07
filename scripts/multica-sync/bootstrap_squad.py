@@ -49,11 +49,14 @@ from starter_names import DEVELOPMENT_STEMS, STARTER_NAMES, STARTER_STEMS, squad
 from agent_args import (
     arguments,
     default_args_for_provider,
+    MODEL_FIELDS,
+    model_settings,
     managed_args_for_transition,
     read_agent,
     runtime_index,
     runtime_provider,
     switch_runtime_and_args,
+    target_model,
     verify_or_fill,
 )
 import local_state
@@ -303,27 +306,36 @@ def ensure_agents(
             raise MulticaError('BLOCKED: unresolved required skills: ' + ', '.join(sorted(missing)))
     runtimes = runtime_index(client, workspace)
     snapshots: dict[str, dict] = {}
+    runtime_plans = {}
     for spec in specs:
         stem = spec["stem"]
         name = spec.get("name") or stem
         if not (AGENTS_DIR / f"{stem}.md").is_file():
             raise MulticaError(f'BLOCKED: required Agent template missing: {stem}')
+        configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
+        current_runtime = None
+        snapshot = {}
         if name in existing:
             snapshot = read_agent(client, workspace, existing[name]["id"], name)
             snapshots[name] = snapshot
             current_runtime = snapshot.get('runtime_id')
-            target_runtime = spec.get('runtime_id') or (runtime_id if explicit_runtime and runtime_id else current_runtime)
-            if target_runtime != current_runtime:
-                new_provider = runtime_provider(runtimes, target_runtime, workspace)
-                old_provider = runtime_provider(runtimes, current_runtime, workspace) if current_runtime in runtimes else None
-                configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
-                desired_args = configured_args if configured_args else default_args_for_provider(new_provider)
-                managed_args_for_transition(snapshot['custom_args'], old_provider, new_provider, desired_args)
-            else:
-                runtime_provider(runtimes, current_runtime, workspace)
+        target_runtime = spec.get('runtime_id') or (
+            current_runtime if snapshot and not (explicit_runtime and runtime_id) else runtime_id)
+        provider = runtime_provider(runtimes, target_runtime, workspace)
+        old_provider = runtime_provider(runtimes, current_runtime, workspace) if current_runtime in runtimes else None
+        desired_args = default_args_for_provider(provider)
+        if not snapshot:
+            desired_args = configured_args or desired_args
+        elif current_runtime != target_runtime:
+            desired_args = managed_args_for_transition(
+                snapshot['custom_args'], old_provider, provider, configured_args or desired_args)
         else:
-            target_runtime = spec.get("runtime_id") or runtime_id
-            runtime_provider(runtimes, target_runtime, workspace)
+            desired_args = arguments(snapshot['custom_args']) or desired_args
+        settings = target_model(
+            snapshot, provider, stem, old_provider=old_provider, custom_args=desired_args,
+            switching_provider=bool(snapshot) and current_runtime != target_runtime and old_provider != provider,
+        )
+        runtime_plans[name] = target_runtime, provider, old_provider, desired_args, settings
 
     for spec in specs:
         stem = spec["stem"]
@@ -336,41 +348,34 @@ def ensure_agents(
             raise MulticaError(f"agent {stem}: {e}") from e
 
         desired = [skill_ids[s] for s in spec.get("skills", []) if s in skill_ids]
+        target_runtime, provider, old_provider, desired_args, settings = runtime_plans[name]
+        if dry_run and settings != model_settings(snapshots.get(name, {})):
+            model, effort = settings
+            print(f"[DRY-RUN] model {name}: {model or '(runtime default)'}"
+                  + (f" (effort={effort})" if effort else ""))
 
         if name in existing:
             agent_id = existing[name]["id"]
             snapshot = snapshots[name]
             current_runtime = snapshot.get('runtime_id')
-            target_runtime = spec.get('runtime_id') or (runtime_id if explicit_runtime and runtime_id else current_runtime)
-            switching = target_runtime != current_runtime
-            if switching:
-                new_provider = runtime_provider(runtimes, target_runtime, workspace)
-                old_provider = runtime_provider(runtimes, current_runtime, workspace) if current_runtime in runtimes else None
-                configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
-                desired_args = configured_args if configured_args else default_args_for_provider(new_provider)
-                wanted_args = managed_args_for_transition(snapshot['custom_args'], old_provider, new_provider, desired_args)
+            if target_runtime != current_runtime:
                 if dry_run:
                     print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
-                    print(f"[DRY-RUN] runtime {name}: switch -> {target_runtime} ({new_provider})")
-                    print(f"[DRY-RUN] custom_args {name}: " + (
-                        f'fill {new_provider} defaults' if wanted_args
-                        else 'clear managed Codex defaults' if arguments(snapshot['custom_args'])
-                        else f'keep empty {new_provider} defaults'))
+                    print(f"[DRY-RUN] runtime {name}: switch -> {target_runtime} ({provider})")
                 else:
                     try:
                         changed = snapshot.get('instructions') != instructions
                         if changed:
                             client.update_agent_instructions(workspace, agent_id, instructions)
                         switch_runtime_and_args(
-                            client, workspace, snapshot, target_runtime, old_provider, new_provider, desired_args,
+                            client, workspace, snapshot, target_runtime, old_provider, provider, desired_args,
+                            model=settings,
                         )
-                        print(f"[VERIFIED] runtime/custom_args {name}: switched to {new_provider} and read-back verified")
+                        print(f"[VERIFIED] runtime, custom_args and model {name}: switched to {provider}")
                         print(f"[UPDATE] agent {name} ({agent_id})")
                     except MulticaError as e:
                         raise MulticaError(f"agent {name}: {e}") from e
             else:
-                provider = runtime_provider(runtimes, current_runtime, workspace)
-                desired_args = default_args_for_provider(provider)
                 if dry_run:
                     print(f"[DRY-RUN] agent {name}: update instructions ({len(instructions)} chars)")
                     print(f"[DRY-RUN] custom_args {name}: " + ('preserve existing' if arguments(snapshot['custom_args'])
@@ -380,8 +385,8 @@ def ensure_agents(
                         changed = snapshot.get('instructions') != instructions
                         if changed:
                             client.update_agent_instructions(workspace, agent_id, instructions)
-                        verify_or_fill(client, workspace, snapshot, desired_args if desired_args else None)
-                        print(f"[VERIFIED] custom_args {name}: read-back verified; existing nonempty arguments preserved")
+                        verify_or_fill(client, workspace, snapshot, desired_args, model=settings)
+                        print(f"[VERIFIED] custom_args and model {name}: read-back verified")
                         print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id})")
                     except MulticaError as e:
                         raise MulticaError(f"agent {name}: {e}") from e
@@ -391,15 +396,11 @@ def ensure_agents(
                 "description": spec.get("description", defaults.get("description", "")),
                 "instructions": instructions,
                 "conversation_starters": spec.get("conversation_starters", []),
-                "runtime_id": spec.get("runtime_id") or runtime_id,
+                "runtime_id": target_runtime,
                 "visibility": spec.get("visibility", defaults.get("visibility", "workspace")),
                 "skill_ids": desired,
             }
-            provider = runtime_provider(runtimes, body['runtime_id'], workspace)
-            default_args = default_args_for_provider(provider)
-            desired_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
-            if not desired_args and default_args:
-                desired_args = list(default_args)
+            body.update({key: value for key, value in zip(MODEL_FIELDS, settings) if value})
             if desired_args or provider == 'codex':
                 body['custom_args'] = desired_args
             if dry_run:
@@ -417,10 +418,11 @@ def ensure_agents(
                     if not agent_id:
                         raise MulticaError('Agent creation returned no id; rediscover before retrying.')
                     snapshot = read_agent(client, workspace, agent_id, name, body['runtime_id'])
-                    if arguments(snapshot['custom_args']) not in ([], desired_args):
-                        raise MulticaError('Created Agent custom_args differ; current arguments preserved.')
-                    verify_or_fill(client, workspace, snapshot, desired_args)
-                    print(f"[VERIFIED] custom_args {name}: create/fill read-back verified")
+                    if (arguments(snapshot['custom_args']) not in ([], desired_args)
+                            or model_settings(snapshot) != settings):
+                        raise MulticaError('Created Agent custom_args or model read-back verification failed.')
+                    verify_or_fill(client, workspace, snapshot, desired_args, model=settings)
+                    print(f"[VERIFIED] custom_args and model {name}: create/fill read-back verified")
                     print(f"[CREATE] agent {name} ({agent_id or '?'})")
                 except MulticaError as e:
                     raise MulticaError(f"agent {name}: {e}") from e

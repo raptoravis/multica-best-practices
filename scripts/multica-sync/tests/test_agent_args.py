@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
 sys.path.insert(0, str(ROOT / 'scripts/tests'))
 import bootstrap_squad as bootstrap
 import clone_squad
-from agent_args import CODEX_ARGS, switch_runtime_and_args, verify_or_fill
+from agent_args import CODEX_ARGS, model_settings, switch_runtime_and_args, verify_or_fill
 from multica_client import MulticaClient, MulticaError
 from onboarding_fixture import Fixture, PRIVATE, RUNTIME, RUNTIME2, RUNTIMES, TOKEN
 import sync_skills
@@ -155,12 +155,22 @@ class ArgumentTests(unittest.TestCase):
                     self.assertEqual(len(fixture.data['agents']), 5)
                 self.assertTrue(all(x['custom_args'] == CODEX_ARGS for x in fixture.data['agents'].values()))
 
-    def test_non_codex_runtime_keeps_empty_arguments(self):
-        for provider in ('claude', 'antigravity'):
+    def test_non_codex_runtime_assigns_role_models_and_keeps_empty_arguments(self):
+        expected = {
+            'claude': (('opus', 'high'), ('sonnet', 'high'), ('sonnet', 'medium')),
+            'antigravity': (('gemini-4-neon-high', ''), ('gemini-4-carbon-high', ''), ('gemini-4-carbon-medium', '')),
+            'grok': (('grok-4.6', 'high'), ('grok-4.6', 'high'), ('grok-4.6', 'medium')),
+            'omp': (('openai-codex/gpt-5.5', 'high'), ('openai-codex/gpt-5.4', 'high'),
+                    ('openai-codex/gpt-5.4', 'medium')),
+        }
+        for provider, settings in expected.items():
             with self.subTest(provider=provider), patch.dict(RUNTIMES[0], provider=provider), Fixture() as fixture:
                 result = self.run_bootstrap(fixture)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue(all(x['custom_args'] == [] for x in fixture.data['agents'].values()))
+                agents = {agent['name']: agent for agent in fixture.data['agents'].values()}
+                self.assertEqual(tuple(model_settings(agents[name]) for name in ('Leader', 'BackendDev', 'Tester')),
+                                 settings)
                 before = fixture.snapshot()
                 writes = fixture.counts()['writes']
                 self.assertEqual(self.run_bootstrap(fixture).returncode, 0)
@@ -175,6 +185,7 @@ class ArgumentTests(unittest.TestCase):
             result = self.run_bootstrap(fixture)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(client.get_agent(PRIVATE, existing['id'])['custom_args'], custom)
+            self.assertEqual(model_settings(client.get_agent(PRIVATE, existing['id'])), ('', ''))
             self.assertTrue(all(x['custom_args'] == [] for x in client.list_agents(PRIVATE) if x['name'] != 'Leader'))
 
     def test_switch_codex_to_antigravity_and_back_clears_managed_args_and_leaves_unrelated_agents(self):
@@ -191,6 +202,7 @@ class ArgumentTests(unittest.TestCase):
             result = self.run_bootstrap(fixture, '--runtime', RUNTIME2, '--dry-run')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('switch -> ' + RUNTIME2, result.stdout)
+            self.assertIn('gemini-4-neon-high', result.stdout)
             self.assertEqual(fixture.snapshot(), before)
             # Execute switch to Antigravity
             result = self.run_bootstrap(fixture, '--runtime', RUNTIME2)
@@ -202,6 +214,7 @@ class ArgumentTests(unittest.TestCase):
                 else:
                     self.assertEqual(agent['runtime_id'], RUNTIME2)
                     self.assertEqual(agent['custom_args'], [])
+                    self.assertEqual(agent['thinking_level'], '')
             # Repeat on Antigravity is idempotent
             writes = fixture.counts()['writes']
             self.assertEqual(self.run_bootstrap(fixture, '--runtime', RUNTIME2).returncode, 0)
@@ -212,6 +225,45 @@ class ArgumentTests(unittest.TestCase):
             for agent in fixture.data['agents'].values():
                 self.assertEqual(agent['runtime_id'], RUNTIME)
                 self.assertEqual(agent['custom_args'], CODEX_ARGS)
+                if agent['name'] == 'Leader':
+                    self.assertEqual(model_settings(agent), ('gpt-6.2-astra', 'high'))
+
+    def test_manual_model_is_preserved_and_blocks_cross_provider_switch(self):
+        with patch.dict(RUNTIMES[1], provider='claude'), Fixture() as fixture:
+            client = MulticaClient(fixture.url, token=TOKEN)
+            # A valid default for a different role still counts as a manual selection.
+            settings = 'gpt-6.2-sol', 'medium'
+            leader = client.create_agent(PRIVATE, dict(name='Leader', runtime_id=RUNTIME,
+                                                        model=settings[0], thinking_level=settings[1]))
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            before = fixture.snapshot()
+            for flags in (('--dry-run',), ()):
+                result = self.run_bootstrap(fixture, '--runtime', RUNTIME2, *flags)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unmanaged model or thinking_level', result.stderr)
+                self.assertEqual(fixture.snapshot(), before)
+            self.assertEqual(model_settings(client.get_agent(PRIVATE, leader['id'])), settings)
+
+    def test_dropped_effort_write_stops_bootstrap(self):
+        with Fixture() as fixture:
+            route = fixture.route
+
+            def drop_effort(method, path, body, scope):
+                if method == 'POST' and path == '/api/agents':
+                    body = {key: value for key, value in body.items() if key != 'thinking_level'}
+                return route(method, path, body, scope)
+
+            fixture.route = drop_effort
+            result = self.run_bootstrap(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('model read-back verification failed', result.stderr)
+            self.assertFalse(fixture.data['squads'])
+            fixture.route = route
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            recovered = next(iter(fixture.data['agents'].values()))
+            self.assertTrue(recovered['thinking_level'])
 
     def test_switch_runtime_blocks_on_unmanaged_custom_args_in_dry_run_and_run(self):
         with patch.dict(RUNTIMES[1], name='Audit Antigravity', provider='antigravity'), Fixture() as fixture:

@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from agent_args import model_cli_args, model_settings
 
 MARKER = 'MULTICA_BRIDGE_INTAKE'
 FIELDS = ('intake_agent_id', 'intake_runtime_id')
@@ -71,12 +72,13 @@ def can_update_in_place(record, config):
             and record.get('custom_args') in (None, []))
 
 
-def _update_in_place(cli, team, record, runtime_id, expected):
+def _update_in_place(cli, team, record, runtime_id, expected, settings):
     argv = ['agent', 'update', record['id']]
     if record.get('runtime_id') != runtime_id:
         argv += ['--runtime-id', runtime_id]
     if record.get('instructions') != expected:
         argv += ['--instructions', expected]
+    argv += model_cli_args(settings, model_settings(record))
     if len(argv) > 3:
         cli.call(team, argv)
 
@@ -123,8 +125,8 @@ def prepare(cli, config, private_runtime, language, selector, api):
     matches = [x for x in values if x.get('name') == name]
     if len(matches) > 1:
         raise api.BridgeError('Shared intake Agent name is ambiguous.')
-    return dict(name=name, runtime_id=selected_runtime['id'], existing=matches[0] if matches else None,
-                language=language)
+    return dict(name=name, runtime_id=selected_runtime['id'], provider=selected_runtime.get('provider'),
+                existing=matches[0] if matches else None, language=language)
 
 
 def provision(cli, config, plan, api):
@@ -144,7 +146,6 @@ def provision(cli, config, plan, api):
             if not record.get('archived_at'):
                 if not can_update_in_place(record, config):
                     raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
-                _update_in_place(cli, team, record, plan['runtime_id'], expected)
             else:
                 _retire_stale(cli, team, record, plan['name'], api)
                 create_new = True
@@ -157,15 +158,19 @@ def provision(cli, config, plan, api):
             # A binding mismatch must never retarget an existing shared entry point.
             if not _binding_matches(record, expected):
                 raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
-            _update_in_place(cli, team, record, plan['runtime_id'], expected)
+    settings = api.intake_model({} if create_new else record, plan['runtime_id'], plan['provider'], 'bridge-intake')
     if create_new:
         record = cli.call(team, ['agent', 'create', '--name', plan['name'], '--runtime-id', plan['runtime_id'],
                          '--instructions', expected, '--permission-mode', 'public_to', '--public-to-workspace',
-                         '--custom-args', '[]', '--max-concurrent-tasks', '1'])
+                         '--custom-args', '[]', '--max-concurrent-tasks', '1'] + model_cli_args(settings))
+    else:
+        _update_in_place(cli, team, record, plan['runtime_id'], expected, settings)
     config['intake_agent_id'] = api.uid(record.get('id'))
     record = validate(cli.call(team, ['agent', 'get', config['intake_agent_id']]), config, api, expected)
     if record.get('name') != plan['name']:
         raise api.BridgeError('Shared intake Agent name read-back changed.')
+    if model_settings(record) != settings:
+        raise api.BridgeError('Shared intake Agent model read-back failed; no bridge config saved.')
     config['intake_agent_id'] = record['id']
     from setup_cleanup import recover_owned_agent
     recover_owned_agent(record, team)

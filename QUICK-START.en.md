@@ -229,7 +229,21 @@ Terminal run collects and validates each repo's necessary answers before config 
 
 Initialization also performs read-only host preflight: report selected runtime identity, selected-role required skills and workflow boundaries, user-level skill inventory and unavailable actual-task evidence separately. Preserve all existing skills, daily Codex/Antigravity configuration, Agent arguments and daemon state. Availability is not invocation, and online is not verified execution. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or uncertainty; initialization signs neither gate.
 
-Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex`, `antigravity`, `claude`, `grok`, and `omp` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; other supported providers (`antigravity`, `claude`, `grok`, `omp`) keep empty default `custom_args`; existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; when single-task bridging is already configured, stop it first with `--mode stop` and rerun `--mode run --bridge --provider <provider>` to switch the Squad Agents, `PrivateIntake`, and shared `<username>接单Agent` in-place (preserving Agent identities and mappings without archiving/recreating an active intake Agent). Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
+`--provider` filters or verifies the runtime for `codex`, `antigravity`, `claude`, `grok`, or `omp`. `dry-run` previews role models and reasoning effort. `run` applies and verifies them.
+
+| Provider | Leader / Architect / All Reviewers | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | Shared intake Agent |
+| --- | --- | --- | --- | --- |
+| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
+| `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
+| `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
+| `omp` | `openai-codex/gpt-5.5` · high | `openai-codex/gpt-5.4` · high | `openai-codex/gpt-5.4` · medium | `openai-codex/gpt-5-mini` · low |
+
+Antigravity includes the reasoning level in its model ID. OMP uses the `openai-codex` backend and requires model access through that backend.
+
+With bridging enabled, provider setup also configures and verifies the lightweight model for the shared `<username>接单Agent` and the medium-effort model for `PrivateIntake`. Rerunning setup fills missing defaults and replaces managed models left over from a previous provider after a runtime switch.
+
+For an existing single-task bridge, run `--mode stop` before `--mode run --bridge --provider <provider>` to switch Squad Agents, `PrivateIntake`, and the shared `<username>接单Agent` in place with their IDs and task mappings intact. See [how setup handles defaults and manual settings](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort).
 
 At the end, read “Initialization and host preflight results” and “Installation complete”. Use `python multica-setup.py --output-lang en` for a read-only check. The local preflight report listed above contains details:
 
@@ -347,7 +361,7 @@ Preview remains the default. Only `--mode run` cleans; terminals require confirm
 | Daemon startup says `not logged in` | API Token validation and native daemon login are separate prerequisites. Complete native login for the matching CLI profile/API before starting; an existing usable runtime only needs `--mode start --start-bridge` for the bridge |
 | Runtime unavailable or no matching Codex/Antigravity runtime | Prepare an authenticated runtime visible in the target workspace through Desktop / daemon, then use unified `--runtime` with its exact name or ID, or pass `--provider codex` / `--provider antigravity` to filter by provider; `--provider` does not install or authorize runtimes |
 | Change execution workspace | Use unified `--mode run --workspace '<workspace-slug>'`; existing bridge routes are not retargeted automatically, so reconcile old mappings first |
-| `Agent custom_args read-back verification failed` | Keep the Agent and its current arguments, inspect API read-back and rerun; nonempty custom arguments are never overwritten and Agents are reused by name |
+| `read-back verification failed` | Check the Agent identity, runtime, model, effort, and custom arguments in the API response before rerunning setup |
 | Missing routes or an unowned same-name interface | Use unified run mode with Bridge in a terminal to bootstrap both Squads; resolve interface-name conflicts through the bridge guide without overwriting unrelated Agents |
 | Existing config has different routing | Stop the old bridge with unified stop mode and reconcile mappings; use the bridge guide for a separate `--config`, preserving original state |
 | Bridge runs but tasks are not picked up / returned | Check member, label, status, daemon workspace, required skill bindings, and gates; inspect redacted local logs as described in the bridge guide |

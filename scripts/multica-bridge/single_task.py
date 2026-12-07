@@ -105,14 +105,58 @@ def scope_approved(text):
         for line in plain_lines(text))
 
 
+def selected_approval(text, question, gate, external=False):
+    """Resolve one explicit choice against a trusted, preceding Leader question."""
+    if not isinstance(text, str) or not isinstance(question, str):
+        return False
+    if text.strip().startswith(('>', '`', '"', '“', "'")):
+        return False
+    # Do not turn prose, multiple choices, quotes, or conditional replies into approval.
+    reply = re.sub(r'[*_`]', '', text.strip())
+    match = re.fullmatch(r'(?:选(?:择)?\s*|(?:option|choose)\s+)?([1-9]\d*)(?:[.、)）:：]\s*|\s+)?([^\n]*)', reply, re.I)
+    if not match or not re.search(r'回复|请(?:直接)?(?:选择|任选)|reply|choose|select', question, re.I):
+        return False
+    number, echo = match.groups()
+    options = {}
+    current = None
+    for line in plain_lines(question):
+        item = re.match(r'^([1-9]\d*)[.、)）]\s+(.+)$', line)
+        if item:
+            current = item[1]
+            if current in options:
+                return False
+            options[current] = item[2]
+        elif line.startswith('#'):
+            current = None
+        elif current:
+            options[current] += ' ' + line
+    option = options.get(number)
+    if option is None or len(options) < 2:
+        return False
+    normalize = lambda value: re.sub(r'[\s*_`]', '', value).casefold()
+    # A repeated description must be an exact excerpt, not an extra instruction.
+    if echo and normalize(echo) not in normalize(option):
+        return False
+    option = re.sub(r'[*_`]', '', option)
+    if gate == 'g4':
+        return accepted(option, external)
+    if re.search(r'^(?:取消|关闭)|取消本单|关闭本单|暂停|等待|不实施|不修复|不同意|是否|若|如果|cancel|close|pause|wait|do not|provided that|pending', option, re.I):
+        return False
+    return scope_approved(option) or bool(re.search(r'修复|补充|补齐|实施|implement|fix|add regression', option, re.I))
+
+
 class SingleBridge:
     def __init__(self, config, runtime, cli, api, state=None):
         self.config, self.runtime, self.cli, self.api = config, runtime, cli, api
         self.state_path = runtime / 'state.json'
         self.state = state if state is not None else api.read_json(self.state_path) if self.state_path.exists() else {
             'identity': identity(config), 'mappings': {}}
+        # Older live journals include runtime IDs. Accept only an exact match to
+        # that configuration and retain the journal identity/idempotency keys.
+        legacy_identity = digest({k: v for k, v in config.items()
+                                  if k not in ('poll_seconds', 'timeout_seconds', 'cli_path')})
         if (not isinstance(self.state, dict) or set(self.state) != {'identity', 'mappings'}
-                or self.state['identity'] != identity(config)
+                or self.state['identity'] not in (identity(config), legacy_identity)
                 or not isinstance(self.state['mappings'], dict)):
             raise api.BridgeError('Bridge state/config identity mismatch; configure a fresh bridge.')
         seen = set()
@@ -169,7 +213,7 @@ class SingleBridge:
         return self.api.comment_order(row)
 
     def key(self, source, e, direction, event):
-        return digest([identity(self.config), source, e['mirror_id'], direction, event])
+        return digest([self.state['identity'], source, e['mirror_id'], direction, event])
 
     def scope(self, source):
         return digest({'description': self.api.description_text(source.get('description')), 'type': source.get('type'),
@@ -331,6 +375,29 @@ class SingleBridge:
             self.write_event(source, e, 'inbound', key, e['inbound'][key])
         return private, public
 
+    def choice_approved(self, reply, comments, public, e, leader, gate, external=False, ready=None):
+        if not reply:
+            return False
+        private = reply in comments
+        candidates = []
+        for row in comments:
+            if (row.get('author_type') != 'agent' or row.get('author_id') != leader
+                    or not row.get('content', '').startswith('BRIDGE_UPDATE:')):
+                continue
+            kind, message = parse_bridge_update(row['content'], self.api)
+            if kind not in ('question', 'blocked'):
+                continue
+            posted = row if private else next((x for x in public if x['id'] == e['outbound'].get(row['id'], {}).get('returned_id')), None)
+            if posted and self.order(posted) < self.order(reply):
+                candidates.append((self.order(posted), row, message))
+        if not candidates:
+            return False
+        _, question, message = max(candidates, key=lambda item: item[0])
+        # An intervening question must never reinterpret an old acceptance receipt.
+        if ready is not None and question['id'] != ready['id']:
+            return False
+        return selected_approval(reply.get('content', ''), message, gate, external)
+
     def gates(self, source, e, task, comments, public, result):
         leader = self.config['routes'][e['route']]['leader_id']
         by_id = {x['id']: x for x in comments}
@@ -369,7 +436,11 @@ class SingleBridge:
         default_g0 = receipt['g0_ref'] == source
         g0 = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g0_ref']), None)
         private_g0 = by_id.get(receipt['g0_ref'], {})
-        if not (default_g0 or (g0 and scope_approved(g0['source_text']))
+        original_g0 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g0_ref']), None) if g0 else private_g0
+        choice_g0 = (original_g0 and original_g0.get('author_type') == 'member'
+                     and original_g0.get('author_id') == self.config['member_id']
+                     and self.choice_approved(original_g0, comments, public, e, leader, 'g0'))
+        if not (default_g0 or choice_g0 or (g0 and scope_approved(g0['source_text']))
                 or (private_g0.get('author_type') == 'member'
                     and private_g0.get('author_id') == self.config['member_id']
                     and scope_approved(private_g0.get('content')))):
@@ -387,9 +458,13 @@ class SingleBridge:
                 raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
             forwarded = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g4_ref']), None)
             private_g4 = by_id.get(receipt['g4_ref'], {})
+            original_g4 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None) if forwarded else private_g4
+            choice_g4 = (original_g4 and original_g4.get('author_type') == 'member'
+                         and original_g4.get('author_id') == self.config['member_id']
+                         and self.choice_approved(original_g4, comments, public, e, leader, 'g4', external, ready))
             direct = (private_g4.get('author_type') == 'member' and private_g4.get('author_id') == self.config['member_id']
-                      and accepted(private_g4.get('content', ''), external) and not forwarded)
-            if not direct and (not forwarded or not accepted(forwarded['source_text'], external)):
+                      and (accepted(private_g4.get('content', ''), external) or choice_g4) and not forwarded)
+            if not direct and (not forwarded or not (accepted(forwarded['source_text'], external) or choice_g4)):
                 raise self.api.BridgeError('Completion held: explicit human G4 is required.')
             approval = private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None)
             if not approval:
@@ -432,7 +507,7 @@ class SingleBridge:
 
     def _binding(self, source, route):
         hint = (source.get('metadata') or {}).get('bridge_route_hint')
-        return dict(config_identity=identity(self.config), source_id=source['id'], route=route,
+        return dict(config_identity=self.state['identity'], source_id=source['id'], route=route,
                     routes={k: v['squad_id'] for k, v in self.config['routes'].items()},
                     route_hint=hint, external=self.api.has_label(source, 'external'))
 

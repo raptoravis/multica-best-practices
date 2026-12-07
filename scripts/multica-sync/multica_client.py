@@ -198,14 +198,16 @@ class MulticaClient:
         data, _ = self._request("GET", f"/api/agents/{agent_id}/skills", workspace=workspace)
         return data or []
 
-    def update_agent_args(self, workspace: str, agent_id: str, custom_args: list):
-        data, _ = self._request("PUT", f"/api/agents/{agent_id}", workspace=workspace,
-                                body={"custom_args": list(custom_args)})
-        return data
-
-    def update_agent_runtime_and_args(self, workspace: str, agent_id: str, runtime_id: str, custom_args: list):
-        data, _ = self._request("PUT", f"/api/agents/{agent_id}", workspace=workspace,
-                                body={"runtime_id": runtime_id, "custom_args": list(custom_args)})
+    def update_agent_runtime_settings(self, workspace: str, agent_id: str, custom_args: list | None,
+                                      runtime_id=None, model=None):
+        body = {}
+        if custom_args is not None:
+            body["custom_args"] = list(custom_args)
+        if runtime_id is not None:
+            body["runtime_id"] = runtime_id
+        if model is not None:
+            body["model"], body["thinking_level"] = model
+        data, _ = self._request("PUT", f"/api/agents/{agent_id}", workspace=workspace, body=body)
         return data
 
     # --- Skills ---

@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.116 - 2026-12-07 · 接单 Agent 补齐 Provider 模型 / Reconcile intake Agent provider models
+
+### Changed / 变更
+
+- 重跑桥接设置时，修复接单 Agent 在 runtime 已切换后遗留的旧 Provider 受管模型，回读后输出模型与推理强度。覆盖五种 Provider 的共享接单和 PrivateIntake 新建、预览、补齐及幂等回归，并同步双语快速上手说明。/ Repair stale managed provider models on intake Agents after runtime-only switches, report verified models and effort, cover both intake roles across all five providers, and update both quick-start guides.
+
+## v0.0.115 - 2026-12-07 · 快速上手补充角色模型配置表 / Quick-start table for role model defaults
+
+### Added / 新增
+
+- 在中英文 QUICK-START 中列出五种 Provider 的各角色默认模型和推理强度。/ List the default models and reasoning effort by role for all five providers in both QUICK-START guides.
+
+## v0.0.114 - 2026-12-07 · status 查询失败仍先显示桥接运行态 / Report bridge process state before status-query errors
+
+### Changed / 变更
+
+- `--mode status` 在配置或任务运行记录查询失败时，独立检查进程锁，先输出运行中、已停止或未知及可用健康信息，再输出查询错误；异常进程状态明确标注，任务计数不可用时不显示伪造的零值。只读失败不再输出已完成阶段、回滚与未确认写入提示，保留非零退出码。同步中英文上手说明并新增回归测试。/ On configuration or journal query failure, `--mode status` independently probes the process lock and prints running/stopped/unknown plus available health details before the query error, labels unhealthy states and leaves unavailable counts unknown. Read-only failures omit completed-stage/rollback/uncertain-write guidance while retaining a nonzero exit code, with bilingual guide updates and regression tests.
+
+## v0.0.113 - 2026-12-07 · 按 Provider 与角色配置模型和推理强度 / Provider and role defaults for models and reasoning effort
+
+### Added / 新增
+
+- 为 Codex、Antigravity、Claude、Grok 和 OMP 的小队及接单 Agent 设置角色模型和推理强度，支持预览、回读、旧配置补齐及跨 Provider 迁移受管默认值。/ Assign role-based model and effort defaults for Squad and intake Agents on Codex, Antigravity, Claude, Grok, and OMP, with previews, read-back, backfill, and managed provider transitions.
+
+## v0.0.112 - 2026-12-07 · 桥接识别明确选项回复 / Contextual approval choices
+
+### Changed / 变更
+
+- 统一 Leader、三个 Squad Starter 与单任务桥接的选项批准规则：授权成员可回复唯一编号或编号加原选项摘录，校验最近一道固定 Leader 问题及对应 G0 实施范围/G4 验收语义；共享转发和私有直接回复均保留真实引用、作者、证据与时间门禁，歧义、条件、引用及无效选项不放行。同步中英文文档并补齐离线回归。/ Align Leader, three Squad Starters and bridge validation for numbered approvals bound to the latest fixed-Leader question and explicit G0 implementation scope/G4 acceptance semantics; retain actual references, authorship, evidence and ordering for public forwards and private replies, rejecting ambiguous, conditional, quoted or invalid choices, with bilingual docs and offline regressions.
+- 兼容与当前配置精确匹配的旧 runtime 身份哈希，保留运行记录、镜像与评论幂等键，不改写历史身份。/ Accept legacy runtime-inclusive identities only when matching the current configuration exactly, preserving journals, mirrors and comment idempotency keys without rewriting historical identity.
+
 ## v0.0.111 - 2026-12-07 · 已启用单任务桥接支持原地切换 provider/runtime，不再先归档活动接单 Agent / In-place provider/runtime switching for bridged setups without archiving active intake Agents
 
 ### Changed / 变更

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap a Starter with scoped, verified runtime and custom_args defaults."""
+"""Bootstrap a Starter with verified, role-specific runtime defaults."""
 import sys
 
 if __name__ == '__main__':
@@ -19,8 +19,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_state
-
-SUPPORTED_PROVIDERS = ('codex', 'antigravity', 'claude', 'grok', 'omp')
+from agent_args import SUPPORTED_PROVIDERS
 
 
 class LaunchError(Exception):

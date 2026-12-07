@@ -90,7 +90,9 @@ class StarterTests(unittest.TestCase):
                                                      description='', content='previous content', files=[])
                 client.list_agents.return_value = [] if method == "create_agent" else [{"name": "Leader", "id": "agent"}]
                 client.create_agent.return_value = {"id": "agent"}
-                client.get_agent.return_value = dict(id="agent", name="Leader", workspace_id="test-workspace", runtime_id="runtime", custom_args=[])
+                client.get_agent.return_value = dict(id="agent", name="Leader", workspace_id="test-workspace",
+                                                     runtime_id="runtime", custom_args=[],
+                                                     model="opus", thinking_level="high")
                 client.list_runtimes.return_value = [{"id": "runtime", "provider": "claude"}]
                 client.list_squads.return_value = [{"name": "test-squad", "id": "squad"}]
                 client.get_squad.return_value = dict(id='squad', workspace_id='test-workspace', name='test-squad',

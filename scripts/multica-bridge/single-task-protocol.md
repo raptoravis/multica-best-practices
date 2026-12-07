@@ -59,6 +59,10 @@ The bridge returns it publicly without waking the shared intake Agent. Keep the 
 
 The same authorized human may instead confirm scope/G4 directly on this private execution Issue. Reference that real member comment directly; it needs no source round trip. G4 must follow the actual verification/acceptance request here, and newer member input on either workspace invalidates the old acceptance. Human comments must directly express approval, not quote examples or a request for someone else to approve.
 
+- 明确选项回复按上下文识别：提问时用唯一编号列出互斥选项并明确允许回复编号；G0 选项写明获批的实施范围，G4 选项以「验收通过」起头并区分合入授权。授权成员回复 `1`、`选 1` 或编号加原选项摘录时，引用该真实回复与其之前最近一道固定 Leader 问题；G4 同时引用该问题为 `ready_ref`。不得凭裸编号、旧问题、条件回复或引用示例推断批准，也不重复索要已明确选择的同一确认。
+
+- Resolve explicit choices in context: present mutually exclusive options with unique numbers and explicitly allow numbered replies; state the approved implementation scope in G0 options, and start G4 options with "Acceptance approved" while distinguishing merge authorization. For an authorized member replying `1`, `option 1`, or a number plus an exact option excerpt, reference the actual reply and the latest preceding fixed-Leader question; use that question as `ready_ref` for G4. Never infer approval from context-free numbers, old questions, conditional replies or quoted examples, and do not request the same confirmation again after an explicit choice.
+
 ## Minimal final receipt / 最终最小门禁记录
 
 After G4 (auto-passed after `BRIDGE_VERIFIED: PASS`, or after human G4 when escalated), save string metadata `bridge_delivery` once using the CLI's supported metadata command. For internal execution it is JSON:

@@ -489,6 +489,83 @@ class SingleTaskTests(unittest.TestCase):
         for text in ('> G0_APPROVED: example', '```\nG0_APPROVED: example\n```', '请说“确认范围”', '不同意实施', '确认范围后才可实施', 'G0_APPROVED: PENDING'):
             self.assertFalse(scope_approved(text), text)
 
+    def test_explicit_option_replies_complete_private_and_forwarded_gates(self):
+        for private in (True, False):
+            with self.subTest(private=private):
+                self.setUp()
+                self.cycle()
+                self.intake_dispatch('development')
+                self.cycle()
+                g0_question = self.cli.add('BRIDGE_UPDATE: blocked\n请回复选项编号：\n'
+                                           '1. 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护\n'
+                                           '2. 暂停，等待日志', stamp='2026-12-06T10:00:10Z')
+                self.cycle()
+                g0 = self.cli.add('1 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护', MEMBER,
+                                  MIRROR if private else SOURCE, '2026-12-06T10:00:20Z', human=True)
+                self.cycle()
+                producer = self.cli.add('Actual evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+                verified = self.cli.add('BRIDGE_VERIFIED: PASS\nIndependent checks.', stamp='2026-12-06T10:02:00Z')
+                ready = self.cli.add('BRIDGE_UPDATE: question\n请任选一项回复：\n'
+                                     '1. **验收通过，同意合入** — 合入 PR。\n'
+                                     '2. **验收通过，由我自行合入** — 人工接管。', stamp='2026-12-06T10:03:00Z')
+                self.cli.now = '2026-12-06T10:04:00Z'
+                self.cycle()
+                g4 = self.cli.add('1', MEMBER, MIRROR if private else SOURCE, '2026-12-06T10:05:00Z', human=True)
+                self.cycle()
+                inbound = self.make().state['mappings'][SOURCE]['inbound']
+                receipt = dict(mode='internal', g0_ref=g0['id'] if private else inbound[g0['id']]['returned_id'],
+                               producer_ref=producer['id'], verified_ref=verified['id'], ready_ref=ready['id'],
+                               g4_ref=g4['id'] if private else inbound[g4['id']]['returned_id'])
+                task = self.cli.records[PRIVATE][0]
+                task['metadata']['bridge_delivery'] = json.dumps(receipt)
+                self.cli.add('BRIDGE_RESULT: Delivered.', stamp='2026-12-06T10:07:00Z')
+                task['status'] = 'done'
+                self.cycle()
+                self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_choice_parser_rejects_ambiguous_conditional_and_nonapproval_options(self):
+        from single_task import selected_approval
+        question = '请回复选项编号：\n1. **验收通过，同意合入**\n2. 暂不验收，继续修复'
+        for text in ('1', '选 1', '选择1', 'option 1', '1 验收通过，同意合入'):
+            self.assertTrue(selected_approval(text, question, 'g4'), text)
+        for text in ('确认', '0', '3', '1 或 2', '1，但还要修复', '> 1', '`1`', '"1"', '```\n1\n```', '2', '1\n暂不验收'):
+            self.assertFalse(selected_approval(text, question, 'g4'), text)
+        self.assertFalse(selected_approval('1', '1. 验收通过', 'g4'))
+        self.assertFalse(selected_approval('1', question + '\n1. 同意验收', 'g4'))
+
+    def test_choice_cannot_reuse_old_question_or_a_nonleader_question(self):
+        task, receipt = self.ready(private_g4=True)
+        rows = self.cli.issue_comments[MIRROR]
+        approval = next(x for x in rows if x['id'] == receipt['g4_ref'])
+        approval['content'] = '1'
+        options = 'BRIDGE_UPDATE: question\n请回复编号：\n1. 验收通过，同意合入\n2. 暂不验收'
+        ready = next(x for x in rows if x['id'] == receipt['ready_ref'])
+        ready['content'] = options
+        self.cli.add(options, PRODUCER, stamp='2026-12-06T10:04:30Z')
+        b = self.make()
+        e = b.state['mappings'][SOURCE]
+        self.assertTrue(b.choice_approved(approval, rows, [], e, DEV_LEADER, 'g4', ready=ready))
+        self.cli.add('BRIDGE_UPDATE: question\n请确认另一事项。', stamp='2026-12-06T10:04:40Z')
+        self.assertFalse(b.choice_approved(approval, rows, [], e, DEV_LEADER, 'g4', ready=ready))
+
+    def test_legacy_runtime_identity_preserves_journal_and_idempotency_keys(self):
+        from single_task import digest
+        self.cycle()
+        b = self.make()
+        legacy = digest({k: v for k, v in self.config.items()
+                         if k not in ('poll_seconds', 'timeout_seconds', 'cli_path')})
+        b.state['identity'] = legacy
+        b.save()
+        restored = self.make()
+        e = restored.state['mappings'][SOURCE]
+        self.assertEqual(restored.key(SOURCE, e, 'outbound', 'final'),
+                         digest([legacy, SOURCE, MIRROR, 'outbound', 'final']))
+        self.assertEqual(restored._binding(self.cli.records[TEAM][0], e['route'])['config_identity'], legacy)
+        self.assertEqual(json.loads(restored.state_path.read_text())['identity'], legacy)
+        self.config['runtime_id'] = str(bridge.uuid.UUID(int=9999))
+        with self.assertRaisesRegex(bridge.BridgeError, 'identity mismatch'):
+            self.make()
+
     def test_duplicate_managed_source_index_stops_existing_execution(self):
         self.cycle()
         duplicate = copy.deepcopy(self.cli.records[PRIVATE][0])

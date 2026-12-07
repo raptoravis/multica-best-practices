@@ -14,6 +14,65 @@ import setup_wizard
 
 
 class ForegroundAndHealthStatusTests(unittest.TestCase):
+    def test_failed_status_reports_process_state_before_error_without_write_warning(self):
+        for running, state, label in ((True, 'error', 'Bridge: running (unhealthy)'),
+                                       (False, 'error', 'Bridge: stopped (unhealthy)'),
+                                       (False, 'crashed', 'Bridge: stopped (crashed)')):
+            with self.subTest(running=running), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                runtime = root / '.cache/bridge.local.runtime'
+                runtime.mkdir(parents=True)
+                (runtime / 'process.lock').write_bytes(b'0')
+                (runtime / 'health.json').write_text(json.dumps({'status': state}), encoding='utf-8')
+                api = SimpleNamespace(is_running=mock.Mock(return_value=running))
+                out = io.StringIO()
+                with mock.patch.object(setup_wizard, 'run_child', side_effect=setup_wizard.ChildError('bridge status', 'command', 1)), \
+                     mock.patch.object(setup_wizard, 'safe_target'), \
+                     mock.patch.object(setup_wizard, 'load_bridge_module', return_value=api), \
+                     redirect_stdout(out), mock.patch('sys.stderr', out):
+                    code = setup_wizard.main(['--mode', 'status', '--output-lang', 'en'], root=root)
+                text = out.getvalue()
+                self.assertEqual(code, 1)
+                self.assertTrue(text.startswith(label), text)
+                self.assertLess(text.index(label), text.index('bridge status (exit 1)'))
+                self.assertIn('counts unavailable', text)
+                self.assertNotIn('Completed stages', text)
+                self.assertNotIn('write', text)
+                self.assertNotIn('Tasks: pending', text)
+
+    def test_failed_status_does_not_trust_stale_health_when_process_probe_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / '.cache/bridge.local.runtime'
+            runtime.mkdir(parents=True)
+            (runtime / 'process.lock').write_bytes(b'0')
+            (runtime / 'health.json').write_text('{"status":"ok"}', encoding='utf-8')
+            wizard = object.__new__(setup_wizard.Wizard)
+            wizard.root = root
+            wizard.console = setup_wizard.Console('en')
+            api = SimpleNamespace(is_running=mock.Mock(side_effect=OSError()))
+            out = io.StringIO()
+            with mock.patch.object(setup_wizard, 'load_bridge_module', return_value=api), \
+                 mock.patch.object(setup_wizard, 'safe_target'), redirect_stdout(out):
+                wizard.failed_bridge_status(root / '.cache/bridge.local.json')
+            api.is_running.assert_called_once_with(runtime)
+            self.assertTrue(out.getvalue().startswith('Bridge: unknown'))
+            self.assertNotIn('Health: ok', out.getvalue())
+
+    def test_failed_status_without_runtime_reports_stopped_without_creating_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wizard = object.__new__(setup_wizard.Wizard)
+            wizard.root = Path(tmp)
+            wizard.console = setup_wizard.Console('en')
+            api = SimpleNamespace(is_running=mock.Mock())
+            out = io.StringIO()
+            with mock.patch.object(setup_wizard, 'load_bridge_module', return_value=api), \
+                 mock.patch.object(setup_wizard, 'safe_target'), redirect_stdout(out):
+                wizard.failed_bridge_status(wizard.root / '.cache/bridge.local.json')
+            self.assertTrue(out.getvalue().startswith('Bridge: stopped'))
+            api.is_running.assert_not_called()
+            self.assertEqual(list(wizard.root.iterdir()), [])
+
     def test_foreground_argument_validation(self):
         parser = setup_wizard.parser(output_lang='en')
         # Valid combinations

@@ -63,7 +63,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 初始化完成且尚未关联团队工作区时，Agent 会主动询问是否要将团队区关联到当前个人执行区。选择“现在关联”后，Agent 会发现可用工作区并继续配置桥接；选择“暂不关联”即可结束，以后再继续。已有经核验的关联不会重复询问。这里指工作区之间的任务同步，不是产品仓库之间的关联；确认关联也不会自动启动服务或接入任务。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；已有非空自定义参数在 runtime 不变时逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止；已配置单任务桥接时，先用 `--mode stop` 停止桥接，再用 `--mode run --bridge --provider <provider>` 即可原地切换个人区小队、`PrivateIntake` 与共享区 `<用户名>接单Agent` 的 runtime（保留既有 Agent 身份与映射，不归档重建活动接单 Agent）；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+`--provider` 支持 `codex`、`antigravity`、`claude`、`grok` 和 `omp`。建队按角色设置默认模型和推理强度，并回读确认。已配置单任务桥接时，先运行 `--mode stop`，再运行 `--mode run --bridge --provider <provider>`，即可原地切换小队和两个接单 Agent，保留已有 ID 与任务映射。完整配置见[模型与推理强度](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 初始化成功不代表模型已执行真实业务任务。实际开发前由你确认 **G0 范围**，独立验证和评审后再做 **G4 交付验收**。后台服务和任务接入按需明确请求，初始化默认不会替你启动。
 
@@ -94,7 +94,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 ## 设置完成后，日常还要运行什么
 
-不用每天重新运行设置。**独立工作区**通常不需终端命令：保持选定 runtime 已授权、在线，在同一工作区创建并分配 Issue 即可。**关联工作区**保持个人区 runtime 在线；桥接停止时运行 `python multica-setup.py --mode start --start-bridge`（默认后台运行并在连续失败或异常退出时发系统桌面通知；加 `--foreground` 可在前台持续查看心跳与错误），每条新团队任务运行 `python multica-setup.py --mode opt-in --issue APP-123`，用 `--mode status` 查看运行态、最近心跳与错误、用 `--mode stop` 暂停桥接。
+不用每天重新运行设置。**独立工作区**通常不需终端命令：保持选定 runtime 已授权、在线，在同一工作区创建并分配 Issue 即可。**关联工作区**保持个人区 runtime 在线；桥接停止时运行 `python multica-setup.py --mode start --start-bridge`（默认后台运行并在连续失败或异常退出时发系统桌面通知；加 `--foreground` 可在前台持续查看心跳与错误），每条新团队任务运行 `python multica-setup.py --mode opt-in --issue APP-123`，用 `--mode status` 查看运行态、最近心跳与错误、用 `--mode stop` 暂停桥接。状态查询失败时也先报告独立核实的进程运行态与可用健康信息，再报告查询错误；无法核实时显示「状态未知」，不把旧心跳当作仍在运行的证明。
 
 以上命令在模板库根目录执行，`APP-123` 替换为真实任务 key / UUID。已运行的桥接不用每条任务重复启动，电脑重启后按需恢复。只有另启原生 CLI daemon 才需要对应 profile 原生登录；已有 Desktop / daemon runtime 时直接复用。检查 / 更新命令和可复制清单见 [QUICK-START 日常使用](./QUICK-START.md#设置完成后日常怎么用)，Agent 在设置结束时也应交付这份说明，不自动执行。
 

@@ -1,5 +1,6 @@
 """Configure the single-task bridge with private mirror intake; no child tasks."""
 import uuid
+from agent_args import model_settings
 import intake_agent
 import mirror_intake_skill
 import private_intake
@@ -77,6 +78,7 @@ def configure(args, path, api):
                         raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
                     value['intake_agent_id'] = existing_record['id']
                     record = existing_record
+        plan['model'] = api.intake_model(record or {}, plan['runtime_id'], plan['provider'], 'bridge-intake')
     if project:
         item = cli.call(private, ['project', 'get', project])
         if item.get('id') != project or item.get('workspace_id') != private or item.get('archived_at'):
@@ -87,12 +89,19 @@ def configure(args, path, api):
             raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
     if args.setup_mode == 'dry-run':
         print('Dry-run: single mirror Issue per shared source; non-external uses private intake + multica-create-issue, external bypasses to Squad. No writes.')
+        for selected in (private_plan, plan):
+            if selected:
+                model, effort = selected['model']
+                print(f"[DRY-RUN] model {selected['name']}: {model or '(runtime default)'}"
+                      + (f" (effort={effort})" if effort else ""))
         return
     if current and api.is_running(api.runtime_path(path)):
-        if (current == value and (not plan or (record and record['instructions'] == expected))
+        if (current == value and (not plan or (record and record['instructions'] == expected
+                                               and model_settings(record) == plan['model']))
                 and private_plan['existing']
                 and private_plan['existing'].get('instructions') == private_plan['instructions']
                 and api.arguments(private_plan['existing'].get('custom_args')) == private_plan['desired_args']
+                and model_settings(private_plan['existing']) == private_plan['model']
                 and mirror_intake_skill.matches(cli, private, args.language, value['private_intake_agent_id'], api)):
             print('Single-task configuration verified and reused; running bridge unchanged.')
             return
@@ -100,12 +109,16 @@ def configure(args, path, api):
     with api.Lock(api.runtime_path(path) / 'process.lock'):
         if path.exists() and api.config_load(path) != current:
             raise api.BridgeError('Concurrent bridge configuration change.')
-        private_intake.provision(cli, value, private_plan, api)
+        verified_agents = [private_intake.provision(cli, value, private_plan, api)]
         if plan:
-            intake_agent.provision(cli, value, plan, api)
+            verified_agents.append(intake_agent.provision(cli, value, plan, api))
         value = api.config_validate(value)
         if current and api.identity(value) != api.identity(current):
             raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
         if not path.exists() or api.read_json(path) != value:
             api.atomic_json(path, value)
+    for agent in verified_agents:
+        model, effort = model_settings(agent)
+        print(f"[VERIFIED] model {agent['name']}: {model or '(runtime default)'}"
+              + (f" (effort={effort})" if effort else ""))
     print('Single-task bridge configured; private mirror intake and multica-create-issue provisioned without child tasks.')

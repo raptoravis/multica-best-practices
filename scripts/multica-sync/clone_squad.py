@@ -30,7 +30,8 @@ from dataclasses import dataclass, field
 from bootstrap_squad import as_list, resolve_runtime, roles_match
 from multica_client import MulticaClient, MulticaError, utf8_stdio
 from sync_skills import index_skills_by_name
-from agent_args import arguments, default_args_for_provider, read_agent, runtime_index, runtime_provider, verify_or_fill
+from agent_args import (MODEL_FIELDS, arguments, default_args_for_provider, default_model, model_settings,
+                        read_agent, runtime_index, runtime_provider, verify_or_fill)
 
 
 @dataclass
@@ -239,7 +240,10 @@ def ensure_target_agents(
             "visibility": "workspace",
             "skill_ids": desired_skill_ids,
         }
-        desired_args = default_args_for_provider(runtime_provider(runtimes, runtime_id, workspace))
+        provider = runtime_provider(runtimes, runtime_id, workspace)
+        desired_args = default_args_for_provider(provider)
+        settings = default_model(provider, agent.role)
+        body.update({key: value for key, value in zip(MODEL_FIELDS, settings) if value})
         if desired_args:
             body['custom_args'] = desired_args
         if dry_run:
@@ -258,9 +262,10 @@ def ensure_target_agents(
             if not agent_id:
                 raise MulticaError('Agent creation returned no id; rediscover before retrying.')
             snapshot = read_agent(client, workspace, agent_id, agent.name, runtime_id)
-            if arguments(snapshot['custom_args']) not in ([], desired_args):
-                raise MulticaError('Created Agent custom_args differ; current arguments preserved.')
-            verify_or_fill(client, workspace, snapshot, desired_args)
+            if (arguments(snapshot['custom_args']) not in ([], desired_args)
+                    or model_settings(snapshot) != settings):
+                raise MulticaError('Created Agent custom_args or model read-back verification failed.')
+            verify_or_fill(client, workspace, snapshot, desired_args, model=settings)
             print(f"[CREATE] agent {agent.name} ({agent_id or '?'})")
             if agent_id:
                 resolved[agent.name] = agent_id

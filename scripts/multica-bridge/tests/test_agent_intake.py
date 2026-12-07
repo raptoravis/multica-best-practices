@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_LEADER, FIX_SQUAD, PRIVATE_INTAKE, PRIVATE_SKILL, PRODUCER, RUNTIME
 from test_bridge import bridge, TEAM, PRIVATE, MEMBER, SOURCE, AGENT, SQUAD
+from agent_args import model_settings
 import intake_agent
 import single_setup
 
@@ -25,6 +26,8 @@ class IntakeCLI(SingleCLI):
         self.lose_intake = False
 
     def call(self, workspace, args, body=None, raw=False):
+        settings = {flag[2:].replace('-', '_'): args[args.index(flag) + 1]
+                    for flag in ('--model', '--thinking-level') if flag in args}
         if workspace == TEAM and args[:2] == ['runtime', 'list']:
             return copy.deepcopy(getattr(self, 'shared_runtimes', [self.shared_runtime]))
         if workspace == TEAM and args[:2] == ['agent', 'list']:
@@ -42,6 +45,7 @@ class IntakeCLI(SingleCLI):
                           owner_id=MEMBER, runtime_id=args[args.index('--runtime-id') + 1],
                           instructions=args[args.index('--instructions') + 1], permission_mode='public_to',
                           invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[])
+            record.update(settings)
             self.shared_agents.append(record)
             if self.lose_intake:
                 self.lose_intake = False
@@ -61,6 +65,7 @@ class IntakeCLI(SingleCLI):
                 actor['name'] = args[args.index('--name') + 1]
             if '--runtime-id' in args:
                 actor['runtime_id'] = args[args.index('--runtime-id') + 1]
+            actor.update(settings)
             return copy.deepcopy(actor)
         if workspace == PRIVATE and args[:2] == ['agent', 'create']:
             self.calls.append((workspace, args, body))
@@ -68,6 +73,7 @@ class IntakeCLI(SingleCLI):
                           runtime_id=args[args.index('--runtime-id') + 1],
                           instructions=args[args.index('--instructions') + 1],
                           permission_mode='private', custom_args=json.loads(args[args.index('--custom-args') + 1]))
+            record.update(settings)
             self.agents.append(record)
             return copy.deepcopy(record)
         if workspace == PRIVATE and args[:2] == ['agent', 'update']:
@@ -79,6 +85,7 @@ class IntakeCLI(SingleCLI):
                 actor['runtime_id'] = args[args.index('--runtime-id') + 1]
             if '--custom-args' in args:
                 actor['custom_args'] = json.loads(args[args.index('--custom-args') + 1])
+            actor.update(settings)
             return copy.deepcopy(actor)
         if workspace == PRIVATE and args[:2] == ['skill', 'create']:
             self.calls.append((workspace, args, body))
@@ -119,7 +126,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.cli.private_skills = {}
         self.cli.agent_skills = {}
         self.patch_cli = patch.object(bridge, 'CLI', return_value=self.cli)
-        self.patch_cli.start()
+        self.mock_cli = self.patch_cli.start()
         self.addCleanup(self.patch_cli.stop)
         self.args = SimpleNamespace(
             team_workspace=TEAM, private_workspace=PRIVATE, member=None,
@@ -143,6 +150,9 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(value['intake_runtime_id'], SHARED_RUNTIME)
         self.assertEqual(value['private_intake_agent_id'], PRIVATE_INTAKE)
         self.assertEqual(self.cli.shared_agents[0]['name'], 'raptoravis接单Agent')
+        self.assertEqual(model_settings(self.cli.shared_agents[0]), ('gpt-6-luna', 'low'))
+        private = next(agent for agent in self.cli.agents if agent['id'] == PRIVATE_INTAKE)
+        self.assertEqual(model_settings(private), ('gpt-6.2-sol', 'medium'))
         original = self.path.read_bytes()
         timestamp = self.path.stat().st_mtime_ns
         writes = list(self.writes())
@@ -160,6 +170,67 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.run_setup()
         self.assertEqual(len(self.cli.shared_agents), 1)
         self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], INTAKE)
+
+    def test_all_providers_configure_both_intake_agents_and_repair_stale_defaults(self):
+        expected = {
+            'codex': (('gpt-6.2-sol', 'medium'), ('gpt-6-luna', 'low')),
+            'antigravity': (('gemini-4-carbon-medium', ''), ('gemini-4-hydrogen-low', '')),
+            'claude': (('sonnet', 'medium'), ('haiku', 'low')),
+            'grok': (('grok-4.6', 'medium'), ('grok-4.6', 'low')),
+            'omp': (('openai-codex/gpt-5.4', 'medium'), ('openai-codex/gpt-5-mini', 'low')),
+        }
+        for provider, (private_settings, shared_settings) in expected.items():
+            with self.subTest(provider=provider):
+                self.cli = IntakeCLI()
+                self.cli.agents = [agent for agent in self.cli.agents if agent['id'] != PRIVATE_INTAKE]
+                self.cli.private_skills = {}
+                self.cli.agent_skills = {}
+                self.cli.runtimes[0]['provider'] = provider
+                self.cli.shared_runtime['provider'] = provider
+                self.mock_cli.return_value = self.cli
+                self.path = Path(self.temp.name) / (provider + '.json')
+                self.run_setup()
+                private = next(agent for agent in self.cli.agents if agent['id'] == PRIVATE_INTAKE)
+                shared = self.cli.shared_agents[0]
+                self.assertEqual(model_settings(private), private_settings)
+                self.assertEqual(model_settings(shared), shared_settings)
+                self.assertEqual(shared['custom_args'], [])
+                self.assertEqual(private['custom_args'], bridge.CODEX_ARGS if provider == 'codex' else [])
+                saved = self.path.read_bytes()
+                # A runtime-only migration can leave the previous provider's managed models.
+                previous = expected['claude' if provider == 'codex' else 'codex']
+                for agent, settings in zip((private, shared), previous):
+                    agent['model'], agent['thinking_level'] = settings
+                self.args.setup_mode = 'dry-run'
+                before = list(self.writes())
+                self.run_setup()
+                self.assertEqual(self.writes(), before)
+                self.args.setup_mode = 'run'
+                self.run_setup()
+                self.assertEqual(model_settings(private), private_settings)
+                self.assertEqual(model_settings(shared), shared_settings)
+                self.assertEqual(self.path.read_bytes(), saved)
+                for agent in (private, shared):
+                    agent['model'] = ''
+                    agent['thinking_level'] = ''
+                self.run_setup()
+                self.assertEqual(model_settings(private), private_settings)
+                self.assertEqual(model_settings(shared), shared_settings)
+                before = list(self.writes())
+                self.run_setup()
+                self.assertEqual(self.writes(), before)
+
+    def test_same_runtime_preserves_manual_intake_models(self):
+        self.run_setup()
+        private = next(agent for agent in self.cli.agents if agent['id'] == PRIVATE_INTAKE)
+        shared = self.cli.shared_agents[0]
+        for agent in (private, shared):
+            agent['model'], agent['thinking_level'] = 'custom-model', 'high'
+        before = list(self.writes())
+        self.run_setup()
+        self.assertEqual(self.writes(), before)
+        self.assertEqual(model_settings(private), ('custom-model', 'high'))
+        self.assertEqual(model_settings(shared), ('custom-model', 'high'))
 
     def test_opt_out_flag_preserves_member_mode(self):
         self.args.agent_intake = False
@@ -277,10 +348,12 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(after['private_intake_agent_id'], PRIVATE_INTAKE)
         self.assertEqual(len(self.cli.shared_agents), 1)
         self.assertEqual(self.cli.shared_agents[0]['runtime_id'], alt_shared_rt)
+        self.assertEqual(model_settings(self.cli.shared_agents[0]), ('gemini-4-hydrogen-low', ''))
         self.assertFalse(self.cli.shared_agents[0].get('archived_at'))
         priv = next(x for x in self.cli.agents if x['id'] == PRIVATE_INTAKE)
         self.assertEqual(priv['runtime_id'], alt_private_rt)
         self.assertEqual(priv['custom_args'], [])
+        self.assertEqual(model_settings(priv), ('gemini-4-carbon-medium', ''))
         self.assertFalse(any(x[1][:2] == ['agent', 'archive'] for x in self.writes()))
 
         # Switching back to Codex restores managed CODEX_ARGS on PrivateIntake in-place.
@@ -292,8 +365,10 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(restored['runtime_id'], RUNTIME)
         self.assertEqual(restored['intake_runtime_id'], SHARED_RUNTIME)
         self.assertEqual(self.cli.shared_agents[0]['runtime_id'], SHARED_RUNTIME)
+        self.assertEqual(model_settings(self.cli.shared_agents[0]), ('gpt-6-luna', 'low'))
         self.assertEqual(priv['runtime_id'], RUNTIME)
         self.assertEqual(priv['custom_args'], bridge.CODEX_ARGS)
+        self.assertEqual(model_settings(priv), ('gpt-6.2-sol', 'medium'))
 
     def test_partial_runtime_switch_validates_only_old_or_target_runtimes(self):
         self.run_setup()

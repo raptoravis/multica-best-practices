@@ -1,6 +1,7 @@
 """Owned private-workspace mirror-intake Agent provisioning and validation."""
 import json
 from pathlib import Path
+from agent_args import model_cli_args, model_settings
 import mirror_intake_skill
 
 MARKER = 'MULTICA_PRIVATE_INTAKE'
@@ -59,13 +60,15 @@ def prepare(cli, config, runtime_record, language, name, agent_selector, api,
         if matches:
             selected = _details(cli, private, api.uid(matches[0].get('id')), api)
     desired_args = list(api.CODEX_ARGS) if runtime_record.get('provider') == 'codex' else []
+    provider = runtime_record.get('provider')
     allowed_runtimes = [current_runtime_id] if current_runtime_id else None
     if selected:
         _validate_owned(selected, runtime_id, desired_args, api,
                         allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
     instructions = template_instructions(language, api)
     mirror_intake_skill.provision(cli, private, language, api, dry_run=True)
-    return dict(name=name, runtime_id=runtime_id, desired_args=desired_args,
+    return dict(name=name, runtime_id=runtime_id, desired_args=desired_args, provider=provider,
+                model=api.intake_model(selected or {}, runtime_id, provider, 'bridge-private-intake'),
                 instructions=instructions, existing=selected, language=language,
                 current_runtime_id=current_runtime_id, allow_any_runtime=allow_any_runtime)
 
@@ -90,37 +93,39 @@ def provision(cli, config, plan, api):
             _validate_owned(selected, runtime_id, desired_args, api,
                             allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
     skill_id = mirror_intake_skill.provision(cli, private, plan['language'], api)
+    settings = plan['model']
     if not selected:
         created = cli.call(private, ['agent', 'create', '--name', plan['name'], '--runtime-id', runtime_id,
                                      '--instructions', instructions, '--permission-mode', 'private',
-                                     '--custom-args', json.dumps(desired_args)])
+                                     '--custom-args', json.dumps(desired_args)] + model_cli_args(settings))
         if not isinstance(created, dict):
             raise api.BridgeError('Invalid private mirror-intake creation response; rediscover before saving config.')
         agent_id = api.uid(created.get('id'))
         selected = _details(cli, private, agent_id, api)
         if (selected.get('name') != plan['name'] or selected.get('instructions') != instructions
                 or selected.get('runtime_id') != runtime_id or selected.get('permission_mode') != 'private'
-                or selected.get('custom_args') not in (None, [], desired_args)):
+                or selected.get('custom_args') not in (None, [], desired_args)
+                or model_settings(selected) != settings):
             raise api.BridgeError('Created private mirror-intake Agent does not match the owned template; no config saved.')
     selected = _details(cli, private, api.uid(selected['id']), api)
     _validate_owned(selected, runtime_id, desired_args, api,
                     allowed_runtimes=allowed_runtimes, allow_any_runtime=allow_any_runtime)
+    settings = api.intake_model(selected, runtime_id, plan['provider'], 'bridge-private-intake')
     update_argv = ['agent', 'update', selected['id']]
     if api.uid(selected.get('runtime_id')) != runtime_id:
         update_argv += ['--runtime-id', runtime_id]
     if api.arguments(selected.get('custom_args')) != desired_args:
         update_argv += ['--custom-args', json.dumps(desired_args)]
+    if selected.get('instructions') != instructions:
+        update_argv += ['--instructions', instructions]
+    update_argv += model_cli_args(settings, model_settings(selected))
     if len(update_argv) > 3:
         cli.call(private, update_argv)
         selected = _details(cli, private, selected['id'], api)
         _validate_owned(selected, runtime_id, desired_args, api)
-    if api.uid(selected.get('runtime_id')) != runtime_id or api.arguments(selected.get('custom_args')) != desired_args:
-        raise api.BridgeError('Private mirror-intake runtime/custom_args read-back failed; no bridge config saved.')
-    if selected.get('instructions') != instructions:
-        cli.call(private, ['agent', 'update', selected['id'], '--instructions', instructions])
-        selected = _details(cli, private, selected['id'], api)
-        if selected.get('instructions') != instructions:
-            raise api.BridgeError('Owned private mirror-intake Instructions update failed read-back; no config saved.')
+    if (api.uid(selected.get('runtime_id')) != runtime_id or api.arguments(selected.get('custom_args')) != desired_args
+            or model_settings(selected) != settings or selected.get('instructions') != instructions):
+        raise api.BridgeError('Private mirror-intake settings read-back failed; no bridge config saved.')
     mirror_intake_skill.bind(cli, private, selected['id'], skill_id, api)
     from setup_cleanup import recover_owned_agent
     recover_owned_agent(selected, private)

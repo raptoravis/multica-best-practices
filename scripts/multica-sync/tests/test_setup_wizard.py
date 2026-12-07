@@ -133,8 +133,11 @@ if args[:3] == ['project','resource','add']:
     state.setdefault('project_resources',[]).append(value); save(); output(value); sys.exit(0)
 if args[:2] == ['agent','get']:
     output(next(x for x in state.get('agents',[])+state.get('intake_agents',[]) if x['id']==args[2])); sys.exit(0)
+agent_settings = {flag[2:].replace('-', '_'): args[args.index(flag)+1]
+                  for flag in ('--model', '--thinking-level', '--runtime-id') if flag in args}
 if args[:2] == ['agent','update']:
     record=next(x for x in state.get('agents',[])+state.get('intake_agents',[]) if x['id']==args[2])
+    record.update(agent_settings)
     if '--custom-args' in args: record['custom_args']=json.loads(args[args.index('--custom-args')+1])
     if '--instructions' in args: record['instructions']=args[args.index('--instructions')+1]
     save(); output(record); sys.exit(0)
@@ -160,14 +163,17 @@ if args[:2] == ['agent','create']:
             name=args[args.index('--name')+1],runtime_id=args[args.index('--runtime-id')+1],owner_id=member,
             permission_mode='public_to',invocation_targets=[dict(target_type='workspace',target_id=team)],
             custom_args=[],instructions=args[args.index('--instructions')+1])
+        value.update(agent_settings)
         state.setdefault('intake_agents',[]).append(value)
         if state.pop('lose_intake_once',False): save(); sys.exit(7)
         save(); output(value); sys.exit(0)
     if state.get('failure') == 'interface':
         print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> interface failure',file=sys.stderr); sys.exit(7)
     text = args[args.index('--instructions')+1]
-    state.setdefault('agents',[]).append(dict(id=interface,name=args[args.index('--name')+1],
-       workspace_id=private,runtime_id=runtime,permission_mode='private',custom_args=json.loads(args[args.index('--custom-args')+1]) if '--custom-args' in args else [],instructions=text))
+    value=dict(id=interface,name=args[args.index('--name')+1], workspace_id=private,
+       permission_mode='private',custom_args=json.loads(args[args.index('--custom-args')+1]) if '--custom-args' in args else [],instructions=text)
+    value.update(agent_settings)
+    state.setdefault('agents',[]).append(value)
     save(); output(dict(id=interface)); sys.exit(0)
 if args[:2] == ['issue','get']:
     state['reads'] = state.get('reads',0)+1
@@ -1030,6 +1036,8 @@ class NativeSetupTests(unittest.TestCase):
         intake = next(x for x in self.state['agents'] if x['name'] == 'PrivateIntake')
         self.assertEqual(intake['runtime_id'], RUNTIME)
         self.assertEqual(intake['custom_args'], [])
+        self.assertEqual(intake['model'], 'gemini-4-carbon-medium')
+        self.assertEqual(self.state['intake_agents'][0]['model'], 'gemini-4-hydrogen-low')
         cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
         self.assertEqual(cache['provider'], 'antigravity')
         self.assertEqual(cache['runtime_id'], RUNTIME)

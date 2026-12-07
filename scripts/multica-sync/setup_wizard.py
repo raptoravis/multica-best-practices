@@ -132,6 +132,10 @@ class ChildError(SetupError):
         }
         operation = self.operation if console.language == 'en' else OPERATION_NAMES.get(self.operation, '原生 CLI 操作')
         code = (' (exit %d)' % self.code) if self.code is not None else ''
+        if self.operation == 'bridge status' and self.category == 'command':
+            return operation + code + ': ' + console.text(
+                '任务状态查询失败；原始输出已隐藏。请检查本地桥接配置和运行记录。',
+                'Task status query failed; raw output suppressed. Check local bridge configuration and journal.')
         return operation + code + ': ' + console.text(*categories[self.category])
 
 
@@ -630,8 +634,17 @@ class Wizard:
 
     def show_bridge_status(self, status, health):
         ui = self.console
-        ui.say('桥接: ' + ('运行中' if status['running'] else '已停止'),
-               'Bridge: ' + ('running' if status['running'] else 'stopped'))
+        running = status.get('running')
+        abnormal = health and health.get('status') in ('error', 'crashed')
+        if running is None:
+            ui.say('桥接: 状态未知（无法确认进程是否运行）', 'Bridge: unknown (process state unavailable)')
+        elif running:
+            ui.say('桥接: 运行中' + ('（异常）' if abnormal else ''),
+                   'Bridge: running' + (' (unhealthy)' if abnormal else ''))
+        else:
+            crashed = health and health.get('status') == 'crashed'
+            ui.say('桥接: 已停止' + ('（异常退出）' if crashed else '（异常）' if abnormal else ''),
+                   'Bridge: stopped' + (' (crashed)' if crashed else ' (unhealthy)' if abnormal else ''))
         if isinstance(status.get('pending'), int) and isinstance(status.get('synced'), int):
             ui.say('任务计数: 待处理 %d / 已同步 %d' % (status['pending'], status['synced']),
                    'Tasks: pending %d / synced %d' % (status['pending'], status['synced']))
@@ -649,6 +662,24 @@ class Wizard:
         last_error = health.get('last_error')
         if isinstance(last_error, str) and last_error.strip():
             ui.say('最近错误: ' + last_error.strip(), 'Last error: ' + last_error.strip())
+
+    def failed_bridge_status(self, path):
+        # Process locking is independent of configuration and task-journal validity.
+        # Never infer liveness from an old health snapshot or a PID file.
+        running, health = None, None
+        try:
+            if path is not None:
+                safe_target(path, self.root)
+                runtime = path.with_suffix('.runtime')
+                safe_target(runtime / 'process.lock', self.root)
+                api = load_bridge_module(self.root)
+                running = api.is_running(runtime) if (runtime / 'process.lock').exists() else False
+                health = self.bridge_health(path)
+        except (OSError, SetupError, local_state.LocalStateError):
+            pass
+        self.show_bridge_status({'running': running}, health)
+        self.console.say('任务状态: 查询失败，计数不可用。', 'Tasks: query failed; counts unavailable.')
+        sys.stdout.flush()
 
     def services(self, daemon=False, bridge=False, foreground=False):
         # Check local state before any connection settings or native CLI call.
@@ -717,8 +748,13 @@ class Wizard:
         # status/stop intentionally do not read config.local.json or setup.local.json.
         if args.mode in ('status', 'stop'):
             if args.mode == 'status':
-                path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
-                status = self.bridge_status()
+                path = None
+                try:
+                    path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
+                    status = self.bridge_status()
+                except (SetupError, local_state.LocalStateError):
+                    self.failed_bridge_status(path)
+                    raise
                 self.show_bridge_status(status, self.bridge_health(path))
             else:
                 path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
@@ -1400,7 +1436,12 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--api-url', metavar='URL', help=t('默认顺序：--api-url -> MULTICA_API_URL -> config.local.json base_url -> 入口回退：', 'Fallback: --api-url -> MULTICA_API_URL -> config.local.json base_url -> entry fallback: ') + (default_api_url or t('未设置，须显式提供。', 'unset; must be supplied.')) + t(' 仅接受无用户凭据、query 或 fragment 的 http(s) URL。', ' Only http(s) URLs without userinfo, query or fragment.'))
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
     result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('开发队默认缓存 -> software-development；reviewed 增加独立 Reviewer。始终同时安装 bug-fix 修复队。', 'Development Squad: cache -> software-development; reviewed adds dedicated Reviewers. Always installs the bug-fix Squad too.'))
-    result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t('按 provider（codex / antigravity / claude / grok / omp）筛选或校验 runtime；建队为新建 / 空参数 Codex Agent 写入默认 custom_args，其他 provider（antigravity / claude / grok / omp）默认保持空 custom_args，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并回读，保留非受管自定义参数，不遍历无关 Agent。', 'Filter or verify the runtime by provider (codex / antigravity / claude / grok / omp). Bootstrap sets and reads back target Codex custom_args, keeps default custom_args empty for other providers (antigravity / claude / grok / omp), switches existing target Agents to the selected runtime while clearing managed Codex defaults, preserves nonempty unmanaged arguments and never sweeps unrelated Agents.'))
+    result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t(
+        '按 provider（codex / antigravity / claude / grok / omp）筛选或校验 runtime。初始化按 Agent 角色设置模型和推理强度并回读。'
+        '仅切换目标 Agent，保留非受管自定义参数。跨 provider 遇到手工模型或参数时停止。',
+        'Filter or verify the runtime by provider (codex / antigravity / claude / grok / omp). Setup sets and reads back '
+        'role-specific models and effort, preserves nonempty unmanaged arguments, switches existing target Agents '
+        'when requested, and never sweeps unrelated Agents. Provider switches stop on manual models or unmanaged arguments.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
     group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))
@@ -1537,6 +1578,8 @@ def main(argv=None, root=ROOT, default_api_url=None):
         return 2
     except ChildError as error:
         ui.print(error.diagnostic(ui), file=sys.stderr)
+        if wizard and wizard.args.mode == 'status':
+            return 1
         if wizard and wizard.env.get('MULTICA_API_URL'):
             origin = urlsplit(wizard.env['MULTICA_API_URL'])
             ui.print(ui.text('API 来源: ', 'API origin: ') + origin.scheme + '://' + origin.netloc, file=sys.stderr)
@@ -1545,6 +1588,8 @@ def main(argv=None, root=ROOT, default_api_url=None):
                    'Only initial workspace discovery can replace the Token in a terminal. Check account permissions and run --mode auth locally, then return to your coding agent to revalidate identities and selections.', file=sys.stderr)
     except (SetupError, project_context.SetupError, local_state.LocalStateError) as error:
         ui.print('setup: ' + ui.error(str(error)), file=sys.stderr)
+        if wizard and wizard.args.mode == 'status':
+            return 1
     except Exception:
         ui.say('setup: 本地或远程数据、I/O 无效；原始信息已隐藏，原有数据已保留。',
                'setup: Invalid local/remote data or I/O failure; raw details suppressed; existing data preserved.', file=sys.stderr)

@@ -21,7 +21,7 @@ BOOTSTRAP_DIR = Path(__file__).resolve().parent.parent / "multica-sync"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(BOOTSTRAP_DIR))
 from starter_names import STARTER_NAMES, squad_name
-from agent_args import CODEX_ARGS, arguments
+from agent_args import CODEX_ARGS, ROLE_MODELS, arguments, default_model, model_settings, target_model
 from multica_client import MulticaError
 import local_state
 ACTIVE = {"todo", "in_progress"}
@@ -29,6 +29,18 @@ ACTIVE = {"todo", "in_progress"}
 
 class BridgeError(Exception):
     """An error safe to show without CLI output or task contents."""
+
+
+def intake_model(agent, runtime_id, provider, role):
+    current = model_settings(agent)
+    previous_defaults = {default_model(previous, role) for previous in ROLE_MODELS}
+    stale_default = current in previous_defaults and current != default_model(provider, role)
+    try:
+        return target_model(agent, provider, role,
+                            switching_provider=bool(agent) and (
+                                agent.get('runtime_id') != runtime_id or stale_default))
+    except MulticaError as exc:
+        raise BridgeError(str(exc)) from None
 
 
 def uid(value):

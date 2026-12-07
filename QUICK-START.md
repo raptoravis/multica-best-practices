@@ -234,7 +234,21 @@ python multica-setup.py --mode start --start-bridge
 
 初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」；初始化不代签。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置单任务桥接时，先用 `--mode stop` 停止桥接，再用 `--mode run --bridge --provider <provider>` 即可原地切换个人区小队、`PrivateIntake` 与共享区 `<用户名>接单Agent` 的 runtime（保留既有 Agent 身份与映射，不归档重建活动接单 Agent）；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+`--provider` 按 `codex`、`antigravity`、`claude`、`grok` 或 `omp` 筛选或核对 runtime。`dry-run` 预览角色默认模型和推理强度，`run` 写入并回读核对。
+
+| Provider | Leader / Architect / 各类 Reviewer | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | 共享接单 Agent |
+| --- | --- | --- | --- | --- |
+| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
+| `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
+| `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
+| `omp` | `openai-codex/gpt-5.5` · high | `openai-codex/gpt-5.4` · high | `openai-codex/gpt-5.4` · medium | `openai-codex/gpt-5-mini` · low |
+
+Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端，运行账号需要相应模型权限。
+
+启用桥接时，设置 Provider 会同时配置共享 `<用户名>接单Agent` 的轻量模型与 `PrivateIntake` 的中档模型，并回读核对。重跑会补齐缺省值，以及 runtime 已切换后遗留的旧 Provider 受管模型。
+
+已配置单任务桥接时，先运行 `--mode stop`，再运行 `--mode run --bridge --provider <provider>`，即可保留已有 ID 和任务映射并原地切换小队、`PrivateIntake` 与共享 `<用户名>接单Agent`。详见[默认值与手工配置的处理规则](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
 
@@ -352,7 +366,7 @@ python multica-setup.py --cleanup --cleancache --mode run --yes
 | daemon 启动提示 `not logged in` | API Token 验证与原生 daemon 登录是两项前提；在对应 CLI profile / API 服务完成原生登录后再启动。已有可用目标 runtime 时可仅用 `--mode start --start-bridge` 启动桥接 |
 | 找不到 runtime，或没有对应 Codex / Antigravity runtime | 在 Desktop / daemon 准备已授权且目标区可见的 runtime，再用统一入口 `--runtime` 指定准确名称或 ID，或传 `--provider codex` / `--provider antigravity` 按 provider 筛选；`--provider` 不安装或授权 runtime |
 | 需要更换执行工作区 | 用统一入口 `--mode run --workspace '<workspace-slug>'` 明确选择；已有桥接路线不自动改派，需先核对原映射 |
-| `Agent custom_args read-back verification failed` | 保留原 Agent 与现有参数，核对 API 实际返回后重跑；不会自动覆盖非空自定义参数或重复建人 |
+| `read-back verification failed` | 核对 API 返回的 Agent 身份、runtime、模型、推理强度和自定义参数，再重跑设置 |
 | 缺少桥接路线、同名接口不受管 | 首次桥接使用统一入口 `--mode run --bridge` 自动补齐两队；同名接口冲突按桥接指南选择独立接口，不覆盖无关 Agent |
 | 提示已有不同路由配置 | 用统一入口 `--mode stop` 停止旧桥接并核对映射；需要独立 `--config` 时按桥接指南操作，保留原状态 |
 | 后台运行但不接单 / 不回传 | 核对本人指派、标签、状态、daemon 监视区、必需技能绑定及门禁；按桥接指南检查已脱敏的本地日志 |

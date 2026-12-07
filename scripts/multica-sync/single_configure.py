@@ -1,4 +1,7 @@
 """Refresh only the single-task bridge; no compatibility migration or product setup."""
+from agent_args import model_settings
+
+
 def run(w):
     import setup_wizard as sw
     api,c=w.bridge_config(required=True)
@@ -36,6 +39,8 @@ def run(w):
         desired_args=list(api.CODEX_ARGS) if runtime_record.get('provider')=='codex' else []
         same=(private_actor.get('instructions')==private_intake.template_instructions(language,api)
               and api.arguments(private_actor.get('custom_args'))==desired_args
+              and model_settings(private_actor)==api.intake_model(
+                  private_actor,c['runtime_id'],runtime_record.get('provider'),'bridge-private-intake')
               and mirror_intake_skill.matches(cli,c['private_workspace_id'],language,c['private_intake_agent_id'],api))
     if enabled and same:
         actor=cli.call(c['team_workspace_id'],['agent','get',c['intake_agent_id']])
@@ -43,6 +48,10 @@ def run(w):
         same=(actor.get('name')==intake_agent.name_for(profile,c['member_id'],api)
               and actor.get('instructions')==intake_agent.instructions(language,c,api)
               and w.args.intake_runtime in (None,c['intake_runtime_id']))
+        if same:
+            shared_runtime=intake_agent.runtime(cli,c['team_workspace_id'],runtime_record,c['intake_runtime_id'],api)
+            same=model_settings(actor)==api.intake_model(
+                actor,c['intake_runtime_id'],shared_runtime.get('provider'),'bridge-intake')
     if same:
         api.Bridge(c,runtime,cli).validate()
         if receipt and receipt['phase']=='prepared' and receipt['was_running'] and not status['running']:
