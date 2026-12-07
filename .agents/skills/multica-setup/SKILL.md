@@ -129,7 +129,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 后台在唯一任务首次分配小队前自动附上任务绑定只读预检；UNKNOWN/UNOBSERVED/UNVERIFIED/execution_ready=false 保持未知，不代签 G0/G4。最少实现者完成简短方案/实施/相关自测，Leader 独立核验；真实依赖/风险才增派设计、Tester、Reviewer、部署，显式 reviewed 和高风险所需门禁保留。实际必要缺失或冲突仍 BLOCKED，不安装框架或禁用宿主技能。
 
-真实人类可在共享源或同一张个人任务确认 G0/G4。后台核对实际产出者、独立核验、交付先后和人类批准引用；新增成员意见使旧验收失效。只有同一任务 done、有效新摘要和实际门禁齐备才完成源。共享接单身份无工具静默，公开机器消息统一 /note，首次回执跨运行幂等；普通人类评论仍可能静默调用模型。external 在接入前添加，人工外部完成确认即 G4，内部跳过环节不冒充 PASS。详见[单任务指南](../../../docs/zh_CN/single-task-bridge.md)。
+真实人类可在共享源或同一张个人任务确认 G0/G4。后台核对实际产出者、独立核验、交付先后和人类批准引用；新增成员意见使旧验收失效。只有同一任务 done、有效新摘要和实际门禁齐备才完成源。共享接单身份无工具静默，公开机器消息使用静默 API，正文不含 `/note`，首次回执跨运行幂等；普通人类评论仍可能静默调用模型。external 在接入前添加，人工外部完成确认即 G4，内部跳过环节不冒充 PASS。详见[单任务指南](../../../docs/zh_CN/single-task-bridge.md)。
 
 ## 为什么有效与常见失败
 

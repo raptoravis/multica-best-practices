@@ -80,7 +80,7 @@ flowchart TB
   M -->|Yes| X["Copy work externally; internally blocked<br/>Human external completion is G4"]
   A --> D["Same execution Issue done"]
   X --> D
-  D --> C["Background validates real evidence/approval/fresh summary<br/>One /note return, source done"]
+  D --> C["Background validates real evidence/approval/fresh summary<br/>One silent return, source done"]
 ```
 
 With a usable existing runtime, start only the bridge. Before explicitly adding `--start-daemon` for a separate native CLI daemon, complete native login for that profile. `opt-in` only sets membership and a label while preserving status; it does not directly start a model. Pending acceptance or a missing valid summary prevents completion return. See the [bridge guide](./docs/en_US/single-task-bridge.md) for the full conditions.
@@ -116,7 +116,7 @@ python multica-setup.py --mode bridge-config --agent-intake --output-lang en
 python multica-setup.py --mode bridge-config --agent-intake --apply --output-lang en
 ```
 
-New tasks carry read-only preflight with unknowns preserved, all machine public feedback uses /note and one receipt is emitted. Humans may approve G0/G4 on the shared source or same private Issue with real author/order checks. See [correctness constraints](./docs/en_US/single-task-bridge.md#correctness-constraints).
+New tasks carry read-only preflight with unknowns preserved, all machine public feedback uses the silent API without `/note` in the body and one receipt is emitted. Humans may approve G0/G4 on the shared source or same private Issue with real author/order checks. See [correctness constraints](./docs/en_US/single-task-bridge.md#correctness-constraints).
 
 ## Optional: let an Agent guide setup
 

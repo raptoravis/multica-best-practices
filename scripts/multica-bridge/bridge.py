@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(BOOTSTRAP_DIR))
 from starter_names import STARTER_NAMES, squad_name
 from agent_args import CODEX_ARGS, ROLE_MODELS, arguments, default_model, model_settings, target_model
-from multica_client import MulticaError
+from multica_client import MulticaClient, MulticaError
 import local_state
 ACTIVE = {"todo", "in_progress"}
 
@@ -157,6 +157,31 @@ class CLI:
         core = tuple(int(part) for part in match.groups()[:3]) if match else None
         if core is None or core < (0, 14, 0) or (core == (0, 14, 0) and match.group(4)):
             raise BridgeError('Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.')
+
+    def public_comment(self, workspace, issue, content, key, suppressed):
+        # Match this CLI's default login; never expose credentials in argv/logs.
+        root = Path(os.environ['MULTICA_TASK_CONFIG_ROOT']) if os.environ.get('MULTICA_TASK_CONFIG_ROOT') else Path.home() / '.multica'
+        path = root / 'config.json'
+        settings = read_json(path) if path.exists() else {}
+        if not isinstance(settings, dict):
+            raise BridgeError('Invalid native CLI connection settings.')
+        url = os.environ.get('MULTICA_API_URL') or os.environ.get('MULTICA_SERVER_URL') or settings.get('server_url')
+        token = os.environ.get('MULTICA_API_TOKEN') or os.environ.get('MULTICA_TOKEN') or settings.get('token')
+        if not isinstance(url, str) or not url or not isinstance(token, str) or not token:
+            raise BridgeError('Silent public feedback requires native CLI server/token settings or MULTICA_API_URL/MULTICA_API_TOKEN.')
+        client = MulticaClient(url, token=token, timeout=self.timeout)
+        client._headers['Idempotency-Key'] = key
+        try:
+            row, _ = client._request('POST', '/api/issues/%s/comments' % uid(issue),
+                                     workspace=uid(workspace), body={
+                                         'content': content,
+                                         'suppress_agent_ids': [uid(x) for x in suppressed],
+                                     })
+        except (MulticaError, OSError, ValueError, UnicodeError):
+            raise BridgeError('Silent public comment failed; retry the same persisted key. Raw details suppressed.') from None
+        if not isinstance(row, dict):
+            raise BridgeError('Invalid public comment response; retry the same persisted key.')
+        return row
 
 
     def issues(self, workspace, filters=()):

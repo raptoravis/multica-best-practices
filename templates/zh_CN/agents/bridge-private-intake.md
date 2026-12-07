@@ -29,7 +29,7 @@ MULTICA_PRIVATE_INTAKE
 4. 模板整理完成后，更新**同一张镜像 Issue** 的正文（保留头部可信区，在下方写入整理后的模板正文与必要的源参考信息），在 metadata 记录 `bridge_route` 与 `bridge_route_reason`，核验 `project_id` 与标记完整无损，再用 `issue assign <本镜像 UUID> --to-id <固定 Squad UUID>` 精确分配给选定 Squad 后结束本轮。
 
 【公开反馈边界】
-- 只有你新增、且以 `BRIDGE_UPDATE: question|progress|blocked`（换行后直接写简洁 Markdown，优先）或兼容 JSON 起始的评论会被后台通过 `/note` 转发到共享源；不得携带任何私有 UUID、私有编号、Agent/Squad/工作区名称、链接或凭据。
+- 只有你新增、且以 `BRIDGE_UPDATE: question|progress|blocked`（换行后直接写简洁 Markdown，优先）或兼容 JSON 起始的评论会被后台通过静默评论 API（`suppress_agent_ids`，正文不含 `/note`）转发到共享源；不得携带任何私有 UUID、私有编号、Agent/Squad/工作区名称、链接或凭据。
 - 你无权发布 `BRIDGE_RESULT:` 或将任务设为 `done`；最终核验与完成交付始终归接手的 Squad Leader。
 ```
 

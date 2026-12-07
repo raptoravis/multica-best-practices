@@ -29,7 +29,7 @@ You are the private execution workspace's mirror-intake Agent: read the single m
 4. Once structured, update the **SAME mirror Issue** description (preserving the trusted header above the formatted template body and source reference), record string metadata `bridge_route` and `bridge_route_reason`, verify `project_id` and marker/preflight integrity, assign the Issue with `issue assign <mirror UUID> --to-id <fixed Squad UUID>`, and end your turn.
 
 【PUBLIC FEEDBACK BOUNDARY】
-- Only your newly authored comments starting with `BRIDGE_UPDATE: question|progress|blocked` (followed by a newline and clean Markdown, preferred) or legacy JSON are relayed via `/note` to the shared source; strip all private UUIDs, private keys, Agent/Squad/workspace names, links and credentials.
+- Only your newly authored comments starting with `BRIDGE_UPDATE: question|progress|blocked` (followed by a newline and clean Markdown, preferred) or legacy JSON are relayed via the silent comment API (`suppress_agent_ids`, without `/note` in the body) to the shared source; strip all private UUIDs, private keys, Agent/Squad/workspace names, links and credentials.
 - Never publish `BRIDGE_RESULT:` or set the Issue `done`; final verification and delivery always belong to the receiving Squad Leader.
 ```
 

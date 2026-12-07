@@ -16,7 +16,9 @@ The machine name comes from `socket.gethostname()` on the setup host. For an exi
 | Agent intake with external work | Add `external` before assigning the intake Agent |
 | Member enrollment (`--no-agent-intake`) | Assign a `todo` / `in_progress` Issue to the configured member, then add `hand-off` |
 
-Enabled configurations store `intake_agent_id` and `intake_runtime_id` (see the [Agent-intake example](../../scripts/multica-bridge/config.agent-intake.example.json)). The shared intake Agent is a tool-free silent identity that never implements, edits status or holds private credentials. After verifying the source and private mirror mapping, the bridge deterministically posts one acknowledgement via platform `/note` with a fixed idempotency key. Public progress, questions and final summaries use `/note` so Agents are not woken; explicit human `/note` comments are not relayed into private execution.
+Enabled configurations store `intake_agent_id` and `intake_runtime_id` (see the [Agent-intake example](../../scripts/multica-bridge/config.agent-intake.example.json)). The shared intake Agent is a tool-free silent identity that never implements, edits status or holds private credentials. After verifying the source and private mirror mapping, the bridge deterministically posts one acknowledgement via the comment API with `suppress_agent_ids` with a fixed idempotency key. Public progress, questions and final summaries show only their body while the API suppresses intake Agent wakeups; explicit human `/note` comments are not relayed into private execution.
+
+New public bodies no longer include `/note`. Existing comments are not edited automatically, and persisted legacy intents retain their exact body and idempotency key during recovery to avoid duplicates. Public delivery reuses the native CLI default login (including `MULTICA_TASK_CONFIG_ROOT`) or `MULTICA_API_URL` / `MULTICA_API_TOKEN` (also accepting CLI `MULTICA_SERVER_URL` / `MULTICA_TOKEN`). Connection or delivery failures remain pending for retry rather than falling back to waking comments.
 
 ## Automatic read-only host preflight and config refresh
 

@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.120 - 2026-12-07 · 公开评论隐藏控制指令 / Hide control instructions in public feedback
+
+### Changed / 变更
+
+- 接单回执、进度/问题/阻塞反馈和最终摘要改用评论 API 的 `suppress_agent_ids`，新增正文不再显示 `/note`，保留防唤醒、消息身份与幂等重试。门禁按投递回执排除机器评论，旧版已落盘意图保持原正文与键恢复，不自动编辑历史评论。同步双语说明并新增传输、各类反馈和旧记录恢复回归；真实平台联调待验证。/ Use the comment API with `suppress_agent_ids` for receipts, progress/questions/blocks and final summaries without a visible `/note` prefix. Preserve wakeup suppression, identity and retries; exclude transport-authored feedback from human gate evidence by receipt IDs and recover exact legacy intents without editing historical comments. Update bilingual guidance and add transport, feedback and recovery regressions; live platform validation remains pending.
+
 ## v0.0.119 - 2026-12-07 · 保留旧桥接身份并支持 runtime 切换 / Preserve legacy bridge identity across runtime switches
 
 ### Changed / 变更

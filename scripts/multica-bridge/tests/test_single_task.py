@@ -94,6 +94,11 @@ class SingleCLI(FakeCLI):
         self.issue_comments.setdefault(issue_id, []).append(row)
         return copy.deepcopy(row)
 
+    def public_comment(self, workspace, issue, content, key, suppressed):
+        self.public_calls = getattr(self, 'public_calls', []) + [(workspace, issue, content, key, suppressed)]
+        return self.call(workspace, ['issue', 'comment', 'add', issue, '--content-stdin',
+                                     '--idempotency-key', key], content)
+
     def call(self, workspace, args, body=None, raw=False):
         self.calls.append((workspace, args, body))
         if workspace is None and args == ['workspace', 'list']:
@@ -242,7 +247,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Clarify target format?"}', author=PRIVATE_INTAKE, stamp='2026-12-06T10:01:00Z')
         self.cli.now = '2026-12-06T10:02:00Z'
         self.cycle()
-        self.assertEqual(self.cli.issue_comments[SOURCE][-1]['content'], '/note\nClarify target format?')
+        self.assertEqual(self.cli.issue_comments[SOURCE][-1]['content'], 'Clarify target format?')
         self.cli.add('CSV only', MEMBER, SOURCE, '2026-12-06T10:03:00Z', human=True)
         self.cli.now = '2026-12-06T10:04:00Z'
         self.cycle()
@@ -432,7 +437,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cycle()
         self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
         finals = [x for x in self.cli.issue_comments[SOURCE]
-                  if x.get('content', '').startswith('/note\nBridge completion summary (independent verification passed):')]
+                  if x.get('content', '').startswith('Bridge completion summary (independent verification passed):')]
         self.assertEqual(len(finals), 1)
 
     def test_internal_auto_g4_still_blocks_without_independent_verification(self):
@@ -615,7 +620,7 @@ class SingleTaskTests(unittest.TestCase):
         ready = self.cli.add('BRIDGE_UPDATE: question\n\n' + markdown_body, DEV_LEADER, MIRROR, '2026-12-06T10:03:00Z')
         self.cycle()
         source_comments = self.cli.issue_comments.get(SOURCE, [])
-        self.assertEqual(source_comments[-1]['content'], '/note\n' + markdown_body)
+        self.assertEqual(source_comments[-1]['content'], markdown_body)
         g4 = self.cli.add('验收通过', MEMBER, SOURCE, '2026-12-06T10:05:00Z', human=True)
         self.cycle()
         g4_forwarded = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']

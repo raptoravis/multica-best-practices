@@ -80,7 +80,7 @@ flowchart TB
   M -->|是| X["复制需求到外部；内部 blocked<br/>人类确认外部完成即 G4"]
   A --> D["同一执行任务 done"]
   X --> D
-  D --> C["后台核对真实证据/批准/新摘要<br/>一次 /note 回传，源任务 done"]
+  D --> C["后台核对真实证据/批准/新摘要<br/>一次静默回传，源任务 done"]
 ```
 
 已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/single-task-bridge.md)。
@@ -116,7 +116,7 @@ python multica-setup.py --mode bridge-config --agent-intake
 python multica-setup.py --mode bridge-config --agent-intake --apply
 ```
 
-新任务自动携带只读预检，保留未知项；机器公开消息统一 /note，首次回执一次。人类 G0/G4 可在共享源或同一张个人任务确认，仍检查真实来源及先后关系。详见[正确性约束](./docs/zh_CN/single-task-bridge.md#正确性保留哪些约束)。
+新任务自动携带只读预检，保留未知项；机器公开消息通过静默 API 投递，正文不含 `/note`，首次回执一次。人类 G0/G4 可在共享源或同一张个人任务确认，仍检查真实来源及先后关系。详见[正确性约束](./docs/zh_CN/single-task-bridge.md#正确性保留哪些约束)。
 
 ## 可选：让 Agent 引导完成
 

@@ -2,6 +2,8 @@
 
 > Created when Agent intake is enabled (the default for new unified bridges), named "username[hostname]接单"; excluded from all default Starter rosters. It owns the shared Issue while background bridging handles enrollment and public feedback.
 
+> Transport update: `/note` in the managed prompt denotes non-waking note semantics. New bridge comments use API `suppress_agent_ids` without that prefix in the body; the prompt stays stable for existing identity checks.
+
 ```text
 MULTICA_BRIDGE_INTAKE
 

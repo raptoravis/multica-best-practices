@@ -16,7 +16,9 @@
 | Agent 接单 + 外部实施 | 先加 `external`，再指派接单 Agent |
 | 成员接入（`--no-agent-intake`） | `todo` / `in_progress` Issue 指派配置成员，再加 `hand-off` |
 
-开启 Agent 接单时，桥接配置保存 `intake_agent_id` 与 `intake_runtime_id`（见 [Agent 接单样例](../../scripts/multica-bridge/config.agent-intake.example.json)）。共享接单 Agent 是无工具静默入口，不实现、不改状态、不持有个人区凭据；后台验证源任务与私有镜像映射后，以固定幂等键通过平台 `/note` 投递一次“已接单”回执。桥接公开进度、问题与最终摘要均使用 `/note`，不唤醒 Agent；用户显式以 `/note` 开头的记事不转入私有执行。
+开启 Agent 接单时，桥接配置保存 `intake_agent_id` 与 `intake_runtime_id`（见 [Agent 接单样例](../../scripts/multica-bridge/config.agent-intake.example.json)）。共享接单 Agent 是无工具静默入口，不实现、不改状态、不持有个人区凭据；后台验证源任务与私有镜像映射后，以固定幂等键通过评论 API 的 `suppress_agent_ids` 静默投递一次“已接单”回执。桥接公开进度、问题与最终摘要均只显示正文，通过 API 抑制接单 Agent 唤醒；用户显式以 `/note` 开头的记事不转入私有执行。
+
+新增公开消息正文不再拼接 `/note`；已有评论不会被自动编辑，旧版已落盘的投递意图仍按原正文和幂等键恢复，避免重复。公开投递复用原生 CLI 的默认登录配置（含 `MULTICA_TASK_CONFIG_ROOT`），也支持 `MULTICA_API_URL` / `MULTICA_API_TOKEN`（兼容 CLI 的 `MULTICA_SERVER_URL` / `MULTICA_TOKEN`）；连接或投递失败时保持待重试，不退回会唤醒 Agent 的普通评论。
 
 ## 自动只读宿主预检与配置刷新
 

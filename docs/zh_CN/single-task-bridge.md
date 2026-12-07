@@ -38,7 +38,7 @@ flowchart LR
 - **非 `external` 任务**先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。
 - **`external` 任务**免除 `multica-create-issue` 模板整理，后台直接交给固定小队 Leader。中途加 `external` 时，若尚未派给小队，接入 Agent 也会立即跳过模板整理并转交固定小队。
 
-这是配置化入口与模板整理，不替 Leader 判断实际能力或代替人类确认 G0/G4。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。共享接单 Agent 无工具静默，桥接公开消息统一使用 `/note`，不再经接口父镜像转述结果。
+这是配置化入口与模板整理，不替 Leader 判断实际能力或代替人类确认 G0/G4。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。共享接单 Agent 无工具静默，桥接新增公开消息统一使用评论 API 的 `suppress_agent_ids` 静默投递，正文不含 `/note`，不再经接口父镜像转述结果。
 
 实现者在一次派发中完成简短计划、实施和相关自测；Leader 独立核验，只有真实依赖/风险才追加设计、Tester、Reviewer 或部署。显式 reviewed 和高风险所需独立门禁保留。安装名册只是能力池，不要求全员参加。复用已独立检查、同范围/环境的证据，变更后只补受影响部分。
 

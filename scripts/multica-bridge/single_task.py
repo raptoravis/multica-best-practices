@@ -10,7 +10,12 @@ def digest(value):
 
 
 def public_body(text):
-    return '/note\n' + text
+    return text
+
+
+def same_public_body(persisted, text):
+    # Legacy intents keep their exact body and key, including uncertain writes.
+    return persisted == text or persisted == '/note\n' + text
 
 
 def parse_bridge_update(text, api):
@@ -322,8 +327,13 @@ class SingleBridge:
             raise self.api.BridgeError('Unsafe public feedback held.')
         workspace = self.config['team_workspace_id'] if outgoing else self.config['private_workspace_id']
         target = source if outgoing else e['mirror_id']
-        row = self.cli.call(workspace, ['issue', 'comment', 'add', target, '--content-stdin',
-                                        '--idempotency-key', self.key(source, e, direction, event_id)], event['body'])
+        key = self.key(source, e, direction, event_id)
+        if outgoing and not self.api.is_note(event['body']):
+            suppressed = [current['assignee_id']] if current.get('assignee_type') == 'agent' else []
+            row = self.cli.public_comment(workspace, target, event['body'], key, suppressed)
+        else:
+            row = self.cli.call(workspace, ['issue', 'comment', 'add', target, '--content-stdin',
+                                            '--idempotency-key', key], event['body'])
         if row.get('issue_id') != target or self.api.description_text(row.get('content')) != self.api.description_text(event['body']):
             raise self.api.BridgeError('Comment response differs from persisted intent; retry the same key.')
         self.order(row)
@@ -360,7 +370,7 @@ class SingleBridge:
             body = public_body(message.strip())
             key = self.api.uid(row['id'])
             previous = e['outbound'].get(key)
-            if previous and previous['body'] != body:
+            if previous and not same_public_body(previous['body'], body):
                 raise self.api.BridgeError('Previously sent public update changed.')
             if not previous:
                 e['outbound'][key] = {'body': body, 'kind': kind}
@@ -457,7 +467,8 @@ class SingleBridge:
         human_rows = [x for x in public + comments if x.get('author_type') == 'member' and x.get('author_id') == self.config['member_id']
                       and not self.api.is_note(x.get('content', '')) and not x.get('content', '').startswith('Authorized source member reply')]
         # Exclude bridge-authored private forwards, whose author is also the configured transport member.
-        transported = {x.get('returned_id') for x in e['inbound'].values()} | {e.get('mode_change', {}).get('returned_id')}
+        transported = {x.get('returned_id') for x in list(e['inbound'].values()) + list(e['outbound'].values())} | {
+            e.get(kind, {}).get('returned_id') for kind in ('mode_change', 'receipt', 'final')}
         human_rows = [x for x in human_rows if x['id'] not in transported]
         ready, approval = None, None
         if human_g4:
@@ -688,7 +699,7 @@ class SingleBridge:
                 e['final'] = {'origin_id': result['id'], 'body': body}
                 e['phase'] = 'result_pending'
                 self.save()
-            if e['final']['body'] != body:
+            if not same_public_body(e['final']['body'], body):
                 raise self.api.BridgeError('Persisted final result changed.')
             self.write_event(source_id, e, 'final', result['id'], e['final'])
             e['phase'] = 'commented'

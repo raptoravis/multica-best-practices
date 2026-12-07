@@ -1,5 +1,7 @@
 # Roadmap / 路线图
 
+- [ ] 静默评论 API 去除公开 `/note` 前缀：离线验证后，补充真实平台防唤醒、回读与重试联调。/ Validate prefix-free silent comment API delivery, wakeup suppression, read-back and retries on the live platform after offline checks.
+
 ## 可选共享区 Agent 接单（实验性）/ Optional shared Agent intake (experimental)
 
 - [x] 2026-12-06 原生 CLI/API 真实无代码联调：既有桥接从成员入口切换到共享接单 Agent，保留历史映射与原路线；共享入口创建及回读、运行中相同配置复用、无接入标签的真实指派、一次校验回包转交、Tester 实际检查及 Leader 独立复跑、人类 G4 后源与执行任务均 done、最终摘要一次均已核对。曾因缺少任务作用域宿主预检保持 blocked，补充只读证据并核对适用性后恢复；未绕过门禁。真实身份与原始证据仅保存在 Git 忽略的本地恢复目录。/ Live native-CLI/API no-code integration on 2026-12-06 verified a member-to-Agent transition, preserved history/routes, intake creation/read-back, unchanged running-setup reuse, label-free assignment, one probe relay, actual Tester execution and independent Leader reruns, human G4 followed by done source/execution, and one final summary. Missing task-scoped host preflight correctly blocked execution until read-only evidence was supplied and assessed. Keep real identities/raw evidence only in ignored local recovery data.
