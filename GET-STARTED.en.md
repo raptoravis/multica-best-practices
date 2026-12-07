@@ -4,16 +4,16 @@
 
 > **Language asset status:** both languages contain 29 skill names, but some English scripts/config/references are still pending. `--output-lang en` changes terminal output only; `--language en_US` selects imported assets without merging Chinese attachments. Keep the default `zh_CN` template language when you need the existing complete implementations; see [ROADMAP](./ROADMAP.md).
 
-**Simplest usage**: open this template repository in an Agent tool supporting project-local skills, replace `<PRODUCT_REPO>` with your product repository path, and send:
+**Simplest usage**: open this template repository in an Agent tool supporting project-local skills, replace `<PRODUCT_REPO>` with your product repository path (and `<REPO_URL>` with its credential-free GitHub URL if the local repo does not already have a GitHub `origin` remote), and send:
 
 ```text
-Use multica-setup to complete Multica setup for <PRODUCT_REPO>. Analyze and configure it for me, asking only for decisions I must make.
+Use multica-setup to complete Multica setup for <PRODUCT_REPO> (GitHub repo: <REPO_URL>). Analyze and configure it for me, asking only for decisions I must make.
 ```
 
 For example:
 
 ```text
-Use multica-setup to complete Multica setup for D:\dev\product-repo. Analyze and configure it for me, asking only for decisions I must make.
+Use multica-setup to complete Multica setup for D:\dev\product-repo (GitHub repo: https://github.com/org/product-repo). Analyze and configure it for me, asking only for decisions I must make.
 ```
 
 Follow the prompts for required authorization and choices. The remaining sections provide details to consult when needed.
@@ -29,7 +29,7 @@ For short tasks, the Agent fills the template from the title, labels, accessible
 
 Clone this template repository with Git and open it in an Agent tool supporting project-local skills. Keep its full source and `.git` metadata: the skill calls repository scripts, and local configuration persistence verifies Git ignore rules. Copying only `SKILL.md` is insufficient.
 
-Your product repository can live elsewhere. Replace `<PRODUCT_REPO>` below with the actual product repository path, not this template repository. Prefer an absolute path to avoid working-directory ambiguity.
+Your product repository can live elsewhere. Replace `<PRODUCT_REPO>` below with the actual product repository path, not this template repository. Prefer an absolute path to avoid working-directory ambiguity. Each repository also needs its credential-free GitHub repository URL (`<REPO_URL>` / `--repo-url`); if the local repository already has a GitHub `origin` remote, the Agent and script detect it automatically, otherwise provide it alongside the path.
 
 The Agent checks these prerequisites and reuses existing configuration:
 
@@ -44,7 +44,7 @@ If the tool does not recognize the skill, ask the Agent to discover and read thi
 Send this in the **Agent conversation**. It is a prompt, not a terminal command:
 
 ```text
-Use multica-setup to complete Multica setup for <PRODUCT_REPO> following this project's QUICK-START.
+Use multica-setup to complete Multica setup for <PRODUCT_REPO> (GitHub repo: <REPO_URL>) following this project's QUICK-START.
 Investigate the repo, fill evidenced settings, ask only for decisions I must make, and perform setup.
 Preserve valid existing configuration. Report remaining gaps and the smallest next action when finished.
 ```
@@ -63,7 +63,7 @@ The Agent should identify the actual product repositories, workspace and runtime
 
 After initialization, if a team workspace is not yet associated, the Agent proactively asks whether to associate it with the current private execution workspace. Choose “Associate now” to discover available workspaces and configure bridging, or “Not now” to finish and resume later. Existing verified associations are not asked about again. This concerns task sync between workspaces, not links between product repositories; agreeing does not automatically start services or enroll tasks.
 
-Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex` and `antigravity` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; Antigravity Agents keep empty default `custom_args` (Multica daemon's `antigravity` backend already hardcodes `--dangerously-skip-permissions`); existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
+Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex`, `antigravity`, `claude`, `grok`, and `omp` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; other supported providers (`antigravity`, `claude`, `grok`, `omp`) keep empty default `custom_args`; existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
 
 Successful initialization does not establish actual model business execution. Humans confirm **G0 scope** before implementation and **G4 delivery acceptance** after independent verification/review. Request services and task enrollment explicitly when needed; initialization does not start them by default.
 

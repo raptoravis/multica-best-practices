@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.108 - 2026-12-07 · 扩展 `--provider` 支持 `claude`、`grok` 与 `omp` / Expand `--provider` support to `claude`, `grok`, and `omp`
+
+### Changed / 变更
+
+- 在 `scripts/multica-sync/agent_args.py`、`launch.py` 与 `setup_wizard.py` 中将 `--provider` 允许值扩展为 `codex` / `antigravity` / `claude` / `grok` / `omp`；Codex 继续写入受管默认 `custom_args`，其余 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`，切换 runtime 时仍清理受管 Codex 默认参数并保护非受管自定义参数。/ Expand `--provider` choices in `scripts/multica-sync/agent_args.py`, `launch.py`, and `setup_wizard.py` to `codex`, `antigravity`, `claude`, `grok`, and `omp`; Codex keeps its managed default `custom_args` while other supported providers default to empty `custom_args`, still clearing managed Codex defaults on runtime transitions and blocking on unmanaged custom arguments.
+- 同步更新 `multica-setup` skill（中英文）、`AGENTS.md`、双语 `README` / `GET-STARTED` / `QUICK-START`、`scripts/multica-sync/README.md` 及 `test_launch.py` / `test_setup_wizard.py` 离线回归测试。/ Sync bilingual `multica-setup` skill, `AGENTS.md`, `README`, `GET-STARTED`, `QUICK-START`, `scripts/multica-sync/README.md`, and offline unit tests (`test_launch.py`, `test_setup_wizard.py`).
+
+## v0.0.107 - 2026-12-07 · 在 multica-setup skill、CLI 帮助与上手文档中显式补齐 `--repo-url` 指引 / Surface `--repo-url` guidance across multica-setup skill, CLI help and onboarding docs
+
+### Changed / 变更
+
+- 更新 `.agents/skills/multica-setup/SKILL.md` 及英文镜像 `references/workflow.en.md`：在仓库调查阶段补充检查 `git remote get-url origin` 并在缺失或非 GitHub 时提前向用户收集 GitHub 仓库地址的指引，并在 `--mode run --non-interactive` 命令示例与参数说明中显式补齐 `--repo-url`（本地 Git `origin` 或缓存已有匹配无凭据 GitHub URL 时可省略）。/ Update `.agents/skills/multica-setup/SKILL.md` and `references/workflow.en.md` to inspect `git remote get-url origin` during repo discovery, collect missing/non-GitHub repository URLs upfront, and include `--repo-url` in `--mode run --non-interactive` command examples and argument guidance (omittable when local Git `origin` or cache already provides a matching credential-free GitHub URL).
+- 更新 `scripts/multica-sync/setup_wizard.py`（`--help` 示例）、`scripts/multica-sync/README.md`（参数表补齐 `--repo-url` 与 `--project`）及中英文 `GET-STARTED` / `QUICK-START`：在提供 `<PRODUCT_REPO>` / `--repo` 的提示词、命令示例和交互提示顺序中同步说明 GitHub 仓库地址（`<REPO_URL>` / `--repo-url`）。/ Update `scripts/multica-sync/setup_wizard.py` (`--help` examples), `scripts/multica-sync/README.md` (add `--repo-url` and `--project` rows to the options table), and bilingual `GET-STARTED` / `QUICK-START` docs to surface `<REPO_URL>` / `--repo-url` alongside `<PRODUCT_REPO>` / `--repo`.
+
 ## v0.0.106 - 2026-12-07 · 补齐 PR 驱动的代码交付闭环，禁止仅本地提交即 Done / Enforce PR-driven delivery landing before Done
 
 ### Changed / 变更

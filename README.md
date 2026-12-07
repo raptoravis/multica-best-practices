@@ -148,7 +148,7 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 后端已内置 `--dangerously-skip-permissions`）；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime 时自动切换 `runtime_id` 并清理受管 Codex 默认参数，存在非受管自定义参数时停止保护；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不遍历修改无关 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime 时自动切换 `runtime_id` 并清理受管 Codex 默认参数，存在非受管自定义参数时停止保护；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不遍历修改无关 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Agent 参数设置；无需在 `config.local.json` 中重复填写 workspace。
 

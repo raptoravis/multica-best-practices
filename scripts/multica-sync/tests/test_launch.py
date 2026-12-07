@@ -65,7 +65,7 @@ class FakeMultica {
     }
     if (argv[0] == "runtime") {
       if (mode == "no_antigravity") Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"} });
-      else Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"}, new {id="ag-runtime",name="Local Antigravity",provider="antigravity"}, new {id="other-runtime",name="Other",provider="claude"} });
+      else Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"}, new {id="ag-runtime",name="Local Antigravity",provider="antigravity"}, new {id="other-runtime",name="Other",provider="claude"}, new {id="grok-runtime",name="Local Grok",provider="grok"}, new {id="omp-runtime",name="Local OMP",provider="omp"} });
       return 0;
     }
     if (!File.Exists(Path.Combine(folder,"bootstrap.json"))) return 11;
@@ -118,7 +118,7 @@ if args[0]=='workspace':
     output(dict(id='invalid' if mode=='invalid_workspace' else '11111111-1111-1111-1111-111111111111',slug='test-workspace')); sys.exit(0)
 if args[0]=='runtime':
     values=[dict(id='codex-runtime',name='Local Codex',provider='codex')]
-    if mode!='no_antigravity': values+=[dict(id='ag-runtime',name='Local Antigravity',provider='antigravity'),dict(id='other-runtime',name='Other',provider='claude')]
+    if mode!='no_antigravity': values+=[dict(id='ag-runtime',name='Local Antigravity',provider='antigravity'),dict(id='other-runtime',name='Other',provider='claude'),dict(id='grok-runtime',name='Local Grok',provider='grok'),dict(id='omp-runtime',name='Local OMP',provider='omp')]
     output(values); sys.exit(0)
 if not (folder/'bootstrap.json').exists(): sys.exit(11)
 if args[1]=='list':
@@ -260,8 +260,15 @@ finally:
         self.assertIn("No runtime matches the requested --provider", result.stderr)
         self.assertFalse((self.folder / "bootstrap.json").exists())
 
+        for provider_name, expected_runtime in (('claude', 'other-runtime'), ('grok', 'grok-runtime'), ('omp', 'omp-runtime')):
+            (self.folder / "calls.jsonl").unlink(missing_ok=True)
+            result = self.run_launch(agent=provider_name)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
+            self.assertEqual(bootstrap_args[bootstrap_args.index("--runtime") + 1], expected_runtime)
+
         # Unsupported provider is rejected by parser
-        result = self.run_launch(agent="claude")
+        result = self.run_launch(agent="unknown-provider")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.folder / "bootstrap.json").exists())
 

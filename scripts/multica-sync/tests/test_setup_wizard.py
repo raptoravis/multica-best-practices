@@ -880,7 +880,7 @@ class NativeSetupTests(unittest.TestCase):
                        '--no-bridge','--start-daemon','--start-bridge','--issue','--help'):
             self.assertIn(option,help_text)
         for phrase in ('default dry-run', 'cached repos', 'repeatable', 'Exact name, slug or full UUID',
-                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'codex / antigravity',
+                       'sole record', 'cache -> software-development', 'cache -> zh_CN', 'codex / antigravity / claude / grok / omp',
                        'cache -> false', 'overriding cached true', 'default false', 'default unset',
                        'sets and reads back', 'preserves nonempty unmanaged arguments', 'never sweeps unrelated',
                        'switches existing target agents', 'current sys.executable', 'never the old cached interpreter',
@@ -1033,6 +1033,23 @@ class NativeSetupTests(unittest.TestCase):
         cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
         self.assertEqual(cache['provider'], 'antigravity')
         self.assertEqual(cache['runtime_id'], RUNTIME)
+
+    def test_providers_claude_grok_omp_are_accepted_and_cached(self):
+        for provider_name in ('claude', 'grok', 'omp'):
+            with self.subTest(provider=provider_name):
+                self.reload()
+                self.state.update(
+                    provider=provider_name, runtime_name='Local ' + provider_name,
+                    agents=[dict(id=LEADER, name='Leader', runtime_id=RUNTIME, workspace_id=PRIVATE, custom_args=[])],
+                )
+                self.save()
+                result = self.run_setup('--mode', 'run', '--non-interactive', '--repo', str(self.repo),
+                                        '--workspace', 'private', '--provider', provider_name,
+                                        '--cli-path', str(self.cli), '--python-path', sys.executable, root_entry=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                cache = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
+                self.assertEqual(cache['provider'], provider_name)
+                self.assertEqual(cache['runtime_id'], RUNTIME)
 
     def test_legacy_agent_cache_migrates_to_provider_and_rejects_ambiguous_keys(self):
         self.state.update(provider='codex', runtime_name='Local Codex')

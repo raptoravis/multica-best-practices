@@ -1286,13 +1286,13 @@ def parser(default_api_url=None, output_lang='chs'):
     examples = t('示例（在模板库根目录运行）:', 'Examples (run from the template library root):') + '\n' + '\n'.join([
         '  python multica-setup.py --help',
         '  python multica-setup.py --output-lang en --help',
-        '  python multica-setup.py --mode run --repo ../user-service',
-        '  python multica-setup.py --mode run --repo ../user-web --repo ../user-api',
+        '  python multica-setup.py --mode run --repo ../user-service --repo-url https://github.com/org/user-service',
+        '  python multica-setup.py --mode run --repo ../user-web --repo ../user-api --repo-url https://github.com/org/user-web --repo-url https://github.com/org/user-api',
         '  python multica-setup.py --mode run --bridge --team-workspace team',
         '  python multica-setup.py --mode auth',
         '  python multica-setup.py --mode discover --workspace private',
-        '  python multica-setup.py --mode run --non-interactive --repo ../product --workspace private --runtime Codex',
-        '  python multica-setup.py --mode run --non-interactive --repo ../product --workspace private --provider antigravity',
+        '  python multica-setup.py --mode run --non-interactive --repo ../product --repo-url https://github.com/org/product --workspace private --runtime Codex',
+        '  python multica-setup.py --mode run --non-interactive --repo ../product --repo-url https://github.com/org/product --workspace private --provider antigravity',
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
@@ -1329,7 +1329,7 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--api-url', metavar='URL', help=t('默认顺序：--api-url -> MULTICA_API_URL -> config.local.json base_url -> 入口回退：', 'Fallback: --api-url -> MULTICA_API_URL -> config.local.json base_url -> entry fallback: ') + (default_api_url or t('未设置，须显式提供。', 'unset; must be supplied.')) + t(' 仅接受无用户凭据、query 或 fragment 的 http(s) URL。', ' Only http(s) URLs without userinfo, query or fragment.'))
     result.add_argument('--default-api-url', help=argparse.SUPPRESS)
     result.add_argument('--starter', choices=('software-development', 'software-development-reviewed'), help=t('开发队默认缓存 -> software-development；reviewed 增加独立 Reviewer。始终同时安装 bug-fix 修复队。', 'Development Squad: cache -> software-development; reviewed adds dedicated Reviewers. Always installs the bug-fix Squad too.'))
-    result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t('按 provider（codex / antigravity）筛选或校验 runtime；建队为新建 / 空参数 Codex Agent 写入默认 custom_args，Antigravity 默认保持空 custom_args，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并回读，保留非受管自定义参数，不遍历无关 Agent。', 'Filter or verify the runtime by provider (codex / antigravity). Bootstrap sets and reads back target Codex custom_args, keeps Antigravity default custom_args empty, switches existing target Agents to the selected runtime while clearing managed Codex defaults, preserves nonempty unmanaged arguments and never sweeps unrelated Agents.'))
+    result.add_argument('--provider', choices=SUPPORTED_PROVIDERS, help=t('按 provider（codex / antigravity / claude / grok / omp）筛选或校验 runtime；建队为新建 / 空参数 Codex Agent 写入默认 custom_args，其他 provider（antigravity / claude / grok / omp）默认保持空 custom_args，切换目标 Agent runtime 时自动清理受管 Codex 默认参数并回读，保留非受管自定义参数，不遍历无关 Agent。', 'Filter or verify the runtime by provider (codex / antigravity / claude / grok / omp). Bootstrap sets and reads back target Codex custom_args, keeps default custom_args empty for other providers (antigravity / claude / grok / omp), switches existing target Agents to the selected runtime while clearing managed Codex defaults, preserves nonempty unmanaged arguments and never sweeps unrelated Agents.'))
     result.add_argument('--language', choices=('zh_CN', 'en_US'), help=t('模板语言。默认缓存 -> zh_CN；不影响终端语言。', 'Template language. Default: cache -> zh_CN; does not change terminal language.'))
     group = result.add_mutually_exclusive_group()
     group.add_argument('--bridge', dest='bridge', action='store_true', help=t('配置单任务桥接；桥接开关默认缓存 -> false，两队始终安装，接单默认开启；不自动启动服务，不创建父子任务或接口镜像。', 'Configure single-task bridging; default cache -> false, both Squads and default Agent intake; no automatic service start, parent/child tasks or interface parent.'))

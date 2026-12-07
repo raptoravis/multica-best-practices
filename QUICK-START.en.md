@@ -120,10 +120,10 @@ New tasks carry read-only preflight with unknowns preserved, all machine public 
 
 Start with [GET-STARTED](./GET-STARTED.en.md) for opening the repository, invoking the skill, required authorization and common prompts.
 
-Open this template repository in an Agent supporting project-local skills and invoke the experimental `multica-setup` with your product repository path:
+Open this template repository in an Agent supporting project-local skills and invoke the experimental `multica-setup` with your product repository path (plus its GitHub URL if local `origin` is not a GitHub URL):
 
 ```text
-Use multica-setup to configure <PRODUCT_REPO> following QUICK-START. Analyze the repo, fill evidenced settings, ask only for decisions I must make, and complete setup.
+Use multica-setup to configure <PRODUCT_REPO> (GitHub repo: <REPO_URL>) following QUICK-START. Analyze the repo, fill evidenced settings, ask only for decisions I must make, and complete setup.
 ```
 
 It reads project/test configuration, investigates context gaps and invokes unified setup below, preserving declarations and caches. Unknown facts remain `PENDING`, Tokens use local masked input and G0/G4 remain human decisions. This host onboarding skill stays outside product Squad bindings; real onboarding validation is pending in [ROADMAP](./ROADMAP.md).
@@ -159,7 +159,8 @@ When initial settings are missing, prompts appear in this order:
 3. **API Token:** enter a Multica personal access token with masked input, or validate the environment/local Token. Authentication rejection identifies the step and cause, allowing a valid replacement in terminal run without repeating project choices.
 4. **Execution workspace:** choose by number; select the private execution workspace when bridging.
 5. **Runtime:** choose by number when multiple candidates exist and none was specified.
-6. **Team workspace:** select only with `--bridge` when not already specified; it must differ from the private workspace.
+6. **Repository GitHub URL:** when a local repo has no GitHub `origin` remote and `--repo-url` was omitted, enter a credential-free GitHub URL per repo in order.
+7. **Team workspace:** select only with `--bridge` when not already specified; it must differ from the private workspace.
 
 Existing explicit selections are reused, and a sole available candidate is selected without another prompt. Context answers are written directly to each product repo's `MULTICA.md`; paths, commands and N/A declarations are validated in the terminal, with invalid input retried.
 
@@ -205,7 +206,7 @@ Then enroll the shared task with `python multica-setup.py --mode opt-in --issue 
 
 No service starts by default. Add `--start-daemon` when daemon startup is wanted. After actual-host verification, use `--mode start` for the bridge. A running daemon does not establish that it watches the selected workspace; verify target runtimes and real execution records. Starting services does not replace model authentication, repository access, platform connectivity or required skill-binding verification.
 
-For self-hosting, pass `--api-url 'https://your-api.example.com'`. Explicit selectors are `--repo '<PRODUCT_REPO>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'`; otherwise select interactively once. For split repos, repeat `--repo '<FRONTEND_REPO>' --repo '<BACKEND_REPO>'`. Keep Tokens out of command arguments; existing environment/local settings are reused. See [unified setup](./scripts/multica-sync/README.md#统一初始化--unified-setup) for all options.
+For self-hosting, pass `--api-url 'https://your-api.example.com'`. Explicit selectors are `--repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'` (`--repo-url` may be omitted when local Git `origin` is already a matching credential-free GitHub URL); otherwise select interactively once. For split repos, repeat paired `--repo '<FRONTEND_REPO>' --repo-url '<FRONTEND_URL>' --repo '<BACKEND_REPO>' --repo-url '<BACKEND_URL>'`. Keep Tokens out of command arguments; existing environment/local settings are reused. See [unified setup](./scripts/multica-sync/README.md#统一初始化--unified-setup) for all options.
 
 The entry point fills missing local settings and preserves existing values in these git-ignored files. Explicit environment variables still take precedence for the current run:
 
@@ -226,7 +227,7 @@ Terminal run collects and validates each repo's necessary answers before config 
 
 Initialization also performs read-only host preflight: report selected runtime identity, selected-role required skills and workflow boundaries, user-level skill inventory and unavailable actual-task evidence separately. Preserve all existing skills, daily Codex/Antigravity configuration, Agent arguments and daemon state. Availability is not invocation, and online is not verified execution. Humans approve scope at G0 before implementation and accept delivery at G4 afterward; initialization signs neither gate.
 
-Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex` and `antigravity` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; Antigravity Agents keep empty default `custom_args` (Multica daemon's `antigravity` backend already hardcodes `--dangerously-skip-permissions`); existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
+Bootstrap `run` configures target Agents according to the selected runtime provider; `--provider` supports `codex`, `antigravity`, `claude`, `grok`, and `omp` to filter or verify runtimes by provider. New or empty/null Codex Agents receive managed `custom_args`: `["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`; other supported providers (`antigravity`, `claude`, `grok`, `omp`) keep empty default `custom_args`; existing nonempty custom arguments are preserved token for token when the runtime stays the same. Switching an existing target Agent's runtime (e.g., from Codex to Antigravity) updates `runtime_id` and clears managed Codex defaults while refusing to overwrite unmanaged custom arguments; an existing bridge pins the original runtime and requires fresh bridge configuration when switching providers. Read back identity, runtime and the complete argument array after creation/updating and stop on failure. Other workspace Agents are never swept. Dry-run only previews. Host Codex/Antigravity settings, skills and read-only preflight remain unchanged.
 
 At the end, read “Initialization and host preflight results” and “Installation complete”. Use `python multica-setup.py --output-lang en` for a read-only check. The local preflight report listed above contains details:
 

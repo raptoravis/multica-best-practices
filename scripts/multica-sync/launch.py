@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_state
 
-SUPPORTED_PROVIDERS = ('codex', 'antigravity')
+SUPPORTED_PROVIDERS = ('codex', 'antigravity', 'claude', 'grok', 'omp')
 
 
 class LaunchError(Exception):

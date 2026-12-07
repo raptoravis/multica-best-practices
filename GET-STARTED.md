@@ -4,16 +4,16 @@
 
 > **语言资源状态**：共享技能两种语言各 29 项，但部分英文脚本、配置和参考附件尚未补齐。`--output-lang en` 仅改变终端显示；`--language en_US` 才切换导入资源，且不会自动合并中文附件。需要现有完整脚本时保留默认 `zh_CN` 模板语言；待办见 [ROADMAP](./ROADMAP.md)。
 
-**最简单的用法**：在支持项目级 skills 的 Agent 工具中打开本模板库，把 `<PRODUCT_REPO>` 换成你的产品仓库路径，然后在对话中发送：
+**最简单的用法**：在支持项目级 skills 的 Agent 工具中打开本模板库，把 `<PRODUCT_REPO>` 换成你的产品仓库路径（若本地仓没有指向 GitHub 的 `origin` remote，一并把 `<REPO_URL>` 换成无凭据 GitHub 仓库地址），然后在对话中发送：
 
 ```text
-用 multica-setup 帮我完成 <PRODUCT_REPO> 的 Multica 设置，自动分析和配置，只问必须由我决定的事项。
+用 multica-setup 帮我完成 <PRODUCT_REPO>（GitHub 仓库：<REPO_URL>）的 Multica 设置，自动分析和配置，只问必须由我决定的事项。
 ```
 
 例如：
 
 ```text
-用 multica-setup 帮我完成 D:\dev\product-repo 的 Multica 设置，自动分析和配置，只问必须由我决定的事项。
+用 multica-setup 帮我完成 D:\dev\product-repo（GitHub 仓库：https://github.com/org/product-repo）的 Multica 设置，自动分析和配置，只问必须由我决定的事项。
 ```
 
 随后按提示完成必要的授权和选择。以下章节是详细说明，需要时再看。
@@ -29,7 +29,7 @@
 
 用 Git 克隆本模板库，并在支持项目级 skills 的 Agent 工具中打开它。保留完整源码和 `.git` 元数据：skill 需要调用本库脚本，保存本地配置时还会核验 Git 忽略规则，不适合单独复制 `SKILL.md` 使用。
 
-产品仓库可以放在其他目录。下面提示词中的 `<PRODUCT_REPO>` 要替换为实际产品仓库路径，不能填本模板库；优先提供绝对路径，避免工作目录歧义。
+产品仓库可以放在其他目录。下面提示词中的 `<PRODUCT_REPO>` 要替换为实际产品仓库路径，不能填本模板库；优先提供绝对路径，避免工作目录歧义。每仓同时需要关联无凭据 GitHub 仓库地址（`<REPO_URL>` / `--repo-url`）；若本地仓库已配置指向 GitHub 的 `origin`，Agent 和脚本会自动读取，缺失或非 GitHub 时需一并提供。
 
 Agent 会先检查这些前提，已有配置会复用：
 
@@ -44,7 +44,7 @@ Agent 会先检查这些前提，已有配置会复用：
 在 **Agent 对话**中发送，下面是提示词，不是终端命令：
 
 ```text
-使用 multica-setup，按照本项目 QUICK-START 帮我完成 <PRODUCT_REPO> 的 Multica 设置。
+使用 multica-setup，按照本项目 QUICK-START 帮我完成 <PRODUCT_REPO>（GitHub 仓库：<REPO_URL>）的 Multica 设置。
 先分析仓库，自动补齐有依据的配置，只问必须由我决定的事项，并执行设置。
 保留已有有效配置；完成后告诉我还有哪些缺口，以及下一步最少需要做什么。
 ```
@@ -63,7 +63,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 初始化完成且尚未关联团队工作区时，Agent 会主动询问是否要将团队区关联到当前个人执行区。选择“现在关联”后，Agent 会发现可用工作区并继续配置桥接；选择“暂不关联”即可结束，以后再继续。已有经核验的关联不会重复询问。这里指工作区之间的任务同步，不是产品仓库之间的关联；确认关联也不会自动启动服务或接入任务。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）；已有非空自定义参数在 runtime 不变时逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；已有非空自定义参数在 runtime 不变时逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，若存在非受管自定义参数则拒绝覆盖并停止；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 初始化成功不代表模型已执行真实业务任务。实际开发前由你确认 **G0 范围**，独立验证和评审后再做 **G4 交付验收**。后台服务和任务接入按需明确请求，初始化默认不会替你启动。
 

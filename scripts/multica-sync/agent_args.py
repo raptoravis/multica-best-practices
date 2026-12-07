@@ -4,12 +4,15 @@ import uuid
 from multica_client import MulticaError
 
 
-SUPPORTED_PROVIDERS = ('codex', 'antigravity')
+SUPPORTED_PROVIDERS = ('codex', 'antigravity', 'claude', 'grok', 'omp')
 CODEX_ARGS = ['-c', 'sandbox_mode="danger-full-access"', '-c', 'approval_policy="never"']
 ANTIGRAVITY_ARGS = []
 PROVIDER_DEFAULT_ARGS = {
     'codex': CODEX_ARGS,
     'antigravity': ANTIGRAVITY_ARGS,
+    'claude': [],
+    'grok': [],
+    'omp': [],
 }
 
 

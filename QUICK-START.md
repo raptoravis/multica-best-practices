@@ -120,10 +120,10 @@ python multica-setup.py --mode bridge-config --agent-intake --apply
 
 首次使用 skill 可先看 [GET-STARTED](./GET-STARTED.md)，了解打开仓库、调用方式、必要授权与常用提示词。
 
-在支持项目级 skills 的 Agent 中打开本模板库，调用实验性 `multica-setup`，提供产品仓库路径即可：
+在支持项目级 skills 的 Agent 中打开本模板库，调用实验性 `multica-setup`，提供产品仓库路径（若本地 `origin` 不是 GitHub 地址，一并提供 GitHub 仓库 URL）：
 
 ```text
-用 multica-setup 按 QUICK-START 帮我设置 <PRODUCT_REPO>。先分析仓库，自动补齐有依据的配置，只问必须由我决定的事项，并执行设置。
+用 multica-setup 按 QUICK-START 帮我设置 <PRODUCT_REPO>（GitHub 仓库：<REPO_URL>）。先分析仓库，自动补齐有依据的配置，只问必须由我决定的事项，并执行设置。
 ```
 
 它会代读项目与测试配置、分析上下文缺口并调用下方统一入口，保留已有声明与缓存；未知事实保留 `PENDING`，Token 仍由本机隐藏输入，G0/G4 仍由人类确认。此 skill 用于宿主引导，不绑定到产品小队；真实接入验证待完成，范围见 [ROADMAP](./ROADMAP.md)。
@@ -164,7 +164,8 @@ uv run multica-setup.py --output-lang en --help
 3. **API Token**：隐藏输入 Multica 个人访问 Token；已有环境变量或本地 Token 时直接验证。认证失败会说明步骤与原因，终端中可重输有效 Token 继续，无需重答项目建议。
 4. **执行工作区**：按编号选择；启用桥接时选择个人执行区。
 5. **runtime**：有多个候选且未指定时按编号选择。
-6. **团队工作区**：仅启用 `--bridge` 且未指定时选择，与个人执行区不同。
+6. **仓库 GitHub URL**：本地仓库未配置指向 GitHub 的 `origin` 且未传 `--repo-url` 时，按仓库顺序输入无凭据 GitHub URL。
+7. **团队工作区**：仅启用 `--bridge` 且未指定时选择，与个人执行区不同。
 
 已有明确选择或只有一个可用候选时会自动复用或选择，不重复询问。上下文答案直接写入对应产品仓库的 `MULTICA.md`；路径、命令和不适用声明在终端校验，输入无效时重新询问。
 
@@ -210,7 +211,7 @@ python multica-setup.py --mode start --start-bridge
 
 后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或必需技能绑定核验。
 
-自建环境可加 `--api-url 'https://your-api.example.com'`；用 `--repo '<PRODUCT_REPO>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'` 明确选择，或交互选择一次。分仓可重复传 `--repo '<FRONTEND_REPO>' --repo '<BACKEND_REPO>'`。不要把 Token 写进命令参数；已有环境变量与本地配置可直接复用。完整参数见[统一初始化](./scripts/multica-sync/README.md#统一初始化--unified-setup)。
+自建环境可加 `--api-url 'https://your-api.example.com'`；用 `--repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --workspace '<workspace-slug>' --runtime '<runtime-id-or-exact-name>'` 明确选择，或交互选择一次（本地 Git `origin` 已是匹配的无凭据 GitHub URL 时可省略 `--repo-url`）。分仓可重复配对传 `--repo '<FRONTEND_REPO>' --repo-url '<FRONTEND_URL>' --repo '<BACKEND_REPO>' --repo-url '<BACKEND_URL>'`。不要把 Token 写进命令参数；已有环境变量与本地配置可直接复用。完整参数见[统一初始化](./scripts/multica-sync/README.md#统一初始化--unified-setup)。
 
 入口会按需补齐以下 Git 忽略的本地文件并保留已有设置；显式环境变量仍优先用于本次运行：
 
@@ -231,7 +232,7 @@ python multica-setup.py --mode start --start-bridge
 
 初始化还会自动执行宿主只读预检，报告所选 runtime 的身份归属、所选角色的必需技能与流程边界、用户级技能清单及尚不可见的实际任务证据。保留所有现有技能，不修改日常 Codex / Antigravity 配置、Agent 参数或 daemon 状态。技能存在不等于调用违规，online 也不等于实际执行已验证。G0 由人类在实现前确认范围，G4 在交付后人工验收；初始化不代签。
 
-建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；Antigravity Agent 默认保持空 `custom_args`（Multica daemon 的 `antigravity` 后端已内置 `--dangerously-skip-permissions`）；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
+建队的 `run` 会按所选 runtime 的 provider 配置目标 Agent：`--provider` 支持 `codex` / `antigravity` / `claude` / `grok` / `omp`（按 provider 筛选或校验 runtime）。Codex Agent 新建或参数为 null / 空数组时自动写入 `custom_args`：`["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""]`；其他支持的 provider（`antigravity` / `claude` / `grok` / `omp`）默认保持空 `custom_args`；runtime 不变时已有非空自定义参数逐项保留。已有目标 Agent 切换 runtime（例如从 Codex 切到 Antigravity）时自动切换 `runtime_id` 并清理受管的 Codex 默认参数，存在非受管自定义参数时停止保护；已配置的 单任务桥接固定绑定原 runtime，切换 provider 前需先停止并重新配置桥接；创建 / 更新后读取 Agent 核对身份、runtime 和完整参数数组，失败即停止，不会遍历修改工作区内其他 Agent。`dry-run` 只预览，不写参数。宿主 Codex / Antigravity 配置、技能和只读预检不变。
 
 运行结束后查看“初始化与主机预检结果”和“安装完成”，需要复查时运行 `python multica-setup.py`。详细结果保存在上表的本地预检报告中：
 
