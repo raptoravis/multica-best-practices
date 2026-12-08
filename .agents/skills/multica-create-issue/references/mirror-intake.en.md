@@ -13,6 +13,8 @@ This branch is invoked ONLY by the private execution workspace's managed intake 
 
 ## 1. Check the trusted header first
 
+`MULTICA_BRIDGE_CONTEXT_JSON_V1`: For JSON code-block documents, parse JSON and extract the `bridge_context` string first; `content` and SHA-256 below refer to that decoded context. Use `content` directly for legacy raw documents without additional Markdown or HTML decoding.
+
 1. Read the full mirror Issue and metadata with the private CLI (inspect `issue get --help`, `issue update --help`, `issue assign --help` and `issue metadata --help` first):
    - Verify line 1 is `<!-- multica-bridge:<team_workspace_id>:<source_id> -->`. String metadata `bridge_context` contains `doc:` followed by JSON (`id`, `sha256`). Use same-workspace `doc get <id>`, verify the UTF-8 SHA-256 of `content`, then read the original trusted prefix: `MULTICA_BRIDGE_SINGLE` on line 2, binding JSON on line 3, and `--- Managed read-only host preflight (evidence, not approval) ---` plus its JSON line. Legacy raw string contexts remain readable without HTML decoding. If metadata is missing, wait for background migration without deleting legacy body evidence. Never modify the referenced document.
    - Verify `parent_issue_id` is empty, `workspace_id` matches the private workspace and `bridge_source_id` matches the binding. If missing, duplicated or `project_id` changed, stay BLOCKED without editing or dispatching.

@@ -2,6 +2,8 @@
 
 MULTICA_BRIDGE_SINGLE
 
+For JSON code-block context documents, first parse JSON and extract the `bridge_context` string; verify SHA-256 against that decoded context. Legacy raw documents remain supported. / 内部文档若为 JSON 代码块，先解析 JSON 并取 `bridge_context` 字符串，再校验解码后上下文的 SHA-256；兼容旧版原始文档。
+
 This is the ONE private mirror Issue in the personal execution workspace. Never create an interface parent or a child task (`parent_issue_id`), create a second execution Issue, or split this into a multi-task tree.
 - **Bridged tasks**: Routed first to the private mirror-intake Agent (`MULTICA_PRIVATE_INTAKE`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to format this SAME Issue's template (preserving the top `<!-- multica-bridge:... -->` marker and string metadata `bridge_context` verbatim; for `doc:` plus JSON use same-workspace `doc get <id>` and verify the UTF-8 SHA-256 of `content` against `sha256` before reading binding JSON, this protocol and `task_preflight`; never copy them into the visible body), record `bridge_route` / `bridge_route_reason`, and assign this SAME Issue to the matching fixed Squad (`development` or `bug_fix`). Once assigned to the Squad, never reassign it back or create a second Issue.
 

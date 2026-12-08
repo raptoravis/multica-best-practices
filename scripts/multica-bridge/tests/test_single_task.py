@@ -249,6 +249,84 @@ class SingleTaskTests(unittest.TestCase):
         self.assertEqual(self.make().state['mappings'][SOURCE]['phase'], 'assigned')
         self.assertEqual(self.cli.create_count, 1)
 
+    def test_attachment_read_failure_before_create_retries_without_uncertain_intent(self):
+        from test_source_attachments import source_fixture
+        source, asset = source_fixture()
+        self.cli.records[TEAM][0].update(attachments=source['attachments'],
+                                       description='![image](' + asset['markdown_url'] + ')')
+        with patch.object(self.cli, 'attachment_source', create=True,
+                          side_effect=bridge.BridgeError('Temporary attachment API outage')):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Temporary attachment API outage'):
+                self.cycle()
+        self.assertEqual(self.cli.create_count, 0)
+        self.assertNotIn(SOURCE, self.make().state['mappings'])
+        with patch.object(self.cli, 'attachment_source', create=True,
+                          side_effect=lambda value: value) as fetch:
+            self.cycle()
+            self.cycle()
+        fetch.assert_called_once()
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertEqual(len(self.cli.records[PRIVATE]), 1)
+        task = self.cli.records[PRIVATE][0]
+        self.assertIn(asset['download_url'], task['description'])
+        self.assertEqual(task['assignee_id'], PRIVATE_INTAKE)
+        self.assertNotIn('create_pending', self.make().state['mappings'][SOURCE])
+
+    def test_snapshot_attachments_are_signed_and_legacy_links_repaired_once(self):
+        from test_source_attachments import source_fixture, signed_url
+        source, asset = source_fixture()
+        self.cli.records[TEAM][0].update(attachments=source['attachments'],
+                                       description='![image](' + asset['markdown_url'] + ')')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        self.assertIn(asset['download_url'], task['description'])
+        self.assertNotIn(asset['markdown_url'], task['description'])
+        self.intake_dispatch()
+        task['description'] = task['description'].replace(asset['download_url'], asset['markdown_url'])
+        before = task['description']
+        context = task['metadata']['bridge_context']
+        self.make().cycle(dry_run=True)
+        self.assertEqual(task['description'], before)
+        self.cycle()
+        self.assertEqual(task['description'], before.replace(asset['markdown_url'], asset['download_url']))
+        self.assertEqual(task['metadata']['bridge_context'], context)
+        calls = len(self.cli.calls)
+        self.cycle()
+        self.assertFalse(any(args[:2] == ['issue', 'update'] for _, args, _ in self.cli.calls[calls:]))
+        # Signing rotation is transport metadata, not a source-scope change.
+        asset['download_url'] = signed_url(asset['url'], 4102444900)
+        self.cycle()
+        self.assertNotIn(asset['download_url'], task['description'])
+        task['description'] = task['description'].replace(signed_url(asset['url'], 4102444800),
+                                                        signed_url(asset['url'], 1))
+        self.cycle()
+        self.assertIn(asset['download_url'], task['description'])
+
+    def test_attachment_refresh_blocks_concurrent_edits_and_checks_readback(self):
+        from test_source_attachments import source_fixture
+        source, asset = source_fixture()
+        self.cli.records[TEAM][0].update(attachments=source['attachments'],
+                                       description='![image](' + asset['markdown_url'] + ')')
+        self.cycle()
+        worker = self.make()
+        task = self.cli.records[PRIVATE][0]
+        task['description'] = task['description'].replace(asset['download_url'], asset['markdown_url'])
+        stale = copy.deepcopy(task)
+        task['description'] += '\nConcurrent human edit'
+        e = worker.state['mappings'][SOURCE]
+        with self.assertRaisesRegex(bridge.BridgeError, 'changed before attachment'):
+            worker.refresh_source_attachments(self.cli.records[TEAM][0], e, stale)
+        original = self.cli.call
+
+        def lost_update(workspace, args, body=None, raw=False):
+            if args[:2] == ['issue', 'update']:
+                return copy.deepcopy(task)
+            return original(workspace, args, body, raw)
+
+        with patch.object(self.cli, 'call', side_effect=lost_update):
+            with self.assertRaisesRegex(bridge.BridgeError, 'refresh read-back failed'):
+                worker.refresh_source_attachments(self.cli.records[TEAM][0], e, copy.deepcopy(task))
+
     def test_private_intake_can_ask_question_before_squad_dispatch(self):
         self.cycle()
         self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Clarify target format?"}', author=PRIVATE_INTAKE, stamp='2026-12-06T10:01:00Z')
@@ -459,6 +537,53 @@ class SingleTaskTests(unittest.TestCase):
         self.make().cycle(dry_run=True)
         self.assertFalse(self.runtime.exists())
         self.assertEqual(self.cli.create_count, 0)
+
+    def test_legacy_intake_storage_instructions_block_before_task_creation(self):
+        actor = next(x for x in self.cli.agents if x['id'] == PRIVATE_INTAKE)
+        actor['instructions'] = actor['instructions'].replace('bridge_context', 'legacy_context')
+        with self.assertRaisesRegex(bridge.BridgeError, 'sync both before dispatch'):
+            self.cycle()
+        self.assertEqual(self.cli.create_count, 0)
+
+    def test_legacy_intake_storage_skill_blocks_before_task_creation(self):
+        self.cli.private_skills[PRIVATE_SKILL]['content'] = self.cli.private_skills[PRIVATE_SKILL]['content'].replace('doc get', 'legacy get')
+        with self.assertRaisesRegex(bridge.BridgeError, 'sync both before dispatch'):
+            self.cycle()
+        self.assertEqual(self.cli.create_count, 0)
+
+    def test_legacy_raw_document_readers_block_in_both_languages_until_synced(self):
+        import private_intake
+        import mirror_intake_skill
+        actor = next(x for x in self.cli.agents if x['id'] == PRIVATE_INTAKE)
+        skill = self.cli.private_skills[PRIVATE_SKILL]
+        for language in ('zh_CN', 'en_US'):
+            instructions = private_intake.template_instructions(language, bridge)
+            content, _ = mirror_intake_skill.payload(language, bridge)
+            for target in ('instructions', 'skill'):
+                with self.subTest(language=language, target=target):
+                    actor['instructions'], skill['content'] = instructions, content
+                    # Reconstruct the pre-JSON readers by removing only the new
+                    # decoding paragraph; keep the real legacy doc get/hash rules.
+                    text = instructions if target == 'instructions' else content
+                    legacy = '\n'.join(line for line in text.split('\n')
+                                       if 'JSON 代码块' not in line and 'JSON code-block documents' not in line)
+                    self.assertNotEqual(legacy, text)
+                    self.assertIn('bridge_context', legacy)
+                    self.assertIn('doc get', legacy)
+                    self.assertIn('SHA-256', legacy)
+                    if target == 'instructions':
+                        actor['instructions'] = legacy
+                    else:
+                        skill['content'] = legacy
+                    with self.assertRaisesRegex(bridge.BridgeError, 'sync both before dispatch'):
+                        self.cycle()
+                    self.assertEqual(self.cli.create_count, 0)
+                    self.assertFalse(self.runtime.exists())
+            actor['instructions'], skill['content'] = instructions, content
+            private_intake.validate(self.cli, self.config, bridge)
+        self.cycle()
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertEqual(self.cli.records[PRIVATE][0]['assignee_id'], PRIVATE_INTAKE)
 
     def test_bug_with_external_classification_still_uses_private_intake(self):
         self.cli.records[TEAM][0]['type'] = 'bug'

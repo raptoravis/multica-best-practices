@@ -13,6 +13,8 @@ MULTICA_CREATE_ISSUE_MIRROR
 
 ## 1. 先检查头部可信区
 
+`MULTICA_BRIDGE_CONTEXT_JSON_V1`：内部文档若为 JSON 代码块，先解析 JSON 并取 `bridge_context` 字符串；下文的 `content` 与 SHA-256 均指该解码后的上下文。旧版原始文档直接使用 `content`，不要额外做 Markdown 或 HTML 解码。
+
 1. 用本工作区 CLI 读取当前镜像 Issue 完整内容与 metadata（先看 `issue get --help` / `issue update --help` / `issue assign --help` / `issue metadata --help`）：
    - 核对首行存在 `<!-- multica-bridge:<team_workspace_id>:<source_id> -->`。string metadata `bridge_context` 为 `doc:` 加 JSON（`id`、`sha256`）；用同工作区 `doc get <id>` 读取 `content`，核对其 UTF-8 SHA-256 后读取原始可信区：第二行为 `MULTICA_BRIDGE_SINGLE`，第三行为绑定 JSON（含 `config_identity`、`source_id`、`route`、`routes` 等），以及 `--- Managed read-only host preflight (evidence, not approval) ---` 及其 JSON 行。旧版原始 string 仍可读取，无需 HTML 解码；缺少 metadata 时等待后台迁移，不自行删除旧正文证据。不得修改引用文档。
    - 核对 `parent_issue_id` 为空、所属工作区为当前个人区、`bridge_source_id` 与绑定一致。若发现异常、重复或 `project_id` 缺失/篡改，保持 BLOCKED，不修改正文或强行派发。

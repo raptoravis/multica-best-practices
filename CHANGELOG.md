@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.137 - 2026-12-08 · 修复桥接重试与格式兼容检查 / Fix bridge retries and format compatibility checks
+
+### Changed / 变更
+
+- 创建镜像前先完成附件读取与源复核，再持久化创建意图；附件 API 短暂失败可正常重试，实际创建结果不确定时仍保留防重复创建机制。/ Complete attachment reads and source revalidation before persisting a mirror create intent, allowing retries after temporary attachment API failures while preserving duplicate prevention for uncertain create outcomes.
+- 接入预检要求已安装 Instructions 与镜像接入技能均携带 `MULTICA_BRIDGE_CONTEXT_JSON_V1` 格式标记，阻止仍使用原始文档哈希规则的旧指引派发；同步双语模板、技能与文档，补充附件失败恢复及中英文旧指引阻断/同步后恢复回归。/ Require the `MULTICA_BRIDGE_CONTEXT_JSON_V1` marker in both installed intake Instructions and skill content to block legacy raw-document hash readers. Update bilingual templates, skills and documentation, with regressions for attachment failure recovery and legacy readers blocked in both languages until synchronized.
+
+## v0.0.136 - 2026-12-08 · Tester 自动清理满额存档 / Tester clears full save slots
+
+### Changed / 变更
+
+- Tester 当前测试账号存档已满时，可自行删除一个优先选取的测试或旧存档，确认释放名额后重试并继续验证，无需再次确认或仅因满额阻塞；保留当前验证依赖的存档与证据，报告清理与重试结果。同步中英文角色模板。/ Authorize Tester to delete one save when the current test account reaches its save limit, preferring test-generated or old unneeded saves, then verify capacity and retry without another confirmation or blocking solely on quota. Preserve saves and evidence needed for current verification, report cleanup and retry results, and synchronize both role templates.
+
+## v0.0.135 - 2026-12-08 · 修复跨工作区截图链接 / Fix cross-workspace screenshot links
+
+### Changed / 变更
+
+- 镜像源快照将源附件的鉴权下载入口解析为接口提供的签名下载地址，避免跨工作区图片返回 401；活动镜像补修旧入口并刷新临近过期的签名，使用条件写入、`--no-start` 和回读验证，保留正文其余内容与任务证据。有效签名不反复改写，预览及已完成历史不写入；新增离线回归与双语说明。/ Resolve source attachment endpoints to API-provided signed downloads in mirror snapshots to avoid cross-workspace image 401s. Repair active mirrors and renew expiring signatures with conditional writes, `--no-start` and verified read-back while preserving other content and task evidence. Retain healthy signatures, keep previews and completed history read-only, and add offline regressions and bilingual guidance.
+
 ## v0.0.134 - 2026-12-08 · 桥接立即同步 / Immediate bridge synchronization
 
 ### Added / 新增
@@ -10,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - 新增统一入口 `--mode flush` 与独立桥接 `flush`，唤醒运行中的 worker 跳过轮询等待；忙时串行追加一轮，重复请求可合并，停止/停止中拒绝。命令回报请求已发出，不冒充同步完成；保持现有同步门禁与锁，补充真实进程离线回归及双语说明。/ Add unified `--mode flush` and standalone bridge `flush` to wake the running worker without waiting for the poll interval. Serialize a follow-up when busy, coalesce repeated requests and reject stopped/stopping workers. Report requests rather than completed sync; preserve gates/locks and add real-process offline regressions and bilingual guidance.
 
 ### Changed / 变更
+
+- 内部上下文改用 JSON 代码块封装，防止平台 Markdown 编辑破坏原始证据；同步接入与 Leader 解码指引，增加旧接入 Instructions/技能的派发前兼容检查及回归。重启桥接不能替代已安装远端指引的同步。/ Wrap internal context in JSON code blocks to protect raw evidence from Markdown editing; synchronize intake/Leader decoding guidance and add pre-dispatch compatibility checks and regressions for legacy intake Instructions/skills. Bridge restarts do not replace installed remote guidance synchronization.
 
 - 镜像内部绑定、执行协议与完整预检改存同工作区内部文档，string metadata `bridge_context` 只存文档引用与 SHA-256，避开 8KB 限制；回读成功后移除正文中的旧可信区或隐藏注释，不依赖 HTML 注释渲染。保留源快照、身份与证据校验，持久化文档创建意图，不确定写入阻断而不重复创建；补充迁移、失败与重试回归，同步双语接入指引。/ Store mirror bindings, execution protocol and full preflight in a same-workspace internal document, with only its reference and SHA-256 in string metadata `bridge_context` to respect the 8KB limit. Remove legacy trusted prefixes or hidden comments after verified read-back, independent of HTML comment rendering. Preserve snapshots, identity and evidence checks; persist document create intents and block uncertain writes without duplicates. Cover migration, failures and retries and update bilingual guidance.
 

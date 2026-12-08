@@ -2,6 +2,8 @@
 
 [English](../en_US/single-task-bridge.md) | 中文
 
+内部文档使用 JSON 代码块保存 `bridge_context` 字符串，防止平台编辑器转义 Markdown 后破坏机器证据；先解析 JSON，再校验解码后上下文的 UTF-8 SHA-256。保留旧版原始文档读取。更新存储格式时必须同时同步已安装的 PrivateIntake Instructions、镜像接入技能与 Leader 读取指引；只重启桥接不会更新这些远端资源。预检要求已安装的 Instructions 和技能均包含 `MULTICA_BRIDGE_CONTEXT_JSON_V1` 格式标记；缺少任意一项即阻止派发，不能仅凭旧版已有的 `bridge_context` / `doc get` 判断兼容。
+
 每个接入桥接的共享 Issue 只创建一张个人区镜像执行任务，标题为 `[APP-123] 原任务标题`。后台保存映射、幂等投递和恢复记录；不再创建接口父镜像、执行子任务或 `BridgeInterface` 转述。
 桥接任务同步后先交给个人区接入 Agent（`PrivateIntake`），由它调用 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板正文与固定路线，再把**同一张镜像 Issue** 派发给对应 Squad。
 
@@ -27,6 +29,8 @@ flowchart LR
 后台确认唯一镜像已派发给个人区接入 Agent 后，将共享源从 `todo` 更新为 `in_progress` 并读回，再发送接单回执；状态更新使用 `--no-start`，不触发额外运行。已发送回执但仍为 `todo` 的历史活动映射在后续轮询补齐状态；派发失败不宣称接单，已取消或完成的源不重新打开。
 
 ## 为什么更少环节
+
+跨工作区快照中的源附件使用源 Issue `attachments` 提供的签名 `download_url`，不直接复制需要鉴权的 `markdown_url` 下载入口，也不拼接 CDN 地址。签名会过期；正常轮询仅在有效期不足五分钟时刷新，并补修活动旧镜像中的原下载入口。有效签名保持不变，更新只触及源快照内已核对工作区及源 Issue 身份的附件 URL，使用 `--no-start`、正文版本条件与回读校验，保留需求正文和内部证据。新镜像在附件读取及源复核完成后、实际创建请求前才持久化创建意图；准备阶段失败可在下一轮重试，已发出创建请求但结果不确定时仍阻断重复创建。预览、完成同步的历史任务不改写；后台停止后签名仍可能过期，需恢复轮询才能续期。
 
 后台先建立完整源快照和任务绑定预检，在个人区生成唯一镜像 Issue。派发前将内部绑定、执行协议与完整预检保存到同工作区的内部文档；string metadata `bridge_context` 只存 `doc:` 加 JSON（`id`、`sha256`），避免 Issue metadata 总量 8KB 限制。回读文档并核对 UTF-8 SHA-256 后，再从正文移除旧可信区或隐藏注释，不依赖页面对 HTML 注释的支持。正文保留身份 marker，直接展示需求模板和源快照，不显示机器诊断或格式化分隔符。已记录的活动旧任务在下一次正常轮询时迁移；预览不写入，冲突时保留原文并阻断，已完成历史不自动改写。文档创建意图与 ID 记入原映射；不确定写入阻断并等待显式恢复，不重复创建。内部文档随历史证据保留，metadata 与文档均不是额外保密边界；接单 Agent 和执行者通过同工作区 `doc get <id>` 读取并校验原始协议及证据：
 桥接任务先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。

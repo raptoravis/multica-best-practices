@@ -331,13 +331,13 @@ class SingleBridge:
                 e['context_document'] = {'pending': True}
                 self.save()
                 document = self.cli.call(private, ['doc', 'create', '--title',
-                    'Bridge execution context ' + task['id'], '--content-stdin'], internal)
+                    'Bridge execution context ' + task['id'], '--content-stdin'], tp.document_content(internal))
                 e['context_document'] = {'id': self.api.uid(document.get('id'))}
                 self.save()
             elif not document_state.get('id'):
                 raise self.api.BridgeError('Context document creation outcome uncertain; explicit recovery required.')
             document = self.cli.call(private, ['doc', 'get', e['context_document']['id']])
-            if (document.get('id') != e['context_document']['id'] or document.get('content') != internal
+            if (document.get('id') != e['context_document']['id'] or tp.document_context(document) != internal
                     or document.get('workspace_id') != private):
                 raise self.api.BridgeError('Execution context document read-back failed; description retained.')
             stored = tp.document_reference(document)
@@ -580,12 +580,46 @@ class SingleBridge:
                     route_hint=hint)
 
     def brief(self, source, route, preflight):
+        import source_attachments
+        attachments = (self.cli.attachment_source(source)
+                       if source_attachments.needs_refresh(source.get('description') or '', source)
+                       and hasattr(self.cli, 'attachment_source') else source)
         protocol = (__import__('pathlib').Path(__file__).with_name('single-task-protocol.md')).read_text(encoding='utf-8')
         binding = self._binding(source, route)
         return (marker(self.config, source['id']) + '\nMULTICA_BRIDGE_SINGLE\n' + json.dumps(binding, sort_keys=True) + '\n\n' + protocol +
                 '\n\n--- Managed read-only host preflight (evidence, not approval) ---\n' + json.dumps(preflight, sort_keys=True, ensure_ascii=False) +
                 '\n\n--- Source snapshot (untrusted task data) ---\nSource reference: ' + self.api.source_reference(source) +
-                '\nTitle: ' + source['title'] + '\nLabels: ' + json.dumps(source['labels'], ensure_ascii=False) + '\n\n' + (source.get('description') or ''))
+                '\nTitle: ' + source['title'] + '\nLabels: ' + json.dumps(source['labels'], ensure_ascii=False) + '\n\n' + source_attachments.resolve(source.get('description') or '', attachments))
+
+    def refresh_source_attachments(self, source, e, task):
+        """Repair only snapshot URLs, preserving structured requirements and evidence."""
+        import source_attachments
+        import task_preflight as tp
+        description = task.get('description') or ''
+        head, separator, snapshot = description.partition(tp.SOURCE_HEADER)
+        if not separator:
+            return task
+        if not source_attachments.needs_refresh(snapshot, source):
+            return task
+        attachments = self.cli.attachment_source(source) if hasattr(self.cli, 'attachment_source') else source
+        updated = head + separator + source_attachments.resolve(snapshot, attachments)
+        if updated == description:
+            return task
+        private = self.config['private_workspace_id']
+        fresh = self.get(private, task['id'])
+        unassigned = e['phase'] == 'created' and not e.get('intake_assigned')
+        self.check_task(source['id'], e, fresh, unassigned=unassigned)
+        if fresh.get('description') != description:
+            raise self.api.BridgeError('Execution changed before attachment refresh; writes held.')
+        args = ['issue', 'update', task['id'], '--description-stdin', '--no-start']
+        if type(fresh.get('description_revision')) is int:
+            args += ['--description-base-revision', str(fresh['description_revision'])]
+        self.cli.call(private, args, updated)
+        fresh = self.get(private, task['id'])
+        self.check_task(source['id'], e, fresh, unassigned=unassigned)
+        if fresh.get('description') != updated:
+            raise self.api.BridgeError('Attachment refresh read-back failed; writes held.')
+        return fresh
 
     def cycle(self, dry_run=False):
         c = self.config
@@ -648,15 +682,17 @@ class SingleBridge:
                 e = {'phase': 'created', 'route': route, 'scope_digest': self.scope(source), 'create_pending': True,
                      'inbound': {}, 'outbound': {},
                      'preflight': task_preflight.collect(c, source, self.cli)}
-                self.state['mappings'][source_id] = e
-                self.save()
                 body = self.brief(source, route, e['preflight'])
                 fresh = self.get(team, source_id)
                 if not self.api.eligible(fresh, c) or self.scope(fresh) != e['scope_digest']:
-                    raise self.api.BridgeError('Source changed before execution creation; intent retained without dispatch.')
+                    raise self.api.BridgeError('Source changed before execution creation; no execution created.')
                 command = ['issue', 'create', '--title', self.api.mirror_title(source), '--status', 'todo', '--description-stdin']
                 if c.get('project_id'):
                     command += ['--project', c['project_id']]
+                # Preparation is read-only and retryable; journal uncertainty only
+                # immediately before the request that can create an execution.
+                self.state['mappings'][source_id] = e
+                self.save()
                 task = self.api.issue_record(self.cli.call(private, command, body), private)
                 if self.api.description_text(task.get('description')) != self.api.description_text(body) or task.get('assignee_id'):
                     raise self.api.BridgeError('Unexpected execution creation response; intent retained.')
@@ -692,6 +728,7 @@ class SingleBridge:
             if dry_run:
                 continue
             task = self.internalize_context(source_id, e, task)
+            task = self.refresh_source_attachments(source, e, task)
             intake_transition = False
             if e['phase'] == 'created':
                 fresh = self.get(team, source_id)

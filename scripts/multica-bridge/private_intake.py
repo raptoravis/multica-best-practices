@@ -5,6 +5,7 @@ from agent_args import model_cli_args, model_settings
 import mirror_intake_skill
 
 MARKER = 'MULTICA_PRIVATE_INTAKE'
+CONTEXT_FORMAT = 'MULTICA_BRIDGE_CONTEXT_JSON_V1'
 DEFAULT_NAME = 'PrivateIntake'
 
 
@@ -163,4 +164,7 @@ def validate(cli, config, api, allowed_runtimes=()):
             or skill.get('name') != mirror_intake_skill.NAME or not isinstance(skill.get('content'), str)
             or mirror_intake_skill.MARKER not in skill['content']):
         raise api.BridgeError('Private mirror-intake skill package is no longer owned; writes held.')
+    if any(CONTEXT_FORMAT not in text or 'bridge_context' not in text or 'doc get' not in text
+           for text in (agent['instructions'], skill['content'])):
+        raise api.BridgeError('Private mirror-intake instructions/skill need the context-document update; sync both before dispatch.')
     return agent

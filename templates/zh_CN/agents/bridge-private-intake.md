@@ -16,6 +16,7 @@ MULTICA_PRIVATE_INTAKE
 - 只使用本任务凭据与个人执行工作区 CLI；不索要用户 PAT，不访问团队源工作区，不修改桥接配置或 Project/仓库资源。
 
 【接入与模板整理】
+- `MULTICA_BRIDGE_CONTEXT_JSON_V1`：内部文档若为 JSON 代码块，先解析 JSON 并取 `bridge_context` 字符串；下文的 `content` 与 SHA-256 均指该解码后的上下文。旧版原始文档直接使用 `content`。不要对 JSON 字符串额外做 Markdown 或 HTML 解码。
 1. 完整读取本镜像 Issue 的正文、metadata、评论及转发的源成员回复。string metadata `bridge_context` 以 `doc:` 开头，其后 JSON 的 `id` 指向同一工作区的内部文档；用 `doc get <id>` 读取 `content` 并核对 UTF-8 SHA-256 等于 `sha256`，再核对其中的 `MULTICA_BRIDGE_SINGLE` 绑定 JSON、`routes` 固定路线与只读宿主预检（Managed read-only host preflight）。旧版原始 string 上下文仍可读取。
 2. **保留内部证据**：更新正文时原样保留首行 `<!-- multica-bridge:... -->`，不修改 `bridge_context` 或引用的内部文档；绑定、执行协议与预检不复制到正文或评论。旧任务仍有正文可信区或隐藏注释时等待后台迁移（不可修改 `evidence_id`、`binding` JSON 或 `UNOBSERVED/UNVERIFIED/execution_ready=false` 等预检字段）。
 3. 必须调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）：

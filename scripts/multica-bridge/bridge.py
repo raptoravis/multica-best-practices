@@ -159,7 +159,7 @@ class CLI:
         if core is None or core < (0, 14, 0) or (core == (0, 14, 0) and match.group(4)):
             raise BridgeError('Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.')
 
-    def public_comment(self, workspace, issue, content, key, suppressed):
+    def api_client(self):
         # Match this CLI's default login; never expose credentials in argv/logs.
         root = Path(os.environ['MULTICA_TASK_CONFIG_ROOT']) if os.environ.get('MULTICA_TASK_CONFIG_ROOT') else Path.home() / '.multica'
         path = root / 'config.json'
@@ -169,8 +169,24 @@ class CLI:
         url = os.environ.get('MULTICA_API_URL') or os.environ.get('MULTICA_SERVER_URL') or settings.get('server_url')
         token = os.environ.get('MULTICA_API_TOKEN') or os.environ.get('MULTICA_TOKEN') or settings.get('token')
         if not isinstance(url, str) or not url or not isinstance(token, str) or not token:
-            raise BridgeError('Silent public feedback requires native CLI server/token settings or MULTICA_API_URL/MULTICA_API_TOKEN.')
-        client = MulticaClient(url, token=token, timeout=self.timeout)
+            raise BridgeError('Bridge API access requires native CLI server/token settings or MULTICA_API_URL/MULTICA_API_TOKEN.')
+        return MulticaClient(url, token=token, timeout=self.timeout)
+
+    def attachment_source(self, source):
+        # Native CLI can return relative authenticated download_url values.
+        # REST provides the signed CDN URLs needed by cross-workspace images.
+        try:
+            row, _ = self.api_client()._request('GET', '/api/issues/' + uid(source['id']),
+                                               workspace=uid(source['workspace_id']))
+        except MulticaError:
+            raise BridgeError('Cannot read signed source attachment URLs; writes held.') from None
+        row = issue_record(row, source['workspace_id'], source['id'])
+        if description_text(row.get('description')) != description_text(source.get('description')):
+            raise BridgeError('Source changed while reading attachments; writes held.')
+        return dict(source, attachments=row.get('attachments', []))
+
+    def public_comment(self, workspace, issue, content, key, suppressed):
+        client = self.api_client()
         client._headers['Idempotency-Key'] = key
         try:
             row, _ = client._request('POST', '/api/issues/%s/comments' % uid(issue),

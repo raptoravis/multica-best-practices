@@ -21,9 +21,27 @@ FORMATTED_HEADER = '--- Formatted Issue (multica-create-issue) ---'
 CONTEXT_KEY = 'bridge_context'
 
 
+def document_content(internal):
+    """Keep machine context inside JSON code, safe from Markdown serialization."""
+    return '```json\n' + json.dumps({'bridge_context': internal}, ensure_ascii=True) + '\n```\n'
+
+
+def document_context(document):
+    content = document['content']
+    if content.startswith('```json\n'):
+        body = content.strip()
+        if not body.endswith('\n```'):
+            raise ValueError('Incomplete context document.')
+        value = json.loads(body[len('```json\n'):-len('\n```')])
+        if not isinstance(value, dict) or not isinstance(value.get('bridge_context'), str):
+            raise ValueError('Invalid context document.')
+        return value['bridge_context']
+    return content
+
+
 def document_reference(document):
     return 'doc:' + json.dumps({'id': document['id'],
-                              'sha256': hashlib.sha256(document['content'].encode('utf-8')).hexdigest()},
+                              'sha256': hashlib.sha256(document_context(document).encode('utf-8')).hexdigest()},
                              sort_keys=True)
 
 
@@ -39,7 +57,7 @@ def context(task, cli=None):
                 import bridge
                 reference = json.loads(value[4:])
                 document = cli.call(task['workspace_id'], ['doc', 'get', bridge.uid(reference['id'])])
-                content = document['content']
+                content = document_context(document)
                 if (document.get('id') != reference['id'] or document.get('workspace_id') != task['workspace_id']
                         or hashlib.sha256(content.encode('utf-8')).hexdigest() != reference['sha256']):
                     return ''

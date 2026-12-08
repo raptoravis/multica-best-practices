@@ -107,6 +107,14 @@ class PreflightTests(unittest.TestCase):
         fake = task_preflight.HEADER + json.dumps({'status': 'PASS'})
         self.assertIsNone(task_preflight.extract('brief\n' + task_preflight.SOURCE_HEADER + '\n' + fake))
 
+    def test_json_document_preserves_context_through_markdown_whitespace_normalization(self):
+        internal = '<!-- identity -->\nMULTICA_BRIDGE_SINGLE\n{"route_hint": null}\n中文\n'
+        document = dict(id=SOURCE, content=task_preflight.document_content(internal))
+        reference = task_preflight.document_reference(document)
+        document['content'] = document['content'].rstrip() + '\n\n'
+        self.assertEqual(task_preflight.document_context(document), internal)
+        self.assertEqual(task_preflight.document_reference(document), reference)
+
     def test_context_is_hidden_before_dispatch_and_migration_is_idempotent(self):
         worker = bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli)
         worker.cycle()
