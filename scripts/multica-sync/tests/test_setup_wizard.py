@@ -67,8 +67,24 @@ folder = pathlib.Path(os.environ['SETUP_FIXTURE'])
 state_path = folder/'state.json'
 state = json.loads(state_path.read_text(encoding='utf-8'))
 args = json.loads(os.environ['SETUP_FIXTURE_ARGV'])
-with (folder/'calls.jsonl').open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(args)+'\n')
+# Validation launches independent read-only CLI processes concurrently. Protect
+# the fixture's shared append log, including Windows text-mode newline writes.
+with (folder/'calls.lock').open('a+b') as guard:
+    if os.name == 'nt':
+        import msvcrt
+        guard.write(b'\0'); guard.flush(); guard.seek(0)
+        msvcrt.locking(guard.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(guard.fileno(), fcntl.LOCK_EX)
+    try:
+        with (folder/'calls.jsonl').open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(args)+'\n')
+    finally:
+        if os.name == 'nt':
+            guard.seek(0); msvcrt.locking(guard.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(guard.fileno(), fcntl.LOCK_UN)
 if '--version' not in args and (os.environ.get('MULTICA_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT' or os.environ.get('MULTICA_API_TOKEN') != 'FIXTURE_TOKEN_NEVER_PRINT'):
     print('FIXTURE_TOKEN_NEVER_PRINT <tool_call> expired credential', file=sys.stderr); sys.exit(3)
 if os.environ.get('MULTICA_SERVER_URL') != os.environ.get('MULTICA_API_URL'):

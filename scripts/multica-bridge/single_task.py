@@ -2,7 +2,29 @@
 import hashlib
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 import private_intake
+
+FULL_RECHECK_SECONDS = 300
+
+
+class ValidationReads:
+    """One validation's independent reads; never reused across write boundaries."""
+
+    def __init__(self, cli, requests):
+        self.cli = cli
+        requests = dict.fromkeys((workspace, tuple(args)) for workspace, args in requests)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            pending = {key: executor.submit(cli.call, key[0], list(key[1])) for key in requests}
+            self.values = {key: future.result() for key, future in pending.items()}
+
+    def call(self, workspace, args):
+        key = (workspace, tuple(args))
+        if key in self.values:
+            return self.values[key]
+        # Skill content depends on the independently verified binding's ID.
+        return self.cli.call(workspace, args)
 
 
 def digest(value):
@@ -16,6 +38,16 @@ def public_body(text):
 def same_public_body(persisted, text):
     # Legacy intents keep their exact body and key, including uncertain writes.
     return persisted == text or persisted == '/note\n' + text
+
+
+def external_task(task):
+    metadata = task.get('metadata') or {}
+    try:
+        delivery = json.loads(metadata.get('bridge_delivery') or '{}')
+    except (ValueError, TypeError):
+        delivery = {}
+    return ('external_execution' in metadata
+            or isinstance(delivery, dict) and delivery.get('mode') == 'external')
 
 
 def parse_bridge_update(text, api):
@@ -210,18 +242,22 @@ class SingleBridge:
                     api.uid(document['id'])
         self.names = []
         self.pool = {}
+        self._change_probe = {}
+
+    def invalidate_change_probe(self):
+        self._change_probe.clear()
 
     def save(self):
         self.api.atomic_json(self.state_path, self.state)
 
-    def get(self, workspace, identifier):
-        row = self.api.issue_record(self.cli.call(workspace, ['issue', 'get', identifier]), workspace, identifier)
+    def get(self, workspace, identifier, cli=None):
+        row = self.api.issue_record((cli or self.cli).call(workspace, ['issue', 'get', identifier]), workspace, identifier)
         if row.get('metadata') is not None and not isinstance(row['metadata'], dict):
             raise self.api.BridgeError('Invalid Issue metadata object.')
         return row
 
-    def comments(self, workspace, identifier):
-        rows = self.cli.call(workspace, ['issue', 'comment', 'list', identifier, '--full'])
+    def comments(self, workspace, identifier, cli=None):
+        rows = (cli or self.cli).call(workspace, ['issue', 'comment', 'list', identifier, '--full'])
         if not isinstance(rows, list) or any(not isinstance(x, dict) for x in rows):
             raise self.api.BridgeError('Invalid comment list.')
         if len({x.get('id') for x in rows}) != len(rows) or any(x.get('issue_id') != identifier for x in rows):
@@ -245,39 +281,56 @@ class SingleBridge:
     def validate(self, allowed_runtimes=(), allowed_intake_runtimes=()):
         c = self.config
         private = c['private_workspace_id']
+        requests = [(workspace, ['workspace', 'get', workspace])
+                    for workspace in (c['team_workspace_id'], private)]
+        requests += [
+            (c['team_workspace_id'], ['workspace', 'member', 'list', c['team_workspace_id']]),
+            (c['team_workspace_id'], ['user', 'profile', 'get']),
+            (private, ['agent', 'get', c['private_intake_agent_id']]),
+            (private, ['agent', 'skills', 'list', c['private_intake_agent_id']]),
+        ]
+        for pinned in c['routes'].values():
+            requests += [(private, ['squad', 'get', pinned['squad_id']]),
+                         (private, ['agent', 'get', pinned['leader_id']]),
+                         (private, ['squad', 'member', 'list', pinned['squad_id']])]
+        if c.get('project_id'):
+            requests.append((private, ['project', 'get', c['project_id']]))
+        if c.get('intake_agent_id'):
+            requests.append((c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']]))
+        cli = ValidationReads(self.cli, requests)
         for workspace in (c['team_workspace_id'], private):
-            record = self.cli.call(workspace, ['workspace', 'get', workspace])
+            record = cli.call(workspace, ['workspace', 'get', workspace])
             if record.get('id') != workspace:
                 raise self.api.BridgeError('Workspace identity changed.')
             if workspace == private:
                 self.names = [record.get('name'), record.get('slug')]
-        self.api.select_record(self.cli.call(c['team_workspace_id'], ['workspace', 'member', 'list', c['team_workspace_id']]),
+        self.api.select_record(cli.call(c['team_workspace_id'], ['workspace', 'member', 'list', c['team_workspace_id']]),
                                c['member_id'], 'user_id')
-        profile = self.cli.call(c['team_workspace_id'], ['user', 'profile', 'get'])
+        profile = cli.call(c['team_workspace_id'], ['user', 'profile', 'get'])
         if profile.get('id') != c['member_id']:
             raise self.api.BridgeError('Authenticated member differs from the fixed bridge owner.')
-        private_actor = private_intake.validate(self.cli, c, self.api, allowed_runtimes=allowed_runtimes)
+        private_actor = private_intake.validate(cli, c, self.api, allowed_runtimes=allowed_runtimes)
         self.names.append(private_actor.get('name'))
         valid_runtimes = {c['runtime_id']} | set(allowed_runtimes or ())
         for route, pinned in c['routes'].items():
-            squad = self.api.squad_record(self.cli.call(private, ['squad', 'get', pinned['squad_id']]), private, pinned['squad_id'])
+            squad = self.api.squad_record(cli.call(private, ['squad', 'get', pinned['squad_id']]), private, pinned['squad_id'])
             if squad['leader_id'] != pinned['leader_id']:
                 raise self.api.BridgeError('Fixed Squad Leader changed.')
-            actor = self.cli.call(private, ['agent', 'get', pinned['leader_id']])
+            actor = cli.call(private, ['agent', 'get', pinned['leader_id']])
             if actor.get('id') != pinned['leader_id'] or actor.get('workspace_id') != private or actor.get('archived_at'):
                 raise self.api.BridgeError('Invalid fixed Leader.')
             if route == 'development' and actor.get('runtime_id') not in valid_runtimes:
                 raise self.api.BridgeError('Fixed development runtime changed; writes held.')
             self.names.extend([squad.get('name'), actor.get('name')])
-            members = self.cli.call(private, ['squad', 'member', 'list', pinned['squad_id']])
+            members = cli.call(private, ['squad', 'member', 'list', pinned['squad_id']])
             self.pool[route] = {x.get('member_id', x.get('agent_id')) for x in members if x.get('member_type') in (None, 'agent')}
         if c.get('project_id'):
-            project = self.cli.call(private, ['project', 'get', c['project_id']])
+            project = cli.call(private, ['project', 'get', c['project_id']])
             if project.get('id') != c['project_id'] or project.get('workspace_id') != private or project.get('archived_at'):
                 raise self.api.BridgeError('Fixed Project changed.')
         if c.get('intake_agent_id'):
             import intake_agent
-            intake_record = self.cli.call(c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']])
+            intake_record = cli.call(c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']])
             intake_agent.validate(intake_record, c, self.api, allowed_runtimes=allowed_intake_runtimes)
             if intake_record['instructions'] not in {intake_agent.instructions(lang, c, self.api) for lang in ('zh_CN', 'en_US')}:
                 raise self.api.BridgeError('Shared intake Agent instructions/binding changed; writes held.')
@@ -383,7 +436,9 @@ class SingleBridge:
         current = self.get(self.config['team_workspace_id'], source)
         if not self.api.eligible(current, self.config):
             raise self.api.BridgeError('Source eligibility changed; writes held.')
-        outgoing = direction != 'inbound'
+        outgoing = direction not in ('inbound', 'completion_repair')
+        if direction == 'completion_repair' and (task['status'] != 'done' or self.scope(current) != e['scope_digest']):
+            raise self.api.BridgeError('Completion repair state changed; writes held.')
         if outgoing and not self.safe(event['body'], task):
             raise self.api.BridgeError('Unsafe public feedback held.')
         workspace = self.config['team_workspace_id'] if outgoing else self.config['private_workspace_id']
@@ -401,6 +456,29 @@ class SingleBridge:
         event['returned_id'] = self.api.uid(row.get('id'))
         event['sent_at'] = row['created_at']
         self.save()
+
+    def request_completion_repair(self, source, e):
+        """Wake the fixed Leader once; never synthesize missing delivery evidence."""
+        if 'completion_repair' not in e:
+            leader = self.config['routes'][e['route']]['leader_id']
+            e['completion_repair'] = {'body': (
+                'Bridge completion repair (not human approval):\n\n'
+                '[@Leader](mention://agent/' + leader + ') '
+                'The private Issue is done, but the shared Issue cannot complete because its final delivery protocol is missing or invalid. '
+                'Read and verify bridge_context, then repair delivery on this SAME Issue: '
+                'reference actual non-Leader producer evidence, publish a complete independent BRIDGE_VERIFIED: PASS only when justified, '
+                'save and read back string metadata bridge_delivery with valid gate references, and post a fresh safe BRIDGE_RESULT: '
+                'after verification and the latest human reply. Reuse existing valid evidence and approvals; '
+                'never fabricate PASS, waive required G0/G4, create another Issue or substitute BRIDGE_UPDATE: progress for the final result. '
+                'If essential evidence or approval is missing, report the concrete blocker instead. '
+                'This is the only automatic repair reminder; do not poll or start a daemon.\n\n'
+                '私有单已完成但共享单尚未完成：请核验内部协议并在同一任务补齐真实独立核验、bridge_delivery 与新 BRIDGE_RESULT。'
+                '复用有效证据；缺证或必要批准时报告阻塞，不伪造、不绕过门禁。')}
+            self.save()
+        sent = bool(e['completion_repair'].get('returned_id'))
+        self.write_event(source, e, 'completion_repair', source, e['completion_repair'])
+        if not sent:
+            print('Completion held: missing or invalid delivery protocol; one private Leader repair reminder sent.', flush=True)
 
     def feedback(self, source, e, task, intake_transition=False):
         c = self.config
@@ -509,6 +587,9 @@ class SingleBridge:
                 receipt[key] = self.api.uid(receipt[key])
         except self.api.BridgeError:
             raise self.api.BridgeError('Completion held: valid G0/G4 and evidence UUID references are required.') from None
+        repair_id = e.get('completion_repair', {}).get('returned_id')
+        if repair_id and repair_id in (receipt[key] for key in required - {'mode'}):
+            raise self.api.BridgeError('Completion held: a repair reminder is not approval or execution evidence.')
         # Default G0 auto-approval references the source UUID; explicit human G0 (for high risk / scope conflict / missing input) is also accepted.
         default_g0 = receipt['g0_ref'] == source
         g0 = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g0_ref']), None)
@@ -526,7 +607,7 @@ class SingleBridge:
                       and not self.api.is_note(x.get('content', '')) and not x.get('content', '').startswith('Authorized source member reply')]
         # Exclude bridge-authored private forwards, whose author is also the configured transport member.
         transported = {x.get('returned_id') for x in list(e['inbound'].values()) + list(e['outbound'].values())} | {
-            e.get(kind, {}).get('returned_id') for kind in ('mode_change', 'receipt', 'final')}
+            e.get(kind, {}).get('returned_id') for kind in ('mode_change', 'receipt', 'final', 'completion_repair')}
         human_rows = [x for x in human_rows if x['id'] not in transported]
         ready, approval = None, None
         if human_g4:
@@ -621,7 +702,63 @@ class SingleBridge:
             raise self.api.BridgeError('Attachment refresh read-back failed; writes held.')
         return fresh
 
+    def unchanged(self, source_id, entry):
+        """Probe content, not undocumented revision/comment timestamp semantics."""
+        if (not entry or not entry.get('mirror_id') or entry.get('create_pending')
+                or entry['phase'] not in ('created', 'assigned')
+                or (entry['phase'] == 'created' and not entry.get('intake_assigned'))
+                or entry.get('context_document', {}).get('pending')):
+            return False
+        events = list(entry['inbound'].values()) + list(entry['outbound'].values())
+        events += [entry[key] for key in ('receipt', 'final', 'completion_repair') if key in entry]
+        if any(not event.get('returned_id') for event in events):
+            return False
+        if self.config.get('intake_agent_id') and not entry.get('receipt', {}).get('returned_id'):
+            return False
+        team, private = self.config['team_workspace_id'], self.config['private_workspace_id']
+        mirror = entry['mirror_id']
+        reads = ValidationReads(self.cli, [
+            (team, ['issue', 'get', source_id]), (private, ['issue', 'get', mirror]),
+        ])
+        source, task = self.get(team, source_id, reads), self.get(private, mirror, reads)
+        if external_task(task):
+            return True
+        import source_attachments
+        import task_preflight as tp
+        rest = (task.get('description') or '').partition('\n')[2]
+        snapshot = (task.get('description') or '').partition(tp.SOURCE_HEADER)[2]
+        if (source['status'] == 'todo' or rest.startswith(('MULTICA_BRIDGE_SINGLE\n', tp.CONTEXT_START))
+                or source_attachments.needs_refresh(snapshot, source)):
+            return False
+        reads = ValidationReads(self.cli, [
+            (team, ['issue', 'comment', 'list', source_id, '--full']),
+            (private, ['issue', 'comment', 'list', mirror, '--full']),
+        ])
+        fingerprint = digest(dict(source=source, task=task, journal=entry,
+            public=sorted(self.comments(team, source_id, reads), key=lambda row: row['id']),
+            private=sorted(self.comments(private, mirror, reads), key=lambda row: row['id'])))
+        previous = self._change_probe.get(source_id)
+        if (previous and previous[0] == fingerprint
+                and time.monotonic() - previous[1] < FULL_RECHECK_SECONDS):
+            return True
+        self._pending_probes[source_id] = fingerprint
+        return False
+
     def cycle(self, dry_run=False):
+        self._pending_probes = {}
+        self._full_checked_at = None
+        try:
+            self._cycle(dry_run)
+        except Exception:
+            # Neither a failed probe nor an uncertain write establishes a baseline.
+            self.invalidate_change_probe()
+            raise
+        if not dry_run:
+            for source, fingerprint in self._pending_probes.items():
+                if self.state['mappings'][source]['phase'] in ('created', 'assigned'):
+                    self._change_probe[source] = (fingerprint, self._full_checked_at)
+
+    def _cycle(self, dry_run=False):
         c = self.config
         team, private = c['team_workspace_id'], c['private_workspace_id']
         sources = self.cli.issues(team, ['--assignee-id', c.get('intake_agent_id') or c['member_id']])
@@ -630,7 +767,7 @@ class SingleBridge:
         ids += [key for key, e in self.state['mappings'].items() if key not in ids and e['phase'] != 'synced']
         if not any(self.state['mappings'].get(key, {}).get('phase') != 'synced' for key in ids):
             return
-        self.validate()
+        validated = False
         for source_id in ids:
             e = self.state['mappings'].get(source_id)
             # Retired external journals remain historical: never dispatch, replay or auto-complete them.
@@ -638,15 +775,16 @@ class SingleBridge:
                 continue
             if e and e['phase'] == 'synced':
                 continue
+            if not dry_run and self.unchanged(source_id, e):
+                continue
+            if not validated:
+                self.validate()
+                self._full_checked_at = time.monotonic()
+                validated = True
             source = self.get(team, source_id)
             if e and e.get('mirror_id'):
                 historical = self.get(private, e['mirror_id'])
-                metadata = historical.get('metadata') or {}
-                try:
-                    delivery = json.loads(metadata.get('bridge_delivery') or '{}')
-                except (ValueError, TypeError):
-                    delivery = {}
-                if 'external_execution' in metadata or (isinstance(delivery, dict) and delivery.get('mode') == 'external'):
+                if external_task(historical):
                     continue
             if e and e['phase'] == 'commented' and source['status'] == 'done':
                 task = self.get(private, e['mirror_id'])
@@ -791,9 +929,14 @@ class SingleBridge:
             finals = [x for x in comments if x.get('author_type') == 'agent' and x.get('author_id') == c['routes'][e['route']]['leader_id']
                       and x.get('content', '').startswith('BRIDGE_RESULT:')]
             if not finals:
+                self.request_completion_repair(source_id, e)
                 continue
             result = max(finals, key=self.order)
-            human_g4 = self.gates(source_id, e, task, comments, public, result)
+            try:
+                human_g4 = self.gates(source_id, e, task, comments, public, result)
+            except self.api.BridgeError:
+                self.request_completion_repair(source_id, e)
+                raise
             text = result['content'][len('BRIDGE_RESULT:'):].strip()
             if not self.safe(text, task):
                 raise self.api.BridgeError('Unsafe final result held.')

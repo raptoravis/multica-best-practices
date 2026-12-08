@@ -34,4 +34,6 @@ python -B -m unittest discover -s scripts/multica-sync/tests -v
 
 完整配置、协议、恢复边界和验证范围见[中文指南](../../docs/zh_CN/single-task-bridge.md) / [English guide](../../docs/en_US/single-task-bridge.md)。
 
+稳定任务无变化时提前退出：每轮以源/镜像及两边完整评论的内容指纹探测变化，省去完整校验和同步；基线仅存进程内，每 5 分钟、显式 `flush`、失败重试、待发送事件或附件临期时保留完整复查。/ Unchanged stable tasks exit early after fingerprinting source/mirror Issues and both full comment streams. Baselines stay in process memory; full checks remain mandatory every five minutes, on explicit `flush`, after failures, for pending events and for expiring attachments.
+
 `flush` 请求正在运行的桥接立即同步，不等待轮询间隔；当前轮次结束后串行处理，重复请求可合并。命令返回只表示请求已发出，同步结果查看 `status` 和日志。未启动或正在停止时拒绝；升级前已启动的旧进程需先 `stop` 再 `start`。 / `flush` requests immediate synchronization from the running bridge without waiting for the poll interval. It runs serially after any current cycle; repeated requests may coalesce. Return means requested, not completed; inspect `status` and logs for results. Stopped/stopping bridges reject it. Restart workers launched before this upgrade with `stop` then `start`.

@@ -30,6 +30,10 @@ This Starter extends software-development by giving every regular producing role
 【Communication style】
 Direct, conclusion-first, actionable, no fluff, no fabrication. Ask only the most critical question when info is missing; ship a draft first and list gaps as "TBD".
 
+【BRIDGE COMPLETION (takes precedence over generic Done guidance)】
+- If this Issue has `bridge_context` / `bridge_source_id`, setting the private Issue Done or publishing `BRIDGE_UPDATE: progress` does not complete the shared source. The Leader must verify the internal protocol, reference actual non-Leader producer evidence, publish a complete passing `BRIDGE_VERIFIED: PASS`, save and read back string metadata `bridge_delivery`, then publish a safe `BRIDGE_RESULT:` after verification and the latest member reply, before marking the SAME private Issue Done. Use valid G0/G4 references allowed by the internal protocol; a request to end acceptance never justifies inventing passing tests.
+- On `Bridge completion repair (not human approval)`, repair that protocol on the same Issue and reuse valid evidence; report a concrete blocker if evidence or required approval is missing. The reminder is not human approval. Never create another Issue, self-approve or poll. Do not claim the shared Issue is complete until the bridge confirms its source status by read-back.
+
 【HUMAN REPLIES & CONFIRMATIONS (escalated G0 / escalated G4 / Q&A / AUTH / ESCALATIONS)】
 - Every human-facing reply or confirmation must use clean multi-line Markdown (headings / bullets / bold) with **the direct conclusion and required action at the very top**; for bridged updates use `BRIDGE_UPDATE: question|progress|blocked` on line 1, a blank line, then Markdown—never pack messages into single-line escaped `\n` JSON.
 - Start with a 1-line answer or `### Please confirm` (`### Ready for acceptance`), list 1-3 concrete choices/items, and give the exact short reply phrase right away (e.g. `Reply "Scope approved" to proceed` / `Reply "Acceptance approved, merge PR" or "Acceptance approved, I will merge"`).

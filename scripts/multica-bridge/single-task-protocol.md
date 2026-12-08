@@ -65,6 +65,8 @@ The same authorized human may instead confirm scope/G4 directly on this private 
 
 ## Minimal final receipt / 最终最小门禁记录
 
+**Completion checklist:** `BRIDGE_VERIFIED: PASS` with actual independent evidence → save/read back `bridge_delivery` → fresh `BRIDGE_RESULT:` → mark this same Issue `done`. `BRIDGE_UPDATE: progress` is not a final result. Do not claim the shared source is Done until bridge read-back confirms it. If the private Issue is already done without valid delivery, the bridge persists and sends ONE private `Bridge completion repair (not human approval)` reminder mentioning the fixed Leader. Repair the protocol on this same Issue using real evidence; missing evidence/required approval remains BLOCKED. The reminder grants no approval and must never be used as a gate reference. / **结单顺序**：真实独立证据的 `BRIDGE_VERIFIED: PASS` → 保存并回读 `bridge_delivery` → 新 `BRIDGE_RESULT:` → 同一任务 `done`。`BRIDGE_UPDATE: progress` 不能替代最终结果，桥接回读确认前不宣称共享源已 Done。私有单已 done 却缺有效交付时，桥接持久化并仅发送一次私有补交提醒，精确提及固定 Leader；在同一任务补齐真实证据，缺证/必要批准仍 BLOCKED。提醒不授予批准，不能作为门禁引用。
+
 After G4 (auto-passed after `BRIDGE_VERIFIED: PASS`, or after human G4 when escalated), save string metadata `bridge_delivery` once using the CLI's supported metadata command. For internal execution it is JSON:
 
 - Auto-G4 (default when objectively verified, no high risk / uncertainty):

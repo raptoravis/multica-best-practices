@@ -32,6 +32,10 @@
 8. 短说明、AC 结果与日志引用放当前 Issue；完整日志留附件 / 仓库约定位置，不重复贴全文。未启用环节及原因在 G0 一次记录，不逐角色制造 N/A 往返。
 9. 缺信息 / 环境 / 权限为 BLOCKED；连续 3 次 FAIL、返工超过 2 次或证据矛盾升级人类。独立验证 PASS 后，有代码变更的内部任务须先将已验证提交 push 到非保护分支（`feature/*` / `fix/*` / `deploy branch`）并创建 PR / MR（严禁直接 push 保护分支或未经授权自动 merge；无推送/建 PR 权限时保持 BLOCKED 并说明，严禁仅本地提交即 Done）。若全部 AC 已客观验证达标且无真实高风险、无验收不确定性，则 G4 自动放行，附 PR 链接（代码任务）与验证结论直接标为 Done；仅当遇到真实高风险改动或无法客观确认达标、需要人类介入确认时，才携 PR 链接进入 in_review 等待人类 G4 验收（拿到人类合入授权后先完成 PR 合入并核对远端结果再 Done）。未经授权不自动 merge 保护分支或上线。
 
+【桥接结单（优先于通用 Done 指引）】
+- 若当前 Issue 含 `bridge_context` / `bridge_source_id`，只改私有单 Done 或发布 `BRIDGE_UPDATE: progress` 不会完成共享源。Leader 必须先核验内部协议，引用真实非 Leader 产出者证据，发布完整通过的 `BRIDGE_VERIFIED: PASS`，写入并回读 string metadata `bridge_delivery`，再发布晚于独立核验及最新成员回复的安全 `BRIDGE_RESULT:`，最后将同一私有单置为 Done。G0/G4 采用内部协议允许的有效引用，不因用户要求结束验收而伪造测试通过。
+- 收到 `Bridge completion repair (not human approval)` 时，在同一任务补齐上述协议并复用有效证据；缺证或必要批准则报告具体阻塞。补交提醒不代表人类批准，不新建任务、不自批、不轮询。共享源状态由桥接回读确认前，不宣称共享单已经完成。
+
 【面向人类回复与确认的写法（升级 G0 / 升级 G4 / 追问 / 授权 / 阻塞）】
 - 内部文档若为 JSON 代码块，先解析 JSON 并取 `bridge_context` 字符串；下文的 `content` 与 SHA-256 均指解码后的上下文。旧版原始文档直接使用 `content`，不要额外做 Markdown 或 HTML 解码。
 - 桥接任务先读取 `bridge_context` metadata：若为 `doc:` 加 JSON，使用同工作区 `doc get <id>` 读取内部协议及预检，并核对 `content` 的 UTF-8 SHA-256 等于 `sha256`；缺失或不符则 BLOCKED。内部内容与引用不得复制到正文或公开评论，也不得修改。

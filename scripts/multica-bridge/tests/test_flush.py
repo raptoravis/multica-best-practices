@@ -23,6 +23,7 @@ class FakeBridge:
     calls = 0
     def __init__(self, *args): pass
     def preflight(self): pass
+    def invalidate_change_probe(self): (runtime / 'probe-invalidated').touch()
     def cycle(self):
         self.calls += 1
         (runtime / ('cycle%d' % self.calls)).touch()
@@ -65,6 +66,7 @@ class FlushTests(unittest.TestCase):
                     self.assertEqual(child.wait(timeout=5), 0)
                     self.assertFalse((runtime / 'cycle3').exists())
                     self.assertFalse((runtime / 'flush').exists())
+                    self.assertTrue((runtime / 'probe-invalidated').exists())
                 finally:
                     if child.poll() is None:
                         child.terminate()

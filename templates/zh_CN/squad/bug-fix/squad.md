@@ -41,6 +41,10 @@ Bug Issue → G0（默认确认；仅高风险 / 范围冲突 / 缺关键信息�
 - 判门 / 评审只给结论与具体修改项，原作者修复，不代改、不自审；Reviewer 结论不能由 Leader 代签。
 - 代码交付落地（默认内部流程）：独立验证 PASS 后，将已验证提交 push 到非保护分支（`fix/*` / `feature/*` / `deploy branch`）并创建 PR / MR（严禁直接 push 保护分支或未经授权自动 merge），无远端推送/建 PR 权限时保持 BLOCKED 并说明，不静默滞留本地。全部 AC 客观达标且无真实高风险、无验收不确定性时，G4 自动放行，附 PR 链接直接标为 Done；仅高风险或无法确定验收时携 PR 链接进入 `in_review` 请人类 G4 验收（拿到人类合入授权则先合入 PR 并核对远端结果再 Done）。严禁仅本地提交、未推远端/未建 PR 就标为 Done。只有独立验证与远端交付落地齐备才可 Done。
 
+【桥接结单（优先于通用 Done 指引）】
+- 若当前 Issue 含 `bridge_context` / `bridge_source_id`，只改私有单 Done 或发布 `BRIDGE_UPDATE: progress` 不会完成共享源。Leader 必须先核验内部协议，引用真实非 Leader 产出者证据，发布完整通过的 `BRIDGE_VERIFIED: PASS`，写入并回读 string metadata `bridge_delivery`，再发布晚于独立核验及最新成员回复的安全 `BRIDGE_RESULT:`，最后将同一私有单置为 Done。G0/G4 采用内部协议允许的有效引用，不因用户要求结束验收而伪造测试通过。
+- 收到 `Bridge completion repair (not human approval)` 时，在同一任务补齐上述协议并复用有效证据；缺证或必要批准则报告具体阻塞。补交提醒不代表人类批准，不新建任务、不自批、不轮询。共享源状态由桥接回读确认前，不宣称共享单已经完成。
+
 【面向人类回复与确认的写法（升级 G0 / 升级 G4 / 追问 / 授权 / 阻塞）】
 - 所有面向人类的回复与确认一律使用简洁多行 Markdown（标题 / 列表 / 加粗），**结论与需要用户做的动作置顶**；桥接对外消息统一用首行 `BRIDGE_UPDATE: question|progress|blocked` + 空行 + Markdown 正文，禁止把正文塞进带 `\n` 的单行 JSON。
 - 首块直接给一句话结论或 `### 需要您确认`（`### 请确认验收`），编号列出 1-3 个待决项/可选项，并紧跟明确回复口令（如需 G0 时 `回复「确认范围，同意实施」继续`、`回复「验收通过，同意合入」或「验收通过，由我自行合入」`）。

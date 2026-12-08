@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.140 - 2026-12-08 · 无变化桥接轮询提前退出 / Exit unchanged bridge polls early
+
+### Changed / 变更
+
+- 稳定任务以源任务、镜像、两边完整评论和本地事件日志的内容指纹探测变化，无变化时跳过完整同步与远端写入；不依赖未确认的更新时间语义。缓存仅驻留当前进程且仅在完整轮询成功后建立，每 5 分钟和显式 `flush` 强制复查；失败、重启、待重试事件、附件临期及任务变化保留完整校验和原有写入门禁。同步双语说明，覆盖评论新增/编辑/删除、身份及绑定漂移、失败恢复、附件续期与手动复查。/ Fingerprint source and mirror Issues, both full comment streams and the local event journal to skip full synchronization and writes when stable, without assuming undocumented update timestamps. Keep successful baselines in process memory only; force full checks every five minutes and on explicit `flush`. Failures, restarts, retry intents, expiring attachments and task changes retain full validation and existing write gates. Update bilingual guidance and cover comment changes, identity/binding drift, recovery, attachment renewal and forced checks.
+
+## v0.0.139 - 2026-12-08 · 修复完成协议漏交 / Repair omitted bridge completion protocol
+
+### Changed / 变更
+
+- Leader 与全部 Starter 明确桥接结单顺序：真实独立核验、回读 `bridge_delivery`、新 `BRIDGE_RESULT:`、同一任务 Done；进度评论不能代替最终结果。私有单已 Done 但缺最终结果或门禁无效时，桥接以持久化幂等提醒在同一私有任务唤醒固定 Leader 一次，补交后沿用严格门禁自动完成共享源，不伪造证据或批准。同步双语指引与回归。/ Clarify bridge completion in the Leader and all Starters: actual independent verification, read-back of `bridge_delivery`, a fresh `BRIDGE_RESULT:`, then Done on the same Issue. Progress comments cannot replace final results. For Done Issues missing a final result or valid gates, persist an idempotent private reminder to wake the fixed Leader once; repaired delivery completes the source through unchanged strict gates without inventing evidence or approval. Update bilingual guidance and regressions.
+
+## v0.0.138 - 2026-12-08 · 加速桥接只读校验 / Accelerate bridge validation reads
+
+### Changed / 变更
+
+- 桥接身份与路线校验改为最多 4 路并行读取，同次校验合并共用 Leader 等重复请求；不跨轮或跨写入边界缓存，保留失败阻断、技能内容校验及串行写入/回读/门禁，补充并发上限、去重、重新校验与读取失败阻断回归。/ Run independent bridge identity and route reads with at most four concurrent requests and deduplicate shared-Leader reads per validation. Preserve fresh reads across cycles/write boundaries, failure blocking, skill-content verification and sequential mutations/read-backs/gates, with regression coverage for concurrency bounds, deduplication, fresh validation and read failures.
+- 原生 CLI 测试夹具的追加日志加入跨进程锁，避免并行只读调用在 Windows 上写坏 JSON 行；受影响的重复设置及任务接入集成用例复验通过。/ Serialize the native CLI fixture's append log across processes to prevent concurrent read calls from corrupting JSON lines on Windows; revalidate the affected repeat-setup and task-enrollment integration test.
+
 ## v0.0.137 - 2026-12-08 · 修复桥接重试与格式兼容检查 / Fix bridge retries and format compatibility checks
 
 ### Changed / 变更

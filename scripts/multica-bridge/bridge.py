@@ -549,7 +549,12 @@ def worker(args, path, config, runtime, background=False):
             while not stopped and not stop.exists():
                 # Consume before the cycle so requests arriving during remote work
                 # remain pending and trigger a further, serialized cycle.
-                (runtime / "flush").unlink(missing_ok=True)
+                try:
+                    (runtime / "flush").unlink()
+                except FileNotFoundError:
+                    pass
+                else:
+                    bridge.invalidate_change_probe()
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     bridge.cycle()
