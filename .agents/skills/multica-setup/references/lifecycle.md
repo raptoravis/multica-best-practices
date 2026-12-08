@@ -103,9 +103,9 @@ Opt-in sets the configured intake Agent or member/label without directly startin
 
 ## 可选 Agent 接单 / Optional Agent intake
 
-新桥接 Agent 接单默认开启且需要 --bridge；优先保留缓存/旧桥接选择，--agent-intake 可显式开启，--no-agent-intake 可显式关闭。开启时共享区创建/复用“用户名[机器名]接单”。活动任务直接指派即可，无需 hand-off；首次外部实施先加 external 再指派。CLI opt-in 在此模式只以 --no-start 指派并回读，不添加标签；仍只转配置成员回复，G0/G4 不变。重复设置复用资源；切换须先停桥接且无未完成映射。--no-agent-intake 保留入口历史，cleanup 按归属记录清理关联共享入口。
+新桥接 Agent 接单默认开启且需要 --bridge；优先保留缓存/旧桥接选择，--agent-intake 可显式开启，--no-agent-intake 可显式关闭。开启时共享区创建/复用“用户名[机器名]接单”。活动任务直接指派即可，无需 hand-off；外部任务留共享区人工流转，不接入个人区桥接。CLI opt-in 在此模式只以 --no-start 指派并回读，不添加标签；仍只转配置成员回复，G0/G4 不变。重复设置复用资源；切换须先停桥接且无未完成映射。--no-agent-intake 保留入口历史，cleanup 按归属记录清理关联共享入口。
 
-Agent intake defaults on for new unified bridges and requires --bridge, preserving saved/legacy choices. Explicit --agent-intake / --no-agent-intake overrides the preference. When enabled it creates/reuses `<username>[<hostname>]接单` in the shared workspace. Assign active Issues without hand-off; add external before assignment for initial external work. CLI opt-in assigns with --no-start/read-back and adds no label. Configured-member replies and G0/G4 stay unchanged. Repeats reuse resources; transitions require stopped bridging and no pending maps. --no-agent-intake preserves history; explicit cleanup handles associated owned shared entries.
+Agent intake defaults on for new unified bridges and requires --bridge, preserving saved/legacy choices. Explicit --agent-intake / --no-agent-intake overrides the preference. When enabled it creates/reuses `<username>[<hostname>]接单` in the shared workspace. Assign active Issues without hand-off; external tasks stay shared for manual status updates without bridge enrollment. CLI opt-in assigns with --no-start/read-back and adds no label. Configured-member replies and G0/G4 stay unchanged. Repeats reuse resources; transitions require stopped bridging and no pending maps. --no-agent-intake preserves history; explicit cleanup handles associated owned shared entries.
 
 机器名取设置宿主的 `socket.gethostname()`。已有桥接的旧 `用户名接单Agent` 仅按配置中保存的 ID 在停止桥接后原地改名，同时更新归属回执，保留任务映射；预览不写入。名称冲突或其他机器名称停止处理，全新设置不接管未关联旧入口。
 

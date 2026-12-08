@@ -10,14 +10,6 @@
 
 This Squad defaults to a short flow for ordinary features and local refactoring. Add steps only for approved scope and actual risk. Roster membership does not require dispatch; a skill binding does not require invocation.
 
-【EXTERNAL IMPLEMENTATION (EXPLICIT OPT-IN; PRECEDES INTERNAL FLOW BELOW)】
-- EXTERNAL_IMPLEMENTATION: exact external label (or interface-forwarded source-label request) selects external. Unselected tasks retain their flow. Cite valid G0 (default-approved, or human approval when escalated for high risk / conflict / missing input), stop prior internal work and keep the same execution Issue/Project/route/Squad.
-- Users manually copy the requirement into their chosen external workflow; wait blocked internally. Design/implementation/tests/independent verification/Reviewer/deployment and G1/G2/G3/G2.5 are SKIPPED_EXTERNAL, never PASS. Only this branch skips reviewed internal gates; prerequisites below apply only to internal.
-- An authorized human explicitly saying “External work is complete” is task G4: record and complete without another acceptance reply. PR, commit hash and links are optional notes only, with no remote/revision/merge/test/deployment verification. All other implementation activities belong to the external workflow.
-- Ongoing work/change requests keep waiting and stay external. A commit/link alone, “received/OK/continue”, quoted examples or external Agent claims never confirm human completion. Check real author/comment/scope; clarify actual gaps only, never dispatch internal implementation.
-- Read multica-verification's references/external-implementation.md. On the same execution Issue external_execution store mode=external, phase=awaiting_external|accepted, g0_ref, completion_ref, optional commit and event/history records. Read fresh, verify writes and recover the same comment idempotently.
-- Complete the same execution Issue after human confirmation; background bridging validates actual completion/approval references and a fresh summary without an interface parent or child. End runs while waiting without polling. Label removal never resumes internal work. No internal automatic commit/push/merge/release; live model validation is pending.
-
 【DEFAULT FLOW】
 Issue → G0 (default-approved; human confirmation only for high risk / scope conflict / missing input) → minimum implementers (brief plan + implementation + self-test) → Leader independent verification → push non-protected branch & open PR → G4 (auto-pass when objectively verified; in_review human G4 only for high risk / uncertainty) → Done
 - The Leader only orchestrates, checks evidence and gates; never implement or edit the author's artifact. A single-end task normally uses one implementer. Parallelize cross-end work by real dependencies without assigning the same artifact twice.

@@ -1,4 +1,4 @@
-"""Single-task bridge: one private mirror Issue, private multica-create-issue intake (external exempted), explicit delivery gates."""
+"""Single-task bridge: one private mirror Issue, private multica-create-issue intake, explicit delivery gates."""
 import hashlib
 import json
 import re
@@ -83,12 +83,11 @@ def marker(config, source_id):
     return '<!-- multica-bridge:%s:%s -->' % (config['team_workspace_id'], source_id)
 
 
-def accepted(text, external=False):
+def accepted(text):
     # A transport probe, quoted non-acceptance or a vague acknowledgement cannot be G4.
     if re.search(r'不代表\s*(?:G[04]|人类验收)|不是\s*G4|暂不验收|不予验收|尚未验收|未验收|还没验收|未完成|没完成|仍需|还需|还要|前提|条件|但|provided that|pending|PROBE_REPLY', text, re.I):
         return False
-    pattern = (r'^(?:外部.{0,12}完成(?:了)?|(?:该任务|本任务).{0,12}外部.{0,12}完成|external (?:work )?(?:is )?complete)(?:[，。！!,.\s]|$)' if external else
-               r'^(?:验收通过|同意验收|acceptance (?:passed|approved)|accepted for delivery)(?:[，。！!,.\s]|$)')
+    pattern = r'^(?:验收通过|同意验收|acceptance (?:passed|approved)|accepted for delivery)(?:[，。！!,.\s]|$)'
     return any(re.search(pattern, line, re.I) for line in plain_lines(text))
 
 
@@ -110,7 +109,7 @@ def scope_approved(text):
         for line in plain_lines(text))
 
 
-def selected_approval(text, question, gate, external=False):
+def selected_approval(text, question, gate):
     """Resolve one explicit choice against a trusted, preceding Leader question."""
     if not isinstance(text, str) or not isinstance(question, str):
         return False
@@ -144,7 +143,7 @@ def selected_approval(text, question, gate, external=False):
         return False
     option = re.sub(r'[*_`]', '', option)
     if gate == 'g4':
-        return accepted(option, external)
+        return accepted(option)
     if re.search(r'^(?:取消|关闭)|取消本单|关闭本单|暂停|等待|不实施|不修复|不同意|是否|若|如果|cancel|close|pause|wait|do not|provided that|pending', option, re.I):
         return False
     return scope_approved(option) or bool(re.search(r'修复|补充|补齐|实施|implement|fix|add regression', option, re.I))
@@ -345,28 +344,26 @@ class SingleBridge:
         c = self.config
         leader = c['routes'][e['route']]['leader_id']
         allowed_authors = (c['private_intake_agent_id'], leader) if (e['phase'] == 'created' or intake_transition) else (leader,)
-        current = self.get(c['team_workspace_id'], source)
-        if self.api.has_label(current, 'external') and not e.get('external'):
-            e['external'] = True
-            body = ('Authorized source label external selects manual external implementation on this SAME mirror Issue. '
-                    'Preserve route/G0/G4; stop internal template intake or dispatch and follow the external branch '
-                    '(if held by private intake, immediately assign to the fixed Squad without running multica-create-issue). '
-                    'Label selection is not human completion.'
-                    if e['phase'] == 'created' and e.get('intake_assigned') else
-                    'Authorized source label external selects manual external implementation on this SAME execution Issue. '
-                    'Preserve route/G0/G4; stop internal dispatch and follow the external branch. Label selection is not human completion.')
-            e['mode_change'] = {'body': body}
-            self.save()
-        if e.get('mode_change'):
-            self.write_event(source, e, 'inbound', source, e['mode_change'])
         private = self.comments(c['private_workspace_id'], task['id'])
         for row in sorted(private, key=self.order):
             text = row.get('content', '')
             if row.get('author_type') != 'agent' or row.get('author_id') not in allowed_authors or not text.startswith('BRIDGE_UPDATE:'):
                 continue
-            kind, message = parse_bridge_update(text, self.api)
-            if not self.safe(message, task):
-                raise self.api.BridgeError('Unsafe or malformed public update.')
+            try:
+                kind, message = parse_bridge_update(text, self.api)
+                if not self.safe(message, task):
+                    raise self.api.BridgeError('Unsafe or malformed public update.')
+            except self.api.BridgeError as exc:
+                # Keep rejected content private without starving all later feedback
+                # and inbound replies. Record only identity/hash and a safe reason.
+                key = self.api.uid(row['id'])
+                rejection = {'content_digest': digest(text), 'reason': str(exc)}
+                rejected = e.setdefault('rejected_updates', {})
+                if rejected.get(key) != rejection:
+                    rejected[key] = rejection
+                    self.save()
+                    print('Public update quarantined; see local rejected_updates receipt.', flush=True)
+                continue
             body = public_body(message.strip())
             key = self.api.uid(row['id'])
             previous = e['outbound'].get(key)
@@ -394,7 +391,7 @@ class SingleBridge:
             self.write_event(source, e, 'inbound', key, e['inbound'][key])
         return private, public
 
-    def choice_approved(self, reply, comments, public, e, leader, gate, external=False, ready=None):
+    def choice_approved(self, reply, comments, public, e, leader, gate, ready=None):
         if not reply:
             return False
         private = reply in comments
@@ -403,19 +400,27 @@ class SingleBridge:
             if (row.get('author_type') != 'agent' or row.get('author_id') != leader
                     or not row.get('content', '').startswith('BRIDGE_UPDATE:')):
                 continue
-            kind, message = parse_bridge_update(row['content'], self.api)
-            if kind not in ('question', 'blocked'):
-                continue
             posted = row if private else next((x for x in public if x['id'] == e['outbound'].get(row['id'], {}).get('returned_id')), None)
-            if posted and self.order(posted) < self.order(reply):
-                candidates.append((self.order(posted), row, message))
+            if not posted or self.order(posted) >= self.order(reply):
+                continue
+            try:
+                kind, message = parse_bridge_update(row['content'], self.api)
+            except self.api.BridgeError:
+                kind, message = None, None
+            if kind is not None and kind not in ('question', 'blocked'):
+                continue
+            if row['id'] in e.get('rejected_updates', {}):
+                message = None
+            # A visible invalid question blocks fallback to older options, but a
+            # later valid question can restore approval without deleting history.
+            candidates.append((self.order(posted), row, message))
         if not candidates:
             return False
         _, question, message = max(candidates, key=lambda item: item[0])
         # An intervening question must never reinterpret an old acceptance receipt.
         if ready is not None and question['id'] != ready['id']:
             return False
-        return selected_approval(reply.get('content', ''), message, gate, external)
+        return selected_approval(reply.get('content', ''), message, gate)
 
     def gates(self, source, e, task, comments, public, result):
         leader = self.config['routes'][e['route']]['leader_id']
@@ -427,30 +432,21 @@ class SingleBridge:
             raise self.api.BridgeError('Completion held: missing valid bridge_delivery gate receipt.') from None
         if not isinstance(receipt, dict):
             raise self.api.BridgeError('Completion held: delivery receipt must be a JSON object.')
-        external = receipt.get('mode') == 'external'
-        if receipt.get('mode') not in ('internal', 'external'):
-            raise self.api.BridgeError('Completion held: invalid delivery gate references.')
-        if external:
-            required = {'mode', 'g0_ref', 'g4_ref', 'ready_ref'}
-            human_g4 = True
+        if receipt.get('mode') != 'internal':
+            raise self.api.BridgeError('Completion held: only internal delivery receipts are supported.')
+        auto_keys = {'mode', 'g0_ref', 'producer_ref', 'verified_ref'}
+        human_keys = auto_keys | {'ready_ref', 'g4_ref'}
+        if set(receipt) == auto_keys:
+            required, human_g4 = auto_keys, False
+        elif set(receipt) == human_keys:
+            required, human_g4 = human_keys, True
         else:
-            auto_keys = {'mode', 'g0_ref', 'producer_ref', 'verified_ref'}
-            human_keys = auto_keys | {'ready_ref', 'g4_ref'}
-            if set(receipt) == auto_keys:
-                required, human_g4 = auto_keys, False
-            elif set(receipt) == human_keys:
-                required, human_g4 = human_keys, True
-            else:
-                raise self.api.BridgeError('Completion held: invalid delivery gate references.')
-        if set(receipt) != required:
             raise self.api.BridgeError('Completion held: invalid delivery gate references.')
         try:
             for key in required - {'mode'}:
                 receipt[key] = self.api.uid(receipt[key])
         except self.api.BridgeError:
             raise self.api.BridgeError('Completion held: valid G0/G4 and evidence UUID references are required.') from None
-        if external != bool(e.get('external')):
-            raise self.api.BridgeError('Completion held: execution mode differs from the explicit external opt-in.')
         # Default G0 auto-approval references the source UUID; explicit human G0 (for high risk / scope conflict / missing input) is also accepted.
         default_g0 = receipt['g0_ref'] == source
         g0 = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g0_ref']), None)
@@ -474,17 +470,18 @@ class SingleBridge:
         if human_g4:
             ready = by_id.get(receipt['ready_ref'])
             ready_event = e['outbound'].get(receipt['ready_ref'], {})
-            if (not ready or ready.get('author_id') != leader or ready_event.get('kind') != 'question' or not ready_event.get('returned_id')):
+            if (not ready or ready.get('author_id') != leader or ready_event.get('kind') != 'question'
+                    or not ready_event.get('returned_id') or receipt['ready_ref'] in e.get('rejected_updates', {})):
                 raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
             forwarded = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g4_ref']), None)
             private_g4 = by_id.get(receipt['g4_ref'], {})
             original_g4 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None) if forwarded else private_g4
             choice_g4 = (original_g4 and original_g4.get('author_type') == 'member'
                          and original_g4.get('author_id') == self.config['member_id']
-                         and self.choice_approved(original_g4, comments, public, e, leader, 'g4', external, ready))
+                         and self.choice_approved(original_g4, comments, public, e, leader, 'g4', ready=ready))
             direct = (private_g4.get('author_type') == 'member' and private_g4.get('author_id') == self.config['member_id']
-                      and (accepted(private_g4.get('content', ''), external) or choice_g4) and not forwarded)
-            if not direct and (not forwarded or not (accepted(forwarded['source_text'], external) or choice_g4)):
+                      and (accepted(private_g4.get('content', '')) or choice_g4) and not forwarded)
+            if not direct and (not forwarded or not (accepted(forwarded['source_text']) or choice_g4)):
                 raise self.api.BridgeError('Completion held: explicit human G4 is required.')
             approval = private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None)
             if not approval:
@@ -494,27 +491,16 @@ class SingleBridge:
             posted = ready if direct else next((x for x in public if x['id'] == ready_event['returned_id']), None)
             if not posted or self.order(approval) <= self.order(posted):
                 raise self.api.BridgeError('Completion held: G4 predates delivered evidence.')
-        if not external:
-            verified = by_id.get(receipt['verified_ref'])
-            producer = by_id.get(receipt['producer_ref'])
-            if (not verified or verified.get('author_type') != 'agent' or verified.get('author_id') != leader
-                    or not re.match(r'^BRIDGE_VERIFIED:\s+PASS(?:\s|[，。:;（(：；—-]|$)', verified.get('content', '')) or not producer
-                    or producer.get('author_type') != 'agent' or producer.get('author_id') == leader
-                    or producer.get('author_id') not in self.pool[e['route']] or self.order(producer) >= self.order(verified)
-                    or (ready is not None and self.order(verified) > self.order(ready))):
-                raise self.api.BridgeError('Completion held: independent verification and producer evidence are required.')
-            if not human_g4 and self.order(result) <= self.order(verified):
-                raise self.api.BridgeError('Completion held: final result predates independent verification.')
-        else:
-            try:
-                execution = json.loads((task.get('metadata') or {}).get('external_execution', ''))
-            except (ValueError, TypeError):
-                raise self.api.BridgeError('Completion held: missing external execution record.') from None
-            if not isinstance(execution, dict):
-                raise self.api.BridgeError('Completion held: invalid external execution record.')
-            if (execution.get('mode') != 'external' or execution.get('phase') != 'accepted'
-                    or execution.get('completion_ref') != receipt['g4_ref'] or execution.get('g0_ref') != receipt['g0_ref']):
-                raise self.api.BridgeError('Completion held: external work is not accepted against the same human approvals.')
+        verified = by_id.get(receipt['verified_ref'])
+        producer = by_id.get(receipt['producer_ref'])
+        if (not verified or verified.get('author_type') != 'agent' or verified.get('author_id') != leader
+                or not re.match(r'^BRIDGE_VERIFIED:\s+PASS(?:\s|[，。:;（(：；—-]|$)', verified.get('content', '')) or not producer
+                or producer.get('author_type') != 'agent' or producer.get('author_id') == leader
+                or producer.get('author_id') not in self.pool[e['route']] or self.order(producer) >= self.order(verified)
+                or (ready is not None and self.order(verified) > self.order(ready))):
+            raise self.api.BridgeError('Completion held: independent verification and producer evidence are required.')
+        if not human_g4 and self.order(result) <= self.order(verified):
+            raise self.api.BridgeError('Completion held: final result predates independent verification.')
         latest = max((self.order({'id': x['returned_id'], 'created_at': x['sent_at']}) for x in e['inbound'].values() if x.get('returned_id')), default=None)
         if latest and self.order(result) <= latest:
             raise self.api.BridgeError('Completion held: a fresh final result must follow the latest member reply.')
@@ -529,7 +515,7 @@ class SingleBridge:
         hint = (source.get('metadata') or {}).get('bridge_route_hint')
         return dict(config_identity=self.state['identity'], source_id=source['id'], route=route,
                     routes={k: v['squad_id'] for k, v in self.config['routes'].items()},
-                    route_hint=hint, external=self.api.has_label(source, 'external'))
+                    route_hint=hint)
 
     def brief(self, source, route, preflight):
         protocol = (__import__('pathlib').Path(__file__).with_name('single-task-protocol.md')).read_text(encoding='utf-8')
@@ -551,9 +537,21 @@ class SingleBridge:
         self.validate()
         for source_id in ids:
             e = self.state['mappings'].get(source_id)
+            # Retired external journals remain historical: never dispatch, replay or auto-complete them.
+            if e and (e.get('external') or e.get('mode_change')):
+                continue
             if e and e['phase'] == 'synced':
                 continue
             source = self.get(team, source_id)
+            if e and e.get('mirror_id'):
+                historical = self.get(private, e['mirror_id'])
+                metadata = historical.get('metadata') or {}
+                try:
+                    delivery = json.loads(metadata.get('bridge_delivery') or '{}')
+                except (ValueError, TypeError):
+                    delivery = {}
+                if 'external_execution' in metadata or (isinstance(delivery, dict) and delivery.get('mode') == 'external'):
+                    continue
             if e and e['phase'] == 'commented' and source['status'] == 'done':
                 task = self.get(private, e['mirror_id'])
                 self.check_task(source_id, e, task)
@@ -576,9 +574,7 @@ class SingleBridge:
                 raise self.api.BridgeError('Duplicate single execution tasks; no dispatch performed.')
             if not e:
                 if dry_run:
-                    ext = self.api.has_label(source, 'external')
-                    print('Dry-run: one private mirror Issue (%s); no child tasks.' %
-                          ('external direct to Squad' if ext else 'private intake -> multica-create-issue -> Squad'))
+                    print('Dry-run: one private mirror Issue (private intake -> multica-create-issue -> Squad); no child tasks.')
                     continue
                 if matches:
                     raise self.api.BridgeError('Unjournaled execution task exists; explicit recovery required.')
@@ -588,7 +584,7 @@ class SingleBridge:
                 route = hint or ('bug_fix' if source.get('type', source.get('issue_type')) in ('bug', 'bug_fix') else 'development')
                 import task_preflight
                 e = {'phase': 'created', 'route': route, 'scope_digest': self.scope(source), 'create_pending': True,
-                     'inbound': {}, 'outbound': {}, 'external': self.api.has_label(source, 'external'),
+                     'inbound': {}, 'outbound': {},
                      'preflight': task_preflight.collect(c, source, self.cli)}
                 self.state['mappings'][source_id] = e
                 self.save()
@@ -615,6 +611,11 @@ class SingleBridge:
                     binding = json.loads(lines[2])
                 except (ValueError, IndexError):
                     raise self.api.BridgeError('Cannot recover execution binding.') from None
+                if not isinstance(binding, dict):
+                    raise self.api.BridgeError('Cannot recover execution binding.')
+                # Old internal create intents included external=false; retain their identity.
+                if binding.get('external') is False:
+                    binding.pop('external')
                 if binding != self._binding(source, e['route']):
                     raise self.api.BridgeError('Recovered execution binding changed.')
                 e['mirror_id'] = task['id']
@@ -639,18 +640,8 @@ class SingleBridge:
                 indexed = self.cli.issues(private, ['--metadata', 'bridge_source_id=' + source_id])
                 if len(indexed) != 1 or indexed[0]['id'] != task['id']:
                     raise self.api.BridgeError('Duplicate or missing execution source index before dispatch.')
-                if e.get('external') and not e.get('intake_assigned'):
-                    # External opt-in exempts template intake and routes directly to the fixed Squad.
-                    if not task.get('assignee_id'):
-                        self.validate()
-                        self.check_task(source_id, e, self.get(private, task['id']), unassigned=True)
-                        self.cli.call(private, ['issue', 'assign', task['id'], '--to-id', c['routes'][e['route']]['squad_id']])
-                    task = self.get(private, task['id'])
-                    self.check_task(source_id, e, task)
-                    e['phase'] = 'assigned'
-                    self.save()
-                elif not e.get('intake_assigned'):
-                    # Non-external routes first to the private intake Agent using multica-create-issue.
+                if not e.get('intake_assigned'):
+                    # All enrolled tasks first use private template intake.
                     if not task.get('assignee_id'):
                         self.validate()
                         self.check_task(source_id, e, self.get(private, task['id']), unassigned=True)

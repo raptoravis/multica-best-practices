@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -115,9 +116,37 @@ class ForegroundAndHealthStatusTests(unittest.TestCase):
         self.assertIn('Bridge: stopped', out)
         self.assertIn('Tasks: pending 2 / synced 1', out)
         self.assertIn('Health: crashed', out)
-        self.assertIn('Last heartbeat: 2026-12-07T02:00:00+00:00', out)
+        expected = datetime.fromisoformat(health['last_heartbeat_at']).astimezone().isoformat()
+        self.assertIn('Last heartbeat: ' + expected, out)
         self.assertIn('Consecutive failures: 3', out)
         self.assertIn('Last error: Crashed (RuntimeError)', out)
+
+    def test_heartbeat_uses_system_timezone_in_both_languages(self):
+        for lang, label in (('chs', '最近心跳: '), ('en', 'Last heartbeat: ')):
+            for offset in (8, -5):
+                for stamp in ('2026-12-07T23:00:00.123456+00:00', '2026-12-07T23:00:00.123456Z'):
+                    with self.subTest(lang=lang, offset=offset, stamp=stamp):
+                        wizard = object.__new__(setup_wizard.Wizard)
+                        wizard.console = setup_wizard.Console(lang)
+                        local = datetime(2026, 12, 7, 23, microsecond=123456, tzinfo=timezone.utc).astimezone(
+                            timezone(timedelta(hours=offset)))
+                        parsed = mock.Mock()
+                        parsed.astimezone.return_value = local
+                        out = io.StringIO()
+                        with mock.patch.object(setup_wizard, 'datetime') as clock, redirect_stdout(out):
+                            clock.fromisoformat.return_value = parsed
+                            wizard.show_bridge_status({'running': True}, {'last_heartbeat_at': stamp})
+                        clock.fromisoformat.assert_called_once_with('2026-12-07T23:00:00.123456+00:00')
+                        parsed.astimezone.assert_called_once_with()
+                        self.assertIn(label + local.isoformat(), out.getvalue())
+
+    def test_heartbeat_preserves_invalid_or_naive_timestamps(self):
+        wizard = object.__new__(setup_wizard.Wizard)
+        wizard.console = setup_wizard.Console('en')
+        for stamp in ('unknown', '2026-12-07T02:00:00'):
+            with self.subTest(stamp=stamp), redirect_stdout(io.StringIO()) as out:
+                wizard.show_bridge_status({'running': True}, {'last_heartbeat_at': stamp})
+                self.assertIn('Last heartbeat: ' + stamp, out.getvalue())
 
     def test_services_foreground_runs_bridge_run_directly(self):
         with tempfile.TemporaryDirectory() as tmp:

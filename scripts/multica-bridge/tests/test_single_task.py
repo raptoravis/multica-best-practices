@@ -1,4 +1,4 @@
-"""Single-task bridge creates one mirror Issue, uses private multica-create-issue intake (external exempted) and enforces real delivery gates."""
+"""Single-task bridge creates one mirror Issue, uses private multica-create-issue intake and enforces real delivery gates."""
 import copy
 import json
 import tempfile
@@ -226,7 +226,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.now = '2026-12-06T10:08:00Z'
         return task, receipt
 
-    def test_non_external_routes_through_private_intake_then_one_mirror_to_squad(self):
+    def test_enrolled_task_routes_through_private_intake_then_one_mirror_to_squad(self):
         self.cycle()
         self.cycle()
         self.assertEqual(self.cli.create_count, 1)
@@ -264,38 +264,102 @@ class SingleTaskTests(unittest.TestCase):
         task['assignee_id'] = self.config['routes']['development']['squad_id']
         with self.assertRaisesRegex(bridge.BridgeError, 'bridge_route_hint'):
             self.cycle()
-        # Mid-flight external opt-in must still preserve a pinned bridge_route_hint.
-        self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
-        state_bridge = self.make()
-        state_bridge.state['mappings'][SOURCE]['external'] = True
-        state_bridge.save()
-        with self.assertRaisesRegex(bridge.BridgeError, 'bridge_route_hint'):
-            self.cycle()
 
-    def test_midflight_external_label_exempts_template_intake_and_completes(self):
-        self.cycle()
+    def test_external_label_is_classification_and_cannot_bypass_intake_or_gates(self):
         self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
-        self.cli.now = '2026-12-06T10:00:30Z'
-        self.cycle()
-        self.assertIn('stop internal template intake', self.cli.issue_comments[MIRROR][-1]['content'])
-        self.intake_dispatch('development', format_body=False)
         self.cycle()
         task = self.cli.records[PRIVATE][0]
-        ready = self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Copy requirement externally and confirm completion."}', stamp='2026-12-06T10:01:00Z')
-        self.cli.now = '2026-12-06T10:02:00Z'
+        self.assertEqual(task['assignee_id'], PRIVATE_INTAKE)
+        self.assertNotIn('external', self.make().state['mappings'][SOURCE])
+        self.intake_dispatch('development')
         self.cycle()
-        g4 = self.cli.add('外部已完成', MEMBER, SOURCE, '2026-12-06T10:03:00Z', human=True)
-        self.cli.now = '2026-12-06T10:04:00Z'
-        self.cycle()
-        ref = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
-        task['metadata'].update(
-            bridge_delivery=json.dumps(dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
-            external_execution=json.dumps(dict(mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
-        )
+        task['metadata']['bridge_delivery'] = json.dumps(dict(mode='external', g0_ref=SOURCE))
         task['status'] = 'done'
-        self.cli.add('BRIDGE_RESULT: External work confirmed complete.', stamp='2026-12-06T10:05:00Z')
+        result = self.cli.add('BRIDGE_RESULT: External work confirmed complete.')
+        with self.assertRaisesRegex(bridge.BridgeError, 'only internal'):
+            self.make().gates(SOURCE, self.make().state['mappings'][SOURCE], task, [result], [], result)
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_midflight_external_label_does_not_switch_mode_or_skip_intake(self):
         self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
+        calls = len(self.cli.calls)
+        self.cycle()
+        self.assertEqual(self.cli.records[PRIVATE][0]['assignee_id'], PRIVATE_INTAKE)
+        self.assertNotIn('mode_change', self.make().state['mappings'][SOURCE])
+        self.assertFalse(any(args[:3] == ['issue', 'comment', 'add'] for _, args, _ in self.cli.calls[calls:]))
+        self.intake_dispatch('development')
+        self.cycle()
+        self.assertEqual(self.make().state['mappings'][SOURCE]['phase'], 'assigned')
+
+    def test_retired_external_journals_never_replay_resume_or_complete(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        original = self.make().state
+        for change in ({'external': True}, {'mode_change': {'body': 'Legacy handoff intent'}}):
+            with self.subTest(change=change):
+                worker = self.make()
+                worker.state = copy.deepcopy(original)
+                worker.state['mappings'][SOURCE].update(change)
+                worker.save()
+                before = self.runtime.joinpath('state.json').read_bytes()
+                calls = len(self.cli.calls)
+                self.cycle()
+                self.assertEqual(self.runtime.joinpath('state.json').read_bytes(), before)
+                self.assertFalse(any(args[:1] == ['issue'] and args[1] not in ('get', 'list')
+                                     for _, args, _ in self.cli.calls[calls:]))
+                self.assertEqual(self.cli.create_count, 1)
+                self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_retired_external_metadata_is_retained_without_writes(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        for metadata in ({'external_execution': '{}'},
+                         {'bridge_delivery': json.dumps({'mode': 'external'})}):
+            with self.subTest(metadata=metadata):
+                task['metadata'] = dict(bridge_source_id=SOURCE, **metadata)
+                task['status'] = 'done'
+                self.cli.add('BRIDGE_RESULT: Historical external completion.')
+                before = copy.deepcopy(task)
+                calls = len(self.cli.calls)
+                self.cycle()
+                self.assertEqual(task, before)
+                self.assertFalse(any(args[:1] == ['issue'] and args[1] not in ('get', 'list')
+                                     for _, args, _ in self.cli.calls[calls:]))
+                self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_external_completion_text_is_not_internal_acceptance(self):
+        import single_task
+        self.assertFalse(single_task.accepted('外部已完成'))
+        self.assertFalse(single_task.accepted('External work is complete'))
+        self.assertFalse(single_task.selected_approval('1', 'Please choose:\n1. External work is complete\n2. Wait', 'g4'))
+
+    def test_retired_external_uncertain_create_is_not_retried_or_dispatched(self):
+        self.cli.uncertain_create = True
+        with self.assertRaises(bridge.BridgeError):
+            self.cycle()
+        worker = self.make()
+        worker.state['mappings'][SOURCE]['external'] = True
+        worker.save()
+        before = self.runtime.joinpath('state.json').read_bytes()
+        self.cycle()
+        self.assertEqual(self.runtime.joinpath('state.json').read_bytes(), before)
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertFalse(self.cli.records[PRIVATE][0].get('assignee_id'))
+
+    def test_mirror_packages_do_not_ship_external_protocol(self):
+        import mirror_intake_skill
+        for language in ('zh_CN', 'en_US'):
+            with self.subTest(language=language):
+                content, files = mirror_intake_skill.payload(language, bridge)
+                bundled = '\n'.join([content, *files.values()])
+                self.assertNotIn('EXTERNAL_IMPLEMENTATION', bundled)
+                self.assertNotIn('SKIPPED_EXTERNAL', bundled)
+                self.assertNotIn('"mode":"external"', bundled)
+                self.assertNotIn('references/external-implementation.md', files)
 
     def test_lost_create_response_recovers_same_issue_without_duplicate(self):
         self.cli.uncertain_create = True
@@ -304,6 +368,32 @@ class SingleTaskTests(unittest.TestCase):
         self.cycle()
         self.assertEqual(self.cli.create_count, 1)
         self.assertEqual(self.make().state['mappings'][SOURCE]['mirror_id'], MIRROR)
+
+    def test_old_internal_create_intent_recovers_with_external_false_binding(self):
+        self.cli.uncertain_create = True
+        with self.assertRaises(bridge.BridgeError):
+            self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        lines = task['description'].splitlines(True)
+        binding = json.loads(lines[2])
+        binding['external'] = False
+        lines[2] = json.dumps(binding) + '\n'
+        task['description'] = ''.join(lines)
+        self.cycle()
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertEqual(task['assignee_id'], PRIVATE_INTAKE)
+
+    def test_external_classification_with_real_internal_evidence_completes(self):
+        self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
+        self.ready()
+        self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_external_label_without_enrollment_never_creates_a_mirror(self):
+        self.cli.records[TEAM][0]['labels'] = [{'name': 'external'}]
+        self.cycle()
+        self.assertEqual(self.cli.create_count, 0)
+        self.assertFalse(self.runtime.exists())
 
     def test_uncertain_create_not_found_never_creates_again(self):
         self.cli.uncertain_create = True
@@ -363,29 +453,16 @@ class SingleTaskTests(unittest.TestCase):
         self.assertFalse(self.runtime.exists())
         self.assertEqual(self.cli.create_count, 0)
 
-    def test_explicit_external_bypasses_private_intake_and_uses_fixed_fix_route_for_bug(self):
+    def test_bug_with_external_classification_still_uses_private_intake(self):
         self.cli.records[TEAM][0]['type'] = 'bug'
         self.cli.records[TEAM][0]['labels'].append({'name': 'external'})
         self.cycle()
         task = self.cli.records[PRIVATE][0]
-        self.assertEqual(task['assignee_type'], 'squad')
-        self.assertEqual(task['assignee_id'], self.config['routes']['bug_fix']['squad_id'])
-        self.assertEqual(self.make().state['mappings'][SOURCE]['phase'], 'assigned')
-        ready = self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Copy the scoped requirement externally, then confirm completion."}',
-                             author=FIX_LEADER, stamp='2026-12-06T10:01:00Z')
-        self.cli.now = '2026-12-06T10:02:00Z'
+        self.assertEqual(task['assignee_id'], PRIVATE_INTAKE)
+        self.intake_dispatch('bug_fix')
         self.cycle()
-        g4 = self.cli.add('外部已完成，可以关闭任务', MEMBER, SOURCE, '2026-12-06T10:03:00Z', human=True)
-        self.cli.now = '2026-12-06T10:04:00Z'
-        self.cycle()
-        ref = self.make().state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
-        receipt = dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)
-        task['metadata'].update(bridge_delivery=json.dumps(receipt), external_execution=json.dumps(dict(
-            mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)))
-        task['status'] = 'done'
-        self.cli.add('BRIDGE_RESULT: Human confirmed external completion.', author=FIX_LEADER, stamp='2026-12-06T10:05:00Z')
-        self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        self.assertEqual(self.make().state['mappings'][SOURCE]['route'], 'bug_fix')
+        self.assertEqual(self.cli.create_count, 1)
 
     def test_ownership_retarget_and_source_scope_edit_are_held(self):
         self.cycle()
@@ -501,6 +578,10 @@ class SingleTaskTests(unittest.TestCase):
                 self.cycle()
                 self.intake_dispatch('development')
                 self.cycle()
+                self.cli.add('BRIDGE_UPDATE: {bad json', stamp='2026-12-06T10:00:01Z')
+                self.cli.add('BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
+                             stamp='2026-12-06T10:00:02Z')
+                self.cycle()
                 g0_question = self.cli.add('BRIDGE_UPDATE: blocked\n请回复选项编号：\n'
                                            '1. 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护\n'
                                            '2. 暂停，等待日志', stamp='2026-12-06T10:00:10Z')
@@ -510,12 +591,17 @@ class SingleTaskTests(unittest.TestCase):
                 self.cycle()
                 producer = self.cli.add('Actual evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
                 verified = self.cli.add('BRIDGE_VERIFIED: PASS\nIndependent checks.', stamp='2026-12-06T10:02:00Z')
+                self.cli.add('BRIDGE_UPDATE: {bad json', stamp='2026-12-06T10:02:10Z')
+                self.cli.add('BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
+                             stamp='2026-12-06T10:02:20Z')
+                self.cycle()
                 ready = self.cli.add('BRIDGE_UPDATE: question\n请任选一项回复：\n'
                                      '1. **验收通过，同意合入** — 合入 PR。\n'
                                      '2. **验收通过，由我自行合入** — 人工接管。', stamp='2026-12-06T10:03:00Z')
                 self.cli.now = '2026-12-06T10:04:00Z'
                 self.cycle()
                 g4 = self.cli.add('1', MEMBER, MIRROR if private else SOURCE, '2026-12-06T10:05:00Z', human=True)
+                self.cli.add('BRIDGE_UPDATE: {bad json', stamp='2026-12-06T10:05:10Z')
                 self.cycle()
                 inbound = self.make().state['mappings'][SOURCE]['inbound']
                 receipt = dict(mode='internal', g0_ref=g0['id'] if private else inbound[g0['id']]['returned_id'],
@@ -552,6 +638,36 @@ class SingleTaskTests(unittest.TestCase):
         self.assertTrue(b.choice_approved(approval, rows, [], e, DEV_LEADER, 'g4', ready=ready))
         self.cli.add('BRIDGE_UPDATE: question\n请确认另一事项。', stamp='2026-12-06T10:04:40Z')
         self.assertFalse(b.choice_approved(approval, rows, [], e, DEV_LEADER, 'g4', ready=ready))
+
+    def test_latest_visible_invalid_question_blocks_fallback_but_future_updates_do_not(self):
+        for private in (True, False):
+            with self.subTest(private=private):
+                self.setUp()
+                _, receipt = self.ready(private_g4=private)
+                rows = self.cli.issue_comments[MIRROR]
+                public = self.cli.issue_comments[SOURCE]
+                approval = next(x for x in (rows if private else public)
+                                if x['author_type'] == 'member' and x['content'] == '验收通过')
+                approval['content'] = '1'
+                ready = next(x for x in rows if x['id'] == receipt['ready_ref'])
+                ready['content'] = 'BRIDGE_UPDATE: question\n请回复编号：\n1. 验收通过\n2. 暂不验收'
+                blocker = self.cli.add('BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
+                                       stamp='2026-12-06T10:04:30Z')
+                worker = self.make()
+                entry = worker.state['mappings'][SOURCE]
+                entry['rejected_updates'] = {blocker['id']: {}}
+                # A previously delivered question can later be edited and quarantined.
+                posted = self.cli.add('Earlier delivered question', MEMBER, SOURCE,
+                                      '2026-12-06T10:04:40Z', human=True)
+                entry['outbound'][blocker['id']] = {'returned_id': posted['id']}
+                for content in (blocker['content'], 'BRIDGE_UPDATE: {bad json'):
+                    rows[-1]['content'] = content
+                    self.assertFalse(worker.choice_approved(approval, rows, public, entry,
+                                                            DEV_LEADER, 'g4', ready=ready))
+                rows[-1]['created_at'] = '2026-12-06T10:06:00Z'
+                public[-1]['created_at'] = '2026-12-06T10:06:00Z'
+                self.assertTrue(worker.choice_approved(approval, rows, public, entry,
+                                                       DEV_LEADER, 'g4', ready=ready))
 
     def test_legacy_runtime_identity_preserves_journal_and_idempotency_keys(self):
         from single_task import digest
@@ -602,10 +718,37 @@ class SingleTaskTests(unittest.TestCase):
         self.cycle()
         self.intake_dispatch('development')
         self.cycle()
-        self.cli.add('BRIDGE_UPDATE: ' + json.dumps({'kind': 'progress', 'message': 'See mention://issue/' + MIRROR}))
-        with self.assertRaisesRegex(bridge.BridgeError, 'Unsafe'):
-            self.cycle()
+        rejected = self.cli.add('BRIDGE_UPDATE: ' + json.dumps({'kind': 'progress', 'message': 'See mention://issue/' + MIRROR}))
+        self.cycle()
         self.assertFalse(self.cli.issue_comments.get(SOURCE))
+        record = self.make().state['mappings'][SOURCE]['rejected_updates'][rejected['id']]
+        self.assertNotIn('mention://', json.dumps(record))
+        self.cli.add('BRIDGE_UPDATE: progress\nSafe progress continues.')
+        self.cycle()
+        self.assertEqual(self.cli.issue_comments[SOURCE][-1]['content'], 'Safe progress continues.')
+        count = len(self.cli.issue_comments[SOURCE])
+        self.cycle()
+        self.assertEqual(len(self.cli.issue_comments[SOURCE]), count)
+
+    def test_malformed_update_does_not_starve_member_replies(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        rejected = self.cli.add('BRIDGE_UPDATE: {bad json')
+        reply = self.cli.add('Please continue.', MEMBER, SOURCE, '2026-12-06T10:01:00Z', human=True)
+        self.cycle()
+        entry = self.make().state['mappings'][SOURCE]
+        self.assertIn(rejected['id'], entry['rejected_updates'])
+        self.assertTrue(entry['inbound'][reply['id']]['returned_id'])
+        self.assertFalse(self.make().choice_approved(reply, [rejected], [], entry, DEV_LEADER, 'g4'))
+
+    def test_quarantined_acceptance_request_cannot_use_an_old_delivery_receipt(self):
+        task, receipt = self.ready()
+        ready = next(x for x in self.cli.issue_comments[MIRROR] if x['id'] == receipt['ready_ref'])
+        ready['content'] = 'BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR
+        with self.assertRaisesRegex(bridge.BridgeError, 'publicly delivered'):
+            self.cycle()
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
 
     def test_multiline_markdown_bridge_update_relays_cleanly_and_satisfies_g4_gate(self):
         self.cycle()
@@ -642,11 +785,13 @@ class SingleTaskTests(unittest.TestCase):
             'BRIDGE_UPDATE: question\n   \n',
             'BRIDGE_UPDATE: unknown\nHello',
             'BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
+            'BRIDGE_UPDATE: progress\nBranch agent/frontenddev/' + self.cli.records[PRIVATE][0]['identifier'].lower(),
         ):
             self.cli.issue_comments[MIRROR] = []
-            self.cli.add(bad, DEV_LEADER, MIRROR, '2026-12-06T10:03:00Z')
-            with self.subTest(bad=bad), self.assertRaises(bridge.BridgeError):
+            row = self.cli.add(bad, DEV_LEADER, MIRROR, '2026-12-06T10:03:00Z')
+            with self.subTest(bad=bad):
                 self.cycle()
+                self.assertIn(row['id'], self.make().state['mappings'][SOURCE]['rejected_updates'])
             self.assertFalse(self.cli.issue_comments.get(SOURCE))
 
     def test_changed_login_blocks_dispatch_before_any_creation(self):

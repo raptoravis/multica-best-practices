@@ -5,26 +5,9 @@
 
 ---
 
-## Explicit external implementation branch (experimental)
+## External tasks use manual shared-workspace flow
 
-`external` means users copy requirements into an external workflow and wait internally. Authorized human confirmation that external work is complete is G4, followed by completion/return. Reuse valid G0; PR/commit hash/links are optional without remote verification or another acceptance round. Internal implementation/tests/independent verification/review/deployment are `SKIPPED_EXTERNAL`. Default internal workflows and reviewed layers below remain unchanged for internal work.
-
-```mermaid
-flowchart TD
-  B["New bridge: intake Agent by default; member + hand-off by explicit/legacy choice; active status required"] -.-> I["One private execution directly enters the fixed Squad"]
-  I --> M{"external?"}
-  M -->|No| N["Original internal workflow/gates"]
-  M -->|Yes| G["Reuse G0; stop prior internal assignments"]
-  G --> X["User copies requirement to external workflow"]
-  X --> W["blocked: await human external-completion confirmation"]
-  W -->|External work remains| W
-  W -->|Explicit completion is G4; commit optional| D["Same Issue done → background gate/summary checks → one return"]
-  N --> D
-```
-
-New unified bridges default to fixed intake-Agent assignment; --no-agent-intake or preserved legacy choices use member + `hand-off`; `external` only selects implementation mode. For external work from the outset, add `external` before intake-Agent assignment or member + `hand-off` enrollment, according to the selected mode. Tasks created directly in the execution workspace need no bridge enrollment label.
-
-See the [manual handoff guide](single-task-bridge.md) for actions, responsibilities and examples. Internal work neither performs nor establishes external commit/merge/tests/deployment; everything else belongs to the external workflow.
+Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.
 
 ## Default development / fix short flow
 
@@ -45,7 +28,7 @@ The two-layer loops, work-package table and full diagrams below apply to explici
 
 **The point of this document:** correct the misconception that "every producing role must appear in sequence" — **not** to remove the quality gates the Starter already configures.
 
-See the default short flow above. The following sections describe reviewed internal work packages and two-layer gates; external mode still follows the explicit branch at the start.
+See the default short flow above. The following sections describe reviewed internal work packages and two-layer gates; external work stays in the shared workspace for manual status updates.
 
 ## 0.1 Reviewed Starter fixed configuration (defaults relative to the method layer)
 

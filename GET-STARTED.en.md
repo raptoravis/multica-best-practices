@@ -100,7 +100,7 @@ Run from the template-library root and replace APP-123 with its actual key/UUID.
 
 ## 4. Describe a requirement and create the task
 
-In linked mode, non-`external` private mirror Issues route through the managed `PrivateIntake` Agent using the portable `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR`) installed by bridge setup: it structures that SAME mirror Issue in place and assigns it to the fixed Squad without child tasks, while `external` tasks bypass it straight to the Squad. It runs without host credentials or the ordinary host helper; default no-start assignment below applies to ordinary host intake.
+In linked mode, private mirror Issues route through the managed `PrivateIntake` Agent using the portable `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR`) installed by bridge setup: it structures that SAME mirror Issue in place and assigns it to the fixed Squad without child tasks. It runs without host credentials or the ordinary host helper; default no-start assignment below applies to ordinary host intake.
 
 After setup, send this in your Agent conversation in the template repository:
 

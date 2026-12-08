@@ -13,7 +13,6 @@
 | 模式 | 共享区操作 |
 | --- | --- |
 | Agent 接单（默认） | 活动 Issue 指派 `<用户名>[<机器名>]接单`，不要求 `hand-off` |
-| Agent 接单 + 外部实施 | 先加 `external`，再指派接单 Agent |
 | 成员接入（`--no-agent-intake`） | `todo` / `in_progress` Issue 指派配置成员，再加 `hand-off` |
 
 开启 Agent 接单时，桥接配置保存 `intake_agent_id` 与 `intake_runtime_id`（见 [Agent 接单样例](../../scripts/multica-bridge/config.agent-intake.example.json)）。共享接单 Agent 是无工具静默入口，不实现、不改状态、不持有个人区凭据；后台验证源任务与私有镜像映射后，以固定幂等键通过评论 API 的 `suppress_agent_ids` 静默投递一次“已接单”回执。桥接公开进度、问题与最终摘要均只显示正文，通过 API 抑制接单 Agent 唤醒；用户显式以 `/note` 开头的记事不转入私有执行。
@@ -26,9 +25,9 @@
 
 已有桥接配置可用 `python multica-setup.py --mode bridge-config` 只读预览、加 `--apply` 刷新配置：相同配置只读复用不重启服务；实际变更要求无未完成映射并自动停启恢复原服务状态。
 
-## 可选外部实施：`external` 标签
+## 外部任务留在共享区
 
-给共享源加上精确标签 `external` 即选择人工外部实施：免除个人区 `multica-create-issue` 模板整理，直接由固定小队 Leader 接手并等待 `blocked`；用户将需求复制到外部完成，回到原 Issue 或私有镜像明确回复“外部已完成”即视为人类 G4，随后完成同一镜像并回传关闭共享源。PR、commit hash 与链接均为可选备注，内部设计/实现/测试/评审/部署标记为 `SKIPPED_EXTERNAL`。详见 [单任务桥接指南](./single-task-bridge.md#外部实施)。
+外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
 
 ## 执行 Project 与操作命令
 
@@ -45,6 +44,8 @@ python scripts/multica-bridge/bridge.py stop                           # 安全�
 ```
 
 默认配置为 `.cache/bridge.local.json`（见 [配置样例](../../scripts/multica-bridge/config.example.json)），运行状态、锁与脱敏日志位于 `.cache/bridge.local.runtime/`。
+
+后台 `start` 由实际工作子进程完成一次启动预检，校验通过并确认进程锁与本次启动握手后才返回成功；不再在父进程重复远端预检或预扫描任务。任务扫描与处理进入后台首轮轮询，启动成功不代表首轮任务已同步，可用 `--mode status` 查看心跳与计数。远端校验仍受网络与 CLI 响应速度影响。
 
 ### 本地状态 JSON
 

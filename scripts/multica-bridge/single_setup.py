@@ -89,7 +89,7 @@ def configure(args, path, api):
         if 'private_intake_agent_id' in value and api.identity(value) != api.identity(current):
             raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
     if args.setup_mode == 'dry-run':
-        print('Dry-run: single mirror Issue per shared source; non-external uses private intake + multica-create-issue, external bypasses to Squad. No writes.')
+        print('Dry-run: single mirror Issue per shared source; private intake + multica-create-issue before fixed Squad dispatch. No writes.')
         for selected in (private_plan, plan):
             if selected:
                 model, effort = selected['model']

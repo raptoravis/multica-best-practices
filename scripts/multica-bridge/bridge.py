@@ -608,9 +608,9 @@ def start(args, path, config, runtime):
         if is_running(runtime):
             raise BridgeError("Bridge already running.")
         client = CLI(args.cli_path or config.get("cli_path"), config["timeout_seconds"])
-        preview = Bridge(config, runtime, client)
-        preview.preflight()
-        preview.cycle(dry_run=True)
+        # The worker validates persisted state and remote bindings before publishing
+        # ready.json. Repeating preflight and a task scan here adds network latency
+        # without protecting any writes: the first real cycle validates them again.
         stop, ready = runtime / "stop", runtime / "ready.json"
         for stale in (stop, ready):
             if stale.exists():

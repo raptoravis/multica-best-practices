@@ -32,4 +32,4 @@ Inference and dispatch never approve an escalated human G0/G4. Todo, labels and 
 
 The Agent structures the request; users decide only business choices evidence cannot resolve. Typical failures are confusing missing fields with missing intent, treating inference as approval, using “test” to bypass gates and changing an already dispatched route. Restore evidence, authorization boundaries and the original task instead.
 
-Explicit external exception: `external` selects manual handoff without changing development/fix routes. Users copy requirements externally; wait internally, then authorized human completion is G4 without PR/hash or another acceptance round. Retain G0/confirmation provenance, original task and recovery without claiming verification PASS. Internal defaults stay unchanged.
+Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.

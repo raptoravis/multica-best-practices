@@ -14,7 +14,7 @@
 
 统一 setup 会在执行工作区创建或复用一个 Multica Project，并关联产品仓库；多个 `--repo` 归入同一产品 Project。`--project` 接受精确名称或 UUID，省略时优先缓存，否则使用首个产品目录名（去掉末尾 `.git`）。同名歧义、归档或失效 ID 会阻塞，不自动创建替代项目。
 
-每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project（非 `external` 镜像由个人区接入 Agent 原位保留 `project_id` 并派发固定小队），源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
+每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。镜像显式归入固定执行 Project（镜像由个人区接入 Agent 原位保留 `project_id` 并派发固定小队），源工作区的 Project UUID 不跨区复制。当前桥接配置对应一个产品，不按团队 Project 名称猜测或自动跨产品分流。
 
 ```sh
 python multica-setup.py --mode dry-run --repo '<PRODUCT_REPO>' --repo-url 'https://github.com/<owner>/<repo>' --project '<PROJECT_TITLE_OR_UUID>'
@@ -28,7 +28,7 @@ python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --r
 | 模式 | 任务在哪创建与执行 | 适用情况 |
 | --- | --- | --- |
 | 独立工作区 | 在同一个选定工作区创建 Issue、分配小队并验收 | 直接在个人或团队工作区完成任务，无需跨区回传 |
-| 关联工作区 | 团队区保留源 Issue，个人区只创建唯一镜像 Issue（非 `external` 经 `PrivateIntake` 整理模板，均无子任务） | 团队协作入口与个人执行环境分开，需要受控回传 |
+| 关联工作区 | 团队区保留源 Issue，个人区只创建唯一镜像 Issue（经 `PrivateIntake` 整理模板，均无子任务） | 团队协作入口与个人执行环境分开，需要受控回传 |
 
 两种模式都建立开发队与修复队，任务按类型选择其中一队；选择评审版时，开发队由 `DevSquad` 换为 `DevReviewSquad`。初始化、启动服务、接入任务和人工验收是不同步骤。 下方每种模式只保留一张完整流程图；已设置用户从“日常 / 重启后入口”继续。图中的 `API_URL` 和 `APP-123` 分别替换为实际 API 地址、任务 key / UUID，`--token` 后不追加密钥。
 
@@ -67,25 +67,19 @@ flowchart TB
 ```mermaid
 flowchart TB
   SETUP["配置单任务桥接与双队；默认 Agent 接单<br/>python multica-setup.py --mode run --bridge"] --> R["复用已授权在线 runtime<br/>按需启动桥接，无需每天初始化"]
-  R --> S["共享 Issue 指派 用户名[机器名]接单<br/>外部实施先加 external"]
+  R --> S["共享 Issue 指派 用户名[机器名]接单"]
   S --> B["后台：预检、创建意图与唯一个人区镜像"]
-  B --> EXT{"external？"}
-  EXT -->|否| PI["个人区 PrivateIntake<br/>multica-create-issue 原位整理模板 → 派发固定小队"]
-  EXT -->|是| E2["免建单整理<br/>直接分配固定小队"]
+  B --> PI["个人区 PrivateIntake<br/>multica-create-issue 原位整理模板 → 派发固定小队"]
   PI --> G0["人类 G0 范围批准"]
-  E2 --> G0
-  G0 --> M{"external？"}
-  M -->|否| W["最少实现者实施/自测 → Leader 独立核验"]
+  G0 --> W["最少实现者实施/自测 → Leader 独立核验"]
   W --> A["交付证据 → 人类 G4<br/>可在共享源或同一个人任务确认"]
-  M -->|是| X["复制需求到外部；内部 blocked<br/>人类确认外部完成即 G4"]
   A --> D["同一执行任务 done"]
-  X --> D
   D --> C["后台核对真实证据/批准/新摘要<br/>一次静默回传，源任务 done"]
 ```
 
 已有可用 runtime 时仅启动桥接即可；需要另启原生 CLI daemon 时，先完成对应 profile 的原生登录，再显式加 `--start-daemon`。`opt-in` 只设置成员与标签、保留任务状态，不直接启动模型。未通过验收或缺少合格摘要时不回传完成；完整条件见[桥接指南](./docs/zh_CN/single-task-bridge.md)。
 
-桥接配置会从本库安装 `multica-create-issue` 的镜像接入包（`MULTICA_CREATE_ISSUE_MIRROR`）及三份 Issue 模板，仅绑定个人区接入 Agent（`PrivateIntake`），不加入默认开发 / 修复小队。非 `external` 镜像任务先交给该接入 Agent 调用 `multica-create-issue` 原位整理模板并精确派发固定小队（无接口父镜像或子任务）；`external` 任务免除模板整理直接分配固定小队。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。
+桥接配置会从本库安装 `multica-create-issue` 的镜像接入包（`MULTICA_CREATE_ISSUE_MIRROR`）及三份 Issue 模板，仅绑定个人区接入 Agent（`PrivateIntake`），不加入默认开发 / 修复小队。镜像任务先交给该接入 Agent 调用 `multica-create-issue` 原位整理模板并精确派发固定小队（无接口父镜像或子任务）。该分支只用个人区 task-scoped 凭据，不读取宿主初始化凭据，也不套用普通宿主建单的 `--no-start`。
 
 源任务与个人区唯一镜像通过后台映射关联，公开回传不搬运私有讨论或分诊理由；桥接是受控任务接入与反馈机制，不是两个工作区的全量双向同步。
 
@@ -101,7 +95,7 @@ python multica-setup.py --mode run --bridge --agent-intake
 python multica-setup.py --mode run --bridge --no-agent-intake
 ```
 
-新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名[机器名]接单”，如 `raptoravis[pc-work]接单`；活动 Issue 直接指派即可，无需 `hand-off`。首次外部实施先加 `external` 再指派。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
+新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名[机器名]接单”，如 `raptoravis[pc-work]接单`；活动 Issue 直接指派即可，无需 `hand-off`。外部任务留共享区人工流转，不接入个人区桥接。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
 
 机器名读取运行设置命令的本机 `socket.gethostname()`。已有桥接保存的旧 `用户名接单Agent` 在停止桥接后重跑设置或应用 `--mode bridge-config --apply` 时按原 Agent ID 改名，保留任务映射；预览不写入，目标名称冲突或已有名称属于其他机器时停止。全新设置只按新名称匹配，不接管无配置关联的旧入口。
 
@@ -211,7 +205,7 @@ python multica-setup.py --mode start --start-bridge
 
 只有需要另行启动本机原生 CLI daemon 时，才使用 `python multica-setup.py --mode start --start-daemon --start-bridge`。**该 CLI profile 须先完成原生登录**；统一入口保存的 API Token 不会写入原生 CLI 登录配置，环境变量也不能替代当前原生 daemon 所需的已保存登录。未登录时，在对应 API 服务完成 `multica --server-url '<API_URL>' login --token`，按隐藏提示输入 Token；这会保存 Multica CLI 登录，不修改 Codex 配置。
 
-最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式接入：可直接在 Multica 将活动 Issue 指派桥接配置成员并加 `hand-off`，无需逐条运行 CLI。首次外部实施先加 `external` 再加 `hand-off`。
+最后用 `python multica-setup.py --mode opt-in --issue APP-123` 接入指定共享区任务，并用 `--mode status` 查看桥接状态。opt-in 只分配成员并添加标签，保留任务状态，**不会直接启动模型任务**；桥接后由受管接口与执行小队按流程推进。已配置桥接时不重复提示配置，每个任务仍需显式接入：可直接在 Multica 将活动 Issue 指派桥接配置成员并加 `hand-off`，无需逐条运行 CLI。外部任务留共享区人工流转，不接入个人区桥接。
 
 后台默认不启动。需要启动 daemon 时加 `--start-daemon`；完成实际宿主核验后，可用 `--mode start` 开启桥接。daemon 已启动不代表已监视选定工作区，仍须通过目标区 runtime 与真实执行记录核验。首次不应通过启动后台跳过模型授权、仓库权限、平台连接或必需技能绑定核验。
 
@@ -330,8 +324,8 @@ Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端�
 | --- | --- | --- |
 | 接单前检查 | `python multica-setup.py --mode status` | 只查看桥接进程与本地映射状态，不证明 runtime 或任务执行成功 |
 | 桥接未运行，需要接单 | `python multica-setup.py --mode start --start-bridge` | 复用已有 runtime，仅启动桥接 |
-| 成员入口（显式选择 / 旧配置） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；首次外部实施先加 `external` 再加 `hand-off` |
-| Agent 接单（新桥接默认） | 活动 Issue 指派给 `<用户名>[<机器名>]接单` | 无需 hand-off；首次外部实施先加 external 再指派 |
+| 成员入口（显式选择 / 旧配置） | 活动 Issue 指派桥接配置成员，再加 `hand-off` | 触发个人区接入；外部任务留在共享区人工流转 |
+| Agent 接单（新桥接默认） | 活动 Issue 指派给 `<用户名>[<机器名>]接单` | 无需 hand-off；外部任务不指派接单 Agent |
 | 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 

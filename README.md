@@ -10,7 +10,7 @@
 
 **默认短流程**：开发队与修复队均为 G0 人类确认 → 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4 人类验收。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
 
-**可选外部实施（实验性）**：加 `external` → 复制需求到外部流程 → 回原 Issue 说“外部已完成”。复用有效 G0，明确人类完成确认即 G4；PR、commit hash 和链接全部可选，不访问远端或补内部实现/测试/评审/部署。桥接仍保留所选接入条件（成员 + `hand-off`，或接单 Agent 指派）与同一执行任务，普通内部流程不变。见[过程与流程图](docs/zh_CN/single-task-bridge.md)及[交接细则](templates/zh_CN/skills/leader/multica-verification/references/external-implementation.md)；真实联调待验证。
+外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
 
 **宿主预检与必需技能**：初始化自动做只读宿主预检，核对角色必需的 `multica-*` 技能绑定并保留日常配置与所有已启用技能，不限制任务使用其他技能；缺少必需 `multica-*` 技能时保持 BLOCKED，不把清单或 online 当成实际执行验证通过。详见[宿主预检与必需技能](docs/zh_CN/role-skills-architecture.md#宿主预检与必需技能)。
 
@@ -142,7 +142,7 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 接单优化：机器消息使用静默评论 API（正文不含 `/note`），一次幂等回执、自动只读预检，个人区只保留一张执行任务；G0/G4 可在共享源或该个人任务确认，后台校验实际人类来源及先后关系。`--mode bridge-config` 仅预览/刷新既有桥接配置，不重复产品初始化、不迁移旧协议。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
 
-可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名[机器名]接单”（如 `raptoravis[pc-work]接单`），直接指派活动 Issue 即接入，不再要求 `hand-off`。首次外部实施先加 `external` 再指派。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
+可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名[机器名]接单”（如 `raptoravis[pc-work]接单`），直接指派活动 Issue 即接入，不再要求 `hand-off`。外部任务留共享区人工流转，不指派接单 Agent。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
 
 可选跨工作区流转使用单任务桥接：每个共享 Issue 只创建一张标题带 `[共享源编号]` 的个人区执行任务，直接分配固定小队。后台维护映射、预检、回复与幂等回传，不再创建接口父镜像/子任务或让接口 Agent 转述。保留独立核验、人类 G0/G4、固定路由与恢复校验；不提供旧协议兼容迁移。见[单任务指南与流程图](./docs/zh_CN/single-task-bridge.md)。
 
@@ -244,7 +244,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 
 创建 Squad，把 `templates/zh_CN/squad/software-development/squad.md` 复制到 Squad Instructions（可选专职评审版使用 `software-development-reviewed/squad.md`）。
 
-单任务桥接中的个人区接入 Agent 处理非 `external` 镜像任务时，会调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板并派发固定小队（不创建子任务）；`external` 任务免除该步骤直通固定小队。普通宿主建单和镜像接入的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
+单任务桥接中的个人区接入 Agent 处理镜像任务时，会调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板并派发固定小队（不创建子任务）。普通宿主建单和镜像接入的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
 
 ### Step 4 — 创建 Issue
 

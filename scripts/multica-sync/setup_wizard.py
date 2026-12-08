@@ -18,6 +18,7 @@ if __name__ == '__main__':
             stream.reconfigure(encoding='utf-8', errors='replace')
 
 import argparse
+from datetime import datetime
 import getpass
 import importlib.util
 import json
@@ -655,6 +656,12 @@ class Wizard:
             ui.say('健康状态: ' + state_name, 'Health: ' + state_name)
         heartbeat = health.get('last_heartbeat_at')
         if isinstance(heartbeat, str) and heartbeat:
+            try:
+                parsed = datetime.fromisoformat(heartbeat[:-1] + '+00:00' if heartbeat.endswith('Z') else heartbeat)
+                if parsed.tzinfo is not None:
+                    heartbeat = parsed.astimezone().isoformat()
+            except (ValueError, OverflowError, OSError):
+                pass  # Preserve unreadable legacy timestamps in diagnostic output.
             ui.say('最近心跳: ' + heartbeat, 'Last heartbeat: ' + heartbeat)
         failures = health.get('consecutive_failures')
         if isinstance(failures, int) and failures > 0:
@@ -717,6 +724,9 @@ class Wizard:
                 return
             if not status['running']:
                 local_state.migrate_bridge(self.bridge_path, self.legacy_bridge_path, self.root)
+                self.console.say('正在启动桥接并校验远端绑定，请稍候...',
+                                 'Starting bridge and validating remote bindings; please wait...')
+                sys.stdout.flush()
                 run_child([self.python, self.bridge_script, 'start', '--config', self.bridge_path,
                            '--cli-path', self.cli.path], env=self.env, timeout=600, operation='bridge service start')
             self.stage('bridge running')
@@ -956,8 +966,8 @@ class Wizard:
             if getattr(self, 'agent_intake', False):
                 _, config = self.bridge_config(required=True)
                 agent = self.cli.call(config['team_workspace_id'], ['agent', 'get', config['intake_agent_id']])
-                self.console.say('3. 在 Multica 将团队区活动 Issue 指派给接单 Agent；无需 hand-off。首次外部实施先加 external 再指派。',
-                                 '3. In Multica assign active team Issues to the intake Agent; no hand-off required. For initial external work, add external before assignment.')
+                self.console.say('3. 在 Multica 将团队区活动 Issue 指派给接单 Agent；无需 hand-off。外部处理的任务留在共享区手工流转，不指派接单 Agent。',
+                                 '3. In Multica assign active team Issues to the intake Agent; no hand-off required. Keep externally handled tasks in the shared workspace for manual status updates; do not assign intake.')
                 self.console.item('Agent', agent['name'])
                 self.console.say('接单身份无工具静默；后台将唯一执行任务直接交给固定小队。在共享源或该个人任务回复并确认 G0/G4。',
                                  'Intake stays tool-free and silent; background code directly assigns one execution Issue. Reply and confirm G0/G4 on the source or that private Issue.')

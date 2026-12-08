@@ -13,7 +13,6 @@ The machine name comes from `socket.gethostname()` on the setup host. For an exi
 | Mode | Shared-workspace action |
 | --- | --- |
 | Agent intake (default) | Assign an active Issue to `<username>[<hostname>]接单`, without `hand-off` |
-| Agent intake with external work | Add `external` before assigning the intake Agent |
 | Member enrollment (`--no-agent-intake`) | Assign a `todo` / `in_progress` Issue to the configured member, then add `hand-off` |
 
 Enabled configurations store `intake_agent_id` and `intake_runtime_id` (see the [Agent-intake example](../../scripts/multica-bridge/config.agent-intake.example.json)). The shared intake Agent is a tool-free silent identity that never implements, edits status or holds private credentials. After verifying the source and private mirror mapping, the bridge deterministically posts one acknowledgement via the comment API with `suppress_agent_ids` with a fixed idempotency key. Public progress, questions and final summaries show only their body while the API suppresses intake Agent wakeups; explicit human `/note` comments are not relayed into private execution.
@@ -26,9 +25,9 @@ Before initial private mirror assignment, the bridge collects read-only host pre
 
 Refresh an existing bridge with `python multica-setup.py --mode bridge-config` (read-only preview) and `--apply` (reconcile). Identical configuration is reused read-only without restart; actual updates require no pending mappings and restore the prior service state.
 
-## Optional external implementation: `external` label
+## Keep external tasks in the shared workspace
 
-Adding the exact `external` label on a shared source selects manual external implementation: it bypasses private `multica-create-issue` template intake directly to the fixed Squad Leader and waits `blocked`. The user copies the requirement externally and later confirms completion on the shared source or private mirror as human G4; the same mirror completes and closes the shared source. PR, commit hash and links are optional notes only, and internal design/implementation/testing/review/deployment are recorded as `SKIPPED_EXTERNAL`. See the [single-task bridge guide](./single-task-bridge.md#external-implementation).
+Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.
 
 ## Execution Project and standalone commands
 
@@ -45,6 +44,8 @@ python scripts/multica-bridge/bridge.py stop                           # safe st
 ```
 
 The default config is `.cache/bridge.local.json` (see the [config example](../../scripts/multica-bridge/config.example.json)), with runtime state, locks and redacted logs under `.cache/bridge.local.runtime/`.
+
+Background `start` performs startup preflight once in the actual worker and reports success only after validation, a matching startup handshake and a held process lock. The parent no longer repeats remote preflight or scans tasks in advance. Task scanning and processing happen in the first background cycle; successful startup does not mean tasks have synchronized. Use `--mode status` to inspect heartbeats and counts. Remote validation still depends on network and CLI latency.
 
 ### Local status JSON
 

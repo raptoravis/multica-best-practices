@@ -75,6 +75,71 @@ class HealthAndHeartbeatTests(unittest.TestCase):
         self.assertIsNotNone(health["last_ok_at"])
         self.assertIsNotNone(health["stopped_at"])
 
+    def test_start_delegates_remote_work_to_worker_and_waits_for_matching_ready(self):
+        args = SimpleNamespace(cli_path="fake-cli")
+        child = mock.Mock()
+        child.poll.return_value = None
+        ready = self.runtime / 'ready.json'
+        # A stale or foreign handshake must never count as successful startup.
+        def spawn(command, **kwargs):
+            self.assertFalse(ready.exists())
+            self.nonce = command[command.index('--nonce') + 1]
+            bridge_mod.atomic_json(ready, {'nonce': 'foreign'})
+            return child
+
+        def publish_ready(_):
+            bridge_mod.atomic_json(ready, {'nonce': self.nonce})
+
+        bridge_mod.atomic_json(ready, {'nonce': 'stale'})
+        with mock.patch.object(bridge_mod, 'CLI', return_value=SimpleNamespace(path='fake-cli')), \
+             mock.patch.object(bridge_mod, 'Bridge') as factory, \
+             mock.patch.object(bridge_mod, 'is_running', side_effect=[False, True]), \
+             mock.patch.object(bridge_mod.subprocess, 'Popen', side_effect=spawn), \
+             mock.patch.object(bridge_mod.time, 'sleep', side_effect=publish_ready) as sleep, \
+             redirect_stdout(io.StringIO()) as output:
+            bridge_mod.start(args, self.config_path, self.config, self.runtime)
+        factory.assert_not_called()  # No duplicate remote preflight or task scan.
+        sleep.assert_called_once()
+        self.assertIn('Background bridge started', output.getvalue())
+
+    def test_start_rejects_worker_exit_before_ready(self):
+        child = mock.Mock()
+        child.poll.return_value = 1
+        with mock.patch.object(bridge_mod, 'CLI', return_value=SimpleNamespace(path='fake-cli')), \
+             mock.patch.object(bridge_mod, 'is_running', return_value=False), \
+             mock.patch.object(bridge_mod.subprocess, 'Popen', return_value=child), \
+             self.assertRaisesRegex(bridge_mod.BridgeError, 'exited during startup'):
+            bridge_mod.start(SimpleNamespace(cli_path='fake-cli'), self.config_path, self.config, self.runtime)
+
+    def test_failed_worker_preflight_never_publishes_ready_or_processes_tasks(self):
+        fake = mock.Mock()
+        fake.preflight.side_effect = bridge_mod.BridgeError('Workspace identity changed.')
+        args = SimpleNamespace(mode='_worker', cli_path='fake-cli', nonce='test-nonce')
+        with mock.patch.object(bridge_mod, 'Bridge', return_value=fake), \
+             mock.patch.object(bridge_mod, 'CLI'), \
+             self.assertRaisesRegex(bridge_mod.BridgeError, 'Workspace identity changed'):
+            bridge_mod.worker(args, self.config_path, self.config, self.runtime, background=True)
+        fake.preflight.assert_called_once()
+        fake.cycle.assert_not_called()
+        self.assertFalse((self.runtime / 'ready.json').exists())
+
+    def test_worker_preflight_precedes_ready_and_first_real_cycle(self):
+        fake = mock.Mock()
+        ready = self.runtime / 'ready.json'
+        def preflight():
+            self.assertFalse(ready.exists())
+        def cycle():
+            self.assertEqual(bridge_mod.read_json(ready)['nonce'], 'test-nonce')
+            (self.runtime / 'stop').touch()
+        fake.preflight.side_effect = preflight
+        fake.cycle.side_effect = cycle
+        args = SimpleNamespace(mode='_worker', cli_path='fake-cli', nonce='test-nonce')
+        with mock.patch.object(bridge_mod, 'Bridge', return_value=fake), \
+             mock.patch.object(bridge_mod, 'CLI'):
+            bridge_mod.worker(args, self.config_path, self.config, self.runtime, background=True)
+        fake.preflight.assert_called_once()
+        fake.cycle.assert_called_once_with()
+
     def test_background_deduplicates_notifications_and_notifies_recovery(self):
         err = bridge_mod.BridgeError("Shared intake Agent instructions/binding changed; writes held.")
         _out, _err_out, notifications, health = self._run_worker(

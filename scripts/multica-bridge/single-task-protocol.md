@@ -3,12 +3,10 @@
 MULTICA_BRIDGE_SINGLE
 
 This is the ONE private mirror Issue in the personal execution workspace. Never create an interface parent or a child task (`parent_issue_id`), create a second execution Issue, or split this into a multi-task tree.
-- **External (`external` label)**: Exempt from private `multica-create-issue` template intake; routed directly to the fixed Squad Leader under `EXTERNAL_IMPLEMENTATION` (`G0 (default-approved; human only for high risk/conflict/missing input) → blocked → human external completion as G4 → done`).
-- **Non-external (internal)**: Routed first to the private mirror-intake Agent (`MULTICA_PRIVATE_INTAKE`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to format this SAME Issue's template (preserving the top `<!-- multica-bridge:... -->` marker, binding JSON and `task_preflight` verbatim), record `bridge_route` / `bridge_route_reason`, and assign this SAME Issue to the matching fixed Squad (`development` or `bug_fix`). Once assigned to the Squad, never reassign it back or create a second Issue.
+- **Bridged tasks**: Routed first to the private mirror-intake Agent (`MULTICA_PRIVATE_INTAKE`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to format this SAME Issue's template (preserving the top `<!-- multica-bridge:... -->` marker, binding JSON and `task_preflight` verbatim), record `bridge_route` / `bridge_route_reason`, and assign this SAME Issue to the matching fixed Squad (`development` or `bug_fix`). Once assigned to the Squad, never reassign it back or create a second Issue.
 
 这就是个人区唯一一张镜像执行任务；绝不创建接口父镜像、执行子任务（禁止 `parent_issue_id`）或第二张任务。
-- **external 分支**：免除个人区 `multica-create-issue` 模板整理，直接由固定小队 Leader 按外部实施分支推进（`G0（默认确认，仅高风险/冲突/缺关键信息时请人类确认）→ blocked → 人类外部完成确认即 G4 → done`）。
-- **非 external 分支**：先交给个人区接入 Agent（`MULTICA_PRIVATE_INTAKE`）调用 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理同一张镜像的正文模板（完整保留顶部 marker、绑定 JSON 与只读预检），写 `bridge_route` / `bridge_route_reason` 后精确分配给对应的固定 Squad。分配给小队后不得再新建任务或改回接口。
+- **桥接任务**：先交给个人区接入 Agent（`MULTICA_PRIVATE_INTAKE`）调用 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理同一张镜像的正文模板（完整保留顶部 marker、绑定 JSON 与只读预检），写 `bridge_route` / `bridge_route_reason` 后精确分配给对应的固定 Squad。分配给小队后不得再新建任务或改回接口。
 
 The bridge uses an explicit native Bug type for the fixed fix route; otherwise the configured regular development Squad receives the task. This is deterministic routing, not a semantic implementation verdict. The Leader checks actual scope and required capabilities before implementation. If the fixed Squad is unsuitable or task scope conflicts, BLOCKED and ask one concrete question; never silently change the route or manufacture another Issue. Use the smallest actual implementer set, not the installed roster. Keep implementation, relevant self-tests, independent Leader verification and G4 (auto-passed when objectively verified with no real high risk; pause for human G4 only for real high risk or acceptance uncertainty). Add Tester/design/review/deployment only for real dependency or risk; required reviewed layers and high-risk escalation remain mandatory (high-risk work still pauses for explicit human confirmation). Reuse independently inspected same-scope/environment evidence and recheck only affected evidence.
 
@@ -81,17 +79,11 @@ The bridge verifies real comment authors/ordering, fixed Squad membership, indep
 
 最终只需保存一次门禁引用，不另建验收任务：G0（默认为共享源 UUID，升级请示时为真实人类批准）、非 Leader 证据、Leader 独立核验；仅当因高风险或无法确定验收而升级人类 G4 时才附带 `ready_ref` 与 `g4_ref`。对有代码变更的内部任务，标 `done` 前须确保已推非保护分支并创建远端 PR（若升级人类 G4 并获明确合入授权如「验收通过，同意合入」，则先合入 PR 并核对远端合入结果；未经授权不自动合入保护分支，严禁仅本地提交、未推远端/未建 PR 就标为 `done`）。随后 Leader 发布晚于独立核验及最新成员回复的 `BRIDGE_RESULT:`（附 PR/合入结论与核心变更）并完成本单。后台按真实作者、先后关系、固定小队成员身份及 done 状态核验后，幂等回传并完成共享源。取消、旧摘要、缺证、改派或 Project 改变不能冒充完成。不得在任务中轮询或启动后台服务。
 
-## External implementation / 外部实施
+## External work stays shared / 外部任务留在共享区
 
-Exact `external` on the source selects manual external implementation. Reuse G0 (default-approved unless escalated for high risk/conflict/missing input), stop prior internal dispatch, keep this SAME task and fixed route, and wait `blocked`. The user copies the requirement externally and later explicitly confirms “外部已完成”. This is human G4; PR/hash/artifact links are optional. Internal implementation/testing/review/deployment are `SKIPPED_EXTERNAL`, never false PASS. Do not watch external artifacts, validate a PR or ask for a second acceptance.
+Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.
 
-Before waiting, publish the safe external-handoff request as `BRIDGE_UPDATE` kind `question`. After authorized human completion, record `external_execution` with `mode=external`, `phase=accepted`, `g0_ref` matching the delivery receipt and `completion_ref` matching its `g4_ref` (the actual forwarded human completion comment). Store `bridge_delivery` as:
-
-```json
-{"mode":"external","g0_ref":"source UUID (default G0) or actual human scope approval reference (when escalated)","ready_ref":"Leader public handoff question comment UUID","g4_ref":"forwarded authorized human external-completion comment UUID"}
-```
-
-No producer/independent internal verification receipt is required ONLY in this explicitly opted-in external branch. Label removal does not restart internal execution. Preserve human approval, original task/route/Project, acceptance records and limitations.
+外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
 
 ## Transport and privacy / 回传与隐私
 

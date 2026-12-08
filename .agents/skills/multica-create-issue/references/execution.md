@@ -1,6 +1,6 @@
 # 创建与恢复协议 / Creation and recovery protocol
 
-本页仅适用于普通宿主建单（含团队源任务接入）。私有工作区接单 Agent 整理非 `external` 镜像 Issue 时改读[中文镜像整理协议](mirror-intake.zh_CN.md) / [English mirror intake protocol](mirror-intake.en.md)，不运行本页的宿主脚本，不创建第二张 Issue 或子任务，也不复用 PAT / 初始化缓存或 `--no-start`。/ This page is for host intake, including team-source enrollment. Private-workspace mirror intake for non-`external` Issues uses the linked mirror-intake protocol, without running the host helper, creating a second Issue or child task, or reusing PAT/setup cache or ordinary no-start assignment.
+本页仅适用于普通宿主建单（含团队源任务接入）。私有工作区接单 Agent 整理镜像 Issue 时改读[中文镜像整理协议](mirror-intake.zh_CN.md) / [English mirror intake protocol](mirror-intake.en.md)，不运行本页的宿主脚本，不创建第二张 Issue 或子任务，也不复用 PAT / 初始化缓存或 `--no-start`。/ This page is for host intake, including team-source enrollment. Private-workspace mirror intake for mirror Issues uses the linked mirror-intake protocol, without running the host helper, creating a second Issue or child task, or reusing PAT/setup cache or ordinary no-start assignment.
 
 本 skill 依赖完整模板库、Python 3.9+、Git 和原生 Multica CLI >=0.14.0。复用 `multica-setup` 已验证的 API 来源、凭据与选择；缺认证时仅引导本机秘密输入，不把 Token 发到聊天或参数。脚本不会初始化工作区、安装小队、启动服务或修改产品代码。
 

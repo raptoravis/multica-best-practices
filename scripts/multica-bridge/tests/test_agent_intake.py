@@ -511,12 +511,12 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.source = self.cli.records[TEAM][0]
         self.source.update(assignee_type='agent', assignee_id=INTAKE, labels=[])
 
-    def test_assignment_without_label_enrolls_once_and_preserves_external(self):
+    def test_assignment_enrolls_once_with_external_as_classification(self):
         self.source['labels'] = [dict(name='external')]
         worker = bridge.Bridge(self.config, self.runtime, self.cli)
         worker.cycle()
         self.assertEqual(len(self.cli.records[PRIVATE]), 1)
-        self.assertEqual(self.cli.records[PRIVATE][0]['assignee_id'], SQUAD)
+        self.assertEqual(self.cli.records[PRIVATE][0]['assignee_id'], PRIVATE_INTAKE)
         self.assertIn('external', self.cli.records[PRIVATE][0]['description'])
         worker.cycle()
         self.assertEqual(len(self.cli.records[PRIVATE]), 1)
@@ -556,23 +556,27 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.assertEqual(bridge.identity(SINGLE_CONFIG), bridge.identity(restored))
 
     def test_agent_owned_source_completion_returns_once_without_label(self):
-        self.source['labels'] = [dict(name='external')]
         worker = bridge.Bridge(self.config, self.runtime, self.cli)
         worker.cycle()
         task = self.cli.records[PRIVATE][0]
-        ready = self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Confirm external completion."}', stamp='2026-12-06T10:01:00Z')
+        task.update(assignee_type='squad', assignee_id=SQUAD)
+        task['metadata']['bridge_route'] = 'development'
+        worker.cycle()
+        producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:00:30Z')
+        verified = self.cli.add('BRIDGE_VERIFIED: PASS Independent checks.', stamp='2026-12-06T10:01:00Z')
+        ready = self.cli.add('BRIDGE_UPDATE: {"kind":"question","message":"Please accept verified delivery."}', stamp='2026-12-06T10:01:30Z')
         self.cli.now = '2026-12-06T10:02:00Z'
         worker.cycle()
-        g4 = self.cli.add('外部已完成', MEMBER, SOURCE, '2026-12-06T10:03:00Z', human=True)
+        g4 = self.cli.add('验收通过', MEMBER, SOURCE, '2026-12-06T10:03:00Z', human=True)
         self.cli.now = '2026-12-06T10:04:00Z'
         worker.cycle()
         ref = worker.state['mappings'][SOURCE]['inbound'][g4['id']]['returned_id']
         task['metadata'].update(
-            bridge_delivery=json.dumps(dict(mode='external', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref)),
-            external_execution=json.dumps(dict(mode='external', phase='accepted', g0_ref=SOURCE, completion_ref=ref)),
+            bridge_delivery=json.dumps(dict(mode='internal', g0_ref=SOURCE, ready_ref=ready['id'], g4_ref=ref,
+                                            producer_ref=producer['id'], verified_ref=verified['id'])),
         )
         task['status'] = 'done'
-        self.cli.add('BRIDGE_RESULT: External completion confirmed.', stamp='2026-12-06T10:05:00Z')
+        self.cli.add('BRIDGE_RESULT: Independently verified delivery accepted.', stamp='2026-12-06T10:05:00Z')
         worker.cycle()
         self.assertEqual(self.source['status'], 'done')
         self.assertEqual(worker.state['mappings'][SOURCE]['phase'], 'synced')

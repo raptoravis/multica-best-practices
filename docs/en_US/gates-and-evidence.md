@@ -15,7 +15,7 @@ Default software-development / bug-fix use a short flow: G0 default-approved (hu
 | G2 | Implementation delivery | Leader checks diff and implementation evidence |
 | G2.5 | Acceptance needs a real deployed environment | Reachable same-revision URL and deployment evidence; BLOCKED if missing |
 | G3 | Acceptance evidence | Leader checks per-AC evidence, by default together with G2; local regression needs no deployment |
-| G4 | Every delivery | Auto-pass after independent verification when objectively confirmed with no real high risk; human acceptance only for real high risk, acceptance uncertainty, or `external` handoff; agents cannot sign an escalated human G4 or ship without authorization |
+| G4 | Every delivery | Auto-pass after independent verification when objectively confirmed with no real high risk; human acceptance only for real high risk or acceptance uncertainty; agents cannot sign an escalated human G4 or ship without authorization |
 
 Gate only Required work. Do not create artifacts or per-role N/A round trips for unused roles; record omitted steps and reasons once at G0. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases and major architecture risks escalate to humans first, then add necessary design, independent review and regression. Missing required capability means BLOCKED. Explicitly selected reviewed retains its two-layer gates.
 

@@ -3,6 +3,42 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.126 - 2026-12-08 · 隔离历史不再阻断新审批 / Restore approvals after quarantined history
+
+### Changed / 变更
+
+- 编号审批仅依据回复之前最近的可见问题判断；旧的格式错误或隔离评论不再阻断后续安全问题的 G0/G4，回复之后的更新不影响已有选择。最近问题无效时仍禁止回退旧选项；补充私有回复、共享回复及完整交付回归。/ Resolve numbered approvals against the latest visible question preceding the reply. Older malformed or quarantined comments no longer block G0/G4 for a later safe question, and subsequent updates do not invalidate earlier choices. Invalid latest questions still prevent fallback to older options; cover private/shared replies and full delivery regressions.
+
+## v0.0.125 - 2026-12-08 · 心跳时间使用本地时区 / Display heartbeat in local time
+
+### Changed / 变更
+
+- 统一入口状态输出的“最近心跳”按当前系统时区显示并保留时区偏移，原始健康记录不变；无法解析或不带时区的旧值保留原样。/ Display the latest heartbeat in the current system timezone with its UTC offset, without changing stored health data; preserve invalid or timezone-less legacy values.
+
+## v0.0.124 - 2026-12-08 · 清理已移除模式的文档 / Remove retired-mode documentation
+
+### Removed / 移除
+
+- 清理中英文文档中的旧执行模式标签、历史 metadata 说明与重复接入提示，移除两份旧协议参考附件及镜像技能打包引用；仅在操作指南保留共享工作区人工流转的必要说明。历史变更日志与运行记录保留。/ Remove retired execution-label and metadata documentation, duplicate intake notices, both protocol reference attachments and their mirror-skill package entries. Keep only necessary manual shared-workspace guidance; preserve historical changelog entries and runtime records.
+
+## v0.0.123 - 2026-12-08 · 减少桥接启动重复检查 / Reduce duplicate bridge startup checks
+
+### Changed / 变更
+
+- 后台启动移除父进程重复远端预检与任务预扫描，由实际子进程完成完整预检后通过本次握手和进程锁确认启动成功；任务留在后台首轮处理。统一入口增加启动等待提示，补充握手、预检失败与子进程退出回归，并同步双语说明。/ Remove duplicate parent-side remote preflight and task scanning during background startup. The actual worker completes full preflight before startup is confirmed through the matching handshake and process lock; tasks run in the first background cycle. Add a startup progress message, handshake/failure regressions and bilingual guidance.
+
+## v0.0.122 - 2026-12-08 · 外部任务留在共享区人工流转 / Keep external work in the shared workspace
+
+### Changed / 变更
+
+- 移除 `external` 自动执行、免建单整理及跳过验证门禁分支；所有接入任务统一经个人区接入 Agent 整理后派发固定小队。外部任务由人复制给外部 coding agent，并在共享区手工流转关闭，标签仅作分类。保留历史外部映射/回执并停止自动推进，删除标签或重启不恢复内部执行；同步双语入口、Starter、技能与流程图并增加离线回归。/ Remove external execution, intake bypass and verification exemptions. All enrolled work uses private template intake before fixed-Squad dispatch. External work is copied out and managed manually in the shared workspace; labels are classification only. Preserve retired mappings/receipts without replay or automatic internal resumption after label removal/restart. Update bilingual entry points, Starters, skills and diagrams with offline regressions.
+
+## v0.0.121 - 2026-12-08 · 隔离无效公开更新 / Quarantine invalid public updates
+
+### Changed / 变更
+
+- 格式错误或含私有标识的进度/问题/阻塞评论保留在私有区，在本地记录拒绝回执后继续处理后续反馈与成员回复，避免一条评论反复中断整个桥接；不放宽公开信息保护或最终验收门禁。新增隔离、幂等、成员回复与分支名内私有编号回归，并同步双语说明。/ Keep malformed or unsafe progress/question/blocked comments private, record local rejection receipts and continue later feedback/member replies without weakening privacy or final acceptance gates. Add quarantine, idempotency, reply-forwarding and private-identifier-in-branch regressions with bilingual guidance.
+
 ## v0.0.120 - 2026-12-07 · 公开评论隐藏控制指令 / Hide control instructions in public feedback
 
 ### Changed / 变更

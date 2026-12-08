@@ -100,7 +100,7 @@ Agent 应说明实际使用的产品仓库、工作区和 runtime，创建或复
 
 ## 4. 描述需求，自动创建任务
 
-关联模式下，非 `external` 的个人区镜像任务由受管接入 Agent（`PrivateIntake`）调用随桥接安装的 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）：原位按模板整理同一张镜像 Issue 并派给固定小队（不创建子任务）；`external` 任务免除模板整理直通固定小队。该分支不读取宿主凭据、不调用普通宿主建单脚本；本节的默认无启动分配仅用于普通宿主建单。
+关联模式下，个人区镜像任务由受管接入 Agent（`PrivateIntake`）调用随桥接安装的 `multica-create-issue` 镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）：原位按模板整理同一张镜像 Issue 并派给固定小队（不创建子任务）。该分支不读取宿主凭据、不调用普通宿主建单脚本；本节的默认无启动分配仅用于普通宿主建单。
 
 完成设置后，在本模板库的 Agent 对话中发送：
 
