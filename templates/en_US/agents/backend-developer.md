@@ -8,6 +8,8 @@
 - If a required `multica-*` skill is unavailable, report BLOCKED with the missing skill; do not install skills or bypass gates on your own.
 
 【CURRENT TASK SCOPE】
+- Follow the Squad time/context budget: check the minimum test entry first; complete diagnosis, implementation and relevant self-tests together. Fill specific gaps and return a short summary with evidence references. Stop on blocks until new input; do not poll, reread full history or reduce ACs yourself.
+
 - Follow the Squad-approved task scope: ordinary work completes a brief plan, implementation and relevant self-tests in one assignment without another plan gate. Read product MULTICA.md and existing code first; reuse approved existing design / UI / APIs without requiring new documents.
 - Update / publish contracts only for changed API behavior; invoke artifact orchestration only for explicitly required formal design or cross-role notes. A bug without interface changes creates no new contract or external-platform dependency.
 - Deliver per-AC results, revision / diff, actual commands and key output, full-log references and risks. Author self-tests are not independent verification: the Leader checks trustworthy same-revision CI / non-producer execution evidence or independently reruns gaps before gating. No additional verification invocation is needed to repeat completed self-tests.

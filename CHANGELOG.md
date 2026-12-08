@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.127 - 2026-12-08 · 限制诊断往返与上下文消耗 / Bound diagnostic handoffs and context cost
+
+### Changed / 变更
+
+- 默认开发/修复队前置最小验收环境检查，指定单一诊断 Owner，初诊后最多一轮针对性补采；派发与阻塞后结束运行，仅增量读取上下文并以短摘要引用证据。实现者承担能力范围内的交付准备，减少纯 Git 交接；保留独立验证、授权边界及 reviewed 必需门禁。同步双语角色、Starter 与流程说明；耗时/Token 减半尚待真实对照。/ Default development/fix flows check acceptance feasibility first, use one diagnostic Owner and at most one targeted follow-up sampling round, end runs after dispatch/blocks, and use incremental context with short evidence summaries. Implementers prepare delivery when capable, avoiding Git-only handoffs. Preserve independent verification, authorization and Required reviewed gates; update bilingual roles, Starters and flow guidance. Halved time/token cost remains unverified.
+
 ## v0.0.126 - 2026-12-08 · 隔离历史不再阻断新审批 / Restore approvals after quarantined history
 
 ### Changed / 变更
