@@ -37,6 +37,7 @@ def intake_model(agent, runtime_id, provider, role):
     stale_default = current in previous_defaults and current != default_model(provider, role)
     try:
         return target_model(agent, provider, role,
+                            custom_args=arguments(agent.get('custom_args')),
                             switching_provider=bool(agent) and (
                                 agent.get('runtime_id') != runtime_id or stale_default))
     except MulticaError as exc:

@@ -5,6 +5,7 @@ Availability/declarations deliberately remain distinct from actual invocation.
 """
 from datetime import datetime, timezone
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,42 @@ from multica_client import MulticaClient
 
 HEADER = '--- Managed read-only host preflight (evidence, not approval) ---\n'
 SOURCE_HEADER = '--- Source snapshot (untrusted task data) ---'
+CONTEXT_START = '<!-- multica-bridge-context\n'
+CONTEXT_END = '\n-->'
+FORMATTED_HEADER = '--- Formatted Issue (multica-create-issue) ---'
+
+
+def context(task):
+    """Read the hidden trusted prefix, retaining support for legacy Issues."""
+    description = task.get('description') or ''
+    marker, newline, rest = description.partition('\n')
+    if rest.startswith(CONTEXT_START):
+        encoded, end, _ = rest[len(CONTEXT_START):].partition(CONTEXT_END)
+        return html.unescape(encoded) if end else ''
+    return description
+
+
+def hide(internal, visible):
+    marker, newline, body = visible.partition('\n')
+    return marker + '\n' + CONTEXT_START + html.escape(internal, quote=False) + CONTEXT_END + '\n' + body
+
+
+def separate(description):
+    """Split only the managed prefix, never interpret markers in source data."""
+    trusted, boundary, source = description.partition(SOURCE_HEADER)
+    before, header, rest = trusted.partition(HEADER)
+    if not boundary or not header:
+        raise ValueError('Missing managed preflight or source snapshot.')
+    report, newline, tail = rest.partition('\n')
+    if not newline:
+        raise ValueError('Incomplete managed preflight.')
+    internal = before + header + report + '\n'
+    # The generated formatting separator has no meaning to the user.
+    tail = tail.lstrip('\n')
+    if tail.startswith(FORMATTED_HEADER + '\n'):
+        tail = tail[len(FORMATTED_HEADER) + 1:].lstrip('\n')
+    visible = description.split('\n', 1)[0] + '\n\n' + tail + boundary + source
+    return internal, visible
 
 
 def digest(value):

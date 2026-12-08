@@ -97,7 +97,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证后通过统一入口写入产品上下文、同步资源并刷新只读预检。按所选 runtime 与 Agent 角色配置模型及推理强度，并回读。已有桥接需先 `--mode stop`，再通过 `--mode run --bridge --provider <provider>` 原地切换小队和接单 Agent。沿用现有身份与映射，保护手工设置。详见[各角色的模型与推理强度](../../../scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
+认证后通过统一入口写入产品上下文、同步资源并刷新只读预检。按所选 runtime 与 Agent 角色配置模型及推理强度，并回读；Codex、Antigravity、Claude 均按角色分档，Tester 使用高档，所有 Codex 受管 Agent 禁用 astra（原生模型迁移为角色预设，自定义参数指定 astra 则报告阻塞）。已有桥接需先 `--mode stop`，再通过 `--mode run --bridge --provider <provider>` 原地切换小队和接单 Agent。沿用现有身份与映射，保护其他手工设置。详见[各角色的模型与推理强度](../../../scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 

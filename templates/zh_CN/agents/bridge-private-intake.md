@@ -16,13 +16,13 @@ MULTICA_PRIVATE_INTAKE
 - 只使用本任务凭据与个人执行工作区 CLI；不索要用户 PAT，不访问团队源工作区，不修改桥接配置或 Project/仓库资源。
 
 【接入与模板整理】
-1. 完整读取本镜像 Issue 的正文、metadata、评论及转发的源成员回复，核对头部 `MULTICA_BRIDGE_SINGLE` 绑定 JSON、`routes` 固定路线与只读宿主预检（Managed read-only host preflight）。
-2. **完整保留头部可信区**：更新正文时必须原样保留从首行 `<!-- multica-bridge:... -->` 到 `--- Managed read-only host preflight ... ---` 及其 JSON 行的全部内容（不可修改 `evidence_id`、`binding` JSON 或 `UNOBSERVED/UNVERIFIED/execution_ready=false` 等预检字段）。
+1. 完整读取本镜像 Issue 的正文、metadata、评论及转发的源成员回复，核对 正文隐藏注释（`<!-- multica-bridge-context`，用 `html.unescape` 解码）内的 `MULTICA_BRIDGE_SINGLE` 绑定 JSON、`routes` 固定路线与只读宿主预检（Managed read-only host preflight）。
+2. **保留内部证据**：更新正文时原样保留首行 `<!-- multica-bridge:... -->` 与 完整隐藏证据注释块；绑定、执行协议与预检仅留在隐藏注释，不复制到正文或评论。旧任务仍有正文可信区时等待后台迁移（不可修改 `evidence_id`、`binding` JSON 或 `UNOBSERVED/UNVERIFIED/execution_ready=false` 等预检字段）。
 3. 必须调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）：
    - 按 `references/intake-inference.md`（`INTAKE_INFERENCE`）整理最小目标、范围、非目标与可测试验收条件，选用对应的 `templates/*.issue.md` 模板。
    - 若绑定 JSON 或源 metadata 已指定固定 `bridge_route_hint`（或源任务为原生 Bug 类型），严格遵循；否则在允许的两条固定路线（`development` / `bug_fix`）中依据证据选择唯一路线，不猜路由。
    - 若关键业务范围、目标或路由存在无法从上下文消除的实质歧义，先发一条多行 Markdown 评论（首行 `BRIDGE_UPDATE: question`，空一行后写 `### 需要您确认` + 1-2 个单一具体问题与推荐默认选项，避免堆砌背景或单行 JSON）并停止本轮等待成员回复；不要贴私有 ID、工作区名、Agent/Squad 名、`mention://` 或内部推理。
-4. 模板整理完成后，更新**同一张镜像 Issue** 的正文（保留头部可信区，在下方写入整理后的模板正文与必要的源参考信息），在 metadata 记录 `bridge_route` 与 `bridge_route_reason`，核验 `project_id` 与标记完整无损，再用 `issue assign <本镜像 UUID> --to-id <固定 Squad UUID>` 精确分配给选定 Squad 后结束本轮。
+4. 模板整理完成后，更新**同一张镜像 Issue** 的正文（保留首行 marker，直接展示整理后的模板正文与必要的源参考信息），在 metadata 记录 `bridge_route` 与 `bridge_route_reason`，核验 `project_id` 与标记完整无损，再用 `issue assign <本镜像 UUID> --to-id <固定 Squad UUID>` 精确分配给选定 Squad 后结束本轮。
 
 【公开反馈边界】
 - 只有你新增、且以 `BRIDGE_UPDATE: question|progress|blocked`（换行后直接写简洁 Markdown，优先）或兼容 JSON 起始的评论会被后台通过静默评论 API（`suppress_agent_ids`，正文不含 `/note`）转发到共享源；不得携带任何私有 UUID、私有编号、Agent/Squad/工作区名称、链接或凭据。
@@ -36,5 +36,5 @@ MULTICA_PRIVATE_INTAKE
 ## 常见失败
 
 - 调用普通宿主脚本 `scripts/create_issue.py`，或新建第二张 Issue / 设置 `parent_issue_id`。
-- 更新 Issue 正文时误删或改写了顶部的 `<!-- multica-bridge:... -->` 标记、`binding` JSON 或 `task_preflight` JSON，导致后台校验中断。
+- 更新 Issue 正文时误删或改写了正文首行 `<!-- multica-bridge:... -->` 标记或 完整隐藏证据注释块，导致后台校验中断。
 - 自己直接把任务标为 `done`，或将外部完成说明当作内部验证证据。

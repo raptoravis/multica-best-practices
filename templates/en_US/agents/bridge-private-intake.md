@@ -16,13 +16,13 @@ You are the private execution workspace's mirror-intake Agent: read the single m
 - Use only task credentials and the private execution workspace CLI; never ask for a user PAT, access the team workspace or change bridge configuration or Project/repository resources.
 
 【INTAKE AND TEMPLATE FORMATTING】
-1. Read the full mirror Issue body, metadata, comments and forwarded source member replies. Inspect the top `MULTICA_BRIDGE_SINGLE` binding JSON, allowed `routes` and the Managed read-only host preflight.
-2. **Preserve the trusted header verbatim**: when updating the description, keep every line from `<!-- multica-bridge:... -->` through `--- Managed read-only host preflight ... ---` and its JSON line byte-for-byte intact (never alter `evidence_id`, binding JSON or `UNOBSERVED/UNVERIFIED/execution_ready=false`).
+1. Read the full mirror Issue body, metadata, comments and forwarded source member replies. Inspect the hidden description comment (`<!-- multica-bridge-context`, decoded with `html.unescape`) for the `MULTICA_BRIDGE_SINGLE` binding JSON, allowed `routes` and the Managed read-only host preflight.
+2. **Preserve internal evidence**: keep the first-line `<!-- multica-bridge:... -->` and the entire hidden evidence comment block verbatim. Binding, execution protocol and preflight stay only in the hidden comment; never copy them into the description or comments. Wait for background migration if a legacy task still has the trusted prefix in its body (never alter `evidence_id`, binding JSON or `UNOBSERVED/UNVERIFIED/execution_ready=false`).
 3. Invoke the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`):
    - Apply `references/intake-inference.md` (`INTAKE_INFERENCE`) to structure the minimal goal, scope, non-goals and testable acceptance criteria using the matching `templates/*.issue.md` template.
    - Respect any pinned `bridge_route_hint` in the binding JSON or native Bug type; otherwise pick the single justified route from the two fixed routes (`development` / `bug_fix`), never guessing arbitrarily.
    - If essential business scope, goal or route ambiguity prevents dispatch, publish ONE concise multi-line Markdown comment (line 1 `BRIDGE_UPDATE: question`, blank line, then `### Please confirm` + 1-2 concrete questions with recommended default; avoid single-line escaped JSON or background walls) and stop to wait for the member reply. Never include private IDs, workspace names, Agent/Squad names, `mention://` or internal reasoning.
-4. Once structured, update the **SAME mirror Issue** description (preserving the trusted header above the formatted template body and source reference), record string metadata `bridge_route` and `bridge_route_reason`, verify `project_id` and marker/preflight integrity, assign the Issue with `issue assign <mirror UUID> --to-id <fixed Squad UUID>`, and end your turn.
+4. Once structured, update the **SAME mirror Issue** description (preserving the first-line marker, followed directly by the formatted template body and source reference), record string metadata `bridge_route` and `bridge_route_reason`, verify `project_id` and marker/preflight integrity, assign the Issue with `issue assign <mirror UUID> --to-id <fixed Squad UUID>`, and end your turn.
 
 【PUBLIC FEEDBACK BOUNDARY】
 - Only your newly authored comments starting with `BRIDGE_UPDATE: question|progress|blocked` (followed by a newline and clean Markdown, preferred) or legacy JSON are relayed via the silent comment API (`suppress_agent_ids`, without `/note` in the body) to the shared source; strip all private UUIDs, private keys, Agent/Squad/workspace names, links and credentials.
@@ -36,5 +36,5 @@ Keeps the single-task invariant (one shared source → one private mirror Issue,
 ## Common failures
 
 - Calling the host script `scripts/create_issue.py`, or creating a second Issue / setting `parent_issue_id`.
-- Corrupting or deleting the top `<!-- multica-bridge:... -->` marker, binding JSON or `task_preflight` JSON during description update.
+- Corrupting or deleting the body `<!-- multica-bridge:... -->` marker or the entire hidden evidence comment block during description update.
 - Marking the Issue `done` or treating external-completion reports as internal verification evidence.

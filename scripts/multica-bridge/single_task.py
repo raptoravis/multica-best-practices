@@ -293,8 +293,35 @@ class SingleBridge:
         elif task.get('assignee_type') != 'squad' or task.get('assignee_id') != self.config['routes'][e['route']]['squad_id']:
             raise self.api.BridgeError('Execution ownership changed; writes held.')
         import task_preflight
-        if task_preflight.extract(task.get('description') or '') != e['preflight']:
+        if task_preflight.extract(task_preflight.context(task)) != e['preflight']:
             raise self.api.BridgeError('Execution preflight changed; writes held.')
+
+    def internalize_context(self, source, e, task):
+        """Hide managed details without discarding execution evidence."""
+        import task_preflight as tp
+        description = task.get('description') or ''
+        # Already migrated: no recurring description writes or Agent wakeups.
+        if not description.startswith(marker(self.config, source) + '\nMULTICA_BRIDGE_SINGLE\n'):
+            return task
+        try:
+            internal, visible = tp.separate(description)
+        except ValueError:
+            raise self.api.BridgeError('Cannot separate managed Issue context; writes held.') from None
+        private = self.config['private_workspace_id']
+        fresh = self.get(private, task['id'])
+        self.check_task(source, e, fresh, unassigned=e['phase'] == 'created' and not e.get('intake_assigned'))
+        if fresh.get('description') != description:
+            raise self.api.BridgeError('Execution context read-back changed; description retained.')
+        visible = tp.hide(internal, visible)
+        args = ['issue', 'update', task['id'], '--description-stdin', '--no-start']
+        if type(fresh.get('description_revision')) is int:
+            args += ['--description-base-revision', str(fresh['description_revision'])]
+        self.cli.call(private, args, visible)
+        fresh = self.get(private, task['id'])
+        self.check_task(source, e, fresh, unassigned=e['phase'] == 'created' and not e.get('intake_assigned'))
+        if fresh.get('description') != visible:
+            raise self.api.BridgeError('Execution description read-back failed; dispatch held.')
+        return fresh
 
     def safe(self, text, task):
         c = self.config
@@ -628,6 +655,7 @@ class SingleBridge:
             self.check_task(source_id, e, task, unassigned=(e['phase'] == 'created' and not e.get('intake_assigned')))
             if dry_run:
                 continue
+            task = self.internalize_context(source_id, e, task)
             intake_transition = False
             if e['phase'] == 'created':
                 fresh = self.get(team, source_id)
@@ -666,6 +694,19 @@ class SingleBridge:
                     intake_transition = True
                     self.check_task(source_id, e, task)
                     self.save()
+            # A validated private dispatch is acceptance of the shared work.
+            # Reconcile older receipts too; read-back makes lost responses retryable.
+            fresh = self.get(team, source_id)
+            if not self.api.eligible(fresh, c):
+                continue
+            if self.scope(fresh) != e['scope_digest']:
+                raise self.api.BridgeError('Source changed before intake status update; writes held.')
+            if fresh['status'] == 'todo':
+                self.cli.call(team, ['issue', 'status', source_id, 'in_progress', '--no-start'])
+                fresh = self.get(team, source_id)
+                if (fresh['status'] != 'in_progress' or not self.api.eligible(fresh, c)
+                        or self.scope(fresh) != e['scope_digest']):
+                    raise self.api.BridgeError('Source intake status read-back failed; receipt held.')
             if c.get('intake_agent_id'):
                 if 'receipt' not in e:
                     e['receipt'] = {'body': public_body('已接单，等待后续处理')}

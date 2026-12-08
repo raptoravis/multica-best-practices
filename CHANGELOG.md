@@ -3,6 +3,42 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.133 - 2026-12-08 · 按 Provider 与职责配置模型 / Models by provider and responsibility
+
+### Changed / 变更
+
+- 各 Provider 的 Tester 使用高档并识别旧中档预设迁移；Codex 的 astra 禁用规则扩展到全部受管角色与接单 Agent，CLI astra 覆盖阻塞而不静默保留，继续保护其他手工设置。同步双语说明并补充跨 Provider、迁移及幂等回归。/ Use high-effort Tester presets across providers and migrate legacy medium defaults. Extend the Codex astra prohibition to every managed role and intake Agent; block CLI astra overrides while preserving other manual settings. Update bilingual guidance and cross-provider, migration and idempotency regressions.
+
+## v0.0.132 - 2026-12-08 · 扩展 astra 迁移角色 / Extend astra migration roles
+
+### Changed / 变更
+
+- 重新设置 Codex Provider 时，将已有 Architect、通用及专职 Reviewer 纳入 `gpt-6.2-astra` → `gpt-6.2-sol` 自动迁移，与 Leader 一致；保留推理强度和自定义 CLI 参数保护，扩展 reviewed Starter 回归并同步双语说明。/ Extend automatic `gpt-6.2-astra` → `gpt-6.2-sol` migration on Codex provider setup to existing Architects and general/dedicated Reviewers alongside Leaders. Preserve effort and custom CLI argument protection; expand reviewed Starter regression coverage and bilingual guidance.
+
+## v0.0.131 - 2026-12-08 · 迁移已有 Leader 的 astra 模型 / Migrate existing Leader astra models
+
+### Changed / 变更
+
+- 重新设置 Codex Provider 时自动将已有 Leader 的原生 `gpt-6.2-astra` 改为 `gpt-6.2-sol`，保留非空推理强度，缺省补 `high`；runtime 不变也迁移，保留自定义 CLI 模型参数保护。同步双语说明并验证只读预览、回读、无关 Agent 保留和重复设置幂等。/ Reapplying the Codex provider migrates existing Leaders' native `gpt-6.2-astra` to `gpt-6.2-sol`, retaining nonempty effort or defaulting to `high`, even without a runtime change. Preserve custom CLI model argument protection; update bilingual guidance and cover read-only preview, read-back, unrelated Agents and idempotency.
+
+## v0.0.130 - 2026-12-08 · Codex 默认模型移除 astra / Remove astra from Codex defaults
+
+### Changed / 变更
+
+- Codex 的 Leader、Architect 与 Reviewer 默认模型改为 `gpt-6.2-sol`，保留 `high` 推理强度；同步双语快速开始、模型表及切换回归，已有显式模型配置仍保留。/ Default Codex Leader, Architect and Reviewer roles to `gpt-6.2-sol` with `high` effort; update bilingual quick starts, the model table and switching regression while preserving existing explicit model settings.
+
+## v0.0.129 - 2026-12-08 · 接单正文隐藏内部诊断 / Hide internal diagnostics in intake descriptions
+
+### Changed / 变更
+
+- 镜像任务派发前将绑定、执行协议与完整预检 JSON 转义保存到隐藏注释并读回验证，正文直接呈现需求，移除格式化机器分隔符；活动旧映射在正常轮询时迁移，保留源快照、身份、证据校验与失败恢复。同步双语接入模板、技能及说明，补充迁移、篡改、失败重试与幂等回归。/ Save and verify mirror bindings, execution protocol and full preflight JSON in escaped hidden comments before dispatch. Show requirements directly, remove the machine formatting separator, and migrate active legacy mappings during normal polling while preserving source snapshots, identity, evidence checks and recovery. Update bilingual intake templates, skill and guidance with migration, tampering, retry and idempotency regressions.
+
+## v0.0.128 - 2026-12-08 · 接单后同步共享源状态 / Advance shared status after intake
+
+### Changed / 变更
+
+- 桥接确认个人区派发成功后，将共享源从 `todo` 更新为 `in_progress` 并读回，再发接单回执；使用 `--no-start` 避免额外运行，后续轮询补齐历史活动映射，保留完成/取消与交付门禁。同步双语说明并增加失败、重试与回读回归。/ After validated private dispatch, advance the shared source from `todo` to `in_progress` and verify read-back before the intake receipt. Use `--no-start`, reconcile historical active mappings, and preserve terminal states and delivery gates; update bilingual guidance and failure/retry/read-back regressions.
+
 ## v0.0.127 - 2026-12-08 · 限制诊断往返与上下文消耗 / Bound diagnostic handoffs and context cost
 
 ### Changed / 变更

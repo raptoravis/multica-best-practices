@@ -261,15 +261,17 @@ python multica-setup.py --output-lang en --mode bridge-config --intake-runtime "
 
 Default models and reasoning effort by provider and role:
 
-| Provider | Leader / Architect / All Reviewers | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | Shared intake Agent |
+| Provider | Leader / Architect / All Reviewers | Designer / FrontendDev / BackendDev / Tester | ProductManager / DevOps / PrivateIntake | Shared intake Agent |
 | --- | --- | --- | --- | --- |
-| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `codex` | `gpt-6.2-sol` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
 | `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
 | `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
 | `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
 | `omp` | `openai-codex/gpt-5.5` · high | `openai-codex/gpt-5.4` · high | `openai-codex/gpt-5.4` · medium | `openai-codex/gpt-5-mini` · low |
 
 Antigravity includes the reasoning level in its model ID. OMP uses the `openai-codex` backend and requires model access through that backend.
+
+Every provider selects models by role: high effort for technical judgment, implementation and independent testing; medium for product intake, DevOps and private intake; lightweight for shared intake. Reruns upgrade legacy medium Tester presets. No managed Codex role, including intake, uses `astra`: native astra selections migrate to the role-specific sol / luna preset while retaining nonempty effort. CLI arguments selecting astra block setup rather than silently retaining it. Other manual model settings remain protected.
 
 With bridging enabled, provider setup also configures and verifies the lightweight model for the shared `<username>[<hostname>]接单` and the medium-effort model for `PrivateIntake`. Rerunning setup fills missing defaults and replaces managed models left over from a previous provider after a runtime switch. See [how setup handles defaults and manual settings](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort).
 

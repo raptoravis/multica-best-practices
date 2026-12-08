@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
 sys.path.insert(0, str(ROOT / 'scripts/tests'))
 import bootstrap_squad as bootstrap
 import clone_squad
-from agent_args import CODEX_ARGS, model_settings, switch_runtime_and_args, verify_or_fill
+from agent_args import CODEX_ARGS, default_model, model_settings, target_model, switch_runtime_and_args, verify_or_fill
 from multica_client import MulticaClient, MulticaError
 from onboarding_fixture import Fixture, PRIVATE, RUNTIME, RUNTIME2, RUNTIMES, TOKEN
 import sync_skills
@@ -157,11 +157,11 @@ class ArgumentTests(unittest.TestCase):
 
     def test_non_codex_runtime_assigns_role_models_and_keeps_empty_arguments(self):
         expected = {
-            'claude': (('opus', 'high'), ('sonnet', 'high'), ('sonnet', 'medium')),
-            'antigravity': (('gemini-4-neon-high', ''), ('gemini-4-carbon-high', ''), ('gemini-4-carbon-medium', '')),
-            'grok': (('grok-4.6', 'high'), ('grok-4.6', 'high'), ('grok-4.6', 'medium')),
+            'claude': (('opus', 'high'), ('sonnet', 'high'), ('sonnet', 'high')),
+            'antigravity': (('gemini-4-neon-high', ''), ('gemini-4-carbon-high', ''), ('gemini-4-carbon-high', '')),
+            'grok': (('grok-4.6', 'high'), ('grok-4.6', 'high'), ('grok-4.6', 'high')),
             'omp': (('openai-codex/gpt-5.5', 'high'), ('openai-codex/gpt-5.4', 'high'),
-                    ('openai-codex/gpt-5.4', 'medium')),
+                    ('openai-codex/gpt-5.4', 'high')),
         }
         for provider, settings in expected.items():
             with self.subTest(provider=provider), patch.dict(RUNTIMES[0], provider=provider), Fixture() as fixture:
@@ -226,7 +226,67 @@ class ArgumentTests(unittest.TestCase):
                 self.assertEqual(agent['runtime_id'], RUNTIME)
                 self.assertEqual(agent['custom_args'], CODEX_ARGS)
                 if agent['name'] == 'Leader':
-                    self.assertEqual(model_settings(agent), ('gpt-6.2-astra', 'high'))
+                    self.assertEqual(model_settings(agent), ('gpt-6.2-sol', 'high'))
+
+    def test_existing_astra_all_squad_roles_migrate_to_sol_on_codex_setup(self):
+        roles = ('Leader', 'Architect', 'Reviewer', 'ProductReviewer', 'ArchReviewer',
+                 'DesignReviewer', 'FrontendReviewer', 'BackendReviewer', 'TestReviewer',
+                 'Designer', 'FrontendDev', 'BackendDev', 'Tester', 'ProductManager', 'DevOps')
+        flags = ('--starter', 'software-development-reviewed')
+        for effort in ('high', 'medium', ''):
+            with self.subTest(effort=effort), Fixture() as fixture:
+                client = MulticaClient(fixture.url, token=TOKEN)
+                existing = [client.create_agent(PRIVATE, dict(
+                    name=role, runtime_id=RUNTIME, custom_args=CODEX_ARGS,
+                    model='gpt-6.2-astra', thinking_level=effort)) for role in roles]
+                unrelated = client.create_agent(PRIVATE, dict(
+                    name='Unrelated', runtime_id=RUNTIME, custom_args=[],
+                    model='gpt-6.2-astra', thinking_level='high'))
+                before = fixture.snapshot()
+                preview = self.run_bootstrap(fixture, *flags, '--dry-run')
+                self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+                self.assertIn('gpt-6.2-sol', preview.stdout)
+                self.assertEqual(fixture.snapshot(), before)
+                result = self.run_bootstrap(fixture, *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for agent in existing:
+                    self.assertEqual(model_settings(client.get_agent(PRIVATE, agent['id'])),
+                                     ('gpt-6.2-sol', 'high' if agent['name'] == 'Tester' else
+                                      effort or default_model('codex', agent['name'])[1]), agent['name'])
+                self.assertEqual(client.get_agent(PRIVATE, unrelated['id']), unrelated)
+                before = fixture.snapshot()
+                writes = fixture.counts()['writes']
+                result = self.run_bootstrap(fixture, *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(fixture.counts()['writes'], writes)
+                self.assertEqual(fixture.snapshot(), before)
+
+    def test_legacy_tester_defaults_upgrade_and_switch_across_providers(self):
+        presets = {'codex': ('gpt-6.2-sol', 'medium'),
+                   'antigravity': ('gemini-4-carbon-medium', ''), 'claude': ('sonnet', 'medium')}
+        for old_provider, before in presets.items():
+            for provider in presets:
+                with self.subTest(old=old_provider, target=provider):
+                    record = dict(model=before[0], thinking_level=before[1])
+                    self.assertEqual(target_model(record, provider, 'Tester', old_provider=old_provider,
+                                                  switching_provider=old_provider != provider),
+                                     default_model(provider, 'Tester'))
+
+    def test_intake_astra_and_custom_overrides_never_silently_survive(self):
+        for role in ('private-intake', 'bridge-intake'):
+            record = dict(model='gpt-6.2-astra', thinking_level='')
+            self.assertEqual(target_model(record, 'codex', role), default_model('codex', role))
+        for provider in ('codex', 'antigravity', 'claude'):
+            with self.subTest(provider=provider):
+                record = dict(model='gpt-6.2-astra', thinking_level='high')
+                self.assertEqual(target_model(record, provider, 'BackendDev', old_provider='codex',
+                                              switching_provider=provider != 'codex'),
+                                 default_model(provider, 'BackendDev'))
+                self.assertEqual(target_model(record, provider, 'private-intake', switching_provider=True),
+                                 default_model(provider, 'private-intake') if provider != 'codex' else
+                                 ('gpt-6.2-sol', 'high'))
+                with self.assertRaisesRegex(MulticaError, 'Astra model overrides'):
+                    target_model({}, provider, 'BackendDev', custom_args=['--model=gpt-6.2-astra'])
 
     def test_manual_model_is_preserved_and_blocks_cross_provider_switch(self):
         with patch.dict(RUNTIMES[1], provider='claude'), Fixture() as fixture:

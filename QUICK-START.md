@@ -266,15 +266,17 @@ python multica-setup.py --mode bridge-config --intake-runtime "<共享区runtime
 
 各 Provider 对应的角色默认模型与推理强度如下：
 
-| Provider | Leader / Architect / 各类 Reviewer | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | 共享接单 Agent |
+| Provider | Leader / Architect / 各类 Reviewer | Designer / FrontendDev / BackendDev / Tester | ProductManager / DevOps / PrivateIntake | 共享接单 Agent |
 | --- | --- | --- | --- | --- |
-| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `codex` | `gpt-6.2-sol` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
 | `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
 | `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
 | `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
 | `omp` | `openai-codex/gpt-5.5` · high | `openai-codex/gpt-5.4` · high | `openai-codex/gpt-5.4` · medium | `openai-codex/gpt-5-mini` · low |
 
 Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端，运行账号需要相应模型权限。
+
+所有 Provider 均按角色配置模型：技术判断、实现与独立测试使用高档，产品整理、DevOps 和私有接单使用中档，共享接单使用轻量档。重跑会将 Tester 的旧中档预设升级到高档。Codex 的所有受管角色（含接单）均不使用 `astra`：已有原生 astra 模型迁移到对应角色的 sol / luna 预设，保留非空推理强度；自定义 CLI 参数若仍指定 astra 则阻塞并报告，不静默保留。其他手工模型设置仍受保护。
 
 启用桥接时，设置 Provider 会同时配置共享 `<用户名>[<机器名>]接单` 的轻量模型与 `PrivateIntake` 的中档模型，并回读核对。重跑会补齐缺省值，以及 runtime 已切换后遗留的旧 Provider 受管模型。详见[默认值与手工配置的处理规则](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 

@@ -170,13 +170,13 @@ python scripts/multica-sync/launch.py --provider antigravity --mode run # 同步
 
 ### 各角色的模型与推理强度 / Role models and effort
 
-Leader、Architect 和各类 Reviewer 负责技术判断及独立核验，使用较高推理强度。Designer、FrontendDev 和 BackendDev 负责设计与实现。ProductManager、Tester、DevOps 和 PrivateIntake 使用中档。共享接单只需轻量确认，使用低档。
+Leader、Architect 和各类 Reviewer 负责技术判断及独立核验，使用较高推理强度。Designer、FrontendDev 和 BackendDev 负责设计与实现，Tester 负责独立测试，均使用高档。ProductManager、DevOps 和 PrivateIntake 使用中档。共享接单只需轻量确认，使用低档。
 
-Leader, Architect, and all Reviewers use high effort for technical decisions and independent verification. Designer, FrontendDev, and BackendDev use high effort for design and implementation. ProductManager, Tester, DevOps, and PrivateIntake use medium effort. The shared intake Agent uses low effort for acknowledgement.
+Leader, Architect, and all Reviewers use high effort for technical decisions and independent verification. Designer, FrontendDev, BackendDev and Tester use high effort for design, implementation and independent testing. ProductManager, DevOps and PrivateIntake use medium effort. The shared intake Agent uses low effort for acknowledgement.
 
-| Provider | Leader / Architect / Reviewers | Designer / FrontendDev / BackendDev | ProductManager / Tester / DevOps / PrivateIntake | 共享接单 / Shared intake |
+| Provider | Leader / Architect / Reviewers | Designer / FrontendDev / BackendDev / Tester | ProductManager / DevOps / PrivateIntake | 共享接单 / Shared intake |
 | --- | --- | --- | --- | --- |
-| `codex` | `gpt-6.2-astra` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
+| `codex` | `gpt-6.2-sol` · high | `gpt-6.2-sol` · high | `gpt-6.2-sol` · medium | `gpt-6-luna` · low |
 | `antigravity` | `gemini-4-neon-high` | `gemini-4-carbon-high` | `gemini-4-carbon-medium` | `gemini-4-hydrogen-low` |
 | `claude` | `opus` · high | `sonnet` · high | `sonnet` · medium | `haiku` · low |
 | `grok` | `grok-4.6` · high | `grok-4.6` · high | `grok-4.6` · medium | `grok-4.6` · low |
@@ -185,6 +185,10 @@ Leader, Architect, and all Reviewers use high effort for technical decisions and
 建队和桥接通过原生 `model`、`thinking_level` 字段写入并回读。Antigravity 的模型 ID 自带推理档位，`thinking_level` 留空。OMP 预设使用 `openai-codex` 后端，运行账号需有相应模型权限。已有 Agent 在原 runtime 上保留显式模型、推理配置或自定义模型参数。跨 Provider 切换时迁移预设，遇到手工模型、推理设置或非受管参数时停止。Codex 小队与个人区接单 Agent 沿用受管 `custom_args`；共享接单与其他 Provider 默认空参数。
 
 Bootstrap and bridge setup write and verify the native `model` and `thinking_level` fields. Antigravity carries effort in its model ID and leaves `thinking_level` empty. OMP defaults use the `openai-codex` backend and require model access through that backend. Existing Agents retain explicit model, effort, and legacy model arguments on the same runtime. Cross-provider switches replace preset values and stop on manual model, effort, or unmanaged arguments. Codex Squad and private intake Agents retain the managed `custom_args` behavior. Shared intake and other providers default to empty arguments.
+
+例外：所有 Provider 的 Tester 旧中档预设在重跑时升级为本 Provider 的高档；切换 Provider 时也识别旧预设。所有 Codex 受管角色（含私有与共享接单）的原生 astra 模型迁移到对应角色的 sol / luna 预设，保留非空推理强度，空值采用角色默认值；切换到其他 Provider 则采用目标角色预设。CLI 参数若仍指定 astra 则阻塞，不静默保留或改写手工参数。预览不写入，正式执行回读验证，重复设置不重复写入；其他手工模型设置保留。
+
+Exception: reruns upgrade legacy medium Tester presets to high effort for every provider, including provider switches. All managed Codex roles, including private/shared intake, migrate native astra selections to the role-specific sol / luna preset, retaining nonempty effort or using the role default. Switching to another provider uses its role preset. CLI arguments selecting astra block setup without silently retaining or rewriting manual arguments. Preview stays read-only, writes are verified, repeats are idempotent, and other manual model settings remain protected.
 
 CLI 优先使用 `--cli-path` 或 `MULTICA_CLI_PATH`，否则查找 PATH；Windows 还查找 Desktop 附带 CLI。新流程不覆盖非空参数，因此不再生成参数覆盖备份；历史 `agent-args-backup-*.json` 保留并继续 Git 忽略。/ CLI lookup uses the explicit path/environment first, then PATH and the Windows Desktop bundle. Nonempty arguments are never replaced, so new overwrite backups are unnecessary; historical argument backups remain preserved and git-ignored.
 

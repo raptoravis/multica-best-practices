@@ -19,7 +19,7 @@ PROVIDER_DEFAULT_ARGS = {
 # implementation and design, routine delivery, shared acknowledgement.
 ROLE_MODELS = {
     'codex': (
-        ('gpt-6.2-astra', 'high'), ('gpt-6.2-sol', 'high'),
+        ('gpt-6.2-sol', 'high'), ('gpt-6.2-sol', 'high'),
         ('gpt-6.2-sol', 'medium'), ('gpt-6-luna', 'low'),
     ),
     'antigravity': (
@@ -48,7 +48,7 @@ def default_model(provider, role):
     role = role.lower().replace('-', '')
     if role in ('leader', 'architect') or role.endswith('reviewer'):
         index = 0
-    elif role in ('designer', 'frontenddev', 'frontenddeveloper', 'backenddev', 'backenddeveloper'):
+    elif role in ('designer', 'frontenddev', 'frontenddeveloper', 'backenddev', 'backenddeveloper', 'tester'):
         index = 1
     elif role == 'bridgeintake':
         index = 3
@@ -64,12 +64,22 @@ def model_settings(record):
 def target_model(record, provider, role, *, switching_provider=False, old_provider=None, custom_args=()):
     target = default_model(provider, role)
     current = model_settings(record)
+    normalized_role = role.lower().replace('-', '')
+    if any('astra' in arg.lower() for arg in custom_args):
+        raise MulticaError('Astra model overrides in custom_args must be removed before Agent setup.')
+    migrate_astra = 'astra' in current[0].lower() and provider in ROLE_MODELS
+    legacy_tester = normalized_role == 'tester' and current == ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 4)[2]
+    if migrate_astra and provider == 'codex' and normalized_role != 'tester':
+        target = (target[0], current[1] or target[1])
     if current != EMPTY_MODEL and switching_provider:
         previous_providers = (old_provider,) if old_provider is not None else ROLE_MODELS
         previous_defaults = {default_model(previous, role) for previous in previous_providers}
-        if current != target and current not in previous_defaults:
+        if normalized_role == 'tester':
+            previous_defaults.update(ROLE_MODELS[previous][2] for previous in previous_providers
+                                     if previous in ROLE_MODELS)
+        if current != target and current not in previous_defaults and not migrate_astra:
             raise MulticaError('Cannot switch Agent provider with unmanaged model or thinking_level.')
-    elif current != EMPTY_MODEL and current != (target[0], ''):
+    elif current != EMPTY_MODEL and current != (target[0], '') and not (migrate_astra or legacy_tester):
         return current
     # Older Agents may already select a model or effort with provider CLI flags.
     if any(arg.split('=', 1)[0] in ('-m', '--model', '--effort', '--thinking', '--reasoning-effort')
@@ -77,6 +87,8 @@ def target_model(record, provider, role, *, switching_provider=False, old_provid
            or arg.split('=', 1)[0] in ('-c model', '-c model_reasoning_effort',
                                       '--config model', '--config model_reasoning_effort')
            for arg in custom_args):
+        if migrate_astra:
+            raise MulticaError('Astra model overrides in custom_args must be removed before Agent setup.')
         return current if not switching_provider else EMPTY_MODEL
     return target
 

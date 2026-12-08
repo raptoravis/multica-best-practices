@@ -24,9 +24,11 @@ New bridges enable Agent intake by default, named `username[hostname]接单` (pr
 
 In the private workspace, search the shared source identifier and open the single execution Issue. Native identifiers remain workspace-specific; the title prefix makes the relationship visible. Identity/recovery use pinned UUIDs and markers rather than titles. Repeated cycles do not duplicate creation, assignment or receipt.
 
+After confirming the unique mirror is assigned to private intake, the bridge changes the shared source from `todo` to `in_progress`, reads it back, then posts the intake receipt. The status change uses `--no-start` to avoid another run. Later cycles reconcile active historical mappings whose receipts were already sent while the source stayed `todo`; failed dispatches do not announce acceptance, and cancelled or completed sources are never reopened.
+
 ## Fewer steps
 
-The bridge creates one private mirror Issue carrying a complete source snapshot and task-bound preflight:
+The bridge creates one private mirror Issue carrying a complete source snapshot and task-bound preflight. Before dispatch it escapes internal bindings, the execution protocol and full preflight JSON into a hidden `<!-- multica-bridge-context` comment and verifies read-back. The visible description shows the requirement template and source snapshot directly, with the identity marker and evidence block hidden and no machine formatting separator. Journaled active legacy tasks migrate on the next normal poll; previews never write, conflicts retain the body and block, and completed history is not rewritten automatically. Hidden comments control presentation, not confidentiality; APIs and raw descriptions can still read them. Intake and execution Agents decode the comment with `html.unescape` to read internal protocol and evidence:
 Bridged tasks go first to the private mirror-intake Agent (`PrivateIntake`), which invokes `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`) to fill the Issue template, derive testable ACs and assign that same Issue to the matching configured Squad (strictly respecting any `bridge_route_hint` or native Bug type).
 
 This is configured routing/template structuring, not a verdict on actual required capability or human G0/G4. The Leader blocks and identifies a concrete mismatch instead of guessing, seizing ownership or creating another Issue. Shared intake stays tool-free and silent; new public bridge messages use the comment API with `suppress_agent_ids`, without a visible `/note` prefix without interface-parent relays.

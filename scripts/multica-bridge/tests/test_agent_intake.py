@@ -145,6 +145,19 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def writes(self):
         return [x for x in self.cli.calls if len(x[1]) >= 2 and x[1][1] in ('create', 'update', 'upsert', 'add', 'archive')]
 
+    def test_intake_astra_migrates_for_each_provider_and_cli_overrides_block(self):
+        for provider in ('codex', 'antigravity', 'claude'):
+            for role in ('private-intake', 'bridge-intake'):
+                with self.subTest(provider=provider, role=role):
+                    actor = dict(runtime_id=RUNTIME, model='gpt-6.2-astra',
+                                 thinking_level='', custom_args=[])
+                    self.assertEqual(bridge.intake_model(actor, RUNTIME, provider, role),
+                                     bridge.default_model(provider, role))
+                    actor['model'] = bridge.default_model(provider, role)[0]
+                    actor['custom_args'] = ['-m', 'gpt-6.2-astra']
+                    with self.assertRaisesRegex(bridge.BridgeError, 'Astra model overrides'):
+                        bridge.intake_model(actor, RUNTIME, provider, role)
+
     def test_native_agent_intake_create_repeat_and_cached_reuse(self):
         self.run_setup()
         value = bridge.config_load(self.path)
@@ -520,6 +533,86 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.assertIn('external', self.cli.records[PRIVATE][0]['description'])
         worker.cycle()
         self.assertEqual(len(self.cli.records[PRIVATE]), 1)
+
+    def test_accepted_source_enters_progress_before_receipt_without_starting_run(self):
+        worker = bridge.Bridge(self.config, self.runtime, self.cli)
+        worker.cycle()
+        self.assertEqual(self.source['status'], 'in_progress')
+        writes = [args for ws, args, _ in self.cli.calls if ws == TEAM]
+        status = ['issue', 'status', SOURCE, 'in_progress', '--no-start']
+        self.assertIn(status, writes)
+        receipt = next(i for i, args in enumerate(writes) if args[:3] == ['issue', 'comment', 'add'])
+        self.assertLess(writes.index(status), receipt)
+        worker.cycle()
+        self.assertEqual(sum(args == status for ws, args, _ in self.cli.calls if ws == TEAM), 1)
+
+    def test_existing_receipt_with_todo_is_reconciled_without_duplicate_dispatch(self):
+        bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.source['status'] = 'todo'
+        count = len(self.cli.keys)
+        bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertEqual(self.source['status'], 'in_progress')
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertEqual(len(self.cli.keys), count)
+
+    def test_dispatch_failure_keeps_source_todo_without_receipt(self):
+        original = self.cli.call
+
+        def fail(workspace, args, body=None, raw=False):
+            if workspace == PRIVATE and args[:2] == ['issue', 'assign']:
+                raise bridge.BridgeError('Dispatch failed')
+            return original(workspace, args, body, raw)
+
+        with patch.object(self.cli, 'call', side_effect=fail), self.assertRaises(bridge.BridgeError):
+            bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertEqual(self.source['status'], 'todo')
+        self.assertFalse(self.cli.keys)
+
+    def test_lost_status_response_recovers_without_repeating_update(self):
+        original = self.cli.call
+
+        def lost(workspace, args, body=None, raw=False):
+            result = original(workspace, args, body, raw)
+            if workspace == TEAM and args[:2] == ['issue', 'status']:
+                raise bridge.BridgeError('Status response lost')
+            return result
+
+        with patch.object(self.cli, 'call', side_effect=lost), self.assertRaises(bridge.BridgeError):
+            bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertFalse(self.cli.keys)
+        bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertEqual(self.source['status'], 'in_progress')
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertEqual(sum(ws == TEAM and args[:2] == ['issue', 'status']
+                             for ws, args, _ in self.cli.calls), 1)
+        self.assertIn('returned_id', bridge.Bridge(self.config, self.runtime, self.cli).state['mappings'][SOURCE]['receipt'])
+
+    def test_status_readback_failure_holds_receipt(self):
+        original = self.cli.call
+
+        def ignored(workspace, args, body=None, raw=False):
+            if workspace == TEAM and args[:2] == ['issue', 'status']:
+                return copy.deepcopy(self.source)
+            return original(workspace, args, body, raw)
+
+        with patch.object(self.cli, 'call', side_effect=ignored), self.assertRaisesRegex(bridge.BridgeError, 'read-back'):
+            bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertEqual(self.source['status'], 'todo')
+        self.assertFalse(self.cli.keys)
+
+    def test_cancelled_source_during_dispatch_is_not_reopened(self):
+        original = self.cli.call
+
+        def cancel(workspace, args, body=None, raw=False):
+            result = original(workspace, args, body, raw)
+            if workspace == PRIVATE and args[:2] == ['issue', 'assign']:
+                self.source['status'] = 'cancelled'
+            return result
+
+        with patch.object(self.cli, 'call', side_effect=cancel):
+            bridge.Bridge(self.config, self.runtime, self.cli).cycle()
+        self.assertEqual(self.source['status'], 'cancelled')
+        self.assertFalse(self.cli.keys)
 
     def test_member_assignment_or_foreign_agent_never_enrolls(self):
         for kind, owner in (('member', MEMBER), ('agent', AGENT)):

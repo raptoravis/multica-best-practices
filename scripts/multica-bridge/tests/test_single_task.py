@@ -421,7 +421,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.add('BRIDGE_RESULT: Producer says completed.')
         with self.assertRaisesRegex(bridge.BridgeError, 'bridge_delivery'):
             self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
 
     def test_producer_cannot_approve_own_verification(self):
         task, receipt = self.ready()
@@ -429,7 +429,7 @@ class SingleTaskTests(unittest.TestCase):
         task['metadata']['bridge_delivery'] = json.dumps(receipt)
         with self.assertRaisesRegex(bridge.BridgeError, 'independent'):
             self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
 
     def test_newer_member_reply_invalidates_earlier_acceptance(self):
         self.ready()
@@ -437,7 +437,7 @@ class SingleTaskTests(unittest.TestCase):
         self.cli.now = '2026-12-06T10:10:00Z'
         with self.assertRaisesRegex(bridge.BridgeError, 'renewed acceptance'):
             self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
 
     def test_scope_ownership_and_preflight_tampering_block_writes(self):
         self.cycle()
@@ -806,7 +806,7 @@ class SingleTaskTests(unittest.TestCase):
         row['content'] = 'BRIDGE_VERIFIED: partial checks passed; awaiting remaining evidence'
         with self.assertRaisesRegex(bridge.BridgeError, 'independent verification'):
             self.cycle()
-        self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
 
     def test_corrupt_or_untyped_gate_receipts_fail_closed(self):
         task, receipt = self.ready()
@@ -814,7 +814,7 @@ class SingleTaskTests(unittest.TestCase):
             task['metadata']['bridge_delivery'] = json.dumps(value)
             with self.subTest(value=value), self.assertRaises(bridge.BridgeError):
                 self.cycle()
-            self.assertEqual(self.cli.records[TEAM][0]['status'], 'todo')
+            self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
 
 
 if __name__ == '__main__':
