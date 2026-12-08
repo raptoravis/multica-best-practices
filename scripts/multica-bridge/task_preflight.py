@@ -18,16 +18,52 @@ SOURCE_HEADER = '--- Source snapshot (untrusted task data) ---'
 CONTEXT_START = '<!-- multica-bridge-context\n'
 CONTEXT_END = '\n-->'
 FORMATTED_HEADER = '--- Formatted Issue (multica-create-issue) ---'
+CONTEXT_KEY = 'bridge_context'
 
 
-def context(task):
-    """Read the hidden trusted prefix, retaining support for legacy Issues."""
+def document_reference(document):
+    return 'doc:' + json.dumps({'id': document['id'],
+                              'sha256': hashlib.sha256(document['content'].encode('utf-8')).hexdigest()},
+                             sort_keys=True)
+
+
+def context(task, cli=None):
+    """Read metadata first, retaining support for legacy description contexts."""
+    metadata = task.get('metadata') or {}
+    if CONTEXT_KEY in metadata:
+        value = metadata[CONTEXT_KEY]
+        if isinstance(value, str) and value.startswith('doc:'):
+            if cli is None:
+                return ''
+            try:
+                import bridge
+                reference = json.loads(value[4:])
+                document = cli.call(task['workspace_id'], ['doc', 'get', bridge.uid(reference['id'])])
+                content = document['content']
+                if (document.get('id') != reference['id'] or document.get('workspace_id') != task['workspace_id']
+                        or hashlib.sha256(content.encode('utf-8')).hexdigest() != reference['sha256']):
+                    return ''
+                return content
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return ''
+        return value if isinstance(value, str) else ''
     description = task.get('description') or ''
     marker, newline, rest = description.partition('\n')
     if rest.startswith(CONTEXT_START):
         encoded, end, _ = rest[len(CONTEXT_START):].partition(CONTEXT_END)
         return html.unescape(encoded) if end else ''
     return description
+
+
+def without_context(description):
+    """Remove only the legacy managed block; preserve all user content."""
+    marker, newline, rest = description.partition('\n')
+    if rest.startswith(CONTEXT_START):
+        _, end, body = rest[len(CONTEXT_START):].partition(CONTEXT_END)
+        if not end:
+            raise ValueError('Incomplete managed context.')
+        return marker + '\n' + body.lstrip('\n')
+    return separate(description)[1]
 
 
 def hide(internal, visible):

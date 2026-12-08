@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.134 - 2026-12-08 · 桥接立即同步 / Immediate bridge synchronization
+
+### Added / 新增
+
+- 新增统一入口 `--mode flush` 与独立桥接 `flush`，唤醒运行中的 worker 跳过轮询等待；忙时串行追加一轮，重复请求可合并，停止/停止中拒绝。命令回报请求已发出，不冒充同步完成；保持现有同步门禁与锁，补充真实进程离线回归及双语说明。/ Add unified `--mode flush` and standalone bridge `flush` to wake the running worker without waiting for the poll interval. Serialize a follow-up when busy, coalesce repeated requests and reject stopped/stopping workers. Report requests rather than completed sync; preserve gates/locks and add real-process offline regressions and bilingual guidance.
+
+### Changed / 变更
+
+- 镜像内部绑定、执行协议与完整预检改存同工作区内部文档，string metadata `bridge_context` 只存文档引用与 SHA-256，避开 8KB 限制；回读成功后移除正文中的旧可信区或隐藏注释，不依赖 HTML 注释渲染。保留源快照、身份与证据校验，持久化文档创建意图，不确定写入阻断而不重复创建；补充迁移、失败与重试回归，同步双语接入指引。/ Store mirror bindings, execution protocol and full preflight in a same-workspace internal document, with only its reference and SHA-256 in string metadata `bridge_context` to respect the 8KB limit. Remove legacy trusted prefixes or hidden comments after verified read-back, independent of HTML comment rendering. Preserve snapshots, identity and evidence checks; persist document create intents and block uncertain writes without duplicates. Cover migration, failures and retries and update bilingual guidance.
+
 ## v0.0.133 - 2026-12-08 · 按 Provider 与职责配置模型 / Models by provider and responsibility
 
 ### Changed / 变更

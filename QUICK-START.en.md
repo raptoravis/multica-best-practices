@@ -404,3 +404,5 @@ See [unified-entry validation](./docs/en_US/onboarding-validation.md) for the sc
 Product context and Squad synchronization are not written before authentication succeeds. An explicitly entered, validated replacement updates the validated API URL/credential pair at normal safe persistence, preserving other settings. Cancellation or another failure does not clear old files. Update an obsolete MULTICA_API_TOKEN exported by the calling shell for future runs: setup does not modify the parent environment or CLI login profile.
 
 The 2/3/4/5 categories above are native CLI codes; the unified entry retains its documented 0/1/2/130 exit semantics.
+
+Run `python multica-setup.py --mode flush --output-lang en` for immediate synchronization. `flush` requests immediate synchronization from the running bridge without waiting for the poll interval. It runs serially after any current cycle; repeated requests may coalesce. Return means requested, not completed; inspect `status` and logs for results. Stopped/stopping bridges reject it. Restart workers launched before this upgrade with `stop` then `start`.

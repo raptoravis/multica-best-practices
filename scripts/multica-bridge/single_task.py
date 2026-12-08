@@ -202,6 +202,12 @@ class SingleBridge:
                 body = {k: v for k, v in e['preflight'].items() if k != 'evidence_id'}
                 if e['preflight'].get('evidence_id') != digest(body) or e['preflight'].get('source_id') != source:
                     raise api.BridgeError('Invalid task preflight journal.')
+            if 'context_document' in e:
+                document = e['context_document']
+                if not isinstance(document, dict) or (not document.get('id') and document != {'pending': True}):
+                    raise api.BridgeError('Invalid context document journal; existing data retained.')
+                if document.get('id'):
+                    api.uid(document['id'])
         self.names = []
         self.pool = {}
 
@@ -293,18 +299,22 @@ class SingleBridge:
         elif task.get('assignee_type') != 'squad' or task.get('assignee_id') != self.config['routes'][e['route']]['squad_id']:
             raise self.api.BridgeError('Execution ownership changed; writes held.')
         import task_preflight
-        if task_preflight.extract(task_preflight.context(task)) != e['preflight']:
+        if task_preflight.extract(task_preflight.context(task, self.cli)) != e['preflight']:
             raise self.api.BridgeError('Execution preflight changed; writes held.')
 
     def internalize_context(self, source, e, task):
-        """Hide managed details without discarding execution evidence."""
+        """Move managed details out of the description without losing evidence."""
         import task_preflight as tp
         description = task.get('description') or ''
+        rest = description.partition('\n')[2]
+        legacy = (rest.startswith('MULTICA_BRIDGE_SINGLE\n') or rest.startswith(tp.CONTEXT_START))
         # Already migrated: no recurring description writes or Agent wakeups.
-        if not description.startswith(marker(self.config, source) + '\nMULTICA_BRIDGE_SINGLE\n'):
+        if not legacy:
             return task
         try:
-            internal, visible = tp.separate(description)
+            internal = (tp.context({'description': description}) if rest.startswith(tp.CONTEXT_START)
+                        else tp.separate(description)[0])
+            visible = tp.without_context(description)
         except ValueError:
             raise self.api.BridgeError('Cannot separate managed Issue context; writes held.') from None
         private = self.config['private_workspace_id']
@@ -312,7 +322,32 @@ class SingleBridge:
         self.check_task(source, e, fresh, unassigned=e['phase'] == 'created' and not e.get('intake_assigned'))
         if fresh.get('description') != description:
             raise self.api.BridgeError('Execution context read-back changed; description retained.')
-        visible = tp.hide(internal, visible)
+        stored = (fresh.get('metadata') or {}).get(tp.CONTEXT_KEY)
+        if stored is not None and tp.context(fresh, self.cli) != internal:
+            raise self.api.BridgeError('Execution context metadata conflict; description retained.')
+        if stored is None:
+            document_state = e.get('context_document')
+            if document_state is None:
+                e['context_document'] = {'pending': True}
+                self.save()
+                document = self.cli.call(private, ['doc', 'create', '--title',
+                    'Bridge execution context ' + task['id'], '--content-stdin'], internal)
+                e['context_document'] = {'id': self.api.uid(document.get('id'))}
+                self.save()
+            elif not document_state.get('id'):
+                raise self.api.BridgeError('Context document creation outcome uncertain; explicit recovery required.')
+            document = self.cli.call(private, ['doc', 'get', e['context_document']['id']])
+            if (document.get('id') != e['context_document']['id'] or document.get('content') != internal
+                    or document.get('workspace_id') != private):
+                raise self.api.BridgeError('Execution context document read-back failed; description retained.')
+            stored = tp.document_reference(document)
+            self.cli.call(private, ['issue', 'metadata', 'set', task['id'], '--key', tp.CONTEXT_KEY,
+                                    '--value', stored, '--type', 'string'])
+        fresh = self.get(private, task['id'])
+        self.check_task(source, e, fresh, unassigned=e['phase'] == 'created' and not e.get('intake_assigned'))
+        if ((fresh.get('metadata') or {}).get(tp.CONTEXT_KEY) != stored
+                or fresh.get('description') != description):
+            raise self.api.BridgeError('Execution context metadata read-back failed; description retained.')
         args = ['issue', 'update', task['id'], '--description-stdin', '--no-start']
         if type(fresh.get('description_revision')) is int:
             args += ['--description-base-revision', str(fresh['description_revision'])]
@@ -633,7 +668,8 @@ class SingleBridge:
                 if not matches:
                     raise self.api.BridgeError('Execution creation outcome is uncertain; no duplicate creation attempted.')
                 task = matches[0]
-                lines = self.api.description_text(task.get('description')).splitlines()
+                import task_preflight
+                lines = task_preflight.context(task, self.cli).splitlines()
                 try:
                     binding = json.loads(lines[2])
                 except (ValueError, IndexError):

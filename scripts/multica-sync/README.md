@@ -41,6 +41,7 @@ python multica-setup.py --mode run                             # 复用选择 / 
 python multica-setup.py --mode status
 python multica-setup.py --mode start
 python multica-setup.py --mode stop
+python multica-setup.py --mode flush                  # 立即请求同步 / request immediate sync
 python multica-setup.py --issue '<TEAM-ISSUE-ID>'               # 接入预览 / opt-in preview
 python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'   # 明确接入 / explicit opt-in
 ```

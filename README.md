@@ -15,6 +15,7 @@
 **宿主预检与必需技能**：初始化自动做只读宿主预检，核对角色必需的 `multica-*` 技能绑定并保留日常配置与所有已启用技能，不限制任务使用其他技能；缺少必需 `multica-*` 技能时保持 BLOCKED，不把清单或 online 当成实际执行验证通过。详见[宿主预检与必需技能](docs/zh_CN/role-skills-architecture.md#宿主预检与必需技能)。
 
 > **背景**：很多团队在 Multica 上反复重造「需求 → 设计 → 实现 → 测试 → 部署」的轮子，还把 Confluence / Jira / Jenkins / Figma 等平台地址与凭据写死在 Prompt 里——换一家公司或平台就得重写。
+> 桥接 Issue 正文只展示需求与源快照；内部协议和预检保存在同工作区内部文档，由 metadata 引用并校验，详见[单任务桥接](docs/zh_CN/single-task-bridge.md)。
 > 本仓库的核心解法：**平台只出现在 `multica-platform-*` 占位壳，角色提示词只说「用哪个 skill」**；Skill 按名字挂载，团队填壳即复用。已验证模板持续公开为「Copy. Paste. Run.」。
 
 ![Multica Best Practices 介绍](./display.png)
@@ -134,7 +135,7 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
-首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，默认安装 DevSquad 和 BugfixSquad 并初始化项目；加 `--bridge` 配置共享工作区同步接口。安装完成后直接提示桥接配置、服务启动与指定任务接入的后续命令。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./QUICK-START.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
+首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，默认安装 DevSquad 和 BugfixSquad 并初始化项目；加 `--bridge` 配置共享工作区同步接口。安装完成后直接提示桥接配置、服务启动与指定任务接入的后续命令。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop|flush`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./QUICK-START.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
 
 根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；旧桥接协议不自动导入；历史任务与证据保留，新流程配置。 终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
 

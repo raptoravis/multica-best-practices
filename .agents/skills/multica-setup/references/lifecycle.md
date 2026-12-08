@@ -15,6 +15,7 @@ After successful setup, do not stop at “installation complete” or a generic 
 | 关联模式，桥接停止 / Linked mode, stopped bridge | `python multica-setup.py --mode start --start-bridge` |
 | 每条新团队任务 / Each new team task | `python multica-setup.py --mode opt-in --issue APP-123` |
 | 查看桥接 / Inspect bridge | `python multica-setup.py --mode status` |
+| 立即请求同步（桥接须运行）/ Request immediate sync (running bridge) | `python multica-setup.py --mode flush` |
 | 暂停桥接接单 / Pause bridging | `python multica-setup.py --mode stop` |
 | 独立模式，仅需另启原生 daemon / Independent mode, separate native daemon needed | `python multica-setup.py --mode start --start-daemon` |
 | 只读检查 / Read-only inspection | `python multica-setup.py --mode dry-run` |

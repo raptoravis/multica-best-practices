@@ -130,7 +130,7 @@ ERRORS = {
     'Multica CLI >=0.14.0 is required. Upgrade the CLI or specify --cli-path.': '需要 Multica CLI >=0.14.0。请升级 CLI 或通过 --cli-path 指定可执行文件。',
     'Python 3.9+ is required.': '需要 Python 3.9+。',
     'Lifecycle/opt-in modes reject setup flags; run setup separately.': '生命周期和 opt-in 模式不接受设置参数；请单独运行初始化。',
-    'Status/stop accept only local lifecycle settings.': 'status/stop 仅接受本地生命周期设置。',
+    'Status/stop/flush accept only local lifecycle settings.': 'status/stop/flush 仅接受本地生命周期设置。',
     'Start flags require explicit --mode run or --mode start.': '启动参数需要显式指定 --mode run 或 --mode start。',
     'StartBridge conflicts with explicit --no-bridge.': '--start-bridge 与 --no-bridge 冲突。',
     'Issue is required for opt-in and supported only by opt-in/dry-run.': 'opt-in 必须指定 --issue；仅 opt-in/dry-run 支持此参数。',

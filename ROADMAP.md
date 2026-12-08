@@ -1,5 +1,7 @@
 # Roadmap / 路线图
 
+- [x] 桥接 `flush`：统一与独立入口唤醒既有 worker；离线真实进程验证空闲唤醒、忙时串行追加及停止保护。真实平台联调待验证。/ Bridge `flush`: unified and standalone entry points wake the existing worker; offline real-process tests cover idle wake-up, serialized follow-up and stop guards. Live-platform integration remains pending.
+
 - [ ] 默认短流程成本对照：记录可比任务的总历时、人工/环境等待、Agent 活跃时长、运行/交接次数、输入/输出 Token 和返工；以耗时及 Token 各降低 50% 为目标，同时核对 AC 与独立验证质量。环境等待单独列出，缺用量数据不估算为已达标；尚未实测。/ Compare default short-flow cost on comparable tasks: elapsed time, human/environment waits, active agent time, runs/handoffs, input/output tokens and rework. Target 50% less time and tokens while preserving ACs and independent verification quality. Separate waiting time; do not claim savings without usage measurements. Not yet live-validated.
 
 - [ ] 静默评论 API 去除公开 `/note` 前缀：离线验证后，补充真实平台防唤醒、回读与重试联调。/ Validate prefix-free silent comment API delivery, wakeup suppression, read-back and retries on the live platform after offline checks.

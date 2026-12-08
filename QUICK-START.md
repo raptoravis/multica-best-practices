@@ -257,6 +257,7 @@ python multica-setup.py --mode run --provider codex
 
 # 2. 已启用单任务桥接时原地切换（保留既有 Agent ID 与任务映射）
 python multica-setup.py --mode stop
+python multica-setup.py --mode flush
 python multica-setup.py --mode run --bridge --provider codex
 python multica-setup.py --mode start --start-bridge
 
@@ -409,3 +410,5 @@ python multica-setup.py --cleanup --cleancache --mode run --yes
 认证通过前不会写入产品上下文或同步小队。明确重输并验证成功的新 Token 会在正常安全保存阶段成对更新已验证 API 地址和凭据，保留其他配置；取消或再次失败不清空旧文件。若父终端仍导出了旧 `MULTICA_API_TOKEN`，需更新该环境变量供下次使用；入口不会修改父终端环境或 CLI 登录 profile。
 
 上述 2 / 3 / 4 / 5 是原生 CLI 的退出码；统一入口自身的退出码仍按上表 0 / 1 / 2 / 130 处理。
+
+`flush` 请求正在运行的桥接立即同步，不等待轮询间隔；当前轮次结束后串行处理，重复请求可合并。命令返回只表示请求已发出，同步结果查看 `status` 和日志。未启动或正在停止时拒绝；升级前已启动的旧进程需先 `stop` 再 `start`。

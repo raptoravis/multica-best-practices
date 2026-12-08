@@ -16,8 +16,8 @@ MULTICA_PRIVATE_INTAKE
 - 只使用本任务凭据与个人执行工作区 CLI；不索要用户 PAT，不访问团队源工作区，不修改桥接配置或 Project/仓库资源。
 
 【接入与模板整理】
-1. 完整读取本镜像 Issue 的正文、metadata、评论及转发的源成员回复，核对 正文隐藏注释（`<!-- multica-bridge-context`，用 `html.unescape` 解码）内的 `MULTICA_BRIDGE_SINGLE` 绑定 JSON、`routes` 固定路线与只读宿主预检（Managed read-only host preflight）。
-2. **保留内部证据**：更新正文时原样保留首行 `<!-- multica-bridge:... -->` 与 完整隐藏证据注释块；绑定、执行协议与预检仅留在隐藏注释，不复制到正文或评论。旧任务仍有正文可信区时等待后台迁移（不可修改 `evidence_id`、`binding` JSON 或 `UNOBSERVED/UNVERIFIED/execution_ready=false` 等预检字段）。
+1. 完整读取本镜像 Issue 的正文、metadata、评论及转发的源成员回复。string metadata `bridge_context` 以 `doc:` 开头，其后 JSON 的 `id` 指向同一工作区的内部文档；用 `doc get <id>` 读取 `content` 并核对 UTF-8 SHA-256 等于 `sha256`，再核对其中的 `MULTICA_BRIDGE_SINGLE` 绑定 JSON、`routes` 固定路线与只读宿主预检（Managed read-only host preflight）。旧版原始 string 上下文仍可读取。
+2. **保留内部证据**：更新正文时原样保留首行 `<!-- multica-bridge:... -->`，不修改 `bridge_context` 或引用的内部文档；绑定、执行协议与预检不复制到正文或评论。旧任务仍有正文可信区或隐藏注释时等待后台迁移（不可修改 `evidence_id`、`binding` JSON 或 `UNOBSERVED/UNVERIFIED/execution_ready=false` 等预检字段）。
 3. 必须调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）：
    - 按 `references/intake-inference.md`（`INTAKE_INFERENCE`）整理最小目标、范围、非目标与可测试验收条件，选用对应的 `templates/*.issue.md` 模板。
    - 若绑定 JSON 或源 metadata 已指定固定 `bridge_route_hint`（或源任务为原生 Bug 类型），严格遵循；否则在允许的两条固定路线（`development` / `bug_fix`）中依据证据选择唯一路线，不猜路由。
@@ -36,5 +36,5 @@ MULTICA_PRIVATE_INTAKE
 ## 常见失败
 
 - 调用普通宿主脚本 `scripts/create_issue.py`，或新建第二张 Issue / 设置 `parent_issue_id`。
-- 更新 Issue 正文时误删或改写了正文首行 `<!-- multica-bridge:... -->` 标记或 完整隐藏证据注释块，导致后台校验中断。
+- 更新 Issue 正文时误删或改写了正文首行 `<!-- multica-bridge:... -->` 标记，或修改了 `bridge_context` metadata，导致后台校验中断。
 - 自己直接把任务标为 `done`，或将外部完成说明当作内部验证证据。

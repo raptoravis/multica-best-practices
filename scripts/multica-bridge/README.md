@@ -2,7 +2,7 @@
 
 默认配置位于仓库根目录 `.cache/bridge.local.json`，映射、锁和日志位于 `.cache/bridge.local.runtime/`。旧 scripts 路径只读兼容，写入时迁移；先停止运行中的旧桥接，不覆盖冲突状态。显式 `--config` 路径保持原语义。/ Default config is root `.cache/bridge.local.json`, with mappings/locks/logs in `.cache/bridge.local.runtime/`. Read legacy script paths without writes and migrate during explicit configuration; stop active legacy bridging first and preserve conflicts. Explicit `--config` paths retain their semantics.
 
-首次推荐从根目录运行 `python multica-setup.py --mode run --bridge`，一次完成工具发现、共享认证、两区选择、开发/修复建队、产品初始化与单任务桥接配置；之后用统一 `--mode status|start|stop`，用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入活动任务。默认不启动服务、不改任务状态、不证明 runtime 监视或实际执行通过。见[统一快速上手](../../QUICK-START.md#推荐统一入口)。以下为独立桥接入口参考。/ Prefer unified onboarding for discovery, shared auth, workspace selection, both Squads, product context and single-task bridge setup. Lifecycle and guarded task opt-in share the entry point; services are explicit, task status is preserved and actual runtime verification remains required. See the [English quick start](../../QUICK-START.en.md#recommended-unified-setup); standalone bridge commands remain below.
+首次推荐从根目录运行 `python multica-setup.py --mode run --bridge`，一次完成工具发现、共享认证、两区选择、开发/修复建队、产品初始化与单任务桥接配置；之后用统一 `--mode status|start|stop|flush`，用 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入活动任务。默认不启动服务、不改任务状态、不证明 runtime 监视或实际执行通过。见[统一快速上手](../../QUICK-START.md#推荐统一入口)。以下为独立桥接入口参考。/ Prefer unified onboarding for discovery, shared auth, workspace selection, both Squads, product context and single-task bridge setup. Lifecycle and guarded task opt-in share the entry point; services are explicit, task status is preserved and actual runtime verification remains required. See the [English quick start](../../QUICK-START.en.md#recommended-unified-setup); standalone bridge commands remain below.
 
 当前流程：团队任务快照 → 个人区**唯一**镜像 Issue → 经 `PrivateIntake` 调用 `multica-create-issue` 原位整理模板后派发固定开发/修复 Squad → 显式公开反馈与回传。不创建接口父镜像或执行子任务。Python 3.9+，仅标准库；复用已登录的原生 Multica CLI >=0.14.0。/ Current flow: opted-in team snapshot → **one** private mirror Issue → `PrivateIntake` invoking `multica-create-issue` in place before fixed-Squad dispatch → explicit public feedback and return. No interface parent mirrors or child tasks. Python 3.9+, stdlib only; reuse authenticated native Multica CLI >=0.14.0.
 
@@ -16,6 +16,7 @@ python scripts/multica-bridge/bridge.py single-setup --setup-mode run  # provisi
 python scripts/multica-bridge/bridge.py                                # runtime preview
 python scripts/multica-bridge/bridge.py once
 python scripts/multica-bridge/bridge.py start
+python scripts/multica-bridge/bridge.py flush
 python scripts/multica-bridge/bridge.py status --output json
 python scripts/multica-bridge/bridge.py stop
 ```
@@ -32,3 +33,5 @@ python -B -m unittest discover -s scripts/multica-sync/tests -v
 ```
 
 完整配置、协议、恢复边界和验证范围见[中文指南](../../docs/zh_CN/single-task-bridge.md) / [English guide](../../docs/en_US/single-task-bridge.md)。
+
+`flush` 请求正在运行的桥接立即同步，不等待轮询间隔；当前轮次结束后串行处理，重复请求可合并。命令返回只表示请求已发出，同步结果查看 `status` 和日志。未启动或正在停止时拒绝；升级前已启动的旧进程需先 `stop` 再 `start`。 / `flush` requests immediate synchronization from the running bridge without waiting for the poll interval. It runs serially after any current cycle; repeated requests may coalesce. Return means requested, not completed; inspect `status` and logs for results. Stopped/stopping bridges reject it. Restart workers launched before this upgrade with `stop` then `start`.

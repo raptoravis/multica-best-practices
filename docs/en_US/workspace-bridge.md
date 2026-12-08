@@ -39,6 +39,7 @@ python scripts/multica-bridge/bridge.py single-setup --setup-mode run  # save br
 python scripts/multica-bridge/bridge.py                                # runtime preview (dry-run)
 python scripts/multica-bridge/bridge.py once                           # one cycle
 python scripts/multica-bridge/bridge.py start                          # background start
+python scripts/multica-bridge/bridge.py flush
 python scripts/multica-bridge/bridge.py status --output json           # status JSON
 python scripts/multica-bridge/bridge.py stop                           # safe stop
 ```
@@ -60,3 +61,5 @@ With valid config, no state and no running process, stdout contains only one JSO
 ```
 
 `running` is a boolean detected through the OS single-instance lock, never inferred from a PID. All counts are nonnegative integers: `total` counts validated state mappings, `synced` counts mappings in the `synced` phase, and `pending = total - synced`. `phases` always includes all five phases above, including zero counts. Queries construct no CLI client, access no network, do not modify state and expose no workspace, task, Squad or Agent UUIDs, paths or credentials. Corrupt state or a config identity mismatch exits nonzero with empty stdout.
+
+`flush` requests immediate synchronization from the running bridge without waiting for the poll interval. It runs serially after any current cycle; repeated requests may coalesce. Return means requested, not completed; inspect `status` and logs for results. Stopped/stopping bridges reject it. Restart workers launched before this upgrade with `stop` then `start`.

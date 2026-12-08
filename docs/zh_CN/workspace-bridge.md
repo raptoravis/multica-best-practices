@@ -39,6 +39,7 @@ python scripts/multica-bridge/bridge.py single-setup --setup-mode run  # 写入�
 python scripts/multica-bridge/bridge.py                                # 运行预览（dry-run）
 python scripts/multica-bridge/bridge.py once                           # 单轮执行
 python scripts/multica-bridge/bridge.py start                          # 后台启动
+python scripts/multica-bridge/bridge.py flush
 python scripts/multica-bridge/bridge.py status --output json           # 状态 JSON
 python scripts/multica-bridge/bridge.py stop                           # 安全停止
 ```
@@ -60,3 +61,5 @@ python scripts/multica-bridge/bridge.py stop                           # 安全�
 ```
 
 `running` 为布尔值，使用操作系统单实例锁探测，不按 PID 推断。其余计数均为非负整数：`total` 为经校验的 state 映射总数，`synced` 为 `synced` 阶段数量，`pending = total - synced`；`phases` 总是包含上述五个阶段（含零值）。查询不创建 CLI 客户端、不访问网络、不修改 state，也不输出任何工作区、任务、Squad、Agent UUID、路径或凭据；损坏 state 或配置不一致时非零退出且 stdout 为空。
+
+`flush` 请求正在运行的桥接立即同步，不等待轮询间隔；当前轮次结束后串行处理，重复请求可合并。命令返回只表示请求已发出，同步结果查看 `status` 和日志。未启动或正在停止时拒绝；升级前已启动的旧进程需先 `stop` 再 `start`。

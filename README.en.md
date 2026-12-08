@@ -3,6 +3,7 @@
 [中文](./README.md) | English
 
 > A highly reusable super-individual orchestration flow — from PRD to CICD.
+> Bridged Issue descriptions show requirements and source snapshots; internal protocols and preflight live in same-workspace documents referenced and verified through metadata. See [single-task bridging](docs/en_US/single-task-bridge.md).
 > Practical Agent · Squad · Skill · Issue templates for [Multica](https://github.com/multica-ai/multica).
 > **Copy. Paste. Run.** — copy and it works; or build the whole squad with one command.
 
@@ -134,7 +135,7 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./QUICK-START.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
+Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop|flush` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./QUICK-START.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
 
 Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Old bridge protocols are not imported; retain historical tasks/evidence and configure. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
 

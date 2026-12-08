@@ -16,8 +16,8 @@ You are the private execution workspace's mirror-intake Agent: read the single m
 - Use only task credentials and the private execution workspace CLI; never ask for a user PAT, access the team workspace or change bridge configuration or Project/repository resources.
 
 【INTAKE AND TEMPLATE FORMATTING】
-1. Read the full mirror Issue body, metadata, comments and forwarded source member replies. Inspect the hidden description comment (`<!-- multica-bridge-context`, decoded with `html.unescape`) for the `MULTICA_BRIDGE_SINGLE` binding JSON, allowed `routes` and the Managed read-only host preflight.
-2. **Preserve internal evidence**: keep the first-line `<!-- multica-bridge:... -->` and the entire hidden evidence comment block verbatim. Binding, execution protocol and preflight stay only in the hidden comment; never copy them into the description or comments. Wait for background migration if a legacy task still has the trusted prefix in its body (never alter `evidence_id`, binding JSON or `UNOBSERVED/UNVERIFIED/execution_ready=false`).
+1. Read the full mirror Issue body, metadata, comments and forwarded source member replies. String metadata `bridge_context` starts with `doc:` followed by JSON: use `doc get <id>` in this workspace and verify the UTF-8 SHA-256 of `content` equals `sha256`. Inspect that content for the `MULTICA_BRIDGE_SINGLE` binding JSON, allowed `routes` and the Managed read-only host preflight. Legacy raw string contexts remain readable.
+2. **Preserve internal evidence**: keep the first-line `<!-- multica-bridge:... -->` verbatim and leave `bridge_context` and its internal document unchanged. Never copy bindings, the execution protocol or preflight into the description or comments. Wait for background migration if a legacy task still has a trusted prefix or hidden comment in its body (never alter `evidence_id`, binding JSON or `UNOBSERVED/UNVERIFIED/execution_ready=false`).
 3. Invoke the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`):
    - Apply `references/intake-inference.md` (`INTAKE_INFERENCE`) to structure the minimal goal, scope, non-goals and testable acceptance criteria using the matching `templates/*.issue.md` template.
    - Respect any pinned `bridge_route_hint` in the binding JSON or native Bug type; otherwise pick the single justified route from the two fixed routes (`development` / `bug_fix`), never guessing arbitrarily.
@@ -36,5 +36,5 @@ Keeps the single-task invariant (one shared source → one private mirror Issue,
 ## Common failures
 
 - Calling the host script `scripts/create_issue.py`, or creating a second Issue / setting `parent_issue_id`.
-- Corrupting or deleting the body `<!-- multica-bridge:... -->` marker or the entire hidden evidence comment block during description update.
+- Corrupting or deleting the body `<!-- multica-bridge:... -->` marker or changing `bridge_context` metadata during description update.
 - Marking the Issue `done` or treating external-completion reports as internal verification evidence.

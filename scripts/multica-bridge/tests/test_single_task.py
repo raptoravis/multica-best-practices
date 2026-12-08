@@ -72,6 +72,7 @@ class SingleCLI(FakeCLI):
         self.create_count = 0
         self.lose_next = False
         self.seq = 500
+        self.documents = {}
 
     def next_id(self):
         self.seq += 1
@@ -101,6 +102,12 @@ class SingleCLI(FakeCLI):
 
     def call(self, workspace, args, body=None, raw=False):
         self.calls.append((workspace, args, body))
+        if args[:2] == ['doc', 'create']:
+            document = dict(id=self.next_id(), workspace_id=workspace, content=body)
+            self.documents[document['id']] = document
+            return copy.deepcopy(document)
+        if args[:2] == ['doc', 'get']:
+            return copy.deepcopy(self.documents[args[2]])
         if workspace is None and args == ['workspace', 'list']:
             return [dict(id=TEAM, name='Team', slug='team'), dict(id=PRIVATE, name='Personal', slug='personal')]
         if args[:2] == ['workspace', 'get']:
@@ -444,7 +451,7 @@ class SingleTaskTests(unittest.TestCase):
         self.intake_dispatch('development')
         self.cycle()
         task = self.cli.records[PRIVATE][0]
-        task['description'] = task['description'].replace('UNOBSERVED', 'PASS')
+        self.cli.documents[next(iter(self.cli.documents))]['content'] += '\nTampered'
         with self.assertRaisesRegex(bridge.BridgeError, 'preflight'):
             self.cycle()
 

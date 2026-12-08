@@ -28,7 +28,7 @@ flowchart LR
 
 ## 为什么更少环节
 
-后台先建立完整源快照和任务绑定预检，在个人区生成唯一镜像 Issue。派发前将内部绑定、执行协议与完整预检 JSON 转义后保存在 `<!-- multica-bridge-context` 隐藏注释中并回读验证，可见正文直接展示需求模板和源快照，身份 marker 与证据区均隐藏，不显示机器诊断或格式化分隔符。已记录的活动旧任务在下一次正常轮询时按同样规则迁移；预览不写入，冲突时保留原文并阻断，已完成历史不自动改写。隐藏注释仅控制展示，不是保密边界；API / 原始正文仍可读取。接单 Agent 和执行者用 `html.unescape` 解码注释读取内部协议及证据：
+后台先建立完整源快照和任务绑定预检，在个人区生成唯一镜像 Issue。派发前将内部绑定、执行协议与完整预检保存到同工作区的内部文档；string metadata `bridge_context` 只存 `doc:` 加 JSON（`id`、`sha256`），避免 Issue metadata 总量 8KB 限制。回读文档并核对 UTF-8 SHA-256 后，再从正文移除旧可信区或隐藏注释，不依赖页面对 HTML 注释的支持。正文保留身份 marker，直接展示需求模板和源快照，不显示机器诊断或格式化分隔符。已记录的活动旧任务在下一次正常轮询时迁移；预览不写入，冲突时保留原文并阻断，已完成历史不自动改写。文档创建意图与 ID 记入原映射；不确定写入阻断并等待显式恢复，不重复创建。内部文档随历史证据保留，metadata 与文档均不是额外保密边界；接单 Agent 和执行者通过同工作区 `doc get <id>` 读取并校验原始协议及证据：
 桥接任务先交给个人区接入 Agent（`PrivateIntake`），调用随配置安装的 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板、补充可测试验收条件并从配置的开发/修复路线中选择对应 Squad（已有 `bridge_route_hint` 或原生 Bug 类型时严格遵循），然后把同一张镜像派给固定小队。
 
 这是配置化入口与模板整理，不替 Leader 判断实际能力或代替人类确认 G0/G4。范围或能力不匹配时明确 BLOCKED，不猜路由、抢占任务或创建第二张任务。共享接单 Agent 无工具静默，桥接新增公开消息统一使用评论 API 的 `suppress_agent_ids` 静默投递，正文不含 `/note`，不再经接口父镜像转述结果。
@@ -63,6 +63,7 @@ python multica-setup.py --mode run --bridge
 python multica-setup.py --mode status
 python multica-setup.py --mode start --start-bridge
 python multica-setup.py --mode stop
+python multica-setup.py --mode flush
 ```
 
 仅刷新已有桥接配置用 `--mode bridge-config`，默认预览，`--apply` 执行，不重复产品/Project 初始化。固定身份/路线存在映射时不允许修改。旧协议不自动导入；先保留其任务和本地历史，再显式配置新的，不删除历史任务或清空后冒充迁移成功。停止桥接不取消已派发任务，不停止 daemon。
@@ -77,3 +78,5 @@ python scripts/multica-bridge/bridge.py single-setup --team-workspace '<TEAM-UUI
 ```
 
 配置、完整原始证据、真实工作区/任务标识和恢复状态只放 Git 忽略的 `.cache/`。验证范围和未完成场景见 [ROADMAP](../../ROADMAP.md)；模板或离线回归不代表真实业务交付或完整宿主隔离通过。
+
+`flush` 请求正在运行的桥接立即同步，不等待轮询间隔；当前轮次结束后串行处理，重复请求可合并。命令返回只表示请求已发出，同步结果查看 `status` 和日志。未启动或正在停止时拒绝；升级前已启动的旧进程需先 `stop` 再 `start`。

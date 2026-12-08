@@ -42,7 +42,7 @@ import project_binding
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
-MODES = ('dry-run', 'run', 'auth', 'discover', 'status', 'start', 'stop', 'opt-in', 'bridge-config')
+MODES = ('dry-run', 'run', 'auth', 'discover', 'status', 'start', 'stop', 'flush', 'opt-in', 'bridge-config')
 STAGES = {
     'product context initialized/preserved (unknown facts remain PENDING)': '项目上下文已初始化或保留；未知事实仍为 PENDING',
     'missing connection settings saved (ignored local file)': '连接设置已保存到忽略的本地文件',
@@ -755,8 +755,8 @@ class Wizard:
                'Context: ' + ('PENDING/BLOCKED' if required else 'declared'))
     def lifecycle(self):
         args = self.args
-        # status/stop intentionally do not read config.local.json or setup.local.json.
-        if args.mode in ('status', 'stop'):
+        # Local lifecycle commands never read credentials or setup selections.
+        if args.mode in ('status', 'stop', 'flush'):
             if args.mode == 'status':
                 path = None
                 try:
@@ -769,8 +769,12 @@ class Wizard:
             else:
                 path = local_state.read_path(self.bridge_path, self.legacy_bridge_path, self.root)
                 safe_target(path, self.root)
-                run_child([self.python, self.bridge_script, 'stop', '--config', path], env=self.env, operation='bridge service stop')
-                self.console.say('已请求停止桥接。', 'Bridge stop requested.')
+                run_child([self.python, self.bridge_script, args.mode, '--config', path], env=self.env, operation='bridge service ' + args.mode)
+                if args.mode == 'flush':
+                    self.console.say('已请求立即同步；当前同步结束后会立即处理，不等待轮询间隔。',
+                                     'Immediate sync requested; runs after any current cycle without waiting for the poll interval.')
+                else:
+                    self.console.say('已请求停止桥接。', 'Bridge stop requested.')
             return 0
         bridge = args.start_bridge or not args.start_daemon
         if args.foreground and not bridge:
@@ -1413,6 +1417,7 @@ def parser(default_api_url=None, output_lang='chs'):
         '  python multica-setup.py --mode status',
         '  python multica-setup.py --mode start --start-daemon',
         '  python multica-setup.py --mode stop',
+        '  python multica-setup.py --mode flush',
         '  python multica-setup.py --cleanup',
         '  python multica-setup.py --cleanup --cleancache --mode run --yes',
         '  python multica-setup.py --mode opt-in --issue APP-123'])
@@ -1427,8 +1432,8 @@ def parser(default_api_url=None, output_lang='chs'):
     result.add_argument('--output-lang', choices=('chs', 'en'), default=output_lang,
                         help=t('终端输出语言；默认 chs。独立于模板语言，不缓存。', 'Terminal output language; default chs. Independent of template language; never cached.'))
     result.add_argument('--mode', choices=MODES, default='dry-run',
-                        help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；opt-in：显式启用指定 Issue；bridge-config：只预览现有接单配置，加 --apply 执行。',
-                               'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; opt-in: explicit Issue opt-in; bridge-config: preview existing intake, add --apply to execute.'))
+                        help=t('默认 dry-run：只读预览；run：初始化并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；status：本地桥接状态；start：启动已有服务；stop：停止桥接；flush：请求正在运行的桥接立即同步；opt-in：显式启用指定 Issue；bridge-config：只预览现有接单配置，加 --apply 执行。',
+                               'Mode, default dry-run: read-only preview; run: initialize and cache; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; status: local bridge status; start: configured services; stop: stop bridge; flush: request immediate sync from the running bridge; opt-in: explicit Issue opt-in; bridge-config: preview existing intake, add --apply to execute.'))
     result.add_argument('--apply',action='store_true',help=t('仅 bridge-config：刷新已有单任务桥接配置；省略为只读预览，不触发产品/Project 初始化。',
                          'Bridge-config only: refresh existing single-task bridge configuration; omitted means read-only preview without product/Project setup.'))
     result.add_argument('--non-interactive', action='store_true', help=t('仅 dry-run/run：禁止所有终端提问。供 coding agent 在对话中收集选择后传入参数；缺少选择时退出。', 'Dry-run/run only: disable all terminal prompts. Coding agents collect choices in chat and pass selectors; missing selections stop execution.'))
@@ -1524,10 +1529,10 @@ def validate_args(args):
         raise SetupError('--yes requires cleanup with --mode run.')
     setup_flags = any((args.repo, args.workspace, args.team_workspace, args.runtime, args.starter,
                        args.provider, args.language, args.bridge is not None))
-    if args.mode in ('status', 'stop', 'start', 'opt-in') and setup_flags:
+    if args.mode in ('status', 'stop', 'flush', 'start', 'opt-in') and setup_flags:
         raise SetupError('Lifecycle/opt-in modes reject setup flags; run setup separately.')
-    if args.mode in ('status', 'stop') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge, args.foreground)):
-        raise SetupError('Status/stop accept only local lifecycle settings.')
+    if args.mode in ('status', 'stop', 'flush') and any((args.cli_path, args.api_url, args.issue, args.start_daemon, args.start_bridge, args.foreground)):
+        raise SetupError('Status/stop/flush accept only local lifecycle settings.')
     if args.mode not in ('run', 'start') and (args.start_daemon or args.start_bridge or args.foreground):
         raise SetupError('Start flags require explicit --mode run or --mode start.')
     if args.foreground and args.mode == 'run' and not args.start_bridge:
@@ -1570,7 +1575,7 @@ def main(argv=None, root=ROOT, default_api_url=None):
         if args.cleanup or args.cleancache:
             import setup_cleanup
             return setup_cleanup.run(wizard)
-        if args.mode in ('status', 'start', 'stop'):
+        if args.mode in ('status', 'start', 'stop', 'flush'):
             return wizard.lifecycle()
         if args.issue:
             return wizard.task(args.mode == 'dry-run')

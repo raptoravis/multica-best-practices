@@ -1489,6 +1489,14 @@ class NativeSetupTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(len(self.calls()),count)
 
+        # Flush also bypasses corrupt credentials/cache and delegates locally.
+        with patch.object(wizard, 'run_child') as child, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main_en(['--mode', 'flush'], self.root), 0)
+        command = [str(value) for value in child.call_args.args[0]]
+        self.assertIn('flush', command)
+        self.assertIn(str(self.cache / 'bridge.local.json'), command)
+        self.assertEqual(len(self.calls()), count)
+
     def test_agent_intake_setup_repeat_and_label_free_opt_in(self):
         result=self.run_setup(*self.base(bridge=True,agent_intake=None))
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

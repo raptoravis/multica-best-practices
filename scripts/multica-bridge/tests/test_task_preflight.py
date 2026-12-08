@@ -74,7 +74,7 @@ class PreflightTests(unittest.TestCase):
         def call(workspace, args, body=None, raw=False):
             if args[:2] == ['issue', 'assign']:
                 mirror = self.cli.records[PRIVATE][0]
-                report = task_preflight.extract(task_preflight.context(mirror))
+                report = task_preflight.extract(task_preflight.context(mirror, self.cli))
                 self.assertEqual(report['source_id'], SOURCE)
                 self.assertEqual(report['collection'], 'READ_ONLY')
                 self.assertFalse(report['execution_ready'])
@@ -94,7 +94,7 @@ class PreflightTests(unittest.TestCase):
     def test_modified_mirror_evidence_and_corrupt_state_are_held(self):
         bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         mirror = self.cli.records[PRIVATE][0]
-        mirror['description'] = mirror['description'].replace('READ_ONLY', 'CHANGED', 1)
+        self.cli.documents[next(iter(self.cli.documents))]['content'] += '\nTampered'
         with self.assertRaisesRegex(bridge.BridgeError, 'preflight changed'):
             bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
         state = bridge.read_json(self.runtime / 'state.json')
@@ -108,15 +108,17 @@ class PreflightTests(unittest.TestCase):
         self.assertIsNone(task_preflight.extract('brief\n' + task_preflight.SOURCE_HEADER + '\n' + fake))
 
     def test_context_is_hidden_before_dispatch_and_migration_is_idempotent(self):
-        import re
         worker = bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli)
         worker.cycle()
         mirror = self.cli.records[PRIVATE][0]
-        visible = re.sub(r'<!--.*?-->', '', mirror['description'], flags=re.S)
+        visible = mirror['description']
         self.assertNotIn('MULTICA_BRIDGE_SINGLE', visible)
         self.assertNotIn(task_preflight.HEADER, visible)
+        self.assertNotIn('G0 策略', visible)
+        self.assertNotIn(task_preflight.CONTEXT_START, visible)
+        self.assertLess(len(mirror['metadata']['bridge_context'].encode()), 8192)
         self.assertIn(task_preflight.SOURCE_HEADER, visible)
-        self.assertIn('MULTICA_BRIDGE_SINGLE', task_preflight.context(mirror))
+        self.assertIn('MULTICA_BRIDGE_SINGLE', task_preflight.context(mirror, self.cli))
         updates = [args for _, args, _ in self.cli.calls if args[:2] == ['issue', 'update']]
         self.assertEqual(len(updates), 1)
         self.assertIn('--no-start', updates[0])
@@ -127,7 +129,7 @@ class PreflightTests(unittest.TestCase):
         worker = bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli)
         worker.cycle()
         mirror = self.cli.records[PRIVATE][0]
-        internal = task_preflight.context(mirror)
+        internal = task_preflight.context(mirror, self.cli)
         source = mirror['description'].split(task_preflight.SOURCE_HEADER, 1)[1]
         mirror['description'] = (internal + '\n' + task_preflight.FORMATTED_HEADER + '\n'
                                  '## Goal\nKeep this requirement.\n\n' + task_preflight.SOURCE_HEADER + source)
@@ -135,7 +137,7 @@ class PreflightTests(unittest.TestCase):
         worker.cycle(dry_run=True)
         self.assertEqual(mirror['description'], before)
         worker.cycle()
-        self.assertEqual(task_preflight.context(mirror), internal)
+        self.assertEqual(task_preflight.context(mirror, self.cli), internal)
         self.assertIn('## Goal\nKeep this requirement.', mirror['description'])
         self.assertNotIn(task_preflight.FORMATTED_HEADER, mirror['description'])
         self.assertEqual(mirror['description'].split(task_preflight.SOURCE_HEADER, 1)[1], source)
@@ -182,6 +184,96 @@ class PreflightTests(unittest.TestCase):
         self.assertIn(task_preflight.HEADER, mirror['description'])
         self.assertNotIn(task_preflight.CONTEXT_START, mirror['description'])
         self.assertIsNone(mirror.get('assignee_id'))
+
+    def test_existing_hidden_body_migrates_to_metadata_without_losing_source(self):
+        worker = bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli)
+        worker.cycle()
+        mirror = self.cli.records[PRIVATE][0]
+        internal = task_preflight.context(mirror, self.cli)
+        mirror['metadata'].pop('bridge_context')
+        visible = mirror['description']
+        mirror['description'] = task_preflight.hide(internal, visible)
+        worker.cycle(dry_run=True)
+        self.assertIn(task_preflight.CONTEXT_START, mirror['description'])
+        worker.cycle()
+        self.assertEqual(mirror['description'].split('\n', 1)[1].lstrip('\n'),
+                         visible.split('\n', 1)[1].lstrip('\n'))
+        self.assertEqual(task_preflight.context(mirror, self.cli), internal)
+
+    def test_metadata_failure_keeps_description_and_blocks_assignment(self):
+        original = self.cli.call
+
+        def call(workspace, args, body=None, raw=False):
+            if args[:3] == ['issue', 'metadata', 'set'] and 'bridge_context' in args:
+                raise bridge.BridgeError('Metadata write failed')
+            return original(workspace, args, body, raw)
+
+        self.cli.call = call
+        with self.assertRaisesRegex(bridge.BridgeError, 'Metadata write failed'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        mirror = self.cli.records[PRIVATE][0]
+        self.assertIn(task_preflight.HEADER, mirror['description'])
+        self.assertIsNone(mirror.get('assignee_id'))
+
+    def test_lost_metadata_response_reuses_evidence_before_cleaning_body(self):
+        original = self.cli.call
+        failed = []
+
+        def call(workspace, args, body=None, raw=False):
+            result = original(workspace, args, body, raw)
+            if args[:3] == ['issue', 'metadata', 'set'] and 'bridge_context' in args and not failed:
+                failed.append(True)
+                raise bridge.BridgeError('Lost metadata response')
+            return result
+
+        self.cli.call = call
+        with self.assertRaisesRegex(bridge.BridgeError, 'Lost metadata response'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        mirror = self.cli.records[PRIVATE][0]
+        self.assertIn(task_preflight.HEADER, mirror['description'])
+        bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        self.assertNotIn(task_preflight.HEADER, mirror['description'])
+        self.assertEqual(sum(args[:3] == ['issue', 'metadata', 'set'] and 'bridge_context' in args
+                             for _, args, _ in self.cli.calls), 1)
+
+    def test_metadata_readback_failure_retains_body_and_blocks_dispatch(self):
+        original = self.cli.call
+
+        def call(workspace, args, body=None, raw=False):
+            if args[:3] == ['issue', 'metadata', 'set'] and 'bridge_context' in args:
+                return {}
+            return original(workspace, args, body, raw)
+
+        self.cli.call = call
+        with self.assertRaisesRegex(bridge.BridgeError, 'metadata read-back'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        self.assertIn(task_preflight.HEADER, self.cli.records[PRIVATE][0]['description'])
+        self.assertIsNone(self.cli.records[PRIVATE][0].get('assignee_id'))
+
+    def test_uncertain_document_create_never_retries_or_removes_body(self):
+        original = self.cli.call
+
+        def call(workspace, args, body=None, raw=False):
+            result = original(workspace, args, body, raw)
+            if args[:2] == ['doc', 'create']:
+                raise bridge.BridgeError('Lost document create response')
+            return result
+
+        self.cli.call = call
+        with self.assertRaisesRegex(bridge.BridgeError, 'Lost document create response'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        with self.assertRaisesRegex(bridge.BridgeError, 'explicit recovery'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        self.assertEqual(len(self.cli.documents), 1)
+        self.assertIn(task_preflight.HEADER, self.cli.records[PRIVATE][0]['description'])
+        self.assertIsNone(self.cli.records[PRIVATE][0].get('assignee_id'))
+
+    def test_foreign_document_is_rejected_even_when_content_and_digest_match(self):
+        bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
+        document = next(iter(self.cli.documents.values()))
+        document['workspace_id'] = TEAM
+        with self.assertRaisesRegex(bridge.BridgeError, 'preflight changed'):
+            bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
 
     def test_history_keeps_its_original_evidence_across_completed_mode_change(self):
         bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()

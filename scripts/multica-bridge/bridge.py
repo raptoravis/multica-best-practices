@@ -531,6 +531,9 @@ def worker(args, path, config, runtime, background=False):
         crashed = False
         try:
             while not stopped and not stop.exists():
+                # Consume before the cycle so requests arriving during remote work
+                # remain pending and trigger a further, serialized cycle.
+                (runtime / "flush").unlink(missing_ok=True)
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     bridge.cycle()
@@ -573,6 +576,8 @@ def worker(args, path, config, runtime, background=False):
                     break
                 deadline = time.monotonic() + config["poll_seconds"]
                 while time.monotonic() < deadline and not stopped and not stop.exists():
+                    if (runtime / "flush").exists():
+                        break
                     time.sleep(min(0.25, max(0, deadline - time.monotonic())))
         except Exception as exc:
             crashed = True
@@ -638,10 +643,20 @@ def start(args, path, config, runtime):
         raise BridgeError("Background startup timed out; safe stop requested.")
 
 
+def flush(runtime):
+    with Lock(runtime / "start.lock"):
+        if not is_running(runtime):
+            raise BridgeError("Bridge is not running; start it before flush.")
+        if (runtime / "stop").exists():
+            raise BridgeError("Bridge is stopping; flush was not requested.")
+        (runtime / "flush").touch()
+    print("Bridge sync requested; the running worker will sync without waiting for the next poll.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", nargs="?", default="dry-run",
-                        choices=["single-setup", "dry-run", "once", "run", "start", "stop", "status", "_worker"])
+                        choices=["single-setup", "dry-run", "once", "run", "start", "stop", "status", "flush", "_worker"])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--output", choices=["text", "json"], default="text",
                         help="Output format; json is supported only for status")
@@ -703,6 +718,8 @@ def main(argv=None):
                 print("stopped")
         elif args.mode == "start":
             start(args, path, config, runtime)
+        elif args.mode == "flush":
+            flush(runtime)
         elif args.mode == "dry-run":
             bridge = Bridge(config, runtime, CLI(args.cli_path or config.get("cli_path"), config["timeout_seconds"]))
             bridge.preflight()
