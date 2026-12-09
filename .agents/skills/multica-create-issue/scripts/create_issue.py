@@ -171,7 +171,10 @@ def issue(cli, plan, identifier):
     result = bridge.issue_record(cli.call(plan['workspace_id'], ['issue', 'get', identifier]),
                                  plan['workspace_id'], expected=bridge.uid(identifier))
     if (result['title'] != plan['title']
-            or bridge.description_text(result.get('description')) != bridge.description_text(plan['body'])):
+            # Native CLI/server read-back may omit terminal newlines. Preserve
+            # every other byte, including meaningful Markdown trailing spaces.
+            or bridge.description_text(result.get('description')).rstrip('\n')
+            != bridge.description_text(plan['body']).rstrip('\n')):
         raise IntakeError('Existing Issue content differs; do not overwrite or create another automatically.')
     return result
 

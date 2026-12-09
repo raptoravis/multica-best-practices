@@ -838,15 +838,9 @@ class Wizard:
         cli.check_version(workspace)
 
         def identity():
-            for ws in (workspace, c['private_workspace_id']):
-                value = cli.call(ws, ['workspace', 'get', ws])
-                if not isinstance(value, dict) or value.get('id') != ws:
-                    raise SetupError('Workspace identity changed; opt-in stopped.')
-            profile = cli.call(workspace, ['user', 'profile', 'get'])
-            if not isinstance(profile, dict) or profile.get('id') != c['member_id']:
-                raise SetupError('Current member differs from configured bridge member.')
-            api.select_record(cli.call(workspace, ['workspace', 'member', 'list', workspace]), c['member_id'], 'user_id')
-            # Validate the owned interface and both routes before exposing any task.
+            # Full bridge validation already checks both workspaces, the current
+            # profile and membership using batched reads. Keep it fresh at every
+            # write boundary without repeating those four serial CLI requests.
             api.Bridge(c, api.runtime_path(bridge_path), cli).validate()
 
         identity()

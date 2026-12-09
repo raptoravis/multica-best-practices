@@ -1535,6 +1535,12 @@ class NativeSetupTests(unittest.TestCase):
         for _ in range(2):
             result=self.run_setup('--mode','opt-in','--issue',ISSUE)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        reads = [x[2:] for x in self.calls()[start:]]
+        validations = reads.count(['agent', 'get', config['private_intake_agent_id'], '--output', 'json'])
+        self.assertGreater(validations, 0)
+        for request in (['workspace', 'get', TEAM], ['workspace', 'get', PRIVATE],
+                        ['user', 'profile', 'get'], ['workspace', 'member', 'list', TEAM]):
+            self.assertEqual(reads.count(request + ['--output', 'json']), validations, request)
         self.reload()
         self.assertEqual(self.state['issue']['assignee_type'],'agent')
         self.assertEqual(self.state['issue']['labels'],[dict(id=LABEL,name='external')])

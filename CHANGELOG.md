@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.146 - 2026-12-09 · 优化后交付复测 / Post-optimization delivery comparison
+
+### Added / 新增
+
+- 使用相同无代码需求正文、产品版本、小队及模型完成第二轮真实交付，独立核验 / 自动 G4 / 唯一镜像 / 一次回执和摘要保持通过。运行次数 5 → 4，未观察到接入评论引起的 Leader 空转；建单至共享源完成 585 → 542 秒（减少 7.35%），模型执行区间 336 → 295 秒（减少 12.20%）。平台字段输入 193,031 → 175,970（减少 8.84%）、输出 15,843 → 13,746（减少 13.24%）、缓存读 2,058,624 → 1,613,952（减少 21.60%），缓存写均为 0。首轮含换行冲突恢复，复测含一次成员查询网络失败后原单恢复；各一例且有缓存 / 执行波动，不把全部差异归因于优化或视作稳定收益，不含宿主助手用量。/ Complete a second live delivery with identical no-code request text, product revision, Squad and model, retaining independent verification, automatic G4, one mirror and one receipt/summary. Runs fell from 5 to 4 without an observed intake-comment Leader wake-up. Creation-to-source completion fell from 585 to 542 seconds (7.35%); the model execution interval fell from 336 to 295 seconds (12.20%). Raw input tokens fell from 193,031 to 175,970 (8.84%), output from 15,843 to 13,746 (13.24%), and cache reads from 2,058,624 to 1,613,952 (21.60%); cache writes remained zero. The baseline includes newline-conflict recovery; the second run includes one member-query network failure recovered on the same Issue. One sample per version with cache/execution variation does not establish causal or stable savings; host-assistant usage is excluded.
+
+## v0.0.145 - 2026-12-09 · 共享交付实测与开销优化 / Shared delivery validation and overhead reduction
+
+### Changed / 变更
+
+- 真实共享区流程检查发现原生 CLI 回读省略正文末尾换行，导致已创建源任务被误判为正文冲突而无法接入。建单恢复只忽略终止换行差异，继续严格校验正文、Markdown 尾部空格、请求标记及原任务身份；恢复同一任务，不重复创建。新增省略终止换行的创建 / 重试和实质内容变化阻断回归。/ Live shared-workspace validation found that native CLI read-back omits terminal newlines, falsely blocking enrollment of an already-created source. Intake recovery ignores only terminal newline differences while preserving strict checks for content, Markdown trailing spaces, request markers and original identity; resume the same Issue without duplication. Add trimmed-newline creation/retry and substantive-change rejection regressions.
+- 接入写入边界复用完整桥接校验中当轮的两区 / 成员身份检查，移除每轮四个重复串行 CLI 查询；不跨写入边界缓存，不削弱归属、路线与并发变化保护。四个被移除查询的真实只读采样共 4.304 秒，不作为端到端提速比例。/ Reuse the current full bridge validation's workspace/member checks at intake write boundaries, removing four duplicate serial CLI reads per validation without cross-boundary caching or weakening ownership, routing or concurrency guards. A live read-only sample of the removed queries took 4.304 seconds; this is not an end-to-end speedup claim.
+- 接入角色与镜像接入技能明确：派发小队并回读成功后直接结束，不追加通知评论或再次 @Leader。真实基线中派发后的接入评论触发一次 8 秒空转，平台记录输入 6,623、输出 128、缓存读取 145,920 token；这是可消除的单次开销，尚非优化后端到端节省比例。必要问题 / 阻塞仍在派发前按协议发送，双语同步。/ Intake role and mirror-intake skill now end after successful Squad assignment read-back without another notification comment or Leader mention. The live baseline observed one 8-second redundant run caused by a post-dispatch intake comment, with 6,623 input, 128 output and 145,920 cache-read tokens. This is an avoidable individual cost, not a measured end-to-end saving after optimization. Necessary questions/blockers still follow the protocol before dispatch; both languages stay aligned.
+
 ## v0.0.144 - 2026-12-09 · 隔离无法读取的桥接任务 / Isolate unavailable bridge Issues
 
 ### Changed / 变更

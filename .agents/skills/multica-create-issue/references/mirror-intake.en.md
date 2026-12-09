@@ -35,6 +35,7 @@ This branch is invoked ONLY by the private execution workspace's managed intake 
 2. On Windows, write a UTF-8 file in the current working directory and call `issue update <mirror UUID> --description-file <file>` (with `--description-base-revision` if supported). Read back with `issue get` to confirm the first-line marker, metadata `bridge_context` and `project_id` remain intact.
 3. Save string metadata `bridge_route=<development|bug_fix>` and `bridge_route_reason=<brief private rationale>` on this mirror Issue.
 4. Assign **this SAME mirror Issue** using the exact Squad UUID: `issue assign <mirror UUID> --to-id <fixed Squad UUID>` (never fuzzy names; preserve bridge dispatch semantics without `--no-start`), verify read-back shows `assignee_type=squad` and the chosen `squad_id`, and end your turn.
+5. End immediately after successful assignment read-back: do not add an "organized / assigned / waiting" comment, mention the Leader or repeat assignment. Assignment already starts the Leader; additional comments create redundant runs. The description and metadata already retain dispatch evidence; return a brief final reply. Necessary questions or blockers still go out once before dispatch under the protocol.
 
 ## Why it works and common failures
 

@@ -176,6 +176,37 @@ class CreateIssueTests(unittest.TestCase):
         self.assertEqual(second['issue_id'], first['issue_id'])
         self.assertEqual(self.cli.writes, [])
 
+    def test_trimmed_terminal_newline_recovers_same_issue(self):
+        original = self.cli.call
+        def trim_readback(workspace, args, body=None, raw=False):
+            result = original(workspace, args, body, raw)
+            if args[:2] == ['issue', 'get']:
+                result['description'] = result['description'].rstrip('\n')
+            return result
+        self.cli.call = trim_readback
+        first = self.execute()
+        self.cli.writes.clear()
+        second = self.execute()
+        self.assertEqual(second['issue_id'], first['issue_id'])
+        self.assertEqual(self.cli.writes, [])
+
+    def test_actual_body_changes_still_block_recovery(self):
+        for change in ('content', 'trailing-space', 'marker'):
+            with self.subTest(change=change):
+                self.setUp()
+                first = self.execute()
+                item = self.cli.items[first['issue_id']]
+                if change == 'content':
+                    item['description'] = item['description'].replace('展示空态', '改变需求')
+                elif change == 'trailing-space':
+                    item['description'] = item['description'].rstrip('\n') + '  \n'
+                else:
+                    item['description'] = item['description'].replace('multica-create-issue:', 'changed-marker:')
+                self.cli.writes.clear()
+                with self.assertRaisesRegex(intake.IntakeError, 'content differs'):
+                    self.execute()
+                self.assertEqual(self.cli.writes, [])
+
     def test_assignment_failure_resumes_same_issue(self):
         self.cli.fail_assign = True
         with self.assertRaises(intake.IntakeError):

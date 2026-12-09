@@ -35,6 +35,7 @@ MULTICA_CREATE_ISSUE_MIRROR
 2. Windows 优先在当前运行工作目录写 UTF-8 文件，用 `issue update <当前镜像 UUID> --description-file <文件>`（支持的 CLI 可附 `--description-base-revision`）更新正文；避免 stdin 编码破坏中文。更新后立刻 `issue get` 回读，确认首行 marker、metadata `bridge_context` 与 `project_id` 完整无损。
 3. 在当前镜像 Issue 写入 string metadata：`bridge_route=<development|bug_fix>`、`bridge_route_reason=<简短私有理由>`。
 4. 用精确 Squad UUID 分配同一镜像 Issue：`issue assign <当前镜像 UUID> --to-id <固定 Squad UUID>`（禁止模糊名称；保留桥接派发语义，不加 `--no-start`），回读确认 `assignee_type=squad` 且 `assignee_id` 等于选定 Squad UUID 后结束本轮。
+5. 分配并回读成功后直接结束：不追加「已整理 / 已分配 / 等待处理」评论、不 @Leader、不重复分配；分配已触发 Leader，额外评论会产生重复运行。正文与 metadata 已保存派发依据，最终回复简短返回即可。必要问题 / 阻塞仍在派发前按协议发送一次。
 
 ## 为什么有效与常见失败
 

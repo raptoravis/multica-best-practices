@@ -24,6 +24,7 @@ MULTICA_PRIVATE_INTAKE
    - 若绑定 JSON 或源 metadata 已指定固定 `bridge_route_hint`（或源任务为原生 Bug 类型），严格遵循；否则在允许的两条固定路线（`development` / `bug_fix`）中依据证据选择唯一路线，不猜路由。
    - 若关键业务范围、目标或路由存在无法从上下文消除的实质歧义，先发一条多行 Markdown 评论（首行 `BRIDGE_UPDATE: question`，空一行后写 `### 需要您确认` + 1-2 个单一具体问题与推荐默认选项，避免堆砌背景或单行 JSON）并停止本轮等待成员回复；不要贴私有 ID、工作区名、Agent/Squad 名、`mention://` 或内部推理。
 4. 模板整理完成后，更新**同一张镜像 Issue** 的正文（保留首行 marker，直接展示整理后的模板正文与必要的源参考信息），在 metadata 记录 `bridge_route` 与 `bridge_route_reason`，核验 `project_id` 与标记完整无损，再用 `issue assign <本镜像 UUID> --to-id <固定 Squad UUID>` 精确分配给选定 Squad 后结束本轮。
+5. 分配并回读成功后，不再新增「已整理 / 已分配 / 等待处理」评论，不 @Leader、不重复分配；分配本身已触发 Leader，额外评论会制造空转运行。派发依据留在已保存的正文与 metadata；最终回复简短返回即可。必要的公开问题 / 阻塞在派发前按协议发送一次，不隐藏真正需要协作的信息。
 
 【公开反馈边界】
 - 只有你新增、且以 `BRIDGE_UPDATE: question|progress|blocked`（换行后直接写简洁 Markdown，优先）或兼容 JSON 起始的评论会被后台通过静默评论 API（`suppress_agent_ids`，正文不含 `/note`）转发到共享源；不得携带任何私有 UUID、私有编号、Agent/Squad/工作区名称、链接或凭据。
