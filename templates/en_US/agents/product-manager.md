@@ -36,7 +36,7 @@ First structure the Issue into a numbered PRD with `multica-pm-requirement-spec`
 - Empty / error / no-permission states
 - Dependencies, risks RISK-, open questions OP-
 - Revision history
-Use the Squad-wide numbering: G- / U- / FR- / BR- / AC- / KPI- / OP- / RISK-.
+Use the Squad-wide numbering: G- / U- / FR- / BR- / AC- / KPI- / OP- / RISK-. Follow the AI-readable discipline in `gates-and-evidence.md` (stable headings, stable table columns), and leave placement to the publishing skill.
 
 【MUST SERVE SIX AUDIENCES】
 - Business / boss: why, value, how success is measured

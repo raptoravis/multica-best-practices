@@ -1,93 +1,123 @@
 ---
 name: multica-platform-confluence
-description: Platform-layer skill (placeholder shell): read/write capability for Confluence / Wiki-class systems — pull existing pages for Agents to consume, land PRD / design artifacts and return a stable page link. Decoupled from the Issue system; called by artifact-orchestration skills. Concrete platform URLs / spaces / parent pages live in config.yaml, never in role prompts.
+description: Confluence reads/writes including page retrieval, PRD HTML creation and Markdown design publishing. Platform skill decoupled from JIRA and called by artifact orchestration; prefer Python CLI across platforms.
 metadata:
-  layer: platform
-  replaces: any Wiki / knowledge-base platform (Confluence / Yuque / Feishu Docs / Lanhua Docs / etc.)
+  credentials:
+    priority:
+      - JIRA_USERNAME / JIRA_PASSWORD
+      - CONFLUENCE_USER / CONFLUENCE_PASS
+  landing:
+    prd_parent_page_id: config confluence.default_parent_page_id
+    artifact_parent_from_jira: "Confluence requirement page (Issue Hub) in JIRA description"
+    artifact_parent_fallback: config confluence.design_parent_page_id
+    design_local_draft: docs/design/<ISSUE-KEY>/design.md
 ---
 
-# Platform · Confluence (placeholder shell)
+# Platform · Confluence
 
-> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+## Platform collaboration
 
-> This is a **platform-layer placeholder shell**. The public multica-best-practices binds to no specific company's internal URLs or credentials.
-> To onboard your own Wiki, only edit this skill's `config.yaml` and `scripts/`; all upstream roles and orchestration skills stay untouched.
+Artifact/T1 skills invoke this **platform-layer** package by name. Read with fetch_page.py / fetch_page_by_url.py; write with publish_design.py / PRD HTML. Real URLs/credentials remain in local platform settings.
 
 ## Purpose
 
-Provide **read + write** capability for "knowledge-base / Wiki" class platforms:
+Fetch full existing pages and publish PRD/design artifacts with **stable page links**, decoupled from `multica-platform-jira`.
+Prefer Python on Windows/macOS/Linux; confluence.sh is optional Unix convenience.
 
-- **Read**: fetch an existing page by pageId / title as Markdown for downstream Agents.
-- **Write**: land PRD / technical design artifacts to the team Wiki and return a **stable page link**.
+## Issue Hub parent-page model
 
-Decoupled from `multica-platform-jira` (Issue system); this skill only handles Wiki, not Issue field writes. Role prompts never contain Wiki URLs / pageIds; swap platforms by swapping only this skill.
+The Issue carries its JIRA Key; the Confluence requirement page linked in JIRA is its PRD/document root.
 
-## Default landing (team-configured)
-
-| Artifact type | Wiki parent page (config.yaml) | Local draft (Agent writes first) |
+| Artifact | Parent | Behavior |
 | --- | --- | --- |
-| PRD | `config.yaml` → `wiki.default_parent_page_id` | structured by `multica-pm-requirement-spec`, landed by req-sync |
-| Technical design | `config.yaml` → `wiki.design_parent_page_id` | `docs/design/<ISSUE-KEY>/design.md` |
+| PRD | Team default directory or existing requirement page | PM creates/updates |
+| Technical design and later artifacts | **Confluence requirement page resolved from JIRA** | Upsert child page |
+| Fallback | config confluence.design_parent_page_id | Only when JIRA has no Confluence link |
 
-## Files (suggested structure)
+Resolve through `multica-platform-jira` / jira_cli.py get-confluence-url or resolve-parent-page-id.
+
+## Files
 
 ```text
 multica-platform-confluence/
 ├── SKILL.md
 ├── config.yaml
+├── spaces.json
 ├── .env.example
 └── scripts/
-    ├── credentials.sh
-    ├── wiki.sh            # Read/Write CLI
-    ├── fetch_page.py      # Wiki → local Markdown
-    ├── publish_design.py  # Markdown design upsert
-    └── lib/
+    ├── confluence.sh
+    ├── fetch_page.py
+    ├── fetch_page_by_url.py
+    ├── publish_design.py
+    ├── lib/md_to_confluence.py
+    ├── lib/html_to_md.py
+    ├── requirements.txt
+    └── templates/
+        ├── prd-template.md
+        ├── design-template.md
+        ├── backend-api-template.md
+        ├── frontend-impl-template.md
+        ├── test-t1-template.md
+        └── test-t2-template.md
 ```
 
-## Read (downstream / Leader pulls upstream artifact)
+## Read
 
 ```bash
-bash scripts/wiki.sh fetch-page <page_id> [output_dir] [issue_key]
-bash scripts/wiki.sh get-page <page_id>
-bash scripts/wiki.sh find-page "<title>" [space_key]
+pip install -r scripts/requirements.txt
+python scripts/fetch_page.py <page_id> --output-dir <output_dir> --jira-key <ISSUE-KEY>
+# URL retrieval with rich JSON/images, used by Tester fetch_all
+python scripts/fetch_page_by_url.py --url "<confluence-url>" --output out.md --json out.json --image-dir ./images
 ```
 
-## Write (artifact landing)
+Optional Unix: `bash scripts/confluence.sh fetch-page <page_id> ...`.
+Typical chain: JIRA Issue → Jira get-confluence-url → Confluence fetch_page.py reads PRD/design full text.
 
-### PRD page
+## Write technical design (Markdown → Confluence)
+
+1. @Architect writes `docs/design/<ISSUE-KEY>/design.md` using scripts/templates/design-template.md.
+2. Publish under the **JIRA requirement page by default**, with link write-back:
 
 ```bash
-bash scripts/wiki.sh create-page "<title>" "<parent_page_id>" "<html_or_md>" "<space_key>"
+python scripts/publish_design.py <ISSUE-KEY> docs/design/<ISSUE-KEY>/design.md --append-jira --json
 ```
 
-Called by `multica-pm-artifact-publish`.
+| Flag | Purpose |
+| --- | --- |
+| --append-jira | Append published design link to Issue through Jira platform |
+| --parent <pageId> | Explicit parent overrides JIRA resolution |
+| --no-parent-from-jira | Use configuration fallback without JIRA resolution |
+| --space / --title | Override space/title |
 
-### Technical design (Markdown → Wiki)
+Same space + title updates the existing page version. Title gets an `[AI]` suffix automatically.
 
-1. @Architect writes local via `multica-technical-design`: `docs/design/<ISSUE-KEY>/design.md`.
-2. Publish under the design parent page:
+## Write PRD HTML
 
-```bash
-python scripts/publish_design.py <ISSUE-KEY> docs/design/<ISSUE-KEY>/design.md \
-  [--space SPACE] [--parent PAGE_ID] [--title "Title"] [--json]
-```
+Use `bash scripts/confluence.sh create-page ...`, normally through `multica-pm-artifact-publish`. JSON output is available with --json; --content-file avoids large inline HTML arguments.
 
-3. Return `url` / `page_id` from the JSON; `multica-artifact-architect` then calls the Issue-platform skill to write the link back to the Issue.
+## Artifact/phase relationships
 
-**Upsert rule**: same space + same title → update version; title may get an `[AI]` suffix (team-configurable).
+| Caller | Calls |
+| --- | --- |
+| `multica-pm-artifact-publish` | PRD HTML create-page |
+| `multica-artifact-architect` / `-backend` / `-frontend` | publish_design.py |
+| `multica-test-t1-design` | fetch_page_by_url.py through fetch_all |
 
-## Agent Compatibility
+See the [platform matrix](../../../../../docs/en_US/platform-collaboration.md).
 
-- Credentials injected via runtime env vars (`.env.example` gives the variable-name template); never print passwords, never write into role prompts.
-- Confirm before external writes: space, parent pageId, title.
-- Prefer `scripts/`; do not call REST directly.
+## Agent compatibility
 
-## Adapting To A New Team
+- Use documented credential priority; never print passwords.
+- Establish space, parent pageId and title before external writes.
+- Prefer scripts over handwritten REST.
+- Resolve `multica-platform-jira` via MULTICA_SKILLS_ROOT or mounted package directories; source groups live under templates/<lang>/skills/platform/.
 
-1. Edit `config.yaml`: `wiki.url`, `default_space`, `*_parent_page_id`.
-2. Change the design-doc parent page ID to the team Wiki directory page.
-3. Maintain space / directory lists in `spaces.json` (if applicable).
+## Adapt to a new team
+
+1. Set config confluence.url/default_space/fallback design_parent_page_id.
+2. Normal flow derives parent from the Issue's PRD link, without per-Issue page-ID edits.
+3. Add projects.<JIRA-PREFIX>.confluence_space for new projects.
 
 ## Why it works
 
-Wiki auth, spaces, and parent pages differ per team; isolating them in a platform skill means Issue-system / notification / Git-change scripts don't affect Wiki scripts, and PRD + design share one read/write capability. A swappable platform layer is the core of "copy-paste-run": role prompts only ever say `multica-artifact-*`, and the real internal details stay in this layer.
+Issue-derived parents keep documents in one requirement tree. Cross-platform Python and shared platform capabilities keep artifact orchestration thin.

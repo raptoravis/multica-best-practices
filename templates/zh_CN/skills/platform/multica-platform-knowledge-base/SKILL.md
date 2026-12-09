@@ -20,10 +20,10 @@ metadata:
 ```text
 Agent（本机）
     ↓ kb_ask.py（HTTP）
-Knowledge Base Bridge :3910
-    ↓ Cursor SDK Agent + Skills
+Knowledge Base Bridge（见 config.yaml / KB_BRIDGE）
+    ↓ 知识库服务 Agent + Skills
 团队知识库
-    /home/ubuntu/cursor-workspace/.cursor/skills/knowledge-base/知识库/
+    <KB_ROOT>/wiki/
 ```
 
 （路径在知识库服务侧；本机 Agent 仅通过 Bridge HTTP 访问。）
@@ -45,7 +45,7 @@ Knowledge Base Bridge :3910
 
 ## 何时使用
 
-- 本机没有知识库副本，需查 CRM/MES/BOSS 等业务 Wiki
+- 本机没有知识库副本，需查团队各业务系统 Wiki（如订单/工单/客户管理等）
 - 用户要求远程查 团队知识库
 - **T1 Step 0.5b**：按模块关键词检索入口/术语/历史背景（验收仍以当前 JIRA 为准）
 
@@ -58,8 +58,8 @@ Knowledge Base Bridge :3910
 
 ```bash
 python scripts/kb_ask.py --health
-python scripts/kb_ask.py "CRM 病例管理入口在哪？"
-python scripts/kb_ask.py "MES 工单状态" MES
+python scripts/kb_ask.py "订单管理入口在哪？"
+python scripts/kb_ask.py "工单状态流转规则" <SYSTEM_CODE>
 python scripts/kb_ask.py "问题" --json
 ```
 

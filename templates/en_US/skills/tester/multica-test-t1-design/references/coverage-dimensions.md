@@ -1,74 +1,68 @@
-# 覆盖维度与规模判断
+# Coverage dimensions and requirement size
 
-> 整合自 `test-case-generator-squad` Step 1–2。与 [`coverage-checklist.md`](coverage-checklist.md) 配合。
+Consolidated from `test-case-generator-squad` Steps 1–2. Use with [`coverage-checklist.md`](coverage-checklist.md).
 
-## 维度选择（每个模块）
+## Dimension selection per module
 
-| 维度 | 何时必选 | 何时可跳过 |
+| Dimension | Required when | May skip when |
 | --- | --- | --- |
-| **全量场景** | 有业务功能路径 | 无 |
-| **边界场景** | 有输入/筛选/数值/上传 | 纯展示无输入限制 |
-| **页面检查** | 有新页面/弹窗/UI 组件 | 纯后端、无 UI 变更 |
+| **Full scenarios** | Business functionality has executable paths | Never for those paths |
+| **Boundaries** | Inputs/filters/numbers/uploads exist | Display-only with no input constraints |
+| **Page checks** | New pages/dialogs/UI components exist | Backend-only with no UI changes |
 
-## 按需求规模缩放
+## Scale to requirement size
 
-| 规模 | 特征 | 覆盖策略 |
+| Size | Characteristics | Coverage |
 | --- | --- | --- |
-| **小** | 1–2 功能点 / 单页改动 | 核心正常 + 关键异常；可跳过非必要边界/UI |
-| **中** | 3–5 功能点 / 含表单 | 全量 + 必要边界；UI 按需 |
-| **大** | 5+ 功能点 / 多模块 / 复杂状态 | 全量 + 边界 + UI，不得遗漏 |
+| **Small** | 1–2 features / one page | Core positive paths + critical exceptions; omit unnecessary boundary/UI expansion |
+| **Medium** | 3–5 features / forms | Full scenarios + necessary boundaries; UI as needed |
+| **Large** | 5+ features / modules / complex state | Full scenarios + boundaries + UI without core omissions |
 
-**不限制条数**——以完全覆盖当前需求为准，小需求不发散，大需求不全漏。
+There is **no fixed case-count cap**: fully cover the current requirement without expanding small tasks or omitting large-task core paths.
 
-**生成时自动去重：** 相同模块、相同场景、相同操作路径只生成一次。
+Deduplicate during generation: same module + scenario + action path appears once.
+Equivalent negatives may share one case with numbered samples in expectations. Critical boundaries or separately identified PRD risks need distinct cases. See [`generation-workflow.md`](generation-workflow.md).
 
-**合并与拆分：** 等价负向可合并（预期内编号列样本）；关键边界或 PRD 单独风险项应独立。详见 [`generation-workflow.md`](generation-workflow.md)。
+## Full-scenario checklist
 
-## 全量场景检查表
+Normal, branching, exceptional, state-transition, permission, data-linkage, combination and concurrency paths: each requirement feature needs at least one positive and negative path.
 
-正常 / 分支 / 异常 / 状态流转 / 权限 / 数据联动 / 组合 / 并发 — 需求提到的功能点至少一正一反。
+## Boundary checklist
 
-## 边界场景检查表
+Numbers, strings, lists, enums, time, format, requiredness, uniqueness, files and pagination: cover lower/upper/outside limits for each relevant input.
 
-数值 / 字符串 / 列表 / 枚举 / 时间 / 格式 / 必填 / 唯一性 / 文件 / 分页 — 每个输入控件需边界值（上/下/超边界）。
+## Qualitative page checks
 
-## 页面检查（定性，非像素）
+Element completeness, layout consistency, style, interaction states, responsiveness, copy and empty/loading/error states. Skip exact px/HEX/radius measurements; those belong to design inspection.
 
-元素完整、布局一致、样式风格、交互状态、响应式、文案、空/加载/错误态。**跳过**精确 px、HEX、圆角等（留 UI 走查）。
-
-## 模块覆盖矩阵（生成前必列）
+## Required pre-generation module matrix
 
 ```text
 ========================================
-模块: {模块名}
+Module: {module name}
 ========================================
-[覆盖矩阵]
-  ┌ 全量场景: …
-  ┌ 边界场景: …（或「本模块跳过」）
-  ┌ 页面检查: …（或「本模块跳过」）
+[Coverage matrix]
+  Full scenarios: …
+  Boundaries: … (or skipped for this module)
+  Page checks: … (or skipped for this module)
 
---- 用例 ---
-（随后输出用例详情）
+--- Cases ---
+(Then list case details)
 ```
 
-矩阵写入覆盖报告「模块覆盖」节。
+Include this in the coverage report's Module coverage section.
 
-## 接口用例（本地）
+## API cases (local)
 
-- JSON 含 `"api"` 与 `"functional"` 并列
-- 另存 `test_cases_api.json`（仅 api 数组）
-- **禁止** import JIRA / XMind / 测试管理平台
-- 可执行场景 → `multica-platform-apifox`
+- JSON has sibling `api` and `functional` arrays
+- Save `test_cases_api.json` separately, containing only the API array
+- Never import API cases into JIRA, XMind or the test-management platform
+- Executable API scenarios use `multica-platform-apifox`
 
-## XMind 规则
+## XMind (Phase C only, after human passphrase)
 
 ```bash
-python scripts/generate_xmind.py \
-  --input ./data/test_cases.json \
-  --output ./data/test_cases_{JIRA_KEY}.xmind \
-  --project {PREFIX}
+python scripts/generate_xmind.py --input ./data/test_cases.json --output ./data/test_cases_{JIRA_KEY}.xmind --project {PREFIX}
 ```
 
-- 文件名必须 `test_cases_{JIRA_KEY}.xmind`
-- **禁止**删除其他 Key 的 xmind
-- 仅功能用例；不含 api
+Use exactly `test_cases_{JIRA_KEY}.xmind`; never delete other Keys' files. Include functional cases only, never `api`.

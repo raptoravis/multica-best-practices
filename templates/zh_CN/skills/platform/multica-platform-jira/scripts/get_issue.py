@@ -16,6 +16,8 @@ JIRA Issue reader (platform) — fetch issue JSON with Confluence/Figma link ext
   - 标准输出或文件: JSON 格式的 Issue 信息(含抽取的 Confluence/Figma 链接)
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -28,7 +30,7 @@ if sys.platform == 'win32' and hasattr(sys.stdout, 'buffer'):
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
 from base64 import b64encode
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse
 from html import unescape
 
 try:
@@ -48,10 +50,16 @@ except ImportError:
 # ============================================================
 
 PATTERN_CONFLUENCE = re.compile(
-    r'https?://[^/\s]+(?:\.atlassian\.net)[^\]"\'()\s]*(?:wiki/|pages/)[^\s)"\'>]+'
+    r'https?://(?:'
+    r'[^/\s\]"\'()]+\.atlassian\.net(?:/[^\]"\'()\s]*(?:wiki/|pages/)[^\s)"\'>\]]*)'
+    r'|[^/\s\]"\'()]*confluence[^/\s\]"\'()]*/[^\s)"\'>\]]*'
+    r'|[^/\s\]"\'()]+(?:/wiki)?/pages/viewpage\.action\?[^\s)"\'>\]]*pageId=\d+[^\s)"\'>\]]*'
+    r'|[^/\s\]"\'()]+/wiki/(?:spaces|pages)/[^\s)"\'>\]]*'
+    r')',
+    re.IGNORECASE,
 )
 PATTERN_FIGMA = re.compile(
-    r'https?://[^/\s]+\.figma\.com/(?:file|design|proto)/([a-zA-Z0-9]+)[^\s)""\'>]*'
+    r'https?://[^/\s]+\.figma\.com/(?:file|design|proto)/[a-zA-Z0-9]+[^\s)""\'>]*'
 )
 
 
@@ -65,7 +73,7 @@ def is_self_hosted(url: str) -> bool:
     return 'atlassian.net' not in parsed.netloc
 
 def get_rest_path() -> str:
-    return "/rest/api/2" if ("JIRA_COOKIE" in os.environ or "JIRA_USERNAME" in os.environ or "JIRA_USERNAME" in os.environ) else "/rest/api/3"
+    return "/rest/api/2" if (os.environ.get("JIRA_COOKIE") or os.environ.get("JIRA_USERNAME")) else "/rest/api/3"
 
 def build_auth_headers() -> dict:
     """根据环境变量自动选择认证方式（优先使用用户名密码，防止 cookie 过期）"""
@@ -75,14 +83,6 @@ def build_auth_headers() -> dict:
     password = os.environ.get("JIRA_PASSWORD")
     if username and password:
         b = b64encode(f"{username}:{password}".encode()).decode()
-        headers["Authorization"] = f"Basic {b}"
-        return headers
-
-    # 域账户认证（与 JIRA_USERNAME/JIRA_PASSWORD 同等优先级）
-    domain_user = os.environ.get("JIRA_USERNAME")
-    domain_pass = os.environ.get("JIRA_PASSWORD")
-    if domain_user and domain_pass:
-        b = b64encode(f"{domain_user}:{domain_pass}".encode()).decode()
         headers["Authorization"] = f"Basic {b}"
         return headers
 
@@ -102,7 +102,7 @@ def build_auth_headers() -> dict:
         "请配置认证（推荐本地文件，Multica 可不配 Secret）:\n"
         "  1) 复制 config.local.env.example → config.local.env 并填写\n"
         "  2) 或设置环境变量:\n"
-        "     自部署: JIRA_USERNAME+PASSWORD 或 JIRA_USERNAME+PASSWORD\n"
+        "     自部署: JIRA_USERNAME + JIRA_PASSWORD 或 JIRA_COOKIE\n"
         "     Cloud:  JIRA_EMAIL + JIRA_API_TOKEN",
         file=sys.stderr,
     )
@@ -113,8 +113,8 @@ def parse_jira_url(url: str) -> tuple[str, str]:
     """从 Jira URL 解析出 base_url 和 issue_key"""
     parsed = urlparse(url)
     base_url = f"{parsed.scheme}://{parsed.netloc}"
-    # URL 形如: https://xx.atlassian.net/browse/PROJ-123 或 http://your-domain.atlassian.net:8080/browse/PROJ-123
-    match = re.search(r'/browse/([A-Z]+-\d+)', parsed.path)
+    # URL 形如: https://xx.atlassian.net/browse/PROJ-123 或 http://jira.example.com:8080/browse/PROJ-123
+    match = re.search(r'/browse/([A-Z][A-Z0-9_]+-\d+)', parsed.path)
     if not match:
         raise ValueError(f"无法从 URL 中解析出 Issue Key: {url}")
     return base_url, match.group(1)
@@ -304,15 +304,7 @@ def extract_text_with_structure(adf: dict | str | None) -> str:
 
         # 媒体/图片
         if node_type == "media":
-            url = attrs.get("url", "")
             id_ = attrs.get("id", "")
-            collection = attrs.get("collection", "")
-            alt = ""
-            for m in marks:
-                if m.get("type") == "link":
-                    alt_parts = []
-                    for link_c in m.get("attrs", {}).get("href", ""):
-                        alt_parts.append(str(link_c))
             return f"\n![图片: {id_}](id:{id_})\n" if id_ else ""
 
         if node_type == "mediaGroup":
@@ -359,7 +351,8 @@ def extract_text_with_structure(adf: dict | str | None) -> str:
         inner = "".join(process_node(c, indent) for c in content)
         return inner
 
-    for node in content if isinstance(content, list) else []:
+    root_content = adf.get("content") if isinstance(adf, dict) else []
+    for node in root_content if isinstance(root_content, list) else []:
         part = process_node(node)
         if part:
             result_parts.append(part)
@@ -374,21 +367,8 @@ def extract_links_from_text(text: str) -> dict:
     """从文本中提取 Confluence 和 Figma 链接"""
     # Jira description 中可能包含 HTML 编码
     text = unescape(text)
-    confluence_links = list(set(PATTERN_CONFLUENCE.findall(text)))
-    figma_links = list(set(PATTERN_FIGMA.findall(text)))
-    # 去重并整理完整链接
-    figma_full = []
-    for fl in figma_links:
-        # fl 可能是 file key，也可能是部分 URL，重新构建
-        full_links = PATTERN_FIGMA.findall(text)
-        # 用原始匹配来获取完整链接
-        figma_full = list(set(PATTERN_FIGMA.findall(text)))
-
-    # 重新匹配完整 Figma URL
-    figma_urls = list(set(re.findall(
-        r'https?://[^/\s]+\.figma\.com/(?:file|design|proto)/[a-zA-Z0-9]+[^\s)""\'>]*',
-        text
-    )))
+    confluence_links = list(dict.fromkeys(PATTERN_CONFLUENCE.findall(text)))
+    figma_urls = list(dict.fromkeys(PATTERN_FIGMA.findall(text)))
 
     return {
         "confluence_links": confluence_links,
@@ -564,11 +544,9 @@ def main():
     api_token = os.environ.get("JIRA_API_TOKEN")
     username = os.environ.get("JIRA_USERNAME")
     password = os.environ.get("JIRA_PASSWORD")
-    domain_user = os.environ.get("JIRA_USERNAME")
-    domain_pass = os.environ.get("JIRA_PASSWORD")
-    if not (username and password) and not (domain_user and domain_pass) and not (email and api_token) and not cookie:
+    if not (username and password) and not (email and api_token) and not cookie:
         print(
-            "请配置认证（优先 Windows 系统环境变量 JIRA_USERNAME/PASSWORD 或 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
+            "请配置认证（优先环境变量 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
             "  复制 config.local.env.example → config.local.env 并填写",
             file=sys.stderr,
         )

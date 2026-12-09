@@ -15,7 +15,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter software-development` from the repository root to preview the 9-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty) and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed private mirror Issue, routes it first to `PrivateIntake` (which invokes portable `multica-create-issue` to format the template in place before assigning the fixed Squad), and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty), and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
@@ -42,9 +42,9 @@ Dispatch only implementers needed for this change. A created role need not appea
 | G0 | Goal, scope, non-goals, ACs, Owner, verification and risk; cite applicable prior approval | Default-approved, Leader records; human confirms only for high risk / scope conflict / missing input |
 | Implementation delivery | Code and relevant tests, changed files, brief plan, per-AC results, revision and log references | Responsible implementers |
 | Independent verification | Inspect diff; check trustworthy same-revision / scope / environment CI or non-producer evidence; independently rerun gaps | Leader (`multica-verification`) |
-| G4 | Accept after reviewing evidence; agents cannot sign or automatically declare Done / ship | Human |
+| G4 | Auto-pass after independent verification PASS when all ACs are objectively confirmed with no real high risk; pause in `in_review` for human confirmation only for high risk or acceptance uncertainty (never auto-merge protected branches or ship without authorization) | Auto-pass / Human on escalation |
 
-Keep short notes in the current Issue and full logs in attachments or agreed repo locations; handoffs carry key output and stable references. Recheck only affected work with reasons; scope / AC changes require human G0 reconfirmation.
+Keep short notes in the current Issue and full logs in attachments or agreed repo locations; handoffs carry key output and stable references. Recheck only affected work with reasons; scope / AC changes return to G0.
 
 | Trigger | Added step |
 | --- | --- |
@@ -94,6 +94,8 @@ Create and bind skills required by the selected roles; see the [complete 29-skil
 | `multica-test-t1-design` | [`../../skills/tester/multica-test-t1-design/SKILL.md`](../../skills/tester/multica-test-t1-design/SKILL.md) | Tester |
 | `multica-pm-requirement-spec` | [`../../skills/product-manager/multica-pm-requirement-spec/SKILL.md`](../../skills/product-manager/multica-pm-requirement-spec/SKILL.md) | ProductManager |
 | `multica-technical-design` | [`../../skills/architect/multica-technical-design/SKILL.md`](../../skills/architect/multica-technical-design/SKILL.md) | Architect |
+| `multica-backend-impl` | [`../../skills/backend/multica-backend-impl/SKILL.md`](../../skills/backend/multica-backend-impl/SKILL.md) | BackendDev |
+| `multica-frontend-impl` | [`../../skills/frontend/multica-frontend-impl/SKILL.md`](../../skills/frontend/multica-frontend-impl/SKILL.md) | FrontendDev |
 | `multica-pm-artifact-publish` | [`../../skills/product-manager/multica-pm-artifact-publish/SKILL.md`](../../skills/product-manager/multica-pm-artifact-publish/SKILL.md) | ProductManager |
 | `multica-design-ui-impl` | [`../../skills/designer/multica-design-ui-impl/SKILL.md`](../../skills/designer/multica-design-ui-impl/SKILL.md) | Designer |
 | `multica-artifact-architect` | [`../../skills/architect/multica-artifact-architect/SKILL.md`](../../skills/architect/multica-artifact-architect/SKILL.md) | Architect |
@@ -149,12 +151,12 @@ The multica-verification skill is a **soft gate** in the agent world (executed b
 | `squad.md` | Squad Instructions (conditional routing + artifact gates + evidence requirements) |
 | `issue.md` | Standard Issue template (trimmed to a requirement contract: source pick-one + background/goal/scope-with-affected-ends/non-goals/acceptance criteria only) |
 | `README.md` | This file (workflow + artifact gates + setup steps) |
-| [`../../agents/`](../../agents/) | Shared Agent Instructions (architect / frontend-developer / backend-developer / tester / reviewer / leader) |
-| [`../../skills/`](../../skills/) | Shared Skills (16, unified multica- prefix: gatekeeping / CI integration / test design / requirement analysis / technical design / implementation / artifact-orchestration / platform-shell) |
+| [`../../agents/`](../../agents/) | Shared Agent Instructions (architect / frontend-developer / backend-developer / tester / reviewer / devops / leader) |
+| [`../../skills/`](../../skills/) | Shared Skills (unified multica- prefix: gatekeeping / CI integration / test design / requirement analysis / technical design / implementation / artifact-orchestration / platform-shell) |
 
 ## Why this works
 
-The nine roles are a capability pool. Ordinary tasks use the Leader and necessary implementers; explicit risks add roles. The short flow reduces handoffs and repeated context reads while preserving independent verification, actual evidence and human G0/G4.
+The nine roles are a capability pool. Ordinary tasks use the Leader and necessary implementers; explicit risks add roles. The short flow reduces handoffs and repeated context reads while preserving independent verification, actual evidence, and G0/G4 gates (auto-pass when objectively confirmed; escalate to human only for high risk or uncertainty).
 
 ## Common failure
 

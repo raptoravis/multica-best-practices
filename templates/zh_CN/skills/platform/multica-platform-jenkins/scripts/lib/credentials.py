@@ -22,11 +22,13 @@ def load_skill_env(skill_dir: Path) -> None:
 def resolve_jenkins_credentials() -> tuple[str, str]:
     user = (
         os.environ.get("ATLASSIAN_USER")
+        or os.environ.get("JIRA_USERNAME")
         or os.environ.get("JENKINS_USER")
         or ""
     )
     password = (
         os.environ.get("ATLASSIAN_PASS")
+        or os.environ.get("JIRA_PASSWORD")
         or os.environ.get("JENKINS_PASSWORD")
         or ""
     )

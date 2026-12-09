@@ -47,7 +47,7 @@ STAGES = {
     'product context initialized/preserved (unknown facts remain PENDING)': '项目上下文已初始化或保留；未知事实仍为 PENDING',
     'missing connection settings saved (ignored local file)': '连接设置已保存到忽略的本地文件',
     'validated selections saved': '已保存验证后的选择',
-    'daemon running': 'daemon 已运行', 'bridge running': '桥接已运行',
+    'daemon running': 'daemon 已运行', 'bridge running': '桥接已运行', 'bridge stopped': '桥接已停止',
     'single-task bridge configured': '单任务桥接已配置', 'single-task bridge preview': '单任务桥接预览完成',
     'Project and product repositories verified': 'Project 与产品仓库关联已回读核验',
     'product context initialized/preserved': '项目上下文已初始化或保留',
@@ -71,9 +71,12 @@ OPERATION_NAMES = {
     'opt-in label creation': 'opt-in 标签创建', 'task assignment': '任务分配',
     'task label addition': '任务标签添加', 'bridge status': '桥接状态查询',
     'bridge service start': '桥接服务启动', 'bridge service stop': '桥接服务停止',
+    'bridge service flush': '桥接立即同步',
     'Python interpreter probe': 'Python 解释器验证', 'Starter bootstrap': 'Starter 建队',
     'Starter preview': 'Starter 预览', 'bridge interface preflight': '桥接接口预检',
     'bridge interface configuration': '桥接接口配置', 'bridge interface preview': '桥接接口预览',
+    'single-task bridge preview': '单任务桥接预览', 'single-task bridge configuration': '单任务桥接配置',
+    'single-task configuration preview': '单任务配置预览', 'single-task configuration apply': '单任务配置刷新',
     'native operation': '原生 CLI 操作', 'setup helper': '设置子步骤',
     'project discovery': 'Project 发现', 'project lookup': 'Project 查询',
     'project creation': 'Project 创建', 'project resource discovery': 'Project 仓库资源查询',
@@ -270,18 +273,36 @@ def run_child(command, env=None, accepted=(0,), json_output=False, timeout=120, 
         raise ChildError(operation, 'invalid-data') from None
 
 
+SHIM_SUFFIXES = ('.cmd', '.bat', '.ps1')
+
+
 def executable(value, label):
     found = (str(Path(value).resolve()) if value and Path(value).is_file() and os.access(value, os.X_OK)
              else shutil.which(value) if value else None)
-    if not found or Path(found).suffix.lower() in ('.cmd', '.bat', '.ps1'):
+    if not found or Path(found).suffix.lower() in SHIM_SUFFIXES:
         raise SetupError(label + ' executable not found; supply its explicit path.')
     return str(Path(found).resolve())
 
 
+def _which_native(name):
+    found = shutil.which(name)
+    if found and Path(found).suffix.lower() not in SHIM_SUFFIXES:
+        return found
+    if os.name == 'nt' and found:
+        for directory in os.environ.get('PATH', '').split(os.pathsep):
+            if not directory:
+                continue
+            candidate = shutil.which(name, path=directory)
+            if candidate and Path(candidate).suffix.lower() not in SHIM_SUFFIXES:
+                return candidate
+    return None
+
+
 def native_cli(value=None):
-    selected = value or os.environ.get('MULTICA_CLI_PATH') or shutil.which('multica')
-    if not selected and os.name == 'nt':
-        selected = str(Path(os.environ.get('LOCALAPPDATA', '')) /
+    explicit = value or os.environ.get('MULTICA_CLI_PATH')
+    selected = explicit or _which_native('multica')
+    if not selected and not explicit and os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
+        selected = str(Path(os.environ['LOCALAPPDATA']) /
                        'Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe')
     return executable(selected, 'Native Multica CLI')
 
@@ -972,7 +993,11 @@ class Wizard:
                 agent = self.cli.call(config['team_workspace_id'], ['agent', 'get', config['intake_agent_id']])
                 self.console.say('3. 在 Multica 将团队区活动 Issue 指派给接单 Agent；无需 hand-off。外部处理的任务留在共享区手工流转，不指派接单 Agent。',
                                  '3. In Multica assign active team Issues to the intake Agent; no hand-off required. Keep externally handled tasks in the shared workspace for manual status updates; do not assign intake.')
-                self.console.item('Agent', agent['name'])
+                agent_name = str(agent.get('name', '')) if isinstance(agent, dict) else ''
+                for secret in sorted(set(self.used_tokens), key=len, reverse=True):
+                    if secret:
+                        agent_name = agent_name.replace(secret, '[redacted]')
+                self.console.item('Agent', ''.join(c for c in agent_name[:200] if c.isprintable()))
                 self.console.say('接单身份无工具静默；后台将唯一执行任务直接交给固定小队。在共享源或该个人任务回复并确认 G0/G4。',
                                  'Intake stays tool-free and silent; background code directly assigns one execution Issue. Reply and confirm G0/G4 on the source or that private Issue.')
             else:
@@ -1385,8 +1410,8 @@ class Wizard:
                            self.console.text('；选中角色: ', '; selected roles: ') + report.get('roles', {}).get('status', 'UNOBSERVED'))
         self.console.say('只读预检保留现有技能及配置，核对必需 multica-* 技能绑定。实际任务证据 UNOBSERVED。',
                          'Read-only preflight preserves existing skills/settings and checks required multica-* bindings. Actual task evidence: UNOBSERVED.')
-        self.console.say('G0: 等待人工范围确认；G4: 交付后人工验收。execution_ready=false。',
-                         'G0: awaiting human scope approval; G4: human acceptance after delivery. execution_ready=false.')
+        self.console.say('G0: 默认通过（高风险/范围冲突/关键输入缺失时升级人工）；G4: 独立验收通过后自动放行（高风险或验收不确定时人工确认）。execution_ready=false。',
+                         'G0: default-approved unless high risk, scope conflict or missing input; G4: auto-pass after independent verification unless high risk or uncertain. execution_ready=false.')
         if mode == 'run':
             self.services(args.start_daemon, args.start_bridge, foreground=args.foreground)
         if mode == 'run':
@@ -1465,7 +1490,7 @@ def parser(default_api_url=None, output_lang='chs'):
     intake = result.add_mutually_exclusive_group()
     intake.add_argument('--agent-intake', dest='agent_intake', action='store_true',
                         help=t('共享区 Agent 接单；新桥接默认开启，已有缓存或旧桥接保留选择。需 --bridge；创建“用户名[机器名]接单”，指派代替成员 + hand-off。',
-                               'Shared Agent intake; default cache -> true for new bridges, preserving saved/legacy choices. Requires --bridge; creates username[hostname]接单; assignment replaces member + hand-off.'))
+                               'Shared Agent intake; default cache -> true for new bridges, preserving saved/legacy choices. Requires --bridge; creates the host-scoped intake Agent (username[hostname] + intake suffix); assignment replaces member + hand-off.'))
     intake.add_argument('--no-agent-intake', dest='agent_intake', action='store_false',
                         help=t('显式关闭 Agent 接单，恢复成员 + 标签；保留接单 Agent 历史，不自动归档。',
                                'Disable Agent intake in favor of member/label enrollment; preserve the Agent and history without automatic archival.'))
@@ -1486,7 +1511,7 @@ def validate_args(args):
     if args.mode=='bridge-config':
         if any((args.cleanup,args.cleancache,args.yes,args.repo,args.workspace,args.runtime,args.team_workspace,
                 args.starter,args.provider,args.bridge is not None,args.issue,args.start_daemon,args.start_bridge,
-                args.foreground,args.project,args.repo_url)):
+                args.foreground,args.project,args.repo_url,args.non_interactive)):
             raise SetupError('Bridge-config accepts existing-intake and connection options only; no product/route/Project selectors.')
         if args.intake_runtime and args.agent_intake is False:
             raise SetupError('--intake-runtime conflicts with --no-agent-intake.')

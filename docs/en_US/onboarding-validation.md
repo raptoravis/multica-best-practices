@@ -36,7 +36,7 @@ Each output language, `chs/en`, independently follows the same chain; output lan
 | 10 | Follow the stage-06 status hint with controlled running feedback and no writes |
 | 11 | Follow the stage-06 opt-in hint; only create a label, assign the member with no-start and associate the label, retaining todo |
 | 12 | Repeat the same opt-in command without prompts or new writes |
-| 13 | Actual bridge dry-run finds the eligible source and plans a fixed-interface parent without writes |
+| 13 | Actual bridge dry-run finds the eligible source and plans one private mirror Issue (no child tasks) without writes |
 
 The replay extracts next commands from actual output instead of constructing substitutes. Fault injection removing hints or losing `--bridge` must fail with a language / stage diagnostic. Full snapshots include copied source files, product files, local config, API identities / bindings, tasks and labels, catching preview or repeat side effects beyond exit-code checks.
 
@@ -60,7 +60,7 @@ The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME
 4. Remove the API URL and CLI path environment overrides used for first discovery, then run only `--mode run` with no input and reuse all saved settings.
 5. Compare config/context byte digests, remote identities and skill bindings before and after the repeat; verify that a subsequent preview performs zero remote writes.
 
-Host-preflight regressions must cover exact identities, completed/empty/unsupported/timed-out inventories, member boundaries and skill gaps. Daily Codex configuration, skill switches and existing Agent arguments must stay unchanged. Preview creates no inventory request; user-level inventory cannot substitute for actual-task coverage, and G0/G4 are never approved automatically.
+Host-preflight regressions must cover exact identities, completed/empty/unsupported/timed-out inventories, member boundaries and skill gaps. Daily Codex configuration, skill switches and existing Agent arguments must stay unchanged. Preview creates no inventory request; user-level inventory cannot substitute for actual-task coverage, and initialization/preflight never signs off G0/G4 (runtime G0/G4 auto-passes only under workflow rules when objectively confirmed with no real high risk, escalating to humans on high risk or uncertainty).
 
 Validate local-skills request IDs separately from workspace/runtime entity IDs. The live API returns compact 32-hex UUIDs; canonical 36-character UUIDs also remain supported. Preserve the exact server-returned string in the polling URL instead of formatting it into another UUID representation. Accept only these two nonzero UUID forms; reject empty values, URNs, braces, paths, queries, fragments and encoded separators. Every poll must still match the original request and target runtime; malformed responses must not become successful empty inventories.
 
@@ -72,14 +72,14 @@ The masked Token must never appear in terminal output. Temporary API servers and
 
 ### 2026-12-05: current QUICK-START replay
 
-This run tested the current uncommitted worktree using native CLI0.14.1, temporary repos/profiles and a loopback API. No production team task or daily configuration was changed.
+This run tested the current uncommitted worktree using native CLI 0.14.1, temporary repos/profiles and a loopback API. No production team task or daily configuration was changed.
 
 | Check | Observed result |
 | --- | --- |
 | First initialization | Regular/bridge and known/pending POSIX terminal cases passed; two Squads, honest unknowns and write-free preview |
 | Cached repeat | Complete context required no input and preserved config/context bytes, identities and bindings; unresolved required facts still prompted |
 | Printed commands | Fourteen native-CLI stages passed in each output language, extracting actual commands; that runner intercepts daemon/bridge startup for preflight |
-| Native daemon prerequisite | An isolated profile with environment credentials but no saved native login failed startup with exit1; QUICK-START and hints now explain this prerequisite |
+| Native daemon prerequisite | An isolated profile with environment credentials but no saved native login failed startup with exit 1; QUICK-START and hints now explain this prerequisite |
 | Dedicated service case | Actual daemon and bridge processes started, reused their processes on repeat, reported status and stopped in a disposable profile; saved login/provider availability were fixtures, and model operations were refused |
 | Task entry | Actual bridge lifecycle and native Issue creation/Squad-assignment requests passed; opt-in made exactly three required writes, repeated with zero writes and preserved todo status |
 

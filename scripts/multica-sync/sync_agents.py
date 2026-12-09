@@ -93,12 +93,14 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    need_auth = not args.dry_run or bool(args.squad) or bool(args.print_mapping)
-    try:
-        client = MulticaClient.from_env(args.url, require_auth=need_auth, token=args.token)
-    except MulticaError as e:
-        print(str(e), file=sys.stderr)
-        return 1
+    need_client = not args.dry_run or bool(args.squad) or bool(args.print_mapping)
+    client = None
+    if need_client:
+        try:
+            client = MulticaClient.from_env(args.url, require_auth=True, token=args.token)
+        except MulticaError as e:
+            print(str(e), file=sys.stderr)
+            return 1
 
     mapping: dict[str, str] = {}
     if args.squad:
@@ -136,7 +138,7 @@ def main() -> int:
             continue
         try:
             instructions = extract_instructions(template_path.read_text(encoding="utf-8"))
-            agent_id = target if (args.dry_run and args.squad) else resolve_agent_id(
+            agent_id = target if args.dry_run else resolve_agent_id(
                 client, args.workspace, target
             )
         except (ValueError, MulticaError) as e:

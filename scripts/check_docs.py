@@ -172,7 +172,7 @@ def check_mirrors(root):
             if not (root / source).is_file() or f'./{target}' not in (root / source).read_text(encoding='utf-8-sig'):
                 errors.append(f'{source}: missing bilingual file/switcher to {target}')
     for folder in ('docs', 'templates'):
-        # Skill asset gaps are explicitly tracked; names are checked separately.
+        # Skills receive a stricter complete-asset check below.
         subtrees = ('',) if folder == 'docs' else ('agents', 'squad')
         for subtree in subtrees:
             sets = [{p.relative_to(root / folder / lang).as_posix()
@@ -180,6 +180,44 @@ def check_mirrors(root):
                     for lang in ('zh_CN', 'en_US')]
             if sets[0] != sets[1]:
                 errors.append(f'{folder}/{subtree}: missing language mirrors: {sorted(sets[0] ^ sets[1])}')
+    return errors
+
+
+ENGLISH_PROTOCOL_LITERALS = {
+    'templates/en_US/agents/bridge-intake.md': ('接单',),
+    'templates/en_US/skills/tester/multica-test-t1-design/references/output-format.md':
+        ('全量场景', '边界场景', '页面检查'),
+}
+for _relative in (
+        'tester/multica-test-t1-design/references/agent-instructions.md',
+        'tester/multica-test-t1-design/references/generation-workflow.md',
+        'tester/multica-test-t1-design/references/import-contract.md',
+        'reviewer/multica-review-test/checklist.md',
+        'reviewer/multica-review-test/references/agent-instructions.md'):
+    ENGLISH_PROTOCOL_LITERALS['templates/en_US/skills/' + _relative] = ('审核通过，导入 JIRA',)
+
+
+def check_skill_assets(root, files):
+    """Require complete packages and translated English prose, preserving wire tokens."""
+    errors = []
+    prefixes = ('templates/zh_CN/skills/', 'templates/en_US/skills/')
+    mirrors = [{name[len(prefix):] for name in files if name.startswith(prefix)}
+               for prefix in prefixes]
+    for relative in sorted(mirrors[0] ^ mirrors[1]):
+        missing = 'en_US' if relative in mirrors[0] else 'zh_CN'
+        errors.append(f'templates/{missing}/skills/{relative}: missing skill asset mirror')
+    for relative in sorted(mirrors[0] & mirrors[1]):
+        if not relative.endswith('.md'):
+            paths = [root / (prefix + relative) for prefix in prefixes]
+            if paths[0].read_bytes() != paths[1].read_bytes():
+                errors.append(f'skills/{relative}: machine asset differs between languages')
+    for name in files:
+        if name.startswith('templates/en_US/') and name.endswith('.md'):
+            text = (root / name).read_text(encoding='utf-8-sig')
+            for literal in ENGLISH_PROTOCOL_LITERALS.get(name, ()):
+                text = text.replace(literal, '')
+            if re.search(r'[\u3400-\u9fff]', text):
+                errors.append(f'{name}: untranslated Chinese prose in English template')
     return errors
 
 
@@ -207,7 +245,7 @@ def main():
         documents = [name for name in files if name.endswith('.md')]
         errors = (check_links(ROOT, documents) + check_inventory(ROOT) + check_mirrors(ROOT)
                   + check_versions((ROOT / 'CHANGELOG.md').read_text(encoding='utf-8-sig'))
-                  + check_python_files(ROOT, files))
+                  + check_python_files(ROOT, files) + check_skill_assets(ROOT, files))
     except (OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError) as exc:
         print(f'Documentation check could not finish: {exc}', file=sys.stderr)
         return 1
@@ -217,7 +255,7 @@ def main():
         print(f'FAIL: {len(errors)} documentation consistency errors.', file=sys.stderr)
         return 1
     print(f'PASS: {len(documents)} Markdown files; links/anchors, bilingual entry points, '
-          'skill inventories, bindings, Starter rosters, changelog versions and Python syntax.')
+          'skill inventories/assets, English prose, bindings, Starter rosters, changelog versions and Python syntax.')
     return 0
 
 

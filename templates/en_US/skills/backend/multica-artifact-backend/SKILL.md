@@ -1,6 +1,12 @@
 ---
 name: multica-artifact-backend
 description: Land API contract artifacts to the API collaboration platform (default Apifox). Used by @BackendDev to upload API contract for downstream frontend / test consumption. Swappable platform.
+metadata:
+  orchestrates:
+  - multica-platform-confluence
+  - multica-platform-jira
+  - multica-platform-apifox
+  local_draft: docs/backend/<ISSUE-KEY>/api-contract.md
 ---
 
 # Artifact · API Contract Sync

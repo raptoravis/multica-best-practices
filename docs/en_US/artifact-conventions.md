@@ -44,6 +44,7 @@ The "analysis / design" skills own **content**; the "artifact-sync" skills own *
 | Product requirement PRD | @ProductManager | G-/FR-/BR-/AC-/KPI-/RISK-/OP- numbered requirements | `multica-pm-artifact-publish` (default Wiki platform) |
 | Technical design doc | @Architect | current arch, minimal change, affected components, steps, risks | `multica-artifact-architect` (default Git repo / Wiki platform) |
 | API contract | @BackendDev | endpoints, in/out params, error codes, auth, BR- mapping | `multica-artifact-backend` (default API tool) |
+| Frontend impl spec | @FrontendDev | component breakdown, state flow, API integration, edge states | `multica-artifact-frontend` (default docs platform) |
 | Test cases / report | @Tester | feature/api cases, AC- coverage, test report | `multica-test-orchestration` (default case platform) |
 | CI/CD deployment | @DevOps | build/deploy records, env URL, log summary | `multica-artifact-cicd-sync` (default CI system) |
 
@@ -54,7 +55,7 @@ The "analysis / design" skills own **content**; the "artifact-sync" skills own *
 Each role's "WHAT I PRODUCE" section writes only:
 
 ```text
-Produce <artifact>, land it via `multica-artifact-<xxx>-sync` skill to the team's agreed platform, and return a stable link to the Leader.
+Produce <artifact>, land it via `<matching orchestration skill>` to the team's agreed platform, and return a stable link to the Leader.
 Content spec: see section 2 / the role instruction.
 ```
 

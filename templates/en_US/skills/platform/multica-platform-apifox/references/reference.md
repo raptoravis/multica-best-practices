@@ -1,344 +1,259 @@
-# Apifox 用例补充 - 参考手册
+# Apifox scenario supplementation reference
 
-**固定基地址**：`https://apifox.example.com`
+**Base URL**: use `APIFOX_API_BASE_URL` / platform `config.yaml`. `https://apifox.example.com` is a placeholder, never a verified team instance.
 
----
+## Common errors
 
-## 常见错误
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| MCP/project get 403 | Wrong ID or insufficient project access | Verify ID/use an authorized token; never switch projects automatically |
+| MCP/CLI 401 | Invalid token | `apifox auth login --api-base-url "$APIFOX_API_BASE_URL"` |
+| Connected to an unintended public instance | Wrong base URL | Use configured team instance |
+| TLS failure | Self-signed certificate | Prefer company CA; explicit APIFOX_INSECURE_TLS=1 only when CA cannot be configured |
+| Automation caller branch required | Main write prohibited | Use AI branch |
+| create Invalid Parameter | Endpoint not picked | branch pick-to --endpoint-ids |
+| merge 422001 | Main disallows AI writes | Merge in client |
+| path becomes null | Partial update | Use safe-update-case.js |
+| Deleted-response warning | responseId is empty string | responseId: 0 + responseValidate: false |
+| Still validates success 200 | Success response remains bound | Negative cases require responseId: 0 |
+| Project/endpoint absent or ambiguous | Missing ID / nonunique name | Stop; ask for numeric project/endpoint ID or exact path; never invent/switch target |
+| Environment mismatch | Environment belongs to another project | List/get within confirmed project; ask for env ID if unresolved; never probe a convenient substitute |
+| Asking again for the same system's project ID | Registry not checked | lookup first, then project get to verify |
+| Treating examples as an exhaustive project list | Hardcoded project inventory | Use user input / registry / unique exact name only |
+| Multiple scenarios for one endpoint | Expanded coverage mistaken for scenario creation | Add differentiated steps to one scenario; reconcile accidental duplicates with authorization |
+| Root-object include numeric-string assertion fails | responseJson path $. with numeric include | Use responseText include or a field/array JSONPath |
+| Brittle full-list equality | Whole-body snapshots | Check structure/stable fields and rerun apifox run |
 
-| 现象 | 原因 | 处理 |
-|------|------|------|
-| MCP 403 / project get 403 | 无项目权限或 ID 错 | 换有权限账号 Token 或核对项目 ID；**禁止**自动换其它项目继续 |
-| MCP/CLI 401 | Token 无效 | `apifox auth login --api-base-url https://apifox.example.com` |
-| MCP 403 | 无项目权限 | 换有权限账号 Token；禁止换项目硬写 |
-| 连到 app.apifox.com | 基地址错误 | 使用私有化地址 |
-| TLS 错误 | 自签证书 | 优先配置企业 CA；无法配置时显式 `APIFOX_INSECURE_TLS=1` |
-| Automation caller branch required | 不能直写 main | 走 AI 分支 |
-| create Invalid Parameter | 未 pick 接口 | `branch pick-to --endpoint-ids` |
-| merge 422001 | main 未开 AI 写 | 客户端合并 |
-| path 为 null | 局部 update | 用 `safe-update-case.js` |
-| 「此响应已被删除」 | `responseId: ""` | 用 `responseId: 0` + `responseValidate: false` |
-| 仍校验成功 200 | 只改 options 仍绑成功 ID | 负向必须 `responseId: 0` |
-| 接口/项目找不到 | 名称含糊、未给 projectId、或非唯一匹配 | **停止生成**；引导用户补**数字项目 ID** / 接口 ID / path；拿到项目 ID 后 upsert；**禁止**臆造或换错项目硬写 |
-| 环境对不上 | 用了其它项目或不符的 env | 在**当前已确认项目** `environment list` 核对；多候选/找不到则请用户给 env ID；确认后可写入登记表；禁止凑合实测 |
-| 再次遇到同一系统却问项目 ID | 未查登记表 | 任务开始先 `systems-registry.js lookup --name <系统名>`；命中仍要 `project get` 复核 |
-| 把指令里少数示例项目当全集 | 写死项目清单 | **禁止**；项目很多，只认用户输入 / 登记表 / 唯一按名匹配 |
-| 同接口建了多个场景 | 把「扩充场景」理解成 create 多场景 | **同一接口只挂一个场景**；覆盖用场景内差异化步骤；误建的删除收拢 |
-| 断言失败：根对象 include 数字 | `responseJson` path=`$.` + include `"1001001"` | 改用 `responseText include`，或 JSONPath 到字段/数组 |
-| 脆快照全量 equal 失败 | 列表 body 整包快照 | 改为结构/关键字段断言，并用 `apifox run` 复跑 |
+## Systems registry
 
----
-
-## 系统登记表
-
-空模板：`.apifox/systems-registry.example.json`。运行时文件由 `systems-registry.js` 解析（**不含 Token**）。
+Empty template: `.apifox/systems-registry.example.json`. Runtime registry never contains tokens.
 
 ```bash
-node scripts/systems-registry.js path          # 查看实际读写路径
+node scripts/systems-registry.js path
 node scripts/systems-registry.js list
-node scripts/systems-registry.js lookup --name "某系统"
-node scripts/systems-registry.js upsert --name "某系统" --project-id 123 --project-name "某系统" --env-id 456 --env-name 测试环境
+node scripts/systems-registry.js lookup --name "Example system"
+node scripts/systems-registry.js upsert --name "Example system" --project-id 123 --project-name "Example system" --env-id 456 --env-name "Test"
 ```
 
-路径优先序：`APIFOX_SYSTEMS_REGISTRY` → `APIFOX_SKILL_STATE_DIR` → `<skill>/.apifox/`；若设了 `APIFOX_OPERATOR` / `APIFOX_USER_EMAIL`，文件名为 `systems-registry.<operator>.json` 以隔离多人。
+Path precedence: `APIFOX_SYSTEMS_REGISTRY` → `APIFOX_SKILL_STATE_DIR` → `<skill>/.apifox/`. With APIFOX_OPERATOR/APIFOX_USER_EMAIL, use `systems-registry.<operator>.json` for isolation.
 
-项目 ID 合法来源：用户本轮给出 → 登记 **精确** lookup → `project list` 唯一按名命中；否则停并索要数字项目 ID。`project get` 通过后必须 upsert。**禁止胡编、猜测、模糊匹配；禁止把个人登记表打进共享 Skill 分发。**
+Project ID sources: explicit user ID → **exact** registry lookup → unique exact project-list name. Otherwise stop and ask for numeric ID. After project get succeeds, upsert. Never guess/fuzzy-match or distribute private registries in shared skills.
+Environment names vary per project; list the current project's environments, match exactly or ask.
 
-环境名称因项目而异（SIT / 测试环境 / …），只在当前项目 list 后精确匹配或问用户。
+## Observed responses and assertions
 
-## 实测响应与断言模板
+### Sampling
 
-### 采样建议（curl）
+Obtain Cookie/token using the discovered project authentication and probe only authorized non-production data:
 
 ```bash
-# 1) 按项目方式取 Cookie / Token（与发现的鉴权一致）
-# 2) 带 Cookie 调业务接口
-curl.exe -sk --max-time 15 -X POST "$BASE$path" \
-  -H "Content-Type: application/json" -H "Accept: application/json" \
-  -H "Cookie: $COOKIE" --data-binary "@body.json" -D headers.txt -o body.out -w "HTTP:%{http_code}\n"
+curl.exe -s --max-time 15 -X POST "$BASE$path" -H "Content-Type: application/json" -H "Accept: application/json" -H "Cookie: $COOKIE" --data-binary "@body.json" -D headers.txt -o body.out -w "HTTP:%{http_code}\n"
 ```
 
-### 成功响应（示例）
+### Example success
 
 ```json
-{ "subjectId": 39, "milestoneId": 209, "fileId": 342, "fileGroupId": "...", "versionNo": 77 }
+{"subjectId":39,"milestoneId":209,"fileId":342,"fileGroupId":"...","versionNo":77}
 ```
 
-| 字段 | 级别 | 断言 |
-|------|------|------|
-| httpCode | 硬 | equal `200` |
-| subjectId / milestoneId / fileGroupId 等稳定业务键 | 硬 | equal 请求期望值 |
-| fileId / versionNo 等易变键 | 软 | exists |
+| Field | Strength | Assertion |
+| --- | --- | --- |
+| httpCode | Hard | equal observed expected 200 |
+| Stable business keys: subjectId/milestoneId/fileGroupId | Hard | equal request-derived expectation |
+| Volatile fileId/versionNo | Soft | exists |
 
-### 业务错误（示例）
+### Example business error
 
 ```json
-{
-  "success": false,
-  "errorCode": "31100004",
-  "errorMessage": "Feature field[subjectId] can't be null",
-  "data": null
-}
+{"success":false,"errorCode":"31100004","errorMessage":"Feature field[subjectId] can't be null","data":null}
 ```
 
-| 断言 | 示例 |
-|------|------|
-| httpCode | equal `400` |
-| $.success | equal `false` |
-| $.errorCode | equal `31100004` 或 `31100005` |
-| $.errorMessage | include 字段名或 `not found` |
-| $.fileId | notExist（若适用） |
+| Check | Example |
+| --- | --- |
+| httpCode | equal observed 400 |
+| $.success | equal false |
+| $.errorCode | equal observed 31100004 or 31100005 |
+| $.errorMessage | include relevant field or not found |
+| $.fileId | notExist where applicable |
 
-### 校验响应开关
+### Response validation
 
-| 用例类型 | responseId | options.responseValidate |
-|----------|------------|--------------------------|
-| 正向 / 边界成功 | 接口「成功」响应定义 ID | true（或不写，默认开） |
-| 非 200 负向 | `0` | `false` |
+| Case | responseId | options.responseValidate |
+| --- | --- | --- |
+| Positive / successful boundary | Endpoint success-response definition ID | true or default |
+| Non-200 negative | `0` | `false` |
 
-> 本 Skill **不生成未鉴权用例**。
+This skill does **not** generate unauthenticated scenarios.
 
----
+## Evidence-driven case count
 
-## 场景设计与条数（禁止胡编）
+Case count equals evidence-table rows marked for supplementation; no fixed minimum/maximum.
+Each case needs traceable evidence from endpoint requiredness/types/enums/docs/responses, requirements/notes/module error-code conventions, **target-environment probes**, or existing same-endpoint cases used to find gaps.
 
-**条数 = 场景证据表中「需补充」的行数**，不设固定上/下限。
+| Avoid | Prefer |
+| --- | --- |
+| Ten cases for every endpoint | Two/three for simple endpoints, more for proven branches |
+| Reusing one feature's sample case list | Rewrite caseSpecs from actual endpoint evidence |
+| Assuming invalid input fails | Probe first; if it returns 200, correct or remove the negative case |
+| Adding unauthenticated cases for completeness | Exclude them from this skill |
+| Omit every optional field without evidence | Missing-field cases only for required or observed-error fields |
 
-### 证据来源（任一条即可，须可追溯）
+`generate-cases.js` reads only `caseSpecs`, with no built-in case list. See `config.example.json`. Each entry requires:
 
-1. Apifox 接口定义：必填、类型、枚举、说明、已有响应/错误示例  
-2. 需求/备注/同模块已知 errorCode 习惯  
-3. **目标环境实测**（优先用于断言与「是否真校验」）  
-4. 同接口已有用例（用于比对缺口，避免重复）
-
-### 常见误区
-
-| 错误做法 | 正确做法 |
-|----------|----------|
-| 每个接口都造 10 条 | 参数少可以 2～3 条；复杂接口按分支加到够覆 |
-| 套用「替换课题文件」示例清单 | 仅参考结构，重写 `caseSpecs` |
-| 未测就断言「无效 xxx 必失败」 | 先实测；仍 200 则按成功或删该负向 |
-| 为「安全维度完整」加未鉴权 | 本 Skill 明确不做 |
-| 选填字段无依据也逐个缺参 | 仅对**必填或实测会报错**的字段做缺参 |
-
-### `caseSpecs` 与生成
-
-`generate-cases.js` **只**读 `caseSpecs`，没有默认清单。示例见 `config.example.json`（单接口样例，可增删）。
-
-每条必须包含：
-
-- `expected.statusCode`、`expected.responseValidate`
+- `expected.statusCode`, `expected.responseValidate`
 - `evidence.scenario.type/source/summary`
 - `evidence.probe.environmentId/observedAt/statusCode/responseSummary`
 - `sideEffect.level/testData/cleanup`
 
-`expected.statusCode` 必须与实测状态码一致。证据缺失、环境不一致、重复名称或文件名时生成器直接失败。
+Expected status must match the probe. Missing evidence, mismatched environment or duplicate names/filenames cause generation to fail.
 
-### 环境和副作用
+### Environment and side effects
 
-- `targetEnvironment.type` 必须为 `non-production`
-- `write/destructive` 场景使用专用测试数据，并提供可执行清理说明
-- 默认禁止生产环境实测
-- 无法安全清理的操作先请用户确认，不以“覆盖完整”为由直接执行
+- `targetEnvironment.type` must be `non-production`.
+- Write/destructive probes use dedicated data and executable cleanup instructions.
+- Production probing is prohibited by default.
+- If cleanup cannot be made safe, obtain user confirmation before proceeding; coverage is not permission.
 
----
+## Processors
 
-## Processor 要点
+- `requestBody.data` holds a JSON string, not rawData.
+- Assertions use assertion + equal + responseJson as appropriate.
+- Authentication uses commonScript IDs discovered in the current module.
+- Never update with only preProcessors.
 
-- `requestBody.data` 存 JSON 字符串（不是 rawData）
-- 断言：`assertion` + `equal` + `responseJson`
-- 鉴权：`commonScript`，ID 来自同模块发现
-- update：**禁止**只传 `preProcessors`
-
----
-
-## get→改→update（安全更新）
+## Safe get → edit → update
 
 ```bash
-node scripts/safe-update-case.js \
-  --project $APIFOX_PROJECT_ID \
-  --branch <AI_BRANCH> \
-  --case-id 3557005 \
-  --patch patch.json
+node scripts/safe-update-case.js --project "$APIFOX_PROJECT_ID" --branch <AI_BRANCH> --case-id <CASE_ID> --patch patch.json
 ```
 
-`patch.json` 示例：
+```jsonc
+{
+  "preProcessors": [],
+  "postProcessors": [],
+  "responseId": 0,
+  "options": {"responseValidate":false}
+}
+```
+
+Only `ai/` branches are allowed. Never patch path/method/apiDetailId; read back and compare all three immutable fields.
+
+## Authentication discovery
+
+```bash
+export APIFOX_PROJECT_ID=<CURRENT_PROJECT_ID>
+export APIFOX_ENDPOINT_ID=<CURRENT_ENDPOINT_ID>
+export APIFOX_SOURCE_BRANCH=main
+export APIFOX_OPERATOR=<operator>
+node scripts/discover-auth.js
+# auth-discovery.json: sources, candidates, confidence, requiresConfirmation
+```
+
+Automatically recommend only historical steps from the same endpoint/module with script IDs verified in the current project. Cross-module matches, script-library keywords or stale IDs from other projects cannot be auto-adopted.
+Record discovery provenance:
 
 ```json
 {
-  "preProcessors": [ ... ],
-  "postProcessors": [ ... ],
-  "responseId": 0,
-  "options": { "responseValidate": false }
+  "authDiscovery": {
+    "source":"target-scenario-same-endpoint / same-endpoint / ...",
+    "projectId":"<current project>",
+    "moduleId":"<target moduleId>",
+    "confidence":"high|medium|low",
+    "confirmed":true,
+    "validatedScripts":[{"id":123,"name":"<actual common-script name>"}]
+  }
 }
 ```
 
-脚本仅允许 `ai/` 分支，禁止 patch 修改 `path/method/apiDetailId`；写入后逐项比对这三个不可变字段。
+Non-high confidence requires human confirmation (`confirmed: true`). Example IDs are placeholders.
 
----
+## AI branch policy
 
-## 鉴权发现 CLI
+### A. OpenAPI sync (Backend / sync_openapi.js)
 
-```bash
-set APIFOX_PROJECT_ID=<当前项目数字ID>
-set APIFOX_ENDPOINT_ID=<当前接口数字ID>
-set APIFOX_SOURCE_BRANCH=main
-set APIFOX_OPERATOR=<操作者简称>
-node scripts/discover-auth.js
-# 输出：auth-discovery.json（含来源、候选、confidence、requiresConfirmation）
-```
+Create a new branch on every sync: `ai/<ISSUE-KEY>-openapi-<YYYYMMDD>`, incrementing -r2/-r3 for repeated same-day syncs. Never write main or reuse merged OpenAPI branches. See [`openapi-branch-workflow.md`](openapi-branch-workflow.md).
 
-只有同接口/同模块历史步骤且脚本 ID 在当前项目可验证时，才可自动推荐。跨模块、脚本库关键词、其它项目残留 ID 禁止自动采用。
-写入 config 时必须同时记录：
+### B. Scenario supplementation (Tester T1/T2)
 
-```json
-"authDiscovery": {
-  "source": "target-scenario-same-endpoint / same-endpoint / ...",
-  "projectId": "<当前项目>",
-  "moduleId": "<目标接口 moduleId>",
-  "confidence": "high|medium|low",
-  "confirmed": true,
-  "validatedScripts": [{ "id": 123, "name": "从 common-script 解析到的真实名" }]
-}
-```
+Reuse one working AI branch for the Issue by default, using pick-to and appended steps. Create additional branches only when explicitly requested.
+Resolution: `APIFOX_AI_BRANCH` / config aiBranch → this Issue's Backend-created `ai/<ISSUE-KEY>-openapi-*` → existing unarchived project work branch → create once if none.
+First scenario-only branch: `ai/<ISSUE-KEY>-scenarios-<YYYYMMDD>`; historical format `ai/YYYYMMDD-from-main-<module>` remains documented. Subsequent endpoints pick-to the same branch, except fresh OpenAPI syncs.
 
-非 `high` 结果必须 `confirmed: true`。示例 config 里的脚本 ID 只是占位，禁止照搬。
+## Scenario mounting: primary deliverable
 
----
+Historical automation lives in the scenario tree. New test-case resources must be imported into a scenario, not left as isolated cases.
 
-## AI 分支策略与命名
+### One endpoint, one scenario
 
-分两种场景，**不可混用规则**：
-
-### A · OpenAPI 同步（Backend，`sync_openapi.js`）
-
-| 规则 | 说明 |
-| --- | --- |
-| **每次同步新建分支** | 每次发布/变更 `openapi.json` 并同步 → `branch create` 新 AI 分支 |
-| **命名** | `ai/<ISSUE-KEY>-openapi-<YYYYMMDD>`；同日多次 `-r2`、`-r3` |
-| **禁止** | 直写 `main`；复用已 merge 的旧 openapi 分支 |
-| **细节** | 见 [`openapi-branch-workflow.md`](openapi-branch-workflow.md) |
-
-### B · 场景用例补充（Tester T1 / Apifox 脚本）
-
-**默认同 Issue 内复用**同一 AI 分支做 `pick-to` + 追加步骤；只有用户明确要求「新建 / 多个 AI 分支」时才额外 create。
-
-解析顺序：`APIFOX_AI_BRANCH` / config `aiBranch` → 本 Issue 的 `ai/<ISSUE-KEY>-openapi-*`（Backend 已建则优先 pick）→ 项目已有未归档工作分支 → 皆无则 create 一次。
-
-首次创建命名（仅场景、且尚无 openapi 分支时）：
-
-```
-ai/<ISSUE-KEY>-scenarios-<YYYYMMDD>
-```
-
-或历史格式：`ai/YYYYMMDD-from-main-<模块简称>`
-
-后续接口只在该分支 `pick-to` + 写入，不要再 `branch create`（OpenAPI 同步除外，见 §A）。
-
----
-
-## 场景挂载（主交付）
-
-历史自动化在「场景用例」目录树。补充用例必须导入场景，不能只停在单接口用例。
-
-### 同一接口只挂一个场景（强制）
-
-```
-扩充覆盖 = 同场景追加差异化步骤
-禁止      = 为同一 endpoint 再 create 「主流程 / 经典产品 / 多语言」等多个场景
-例外      = 用户明确要求拆多个场景；或历史已约定且入参/造数链路必须独立的多场景
-```
-
-用户说「扩充场景 / 补充测试场景」时，默认按**加步骤**理解，不要新建场景。
-
-### 发现目标
+Expand coverage by adding differentiated steps. Do not create separate main-flow/product/language scenarios for one endpoint. Exceptions require explicit user direction or an established independently seeded multi-scenario workflow.
 
 ```bash
 node scripts/discover-scenario-target.js
-# recommended.folderId / scenarioId / scenarioName → 写入 config.scenarioTarget
-# selfHit=true → mode 必须为 append-existing
+# recommended.folderId/scenarioId/scenarioName → config.scenarioTarget
+# selfHit=true requires append-existing
 ```
 
-### 导入步骤
-
-优先：
+### Import steps
 
 ```bash
-# 先 batch-create 得到 manifest.json
+# First batch-create to obtain manifest.json
 node scripts/append-to-scenario.js --branch <AI_BRANCH> --endpoint-id <ID> --manifest <dir>/manifest.json --apply
+# Equivalent CLI
+apifox test-scenario import-steps <SCENARIO_ID> --project "$APIFOX_PROJECT_ID" --branch <AI_BRANCH> --source test-case --endpoint <ENDPOINT_ID> --ids <CASE_IDS> --sync manual --api-base-url "$APIFOX_API_BASE_URL"
 ```
 
-等价 CLI：
+1. Existing same-endpoint scenario → append only there.
+2. If none exists, create **one** under the same module's historical folderId, named `<endpoint>` or `<endpoint>-automation-supplement`.
+3. No folder → stop and ask.
+4. Pick scenario/folder using `pick-to --test-scenario-ids` or `--test-scenario-folder-ids`.
+5. Same case binding/equivalent step → skip.
+6. Reconcile accidentally duplicated scenarios into the preferred one only with deletion authorization; retain them when explicitly requested.
+
+### Assertion pitfalls
+
+| Avoid | Use |
+| --- | --- |
+| Whole-list/body responseJson equality | Structure, code, isNotEmpty/exists, stable business fields |
+| responseJson root $. includes numeric string | responseText include, or field/array JSONPath |
+| JSONPath array equal scalar | include, index or corrected path; verify via apifox run |
+| Near-identical repeated steps | Skip/merge; one differentiated dimension per step |
+
+## Idempotency and names
+
+List endpoint cases; skip existing names. Skip scenario steps bound to the same caseId. Prefix from APIFOX_CASE_NAME_PREFIX or endpoint name.
+
+## Human merge guidance
+
+1. Inspect AI-branch scenario steps in the historical directory.
+2. Merge into main.
+3. **Include scenario IDs** (`--test-scenario-ids`).
+4. Prefer including related case IDs.
+5. Do not select only isolated single-endpoint cases.
+6. Do not select endpoint/response definitions.
+7. CLI only when explicitly requested:
 
 ```bash
-apifox test-scenario import-steps <SCENARIO_ID> --project $APIFOX_PROJECT_ID --branch <AI_BRANCH> \
-  --source test-case --endpoint <ENDPOINT_ID> --ids <CASE_IDS> --sync manual \
-  --api-base-url https://apifox.example.com
+apifox branch merge --project "$APIFOX_PROJECT_ID" --type ai --from <AI_BRANCH> --to main --test-scenario-ids <SCENARIO_ID> --test-case-ids <CASE_IDS> --api-base-url "$APIFOX_API_BASE_URL"
 ```
 
-规则：
+## Windows MCP mcp.json
 
-1. 有同接口历史场景 → **只**追加到该场景  
-2. 同接口尚无场景时，才在同模块历史 `folderId` 下**新建一个**「`<接口名>`」或「`<接口名>-自动化补充`」  
-3. 无目录 → 停，请用户指定  
-4. AI 分支须 `pick-to --test-scenario-ids` 或 `--test-scenario-folder-ids`  
-5. 场景内已绑定同一 test-case / 等价步骤 → skip  
-6. 误建的同接口多余场景应删除并收拢步骤到唯一场景（用户要求保留除外）  
-
-### 断言反踩坑（WS-40）
-
-| 错误做法 | 正确做法 |
-|----------|----------|
-| 整包 `responseJson equal` 全量列表 body | 结构断言：`code`、`isNotEmpty`/`exists`、关键业务字段 |
-| `responseJson` + path=`$.` + `include` + `"1001001"` | 用 `responseText include`，或 JSONPath 到数组/字段后再断言 |
-| JSONPath 过滤结果是数组却 `equal` 标量 | 改为 `include`，或取下标 / 改路径；以 `apifox run` 实测为准 |
-| 同场景重复 append 近似断言步骤 | skip / 合并；一步覆盖一个差异化维度即可 |
-
----
-
-## 幂等与命名
-
-- 单接口：`test-case list --endpoint`，名称已存在 → skip  
-- 场景：已绑定相同 caseId 的步骤 → skip  
-- 前缀：`APIFOX_CASE_NAME_PREFIX` 或接口名  
-
----
-
-## 用户手动合并
-
-1. 切到 AI 分支审查场景步骤是否与历史同目录  
-2. 合并到 main  
-3. **必须勾选场景用例**（`--test-scenario-ids`）  
-4. 建议同时勾选对应 `--test-case-ids`  
-5. **不要**只勾单接口测试用例（会和历史场景树分离）  
-6. **不要**勾选 endpoint / 响应定义  
-7. CLI 示例（仅用户明确要求时）：
-
-```bash
-apifox branch merge --project $APIFOX_PROJECT_ID --type ai \
-  --from <AI_BRANCH> --to main \
-  --test-scenario-ids <SCENARIO_ID> \
-  --test-case-ids <CASE_IDS>
-```
-
----
-
-## MCP mcp.json（Windows）
+Replace every example value with local configuration. Store real tokens in environment/credential storage, never shared config.json.
 
 ```json
 {
   "mcpServers": {
     "apifox": {
-      "command": "cmd",
-      "args": ["/c", "npx", "-y", "apifox-mcp-server@latest", "--project-id=YOUR_PROJECT_ID"],
+      "command":"cmd",
+      "args":["/c","npx","-y","apifox-mcp-server@latest","--project-id=YOUR_PROJECT_ID"],
       "env": {
-        "APIFOX_ACCESS_TOKEN": "YOUR_TOKEN",
-        "APIFOX_API_BASE_URL": "https://apifox.example.com",
-        "NODE_EXTRA_CA_CERTS": "C:\\path\\to\\company-ca.pem"
+        "APIFOX_ACCESS_TOKEN":"YOUR_TOKEN",
+        "APIFOX_API_BASE_URL":"https://apifox.example.com",
+        "NODE_EXTRA_CA_CERTS":"C:/path/to/company-ca.pem"
       }
     }
   }
 }
 ```
 
-脚本侧仅在无法配置企业 CA 时使用 `APIFOX_INSECURE_TLS=1`；它会显式关闭 TLS 校验并打印警告。Token 只放环境变量或凭据存储，不得放入 `config.json`。
+Prefer company CA validation. APIFOX_INSECURE_TLS=1 explicitly disables TLS validation with a warning and is only a fallback when CA configuration is unavailable.

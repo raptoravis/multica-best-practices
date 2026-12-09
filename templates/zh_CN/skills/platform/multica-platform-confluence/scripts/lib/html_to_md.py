@@ -76,7 +76,7 @@ class HTMLToMarkdownConverter:
             content = re.sub(
                 rf'<ac:structured-macro[^>]*ac:name=["\']({panel})["\'][^>]*>.*?'
                 rf'<ac:rich-text-body>(.*?)</ac:rich-text-body>\s*</ac:structured-macro>',
-                rf"\n> **\1:** \2\n",
+                r"\n> **\1:** \2\n",
                 content, flags=re.DOTALL | re.IGNORECASE,
             )
         return content

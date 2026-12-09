@@ -9,7 +9,7 @@ metadata:
     - multica-test-t3-ui-automation
     - multica-test-t3-api-automation
     - multica-platform-jira
-    - team-knowledge-base (optional)
+    - multica-platform-knowledge-base
     - multica-platform-apifox
 ---
 
@@ -40,14 +40,14 @@ Use this route for targeted verification approved at G0 in software-development 
 1. Read ACs, diff / revision, product MULTICA.md and existing evidence from the current Issue / stable references. Fill specific gaps without requiring new PRDs, T1/T2 documents or external case platforms.
 2. Run relevant real regressions and required checks from MULTICA.md. Return commands, revision / environment, key output, full-log references, per-AC results and limits. Keep a short report in the current Issue; author self-tests are not independent evidence. The Leader checks non-producer execution records and coverage without repeating covered trustworthy checks.
 3. Enter the relevant T1 / T2 / T3 sub-skill below only for explicitly required formal case design, coverage assessment or deployed automation. Run only necessary branches without automatically adding all phases or external publication / import. Explicitly required formal artifacts retain their landing, review and authorization rules.
-4. Non-deployment scope runs real local regression without claiming deployed T3 PASS. Deployed T3 still requires same-revision G2.5 environment evidence, never mock substitution. Retain independent verification and human G0/G4; missing essential input / capability / environment means BLOCKED.
+4. Non-deployment scope runs real local regression without claiming deployed T3 PASS. Deployed T3 still requires same-revision G2.5 environment evidence, never mock substitution. Retain independent verification and G0/G4 gates (auto-pass when objectively confirmed with no high risk; escalate to human G0/G4 for high risk or uncertainty); missing essential input / capability / environment means BLOCKED.
 
 ## Platform Collaboration
 
 | Platform skill | Used for |
 | --- | --- |
 | `multica-platform-jira` | Read all Issue comments before T2/T3 (`get-issue` / equivalent) |
-| `team-knowledge-base (optional)` | T1 Step 0 (via `multica-test-t1-design`) |
+| `multica-platform-knowledge-base` | T1 Step 0 (via `multica-test-t1-design`) |
 | `multica-platform-apifox` | T1 parallel scenarios + T3 batch run (via t1-design / t3-api-automation) |
 
 T1 collection (JIRA / Confluence / Figma) goes through `multica-test-t1-design` → platform-jira / confluence / figma. Credentials and CLIs are **only looked up in the platform skill**.

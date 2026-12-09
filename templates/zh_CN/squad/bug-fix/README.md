@@ -15,7 +15,7 @@
 
 自动建队：在仓库根目录运行 `python scripts/multica-sync/launch.py --starter bug-fix`，默认预览 5 人组合；加 `--mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
-可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人执行任务，后台直接分配固定小队，保留独立核验、自动放行（仅高风险或无法确定时人工 G0/G4）与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
+可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人区唯一镜像 Issue，先经个人区 `PrivateIntake` 调用便携 `multica-create-issue` 原位整理模板后再分配固定小队，保留独立核验、自动放行（仅高风险或无法确定时人工 G0/G4）与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
 
 默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 
@@ -38,7 +38,7 @@ Bug Issue → G0 默认确认（高风险/冲突/缺关键信息时人类确认�
 | 修复 | Frontend / BackendDev | 最小范围修复 + 回归测试 | — |
 | 验证 | Leader | 核验独立证据或复跑缺口（PASS / FAIL / BLOCKED） | Leader（multica-verification skill） |
 | 评审 | Reviewer | 业务风险判断（必要时） | Reviewer |
-| 验收 | Human | 上线 / Done 决策 | Human |
+| 验收 | 自动放行 / 升级时 Human | 客观达标且无高风险自动放行；高风险或不确定时由人类确认上线 / Done | 自动放行 / 升级时 Human |
 
 ## 与 software-development 的区别
 
@@ -48,7 +48,7 @@ Bug Issue → G0 默认确认（高风险/冲突/缺关键信息时人类确认�
 | 实现 | Frontend / BackendDev（按范围） | Frontend / BackendDev（按影响面） |
 | 判门 | Leader 独立验证（默认一次收敛） | Leader 独立验证（默认一次收敛） |
 | 测试 | 实现者自测，Tester 按缺口启用 | 针对性回归，Tester 按缺口启用 |
-| 验收 | Human | Human |
+| 验收 | G4（达标自动放行；高风险/不确定时 Human） | G4（达标自动放行；高风险/不确定时 Human） |
 
 ## 为什么没有 Architect
 

@@ -5,14 +5,14 @@
 兼容 XMind 2020 / XMind 8 / MindMaster / 百度脑图
 
 格式说明（匹配 test_cases_PROJ-123.xmind 参考格式）:
-  - 根主题标题 = 项目名称（如 MDP、PROJ）
+  - 根主题标题 = 项目名称（如 PROJ）
   - 模块主题以 / 结尾表示文件夹
   - 支持多层模块嵌套（模块名用 / 分隔）
   - 用例结构：前置条件（第一子节点）+ 步骤（含预期作为子节点）
   - 优先级标记：P1→priority-1, P2→priority-2, P3→priority-3（兼容历史 P0→priority-1、P4→priority-3）
 
   content.json: [
-    {"id":"s1","class":"sheet","rootTopic":{"id":"root","title":"MDP","children":{"attached":[...]}}}
+    {"id":"s1","class":"sheet","title":"功能测试用例","rootTopic":{"id":"root","title":"PROJ","children":{"attached":[...]}}}
   ]
   metadata.json: {"dataStructureVersion":"3","layoutEngineVersion":"5","creator":{...}}
   manifest.json: {"file-entries":{"content.json":{},"metadata.json":{}}}
@@ -111,46 +111,47 @@ def build_module_tree(modules):
 
     modules: [(mod_name, [case_tuple, ...]), ...]
       case_tuple = (title, preconditions, steps, expected, priority)
-      mod_name 可为 "父模块/子模块" 表示嵌套
+      mod_name 可为 "父模块/子模块" 表示嵌套，且支持同时存在 "A" 与 "A/B"
 
     返回: 根级 topic JSON 列表（模块名以 / 结尾）
     """
-    tree = {}
-    for mod_name, cases in modules:
-        parts = [p.strip() for p in mod_name.split("/")]
-        current = tree
-        for part in parts[:-1]:
-            if part not in current:
-                current[part] = {}
-            current = current[part]
-        leaf = parts[-1]
-        if leaf not in current:
-            current[leaf] = []
-        current[leaf].extend(cases)
+    def _new_node():
+        return {"_cases": [], "_children": {}}
 
-    def _serialize(subtree):
+    root = _new_node()
+    for mod_name, cases in modules:
+        parts = [p.strip() for p in str(mod_name).split("/") if p.strip()]
+        if not parts:
+            parts = ["未分类"]
+        current = root
+        for part in parts:
+            children = current["_children"]
+            if part not in children:
+                children[part] = _new_node()
+            current = children[part]
+        current["_cases"].extend(cases)
+
+    def _serialize(children_map):
         topics = []
-        for name, children in sorted(subtree.items()):
-            if isinstance(children, list):
-                case_list = [build_case_json(*c) for c in children]
-                topics.append(build_topic_json(f"{name}/", children=case_list))
-            else:
-                child_topics = _serialize(children)
-                topics.append(build_topic_json(f"{name}/", children=child_topics))
+        for name, node in sorted(children_map.items()):
+            node_children = [build_case_json(*c) for c in node["_cases"]]
+            node_children.extend(_serialize(node["_children"]))
+            topics.append(build_topic_json(f"{name}/", children=node_children))
         return topics
 
-    return _serialize(tree)
+    return _serialize(root["_children"])
 
 
-def build_sheet_json(sheet_title, root_title, module_topics):
+def build_sheet_json(sheet_title, root_title, module_topics, sheet_id=None):
     """构建一个 Sheet 的 JSON
 
     module_topics: build_module_tree 返回的 topic 列表
     """
     root_topic = build_topic_json(root_title, children=module_topics)
     return {
-        "id": "s1",
+        "id": sheet_id or _make_id(),
         "class": "sheet",
+        "title": sheet_title,
         "rootTopic": root_topic,
     }
 
@@ -213,8 +214,20 @@ def build_api_sheets(data, project_key):
                 label = f"{case_id} [{method}] {endpoint} - {title}"
             else:
                 label = f"{case_id} - {title}"
-            steps = [f"请求参数: {k}={v}" for k, v in c.get("request_params", {}).items()][:5]
-            expected = c.get("validation_points", [])
+            params = [f"{k}={v}" for k, v in (c.get("request_params") or {}).items()][:5]
+            validation_points = list(c.get("validation_points") or [])
+            if params and len(params) == len(validation_points):
+                steps = [f"请求参数: {p}" for p in params]
+                expected = validation_points
+            elif validation_points:
+                req_desc = f"发送 {method} {endpoint} 请求".strip()
+                if params:
+                    req_desc += f"（参数: {', '.join(params)}）"
+                steps = [req_desc]
+                expected = ["\n".join(str(pt) for pt in validation_points)]
+            else:
+                steps = []
+                expected = []
             preconditions = c.get("preconditions", [])
             module_cases.append((label, preconditions, steps, expected, pri))
         sheet_module_tuples.append((clean_mod, module_cases))
@@ -229,9 +242,9 @@ def extract_jira_key(data):
         return ""
     for field in ("jira_key", "parent_issue"):
         key = (data.get(field) or "").strip()
-        if key and re.match(r'^[A-Z]+-\d+$', key):
+        if key and re.match(r'^[A-Z][A-Z0-9_]+-\d+$', key):
             return key
-        m = re.search(r'([A-Z]+-\d+)', key)
+        m = re.search(r'([A-Z][A-Z0-9_]+-\d+)', key)
         if m:
             return m.group(1)
     return ""
@@ -298,10 +311,10 @@ def generate(input_json, output_xmind=None, project_key=None):
     # 自动从 jira_key 中提取系统前缀作为根节点标题（如 PROJ-100 → PROJ）
     if project_key is None:
         if jira_key:
-            m = re.match(r'([A-Z]+)-\d+', jira_key)
-            project_key = m.group(1) if m else "MDP"
+            m = re.match(r'([A-Z][A-Z0-9_]+)-\d+', jira_key)
+            project_key = m.group(1) if m else "PROJ"
         else:
-            project_key = "MDP"
+            project_key = "PROJ"
 
     sheets = []
     func_sheet = build_functional_sheets(test_cases, project_key)

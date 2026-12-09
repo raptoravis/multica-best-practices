@@ -191,7 +191,7 @@ class ArgumentTests(unittest.TestCase):
     def test_switch_codex_to_antigravity_and_back_clears_managed_args_and_leaves_unrelated_agents(self):
         with patch.dict(RUNTIMES[1], name='Audit Antigravity', provider='antigravity'), Fixture() as fixture:
             client = MulticaClient(fixture.url, token=TOKEN)
-            unrelated = client.create_agent(PRIVATE, dict(name='Unrelated', runtime_id=RUNTIME, custom_args=CODEX_ARGS))
+            client.create_agent(PRIVATE, dict(name='Unrelated', runtime_id=RUNTIME, custom_args=CODEX_ARGS))
             # Initial setup on Codex
             result = self.run_bootstrap(fixture)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

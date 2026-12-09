@@ -3,7 +3,7 @@
 > **Copy this to the root of the product repo** (with split frontend/backend repos, **one copy per repo**).
 > Default setup discovers project manifests/configuration and fills reliable facts, asking only about unresolved required fields without an extra switch. Explicitly deferred facts remain PENDING, not inapplicable or execution-ready.
 > @Tester / @FrontendDev / @BackendDev / Leader: **read this before starting**. Paths come from this file — **never guess them**.
-> **Host preflight and required skills**: Host preflight is read-only, preserving all skills and daily configuration without restricting other skills. Missing required `multica-*` skills mean BLOCKED; G0/G4 remain human decisions.
+> **Host preflight and required skills**: Host preflight is read-only, preserving all skills and daily configuration without restricting other skills. Missing required `multica-*` skills mean BLOCKED. Both G0 and G4 auto-pass when objectively confirmed with no real high risk, pausing for human confirmation only for high-risk changes, scope conflicts, missing essential input, or acceptance uncertainty.
 
 ---
 

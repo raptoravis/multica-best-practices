@@ -3,7 +3,7 @@ name: multica-pm-requirement-spec
 description: 产品经理需求规范：把 Issue/诉求结构化为带编号 PRD（G-/FR-/BR-/AC-/KPI-/OP-/RISK-）。含知识库背景检索；结构就绪后交 multica-pm-artifact-publish 落地。
 metadata:
   orchestrates:
-    - 团队知识库（可选）
+    - multica-platform-knowledge-base
   origin:
     - multica-pm-requirement-spec
 version: 2.0.0
@@ -21,7 +21,7 @@ version: 2.0.0
 
 | Platform skill | 本 skill 用途 |
 | --- | --- |
-| `团队知识库（可选）` | Step 0.5 查术语、历史需求背景（**参考**，不当新 AC） |
+| `multica-platform-knowledge-base` | Step 0.5 查术语、历史需求背景（**参考**，不当新 AC） |
 | `multica-platform-jira` / `multica-platform-confluence` | **不直接调用**；读写由 `multica-pm-artifact-publish` 编排 |
 
 智能体指令见 [`references/agent-instructions.md`](references/agent-instructions.md)。
@@ -37,7 +37,7 @@ Review 后修订：回到阶段 A 改内容 → 再调 publish **更新**（非�
 
 ## Step 0.5 — 知识库（用法二分）
 
-调用 `团队知识库（可选）` → `kb_ask.py`（禁止 SSH/curl）。
+调用 `multica-platform-knowledge-base` → `kb_ask.py`（禁止 SSH/curl）。
 
 | 信息类型 | 能否写进 PRD | 写哪里 |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Review 后修订：回到阶段 A 改内容 → 再调 publish **更新**（非�
 | 菜单路径、权限名、字段别名（当前需求相关） | **应当使用** | FR-/BR-/AC- 可执行描述 |
 | 历史规则、他系统口径、当前需求未写的字段 | **禁止当新 FR/AC** | 仅背景；冲突以当前 Issue 为准 |
 
-138 不可用：标注「知识库不可用」，**不阻断**结构化；禁止臆造业务规则。超时停轮见 platform KB SKILL。
+知识库不可用：标注「知识库不可用」，**不阻断**结构化；禁止臆造业务规则。超时停轮见 `multica-platform-knowledge-base` SKILL。
 
 ## Process
 

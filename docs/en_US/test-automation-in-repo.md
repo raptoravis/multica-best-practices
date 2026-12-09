@@ -11,7 +11,7 @@ Initialization may produce a pending draft; **actual execution must not treat PE
 
 ---
 
-The actual run's writable roots must cover the product directory; path existence or bindings do not prove write access. An isolated integration may create an identical baseline inside the existing child's allowed working directory and explicitly update task context. Preserve originals and verify hashes/role access, without changing host sandbox settings, Agent arguments or daily configuration.
+The actual run's writable roots must cover the product directory; path existence or bindings do not prove write access. An isolated integration may create an identical baseline inside the current task's allowed working directory and explicitly update task context. Preserve originals and verify hashes/role access, without changing host sandbox settings, Agent arguments or daily configuration.
 
 ## 0. Path resolution (mandatory)
 

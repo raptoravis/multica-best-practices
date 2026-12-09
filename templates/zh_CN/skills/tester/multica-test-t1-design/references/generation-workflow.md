@@ -159,9 +159,10 @@ python scripts/import_to_tracker.py \
 可按 JIRA 前缀传系统代码缩小范围（如 `CRM`、`MES` 等业务系统代码）。
 
 ```bash
-python scripts/kb_ask.py（团队知识库问答脚本，可选） --health
-python scripts/kb_ask.py（团队知识库问答脚本，可选） "【模块名】入口与操作路径" <系统代码>
-python scripts/kb_ask.py（团队知识库问答脚本，可选） "【模块名】权限与角色要求" <系统代码>
+# 在已挂载的 multica-platform-knowledge-base 目录运行（可选）
+python scripts/kb_ask.py --health
+python scripts/kb_ask.py "【模块名】入口与操作路径" <SYSTEM_CODE>
+python scripts/kb_ask.py "【模块名】权限与角色要求" <SYSTEM_CODE>
 ```
 
 ### Step 0.5 执行流程
@@ -329,7 +330,8 @@ python scripts/kb_ask.py（团队知识库问答脚本，可选） "【模块名
 
 ## 产物
 - JSON: {path}
-- XMind: test_cases_{KEY}.xmind
+- Confluence: {全文链接}
+- XMind: 阶段 A 不生成；阶段 C 目标为 test_cases_{KEY}.xmind
 - API JSON（若有）: test_cases_api.json（不导入 JIRA）
 
 ## 阻塞/未覆盖

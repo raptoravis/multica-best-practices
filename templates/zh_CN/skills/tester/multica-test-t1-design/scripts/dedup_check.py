@@ -59,7 +59,7 @@ TEST_ISSUE_TYPES = {"Test", "测试用例", "测试", "Sub-test", "Subtask", "�
 # ============================================================
 
 def get_rest_path() -> str:
-    return "/rest/api/2" if ("JIRA_COOKIE" in os.environ or "JIRA_USERNAME" in os.environ) else "/rest/api/3"
+    return "/rest/api/2" if (os.environ.get("JIRA_COOKIE") or os.environ.get("JIRA_USERNAME")) else "/rest/api/3"
 
 
 def build_auth_headers() -> dict:
@@ -86,7 +86,7 @@ def build_auth_headers() -> dict:
         return headers
 
     print(
-        "请配置认证（优先 Windows 系统环境变量 JIRA_USERNAME/PASSWORD 或 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
+        "请配置认证（优先环境变量 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
         "  复制 config.local.env.example → config.local.env 并填写",
         file=sys.stderr,
     )
@@ -96,7 +96,7 @@ def build_auth_headers() -> dict:
 def parse_jira_url(url: str) -> tuple[str, str]:
     parsed = urlparse(url)
     base = f"{parsed.scheme}://{parsed.netloc}"
-    m = re.search(r'/browse/([A-Z]+-\d+)', parsed.path)
+    m = re.search(r'/browse/([A-Z][A-Z0-9_]+-\d+)', parsed.path)
     if not m:
         raise ValueError(f"无法解析 Jira URL: {url}")
     return base, m.group(1)
@@ -118,6 +118,28 @@ def jira_get(base: str, path: str, auth: dict) -> dict:
 # 拉取已有测试用例
 # ============================================================
 
+def extract_text_from_adf(value) -> str:
+    """将 Jira Cloud ADF dict 或纯文本统一提取为字符串"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(part for part in (extract_text_from_adf(v) for v in value) if part)
+    if isinstance(value, dict):
+        parts = []
+        if value.get("type") == "text" and isinstance(value.get("text"), str):
+            parts.append(value["text"])
+        for key in ("content", "items", "args"):
+            child = value.get(key)
+            if child is not None:
+                extracted = extract_text_from_adf(child)
+                if extracted:
+                    parts.append(extracted)
+        return " ".join(parts)
+    return str(value)
+
+
 def fetch_existing_test_cases(base_url: str, parent_key: str, auth: dict) -> list[dict]:
     """
     通过 JQL 查询该需求下所有子任务 / 关联 issue 中的测试用例。
@@ -135,9 +157,9 @@ def fetch_existing_test_cases(base_url: str, parent_key: str, auth: dict) -> lis
         fields = issue.get("fields", {})
         existing[key] = {
             "key": key,
-            "summary": fields.get("summary", ""),
-            "description": fields.get("description", "") or "",
-            "issue_type": fields.get("issuetype", {}).get("name", ""),
+            "summary": fields.get("summary", "") or "",
+            "description": extract_text_from_adf(fields.get("description")),
+            "issue_type": (fields.get("issuetype") or {}).get("name", ""),
             "source": "subtask",
         }
 
@@ -154,9 +176,9 @@ def fetch_existing_test_cases(base_url: str, parent_key: str, auth: dict) -> lis
             fields = issue.get("fields", {})
             existing[key] = {
                 "key": key,
-                "summary": fields.get("summary", ""),
-                "description": fields.get("description", "") or "",
-                "issue_type": fields.get("issuetype", {}).get("name", ""),
+                "summary": fields.get("summary", "") or "",
+                "description": extract_text_from_adf(fields.get("description")),
+                "issue_type": (fields.get("issuetype") or {}).get("name", ""),
                 "source": "link",
             }
 
@@ -169,7 +191,7 @@ def fetch_existing_test_cases(base_url: str, parent_key: str, auth: dict) -> lis
 
 def normalize(text: str) -> str:
     """标准化文本用于比较"""
-    text = re.sub(r'[^\w一-鿿]', '', text)  # 只保留中文、字母、数字
+    text = re.sub(r'[^\w\u4e00-\u9fff]', '', extract_text_from_adf(text))  # 只保留中文、字母、数字
     return text.lower().strip()
 
 
@@ -183,9 +205,18 @@ def title_similarity(t1: str, t2: str) -> float:
 
 def keyword_overlap(t1: str, t2: str) -> float:
     """关键词交集占比 — 捕捉功能关键词相同但措辞不同的情况"""
-    # 分词: 按非字母数字中文拆分
-    def tokenize(s):
-        return set(re.findall(r'[\w一-鿿]+', normalize(s)))
+    def tokenize(s: str) -> set[str]:
+        tokens: set[str] = set()
+        for seg in re.findall(r'[a-z0-9]+|[\u4e00-\u9fff]+', extract_text_from_adf(s).lower()):
+            if re.match(r'^[a-z0-9]+$', seg):
+                tokens.add(seg)
+            elif len(seg) == 1:
+                tokens.add(seg)
+            else:
+                for i in range(len(seg) - 1):
+                    tokens.add(seg[i : i + 2])
+        return tokens
+
     tok1, tok2 = tokenize(t1), tokenize(t2)
     if not tok1 or not tok2:
         return 0.0
@@ -198,14 +229,14 @@ def compute_similarity(proposed: dict, existing: dict) -> float:
     综合计算两个用例的相似度。
     考虑: 标题 + 步骤/描述
     """
-    p_title = proposed.get("title", "")
-    p_steps = " ".join(proposed.get("steps", []))
+    p_title = str(proposed.get("title", "") or "")
+    p_steps = " ".join(str(s) for s in (proposed.get("steps") or []))
     p_text = p_title + " " + p_steps
     if proposed.get("expected_results"):
-        p_text += " " + " ".join(proposed["expected_results"])
+        p_text += " " + " ".join(str(r) for r in proposed["expected_results"])
 
-    e_summary = existing.get("summary", "")
-    e_desc = existing.get("description", "")
+    e_summary = extract_text_from_adf(existing.get("summary"))
+    e_desc = extract_text_from_adf(existing.get("description"))
 
     # 标题相似度权重 0.6
     title_sim = title_similarity(p_title, e_summary)
@@ -297,7 +328,7 @@ def main():
     password = os.environ.get("JIRA_PASSWORD")
     if not cookie and not (email and api_token) and not (username and password):
         print(
-            "请配置认证（优先 Windows 系统环境变量 JIRA_USERNAME/PASSWORD 或 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
+            "请配置认证（优先环境变量 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
             "  复制 config.local.env.example → config.local.env 并填写",
             file=sys.stderr,
         )
@@ -310,12 +341,23 @@ def main():
     with open(args.input, "r", encoding="utf-8") as f:
         proposed = json.load(f)
 
-    # 如果输入是 dict 且包含 key "test_cases" 或 "functional"/"api"
+    # 如果输入是 dict 且包含 key "test_cases" / "functional" / "api" / "cases"
     if isinstance(proposed, dict):
+        extracted = None
         for key in ("test_cases", "functional", "api", "cases"):
             if key in proposed and isinstance(proposed[key], list):
-                proposed = proposed[key]
+                extracted = proposed[key]
                 break
+        if extracted is None:
+            print(
+                f"ERROR: 输入 JSON 为对象但未包含有效的用例数组字段 (test_cases/functional/api/cases): {args.input}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        proposed = extracted
+    if not isinstance(proposed, list) or not all(isinstance(tc, dict) for tc in proposed):
+        print(f"ERROR: 输入用例列表格式无效（期望 list[dict]）: {args.input}", file=sys.stderr)
+        sys.exit(1)
 
     print(f"\n待检查用例数: {len(proposed)}", file=sys.stderr)
 
@@ -336,7 +378,7 @@ def main():
     # 报告
     s = result["summary"]
     print(f"\n{'='*50}", file=sys.stderr)
-    print(f"去重报告:", file=sys.stderr)
+    print("去重报告:", file=sys.stderr)
     print(f"  总计: {s['total_proposed']} 个", file=sys.stderr)
     print(f"  新增: {s['new']} 个", file=sys.stderr)
     print(f"  跳过: {s['skipped']} 个 (相似度 ≥ {SIMILARITY_HIGH:.0%})", file=sys.stderr)

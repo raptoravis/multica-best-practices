@@ -5,7 +5,6 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 from test_bridge import FakeCLI, bridge, TEAM, PRIVATE, MEMBER, SOURCE, AGENT, SQUAD, MIRROR, issue
 
@@ -33,7 +32,7 @@ class SingleCLI(FakeCLI):
     def __init__(self):
         super().__init__()
         self.now = '2026-12-06T10:00:00Z'
-        self.profile.update(id=MEMBER, username='raptoravis', name='Display name')
+        self.profile.update(id=MEMBER, username='alice', name='Display name')
         self.records[TEAM][0].update(
             created_at='2026-12-06T09:00:00Z',
             creator_type='member',
@@ -69,6 +68,7 @@ class SingleCLI(FakeCLI):
             dict(id=FIX_SQUAD, name='BugfixSquad', workspace_id=PRIVATE, leader_id=FIX_LEADER),
         ]
         self.issue_comments = {}
+        self.idempotent_comments = {}
         self.uncertain_create = False
         self.create_count = 0
         self.lose_next = False
@@ -149,9 +149,10 @@ class SingleCLI(FakeCLI):
             return copy.deepcopy(task)
         if args[:2] == ['issue', 'create']:
             self.create_count += 1
-            new = issue(MIRROR, PRIVATE, assignee_id=None, assignee_type=None,
+            mirror_id = MIRROR if not any(x['id'] == MIRROR for x in self.records[PRIVATE]) else self.next_id()
+            new = issue(mirror_id, PRIVATE, assignee_id=None, assignee_type=None,
                         title=args[args.index('--title') + 1], description=body, labels=[],
-                        identifier='PRIVATE-1', created_at='2026-12-06T09:10:00Z', metadata={})
+                        identifier='PRIVATE-%d' % self.create_count, created_at='2026-12-06T09:10:00Z', metadata={})
             self.records[PRIVATE].append(new)
             if self.uncertain_create:
                 self.uncertain_create = False
@@ -161,13 +162,15 @@ class SingleCLI(FakeCLI):
             return copy.deepcopy(self.issue_comments.get(args[3], []))
         if args[:3] == ['issue', 'comment', 'add']:
             key = args[args.index('--idempotency-key') + 1]
+            self.keys.setdefault(key, body)
+            if key in self.idempotent_comments:
+                row = copy.deepcopy(self.idempotent_comments[key])
+            else:
+                row = self.add_comment(args[3], body, author_id=MEMBER, author_type='member', created_at=self.now)
+                self.idempotent_comments[key] = copy.deepcopy(row)
             if self.lose_next:
                 self.lose_next = False
-                self.keys.setdefault(key, body)
                 raise bridge.BridgeError('Comment response lost')
-            self.keys.setdefault(key, body)
-            author = MEMBER if workspace == PRIVATE else (self.config.get('intake_agent_id') if hasattr(self, 'config') else MEMBER)
-            row = self.add_comment(args[3], body, author_id=MEMBER, author_type='member', created_at=self.now)
             return row
         if args[:2] == ['issue', 'status']:
             row = next(x for x in self.records[workspace] if x['id'] == args[2])
@@ -603,7 +606,6 @@ class SingleTaskTests(unittest.TestCase):
         self.cycle()
         self.intake_dispatch('development')
         self.cycle()
-        task = self.cli.records[PRIVATE][0]
         self.cli.documents[next(iter(self.cli.documents))]['content'] += '\nTampered'
         with self.assertRaisesRegex(bridge.BridgeError, 'preflight'):
             self.cycle()
@@ -648,7 +650,7 @@ class SingleTaskTests(unittest.TestCase):
         self.assertTrue(entry['outbound'][private['id']]['returned_id'])
 
     def test_probe_detects_same_id_comment_edits_and_deletions(self):
-        row = self.cli.add('Unrelated private note', PRODUCER)
+        self.cli.add('Unrelated private note', PRODUCER)
         worker = self.stable_worker()
         for change in ('edit', 'delete'):
             with self.subTest(change=change):
@@ -975,9 +977,9 @@ class SingleTaskTests(unittest.TestCase):
                 self.cli.add('BRIDGE_UPDATE: question\nSee mention://issue/' + MIRROR,
                              stamp='2026-12-06T10:00:02Z')
                 self.cycle()
-                g0_question = self.cli.add('BRIDGE_UPDATE: blocked\n请回复选项编号：\n'
-                                           '1. 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护\n'
-                                           '2. 暂停，等待日志', stamp='2026-12-06T10:00:10Z')
+                self.cli.add('BRIDGE_UPDATE: blocked\n请回复选项编号：\n'
+                             '1. 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护\n'
+                             '2. 暂停，等待日志', stamp='2026-12-06T10:00:10Z')
                 self.cycle()
                 g0 = self.cli.add('1 在最新 dev 上补充回归覆盖并修复离开房间取消预占保护', MEMBER,
                                   MIRROR if private else SOURCE, '2026-12-06T10:00:20Z', human=True)
@@ -1208,6 +1210,330 @@ class SingleTaskTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(bridge.BridgeError):
                 self.cycle()
             self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
+
+    def test_lost_final_response_persisted_on_server_is_reconciled_before_feedback_without_echo(self):
+        for auto_g4 in (False, True):
+            with self.subTest(auto_g4=auto_g4):
+                self.setUp()
+                if auto_g4:
+                    self.cli.records[TEAM][0]['description'] = 'Plain requirement'
+                    self.cycle()
+                    self.intake_dispatch('development')
+                    self.cycle()
+                    task = self.cli.records[PRIVATE][0]
+                    producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+                    verified = self.cli.add('BRIDGE_VERIFIED: PASS\nAll ACs objectively verified.', stamp='2026-12-06T10:02:00Z')
+                    task['metadata']['bridge_delivery'] = json.dumps(dict(
+                        mode='internal', g0_ref=SOURCE, producer_ref=producer['id'], verified_ref=verified['id']))
+                    self.cli.add('BRIDGE_RESULT: Auto-G4 verified delivery.', stamp='2026-12-06T10:03:00Z')
+                    task['status'] = 'done'
+                    self.cli.now = '2026-12-06T10:04:00Z'
+                else:
+                    self.ready()
+                self.cli.lose_next = True
+                with self.assertRaisesRegex(bridge.BridgeError, 'response lost'):
+                    self.cycle()
+                # Comment exists on source server even though response was lost.
+                finals_on_source = [x for x in self.cli.issue_comments.get(SOURCE, [])
+                                    if x['content'].startswith('Bridge completion summary')]
+                self.assertEqual(len(finals_on_source), 1)
+                final_id = finals_on_source[0]['id']
+                state_after_loss = self.make().state['mappings'][SOURCE]
+                self.assertEqual(state_after_loss['phase'], 'result_pending')
+                self.assertNotIn('returned_id', state_after_loss['final'])
+                # Read-only echo recognition must allow gated idempotent recovery.
+                self.cycle()
+                state_after_retry = self.make().state['mappings'][SOURCE]
+                self.assertEqual(state_after_retry['phase'], 'synced')
+                self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+                self.assertEqual(state_after_retry['final']['returned_id'], final_id)
+                self.assertNotIn(final_id, state_after_retry['inbound'])
+                self.assertNotIn('completion_repair', state_after_retry)
+                self.assertEqual(sum(x['content'].startswith('Bridge completion summary')
+                                     for x in self.cli.issue_comments[SOURCE]), 1)
+
+    def test_pending_final_rechecks_acceptance_before_replay(self):
+        for posted in (False, True):
+            for auto_g4 in (False, True):
+                with self.subTest(posted=posted, auto_g4=auto_g4):
+                    self.setUp()
+                    task, receipt = self.ready()
+                    if auto_g4:
+                        receipt.pop('g4_ref')
+                        receipt.pop('ready_ref')
+                        task['metadata']['bridge_delivery'] = json.dumps(receipt)
+                    original = self.cli.public_comment
+
+                    def fail_final(*args):
+                        if posted:
+                            original(*args)
+                        raise bridge.BridgeError('Final send outcome uncertain')
+
+                    with patch.object(self.cli, 'public_comment', side_effect=fail_final):
+                        with self.assertRaisesRegex(bridge.BridgeError, 'Final send outcome uncertain'):
+                            self.cycle()
+                    self.cli.add('验收撤回，仍需修复', MEMBER, SOURCE,
+                                 '2026-12-06T10:09:00Z', human=True)
+                    self.cli.now = '2026-12-06T10:10:00Z'
+                    with patch.object(self.cli, 'public_comment', wraps=original) as send:
+                        with self.assertRaisesRegex(bridge.BridgeError, 'newer member reply|fresh final result'):
+                            self.cycle()
+                    self.assertFalse(any(args[0][2].startswith('Bridge completion summary')
+                                         for args in send.call_args_list))
+                    finals = [x for x in self.cli.issue_comments.get(SOURCE, [])
+                              if x['content'].startswith('Bridge completion summary')]
+                    self.assertEqual(len(finals), int(posted))
+                    entry = self.make().state['mappings'][SOURCE]
+                    self.assertNotIn('returned_id', entry['final'])
+                    self.assertTrue(all(x['id'] not in entry['inbound'] for x in finals))
+                    self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
+
+    def test_pending_unsent_final_waits_for_done_and_retries_original_key(self):
+        task, _ = self.ready()
+        with patch.object(self.cli, 'public_comment', side_effect=bridge.BridgeError('Send failed')):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Send failed'):
+                self.cycle()
+        pending = self.make().state['mappings'][SOURCE]['final'].copy()
+        task['status'] = 'in_progress'
+        with patch.object(self.cli, 'public_comment', wraps=self.cli.public_comment) as send:
+            self.cycle()
+        self.assertFalse(send.called)
+        self.assertEqual(self.make().state['mappings'][SOURCE]['final'], pending)
+        task['status'] = 'done'
+        self.cycle()
+        entry = self.make().state['mappings'][SOURCE]
+        self.assertEqual(entry['phase'], 'synced')
+        self.assertEqual(entry['final']['body'], pending['body'])
+        self.assertEqual(entry['final']['origin_id'], pending['origin_id'])
+        expected_key = self.make().key(SOURCE, entry, 'final', pending['origin_id'])
+        self.assertEqual(self.cli.public_calls[-1][3], expected_key)
+        self.assertEqual(sum(x['content'].startswith('Bridge completion summary')
+                             for x in self.cli.issue_comments[SOURCE]), 1)
+
+    def test_superseded_lost_final_response_is_not_echoed(self):
+        self.ready()
+        self.cli.lose_next = True
+        with self.assertRaisesRegex(bridge.BridgeError, 'response lost'):
+            self.cycle()
+        old_final = next(x for x in self.cli.issue_comments[SOURCE]
+                         if x['content'].startswith('Bridge completion summary'))
+        self.cli.add('BRIDGE_RESULT: Revised verified summary.', stamp='2026-12-06T10:09:00Z')
+        self.cli.now = '2026-12-06T10:10:00Z'
+        self.cycle()
+        entry = self.make().state['mappings'][SOURCE]
+        self.assertEqual(entry['phase'], 'synced')
+        self.assertIn(old_final['id'], entry['echoed_finals'])
+        self.assertNotIn(old_final['id'], entry['inbound'])
+        self.assertNotEqual(entry['final']['returned_id'], old_final['id'])
+
+    def test_superseded_final_result_preserves_prior_returned_id_without_echo(self):
+        self.ready()
+        original = self.cli.call
+        failed = []
+
+        def fail_done(workspace, args, body=None, raw=False):
+            if workspace == TEAM and args[:2] == ['issue', 'status'] and args[3] == 'done' and not failed:
+                failed.append(True)
+                raise bridge.BridgeError('Source status write failed')
+            return original(workspace, args, body, raw)
+
+        with patch.object(self.cli, 'call', side_effect=fail_done):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Source status write failed'):
+                self.cycle()
+        entry = self.make().state['mappings'][SOURCE]
+        self.assertEqual(entry['phase'], 'commented')
+        first_final_id = entry['final']['returned_id']
+        # Leader posts a newer BRIDGE_RESULT: superseding the first final comment.
+        self.cli.add('BRIDGE_RESULT: Revised final summary after status retry.', stamp='2026-12-06T10:09:00Z')
+        self.cli.now = '2026-12-06T10:10:00Z'
+        self.cycle()
+        after = self.make().state['mappings'][SOURCE]
+        self.assertEqual(after['phase'], 'synced')
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        self.assertIn(first_final_id, after.get('echoed_finals', []))
+        self.assertNotIn(first_final_id, after['inbound'])
+        self.assertFalse(any('Bridge completion summary' in x['content']
+                             for x in self.cli.issue_comments[MIRROR]))
+
+    def test_private_mirror_note_and_transported_comments_cannot_satisfy_g0_or_g4(self):
+        self.cycle()
+        self.intake_dispatch('development')
+        self.cycle()
+        task = self.cli.records[PRIVATE][0]
+        g0_note = self.cli.add('/note\n确认范围，同意实施', MEMBER, MIRROR, '2026-12-06T10:00:30Z', human=True)
+        producer = self.cli.add('Actual execution evidence', PRODUCER, stamp='2026-12-06T10:01:00Z')
+        verified = self.cli.add('BRIDGE_VERIFIED: PASS\nIndependently repeated checks.', stamp='2026-12-06T10:02:00Z')
+        ready = self.cli.add('BRIDGE_UPDATE: question\n请回复编号：\n1. 验收通过\n2. 暂不验收', stamp='2026-12-06T10:03:00Z')
+        self.cli.now = '2026-12-06T10:04:00Z'
+        self.cycle()
+        g4_note = self.cli.add('/note\n验收通过', MEMBER, MIRROR, '2026-12-06T10:05:00Z', human=True)
+        g4_choice_note = self.cli.add('/note\n1', MEMBER, MIRROR, '2026-12-06T10:05:30Z', human=True)
+        self.cli.add('BRIDGE_RESULT: Delivered.', stamp='2026-12-06T10:07:00Z')
+        task['status'] = 'done'
+        # Private /note cannot satisfy G0.
+        task['metadata']['bridge_delivery'] = json.dumps(dict(
+            mode='internal', g0_ref=g0_note['id'], producer_ref=producer['id'], verified_ref=verified['id']))
+        with self.assertRaisesRegex(bridge.BridgeError, 'G0'):
+            self.cycle()
+        # Private /note cannot satisfy direct G4 or option-choice G4.
+        for bad_g4 in (g4_note['id'], g4_choice_note['id']):
+            task['metadata']['bridge_delivery'] = json.dumps(dict(
+                mode='internal', g0_ref=SOURCE, producer_ref=producer['id'],
+                verified_ref=verified['id'], ready_ref=ready['id'], g4_ref=bad_g4))
+            with self.subTest(bad_g4=bad_g4), self.assertRaisesRegex(bridge.BridgeError, 'G4'):
+                self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
+
+    def test_selected_approval_rejects_negated_short_replies_and_accepted_rejects_english_conditionals(self):
+        from single_task import accepted, selected_approval
+        en_q = 'Please choose:\n1. Acceptance approved, no further changes\n2. Wait for fixes'
+        zh_q = '请回复选项编号：\n1. 验收通过，由我自行合入 — 不自动合入\n2. 暂不验收'
+        self.assertFalse(selected_approval('1 no', en_q, 'g4'))
+        self.assertFalse(selected_approval('1 不', zh_q, 'g4'))
+        self.assertFalse(selected_approval('1 Acceptance approved, no', en_q, 'g4'))
+        self.assertFalse(selected_approval('1 验收通过，由我自行合入 — 不', zh_q, 'g4'))
+        self.assertTrue(selected_approval('1 Acceptance approved, no further changes', en_q, 'g4'))
+        self.assertTrue(selected_approval('1 验收通过，由我自行合入 — 不自动合入', zh_q, 'g4'))
+        self.assertTrue(selected_approval('1 验收通过，由我自行合入', zh_q, 'g4'))
+        self.assertFalse(accepted(None))
+        self.assertFalse(accepted(123))
+        for bad in (
+            'Acceptance approved, but fix X first',
+            'Acceptance approved, however check Y',
+            'Acceptance approved unless tests fail',
+            'Acceptance approved, still need docs',
+            'Acceptance approved, still needs review',
+            'Not approved',
+            'Not accepted',
+        ):
+            self.assertFalse(accepted(bad), bad)
+        self.assertTrue(accepted('Acceptance approved'))
+
+    def test_single_failing_task_does_not_starve_subsequent_tasks_or_clear_their_probes(self):
+        source2 = str(bridge.uuid.UUID(int=202))
+        self.cli.records[TEAM].append(issue(
+            source2, TEAM, title='第二个任务', identifier='TASK-2',
+            created_at='2026-12-06T09:05:00Z', creator_type='member', creator_id=MEMBER,
+            description='Second independent task',
+        ))
+        worker = self.make()
+        with patch('task_preflight.collect', side_effect=lambda c, s, cli: dict(
+                source_id=s['id'], workspace_id=PRIVATE, config_identity=bridge.identity(self.config),
+                execution_ready=False, host_configuration_modified=False, actual_task='UNOBSERVED',
+                evidence_id=__import__('single_task').digest(dict(
+                    source_id=s['id'], workspace_id=PRIVATE, config_identity=bridge.identity(self.config),
+                    execution_ready=False, host_configuration_modified=False, actual_task='UNOBSERVED')))):
+            worker.cycle()
+            for task in self.cli.records[PRIVATE]:
+                task.setdefault('metadata', {})['bridge_route'] = 'development'
+                task['assignee_type'] = 'squad'
+                task['assignee_id'] = self.config['routes']['development']['squad_id']
+            worker.cycle()
+            worker.cycle()  # Establish probes for both SOURCE and source2.
+            self.assertIn(SOURCE, worker._change_probe)
+            self.assertIn(source2, worker._change_probe)
+            # Break task 1 via scope edit while adding a legitimate member reply to task 2.
+            self.cli.records[TEAM][0]['description'] += '\nScope drift on task 1'
+            reply2 = self.cli.add('Please continue task 2.', MEMBER, source2, '2026-12-06T10:05:00Z', human=True)
+            with self.assertRaisesRegex(bridge.BridgeError, 'scope changed'):
+                worker.cycle()
+            # Task 2 was still processed and its probe preserved; only task 1's probe was cleared.
+            self.assertNotIn(SOURCE, worker._change_probe)
+            self.assertIn(source2, worker._change_probe)
+            self.assertTrue(worker.state['mappings'][source2]['inbound'][reply2['id']]['returned_id'])
+
+    def test_unsafe_bridge_result_sends_completion_repair_once(self):
+        task, _ = self.ready()
+        result = next(x for x in self.cli.issue_comments[MIRROR] if x['content'].startswith('BRIDGE_RESULT:'))
+        result['content'] = 'BRIDGE_RESULT: Leaked mention://issue/' + MIRROR
+        for _ in range(2):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Unsafe final result'):
+                self.cycle()
+        self.assertEqual(sum(x['content'].startswith('Bridge completion repair')
+                             for x in self.cli.issue_comments[MIRROR]), 1)
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'in_progress')
+
+    def test_unrecorded_completion_repair_reconciles_and_does_not_block_valid_g4(self):
+        task, receipt = self.ready()
+        # Remove BRIDGE_RESULT: first so bridge sends completion_repair, and lose its response.
+        self.cli.issue_comments[MIRROR] = [x for x in self.cli.issue_comments[MIRROR]
+                                           if not x['content'].startswith('BRIDGE_RESULT:')]
+        self.cli.now = '2026-12-06T10:07:30Z'
+        self.cli.lose_next = True
+        with self.assertRaisesRegex(bridge.BridgeError, 'response lost'):
+            self.cycle()
+        self.assertNotIn('returned_id', self.make().state['mappings'][SOURCE]['completion_repair'])
+        # Leader repairs and posts fresh BRIDGE_RESULT: AFTER the lost repair comment.
+        self.cli.add('BRIDGE_RESULT: Repaired and verified delivery.', stamp='2026-12-06T10:08:00Z')
+        self.cli.now = '2026-12-06T10:09:00Z'
+        self.cycle()
+        self.assertEqual(self.cli.records[TEAM][0]['status'], 'done')
+        self.assertEqual(self.make().state['mappings'][SOURCE]['phase'], 'synced')
+        self.assertTrue(self.make().state['mappings'][SOURCE]['completion_repair'].get('returned_id'))
+
+    def test_safe_uses_word_boundaries_for_alphanumeric_names(self):
+        worker = self.make()
+        worker.names = ['ai', 'dev', 'Leader', '私人空间']
+        task = {'id': MIRROR, 'identifier': 'PRIVATE-1'}
+        self.assertTrue(worker.safe('Completed main detail in development leadership review.', task))
+        for unsafe in (
+            'See ai workspace for notes',
+            'https://app.example/ai/issues',
+            'Checked dev branch',
+            'Leader approved this change',
+            '已在私人空间完成验证',
+        ):
+            self.assertFalse(worker.safe(unsafe, task), unsafe)
+
+    def test_validation_reads_cancels_queued_futures_on_error(self):
+        import single_task
+        gate = threading.Event()
+        lock = threading.Lock()
+        started = []
+
+        def call(workspace, args, body=None, raw=False):
+            with lock:
+                started.append(args[0])
+            if args[0] == 'req-0':
+                raise bridge.BridgeError('Early validation timeout')
+            gate.wait(timeout=0.3)
+            return {}
+
+        fake = type('SlowCLI', (), {'call': staticmethod(call)})()
+        requests = [(TEAM, [f'req-{i}']) for i in range(12)]
+        with self.assertRaisesRegex(bridge.BridgeError, 'Early validation timeout'):
+            single_task.ValidationReads(fake, requests)
+        gate.set()
+        self.assertLess(len(started), 12)
+
+    def test_malformed_journal_and_cli_shapes_raise_bridge_error(self):
+        self.cycle()
+        base = bridge.read_json(self.runtime / 'state.json')
+        for mutate in (
+            lambda s: s['mappings'][SOURCE].update(receipt='bad'),
+            lambda s: s['mappings'][SOURCE].update(final={'body': 'ok'}),
+            lambda s: s['mappings'][SOURCE].update(completion_repair={'body': ''}),
+            lambda s: s['mappings'][SOURCE].update(echoed_finals=['not-a-uuid']),
+            lambda s: s['mappings'][SOURCE]['inbound'].update({PRODUCER: {'body': 'hi', 'returned_id': PRODUCER}}),
+        ):
+            corrupt = copy.deepcopy(base)
+            mutate(corrupt)
+            with self.assertRaises(bridge.BridgeError):
+                bridge.Bridge(self.config, self.runtime, self.cli, state=corrupt)
+        # Malformed CLI shapes during validate() raise BridgeError, never AttributeError/TypeError.
+        original = self.cli.call
+        for target_cmd, bad_value in (
+            (['workspace', 'get'], []),
+            (['user', 'profile', 'get'], []),
+            (['squad', 'member', 'list'], 'bad'),
+        ):
+            def bad_call(workspace, args, body=None, raw=False, _cmd=target_cmd, _val=bad_value):
+                if args[:len(_cmd)] == _cmd:
+                    return _val
+                return original(workspace, args, body, raw)
+            with self.subTest(cmd=target_cmd), patch.object(self.cli, 'call', side_effect=bad_call):
+                with self.assertRaises(bridge.BridgeError):
+                    self.make().validate()
 
 
 if __name__ == '__main__':

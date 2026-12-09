@@ -5,6 +5,7 @@ metadata:
   credentials:
     priority:
       - ATLASSIAN_USER / ATLASSIAN_PASS
+      - JIRA_USERNAME / JIRA_PASSWORD
       - JENKINS_USER / JENKINS_PASSWORD
   runtime:
     python: ">=3.10"
@@ -101,6 +102,7 @@ python scripts/trigger_env.py --env sit --service <service> --branch release/<IS
 | 变量 | 说明 |
 | --- | --- |
 | `ATLASSIAN_USER` / `ATLASSIAN_PASS` | 域账号（**优先**） |
+| `JIRA_USERNAME` / `JIRA_PASSWORD` | 次优先域账号别名 |
 | `JENKINS_USER` / `JENKINS_PASSWORD` | skill `.env` 回退 |
 | `JENKINS_CURL_RESOLVE` | DNS 绕行 `host:port:ip`（见 `reference.md`） |
 

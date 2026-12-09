@@ -1137,7 +1137,7 @@ def inspect_context(root, text):
     if pending_context(related):
         optional.append('related_repos: declare linked repos when split; otherwise N/A with a reason')
     for branch in ('deploy branch', 'feature branch'):
-        cells = re.findall(r'^\|[ \t]*' + branch + r'[ \t]*\|([^|\r\n]*)\|', text, re.M)
+        cells = re.findall(r'^\|[ \t]*(?:\*\*' + branch + r'\*\*|' + branch + r')[ \t]*\|([^|\r\n]*)\|', text, re.M)
         value = context_value(cells[0].strip()) if len(cells) == 1 else ''
         if (pending_context(value)
                 or value.upper().startswith('N/A') or re.fullmatch(r'<[^>]+>', value)):
@@ -1224,9 +1224,7 @@ def platform_report(language, selected):
 
 
 def setup(args):
-    root = Path(args.repo).resolve(strict=True)
-    if not root.is_dir():
-        raise SetupError('Repo must be an existing directory.')
+    root = checked_repo(args.repo)
     target = safe_path(root, 'MULTICA.md')
     existing = read_text(root, 'MULTICA.md')
     fields, warnings = detect(root, args)

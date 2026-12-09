@@ -87,7 +87,16 @@ def collect_skill_dirs() -> list[Path]:
 def collect_files(skill_dir: Path) -> list[dict[str, str]]:
     files: list[dict[str, str]] = []
     for path in sorted(skill_dir.rglob("*")):
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != skill_dir.parent):
+        if path.is_symlink():
+            continue
+        parent = path.parent
+        symlinked_parent = False
+        while parent != skill_dir and parent != parent.parent:
+            if parent.is_symlink():
+                symlinked_parent = True
+                break
+            parent = parent.parent
+        if symlinked_parent:
             continue
         if not path.is_file():
             continue
@@ -132,15 +141,11 @@ def main() -> int:
     parser.add_argument("--only", action="append", help="Sync only these skill names (repeatable)")
     args = parser.parse_args()
 
-    try:
-        client = MulticaClient.from_env(args.url, require_auth=not args.dry_run, token=args.token)
-    except MulticaError as e:
-        print(str(e), file=sys.stderr)
-        return 1
-
+    client = None
     existing = {}
     if not args.dry_run:
         try:
+            client = MulticaClient.from_env(args.url, require_auth=True, token=args.token)
             existing = index_skills_by_name(client.list_skills(args.workspace))
         except MulticaError as e:
             print(str(e), file=sys.stderr)

@@ -506,14 +506,23 @@ def run(wizard):
             if not any(x.get('id') == bridge['intake_agent_id'] for x in receipts):
                 bridge_api = api.load_bridge_module(wizard.root)
                 import intake_agent
-                record = wizard.cli.call(intake_workspace, ['agent', 'get', bridge['intake_agent_id']])
-                intake_agent.validate(record, bridge, bridge_api)
-                expected = {intake_agent.instructions(lang, bridge, bridge_api) for lang in ('zh_CN', 'en_US')}
-                if record.get('instructions') not in expected:
-                    raise api.SetupError('Shared intake cleanup binding differs; no resource was archived.')
-                recovered.append(dict(receipt=str(uuid.uuid4()), api_url=url, workspace_id=intake_workspace,
-                    execution_workspace_id=workspace, kind='agent', id=record['id'], name=record['name'], status='created',
-                    legacy_fingerprint=fingerprint(wizard, 'agent', record)))
+                try:
+                    record = wizard.cli.call(intake_workspace, ['agent', 'get', bridge['intake_agent_id']])
+                except api.ChildError as error:
+                    if error.category == 'not-found':
+                        record = None
+                    else:
+                        raise
+                if record is not None and not (
+                        isinstance(record, dict) and record.get('id') == bridge['intake_agent_id']
+                        and record.get('workspace_id') == intake_workspace and record.get('archived_at')):
+                    intake_agent.validate(record, bridge, bridge_api)
+                    expected = {intake_agent.instructions(lang, bridge, bridge_api) for lang in ('zh_CN', 'en_US')}
+                    if record.get('instructions') not in expected:
+                        raise api.SetupError('Shared intake cleanup binding differs; no resource was archived.')
+                    recovered.append(dict(receipt=str(uuid.uuid4()), api_url=url, workspace_id=intake_workspace,
+                        execution_workspace_id=workspace, kind='agent', id=record['id'], name=record['name'], status='created',
+                        legacy_fingerprint=fingerprint(wizard, 'agent', record)))
         entries = sorted([x for x in receipts if x['status'] == 'created'] + recovered,
                          key=lambda x: KINDS.index(x['kind']))
         if recovered:

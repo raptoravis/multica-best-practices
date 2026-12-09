@@ -69,7 +69,8 @@ def configure(args, path, api):
                              and existing_record.get('runtime_id') == current['intake_runtime_id'])
                 check_config = dict(value, intake_runtime_id=current['intake_runtime_id']) if switching else value
                 record = intake_agent.validate(existing_record, check_config, api)
-                if record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1] != expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]:
+                legacy_expected = intake_agent.legacy_instructions(args.language, value, api)
+                if not intake_agent._binding_matches(record, expected, legacy_expected):
                     raise api.BridgeError('Existing intake Agent has another binding; explicit owner reconciliation required.')
             else:
                 if not intake_agent.is_owned_intake(existing_record, value):
@@ -108,21 +109,23 @@ def configure(args, path, api):
             print('Single-task configuration verified and reused; running bridge unchanged.')
             return
         raise api.BridgeError('Stop the bridge before updating managed configuration.')
-    with api.Lock(api.runtime_path(path) / 'process.lock'):
-        if path.exists() and api.config_load(path) != current:
-            raise api.BridgeError('Concurrent bridge configuration change.')
-        if current:
-            journal = api.Bridge(current, api.runtime_path(path), None)
-            if journal.state_path.exists() and journal.state != api.read_json(journal.state_path):
-                journal.save()
-        verified_agents = [private_intake.provision(cli, value, private_plan, api)]
-        if plan:
-            verified_agents.append(intake_agent.provision(cli, value, plan, api))
-        value = api.config_validate(value)
-        if current and api.identity(value) != api.identity(current):
-            raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
-        if not path.exists() or api.read_json(path) != value:
-            api.atomic_json(path, value)
+    runtime_dir = api.runtime_path(path)
+    with api.Lock(runtime_dir / 'start.lock'):
+        with api.Lock(runtime_dir / 'process.lock'):
+            if path.exists() and api.config_load(path) != current:
+                raise api.BridgeError('Concurrent bridge configuration change.')
+            if current:
+                journal = api.Bridge(current, runtime_dir, None)
+                if journal.state_path.exists() and journal.state != api.read_json(journal.state_path):
+                    journal.save()
+            verified_agents = [private_intake.provision(cli, value, private_plan, api)]
+            if plan:
+                verified_agents.append(intake_agent.provision(cli, value, plan, api))
+            value = api.config_validate(value)
+            if current and api.identity(value) != api.identity(current):
+                raise api.BridgeError('Fixed routing/intake identity requires fresh configuration; no implicit state rewrite.')
+            if not path.exists() or api.read_json(path) != value:
+                api.atomic_json(path, value)
     for agent in verified_agents:
         model, effort = model_settings(agent)
         print(f"[VERIFIED] model {agent['name']}: {model or '(runtime default)'}"

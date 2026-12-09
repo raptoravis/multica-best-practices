@@ -22,8 +22,9 @@ Not every task needs 4 Workers. A common growth path:
 2 Agents  → Frontend/BackendDev + Reviewer (implementation + independent business review)
 3 Agents  → Leader + Frontend/BackendDev + Reviewer (someone gates + reviews)
 4 Agents  → Leader + Architect + Frontend/BackendDev + Reviewer (adds a design stage)
-5 Agents  → full Starter (+ Tester)
-6+ Agents → frontend and backend in the same squad (FrontendDev + BackendDev in parallel)
+5 Agents  → Bug Fix Starter (Leader + FrontendDev + BackendDev + Tester + Reviewer)
+9 Agents  → full software-development Starter capability pool (+ ProductManager / Architect / Designer / DevOps, enabled on demand)
+15 Agents → software-development-reviewed Starter (dedicated Reviewer per regular producing role)
 ```
 
 For every Agent you add, ask: **is the new independent judgment point worth the extra context overhead?**
@@ -72,9 +73,9 @@ When rolling out from zero to a team:
 
 ## FAQ
 
-**Q: The Starter has no PM / QA. Is that enough? What about frontend / backend?**
+**Q: The Starter has 9 roles — does every requirement have to run through all of them? How are frontend / backend split?**
 
-A: Six roles are enough for ordinary features. The PM role is covered by the Issue template (background / goal / non-goals); the QA role is covered by multica-verification skill gatekeeping + Tester + CI. Frontend / backend are already split into FrontendDev / BackendDev (frontend works with UI design; backend doesn't touch UI), and **routing follows the Issue's "affected ends" scope, so any role can be missing** — no design / no frontend / no backend are all permutations of the same Squad instructions.
+A: No. The 9 roles in the `software-development` Starter (Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer) form a **capability pool**, not a mandatory assembly line. Skip ProductManager when scope and ACs are already clear, skip Designer when there is no UI change, and skip DevOps when deployment paths are unchanged; QA is covered by `multica-verification` gatekeeping + Tester + CI. Frontend and backend are split into FrontendDev / BackendDev (frontend works with UI design; backend doesn't touch UI), and **routing follows the Issue's "affected ends" scope so optional roles are skipped when not needed** — ordinary tasks typically converge with just the Leader and the necessary implementers.
 
 **Q: Can I use my own Squad flow?**
 
@@ -86,5 +87,5 @@ A: The smallest combination for research tasks is "Researcher → Leader gates (
 
 ## References
 
-- Multica official docs and community practice links: see the "Resources" section at the bottom of [`README.md`](../../README.md)
+- Multica official docs and community practice links: see the "Resources" section at the bottom of [`README.en.md`](../../README.en.md)
 - Gate implementation: CI hard-gate templates ship inside the `multica-artifact-cicd-sync` skill ([`templates/en_US/skills/devops/multica-artifact-cicd-sync/`](../../templates/en_US/skills/devops/multica-artifact-cicd-sync/))

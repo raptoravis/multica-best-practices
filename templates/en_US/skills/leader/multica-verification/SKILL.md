@@ -1,6 +1,6 @@
 ---
 name: multica-verification
-description: Gatekeeping function: objectively check whether an artifact satisfies the acceptance criteria. Triggered by the Leader to rerun at gate points (G1/G2/G3); members can also use it for self-check. Used for design review / implementation acceptance / test-report review.
+description: "Gatekeeping function: objectively check whether an artifact satisfies the acceptance criteria. Triggered by the Leader to rerun at gate points (G1/G2/G3); members can also use it for self-check. Used for design review / implementation acceptance / test-report review."
 ---
 
 # Verification (gatekeeping)
@@ -25,8 +25,8 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 2. Map every AC to actual tests, commands or other verifiable evidence.
 3. Independently read trustworthy CI or non-producer Tester execution records. Verify revision, check scope, environment, result and log provenance; reuse only checks covering this change, never author-pasted self-report.
 4. Without trustworthy independent evidence, with author-only self-tests, contradictions or coverage gaps, the Leader independently reruns relevant commands. Do not repeat already-covered checks.
-5. Changes invalidate only affected evidence, which must be rechecked; retain unaffected evidence with revision associations and reasons. Scope changes require human G0 reconfirmation.
-6. Return per-AC PASS / FAIL / BLOCKED, diff scope, key output and full-log references, without repeating full logs or editing the author's work. Independent PASS still requires human G4.
+5. Changes invalidate only affected evidence, which must be rechecked; retain unaffected evidence with revision associations and reasons. Scope changes return to G0 (default-approved; escalate to human G0 only for real high risk, scope conflicts or missing essential input).
+6. Return per-AC PASS / FAIL / BLOCKED, diff scope, key output and full-log references, without repeating full logs or editing the author's work. After independent verification PASS, auto-pass G4 when all ACs are objectively confirmed with no real high risk; escalate to human G4 only for real high risk or acceptance uncertainty.
 
 ## Result
 

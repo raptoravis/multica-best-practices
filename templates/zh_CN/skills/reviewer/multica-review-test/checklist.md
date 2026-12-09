@@ -4,16 +4,17 @@
 
 ## 0. 材料源（有其一即可）
 
+- [ ] Confluence 全文 `t1-cases.md`，或
 - [ ] 功能用例 JSON（`jira_key` + `functional`），或
-- [ ] XMind：`test_cases_{JIRA_KEY}.xmind`（含 Issue 附件），或
+- [ ] XMind：`test_cases_{JIRA_KEY}.xmind`（仅阶段 C 人工口令后或含 Issue 附件时），或
 - [ ] 已导入 JIRA/测试管理平台 用例集（步骤 + 预期）
 - [ ] 需求依据：Jira Key/链接或已采集 AC
 - [ ] 用例源与需求依据**都缺** → 结论 Block
 
 ## 1. 交付物与闸门
 
-- [ ] 存在功能用例 JSON（含 `jira_key`、`functional`）
-- [ ] 存在 `test_cases_{JIRA_KEY}.xmind`，Key 与 JSON 一致
+- [ ] 阶段 A：存在 Confluence 全文 `t1-cases.md` 或功能用例 JSON（含 `jira_key`、`functional`）；阶段 A 不要求 XMind
+- [ ] 阶段 C（人工口令后）：如审 XMind，存在 `test_cases_{JIRA_KEY}.xmind` 且 Key 与 JSON 一致
 - [ ] 覆盖报告或等价说明存在（可弱约束；缺失标 Minor，除非用户要求强制）
 - [ ] 产物声明为待审；未在 review 流程中导入 Jira
 - [ ] 接口用例若有：仅本地；未进入 XMind 功能树
@@ -44,7 +45,7 @@
 ## 5. 需求对齐（以当前 Jira 为准）
 
 - [ ] 每条 AC / 关键规则表行有对应用例或有合理解释的 uncovered
-- [ ] 无把 138/Confluence 历史**规则**写入 expected 当验收
+- [ ] 无把知识库/Confluence 历史**规则**写入 expected 当验收
 - [ ] 知识库中的**入口/权限/文案别名**在相关用例步骤中有体现（当前需求范围内）
 - [ ] 无当前需求未写的字段/分支/状态被写成测试点
 - [ ] 冲突时以当前 AC 为准，报告中可记录差异
@@ -79,13 +80,13 @@ P2/P3 抽样须覆盖不同 module 与不同 coverage_dimension；发现 Major �
 用户授权修订后：
 
 - [ ] 只改问题项，不顺手大扩范围
-- [ ] 重生 `test_cases_{KEY}.xmind`（不删其他需求 XMind）
+- [ ] 同步更新 Confluence `t1-cases.md`（阶段 A 不生成 XMind；仅阶段 C 口令后再重生 `test_cases_{KEY}.xmind` 且不删其他需求 XMind）
 - [ ] 再跑 review；仍不导入
 
 ## 10. 结论与导入边界
 
 - [ ] 结论唯一：**Block** | **Revise** | **Pass**（与 SKILL 输出模板一致）
 - [ ] **Pass ≠ 导入授权** — 文末仅提示人工确认后对 Tester 下达「审核通过，导入 JIRA」
-- [ ] Block/Revise：导入建议写「禁止导入；先修订并重生 XMind」
+- [ ] Block/Revise：导入建议写「禁止导入；先修订 JSON 并更新 Confluence（阶段 A 不生成 XMind）」
 - [ ] 即使用户对本 Agent 说「导入 JIRA」→ 仍禁止执行 import；请 Tester 处理
 - [ ] 审核 测试管理平台 已导入用例集时：核对步骤/预期与当前 AC；不要求必须有本地 JSON 文件路径

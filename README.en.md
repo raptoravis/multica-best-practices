@@ -9,7 +9,7 @@
 
 This repo turns everything a requirement needs to travel from Issue to production — **roles, workflow, gates, platform integration** — into copy-ready config. You don't write prompts from scratch: copy a Starter → fill the platform shells' `.env` → run a real task, then tailor to your team.
 
-**Short flow by default**: both development and fix Squads use human G0 → necessary implementers completing plan / implementation / self-test in one assignment → Leader independent verification → human G4. Add design, API contracts, Tester and Reviewer for actual dependencies and risk; escalate high risk to humans before adding necessary steps. Reuse trustworthy same-revision independent evidence and rerun gaps; reference full logs. Nine / five roles are capability pools, not mandatory per-task participants; reviewed retains its explicitly optional two-layer gates.
+**Short flow by default**: both development and fix Squads use G0 (auto-pass when objectively confirmed; human confirmation on real high risk / scope conflict / missing essential input) → necessary implementers completing plan / implementation / self-test in one assignment → Leader independent verification → G4 (auto-pass after independent verification PASS when all ACs are objectively met with no real high risk; human confirmation on real high risk or acceptance uncertainty). Add design, API contracts, Tester and Reviewer for actual dependencies and risk; escalate high risk to humans before adding necessary steps. Reuse trustworthy same-revision independent evidence and rerun gaps; reference full logs. Nine / five roles are capability pools, not mandatory per-task participants; reviewed retains its explicitly optional two-layer gates.
 
 Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.
 
@@ -20,78 +20,78 @@ Keep externally handled tasks in the shared team workspace: manually copy the Is
 
 ![Multica Best Practices intro](./display.png)
 
-**Project and repository binding**: setup creates/reuses the product Project and attaches both repository URLs and local directories (--repo-url / --repo); mirrors and execution children share it. Select a manual Project with `--project`; see the [quick start](./QUICK-START.en.md#product-project-and-repository-binding).
+**Project and repository binding**: setup creates/reuses the product Project and attaches both repository URLs and local directories (`--repo-url` / `--repo`); single-task bridge private mirrors belong to it (no parent/child tasks). Select a manual Project with `--project`; see the [quick start](./QUICK-START.en.md#product-project-and-repository-binding).
 
 ## What this is
 
 In one sentence: **a set of Multica squad configurations continuously refined through real tasks** — each agent owns one thing, the Leader owns orchestration and gatekeeping, and every step must produce evidence.
 
 ```text
-Issue → human G0 → plan / implementation / self-test → Leader verification → human G4
-                    Add design, testing, review or deployment by dependency / risk
+Issue → G0 (auto-pass / human on high risk) → plan / implementation / self-test → Leader verification → G4 (auto-pass / human on high risk or uncertainty)
+                                               Add design, testing, review or deployment by dependency / risk
 ```
 
-   ## Roles & responsibilities (Agent Matrix)
+## Roles & responsibilities (Agent Matrix)
 
-   | Agent | Should do | Should NOT do |
-   | --- | --- | --- |
-   | ProductManager | Requirements and PRD when scope is not ready | Approve human scope decisions |
-   | Designer | UI and interaction design | Implement business code / approve acceptance |
-   | Architect | Design the solution | Write lots of code |
-   | FrontendDev | Frontend implementation (works with the UI design) | Change requirements / self-approve / invent APIs |
-   | BackendDev | Backend implementation + API contract | Change requirements / self-approve / touch UI |
-   | Tester | Fill verification gaps by default; formal T1/T2/T3 when needed | Change requirements / run deployed T3 before G2.5 |
-   | DevOps | Trigger CI/CD after G2, return deploy URL | Write business code / self-claim deploy success |
-   | Reviewer | Business review (design / critical changes) | Replace objective verification / replace human acceptance |
-   | Leader | Orchestration and gatekeeping (multica-verification skill) | Implement personally / rubber-stamp itself |
+| Agent | Should do | Should NOT do |
+| --- | --- | --- |
+| ProductManager | Requirements and PRD when scope is not ready | Approve human scope decisions |
+| Designer | UI and interaction design | Implement business code / approve acceptance |
+| Architect | Design the solution | Write lots of code |
+| FrontendDev | Frontend implementation (works with the UI design) | Change requirements / self-approve / invent APIs |
+| BackendDev | Backend implementation + API contract | Change requirements / self-approve / touch UI |
+| Tester | Fill verification gaps by default; formal T1/T2/T3 when needed | Change requirements / run deployed T3 before G2.5 |
+| DevOps | Trigger CI/CD after G2, return deploy URL | Write business code / self-claim deploy success |
+| Reviewer | Business review (design / critical changes) | Replace objective verification / replace human acceptance |
+| Leader | Orchestration and gatekeeping (multica-verification skill) | Implement personally / rubber-stamp itself |
 
-   > Note: the `software-development-reviewed` Starter adds dedicated Reviewers (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer) for every regular producing role except Leader and DevOps; see Starters and [gates-and-evidence](docs/en_US/gates-and-evidence.md#two-layer-gate-generic-gate--professional-artifact-review).
+> Note: the `software-development-reviewed` Starter adds dedicated Reviewers (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer) for every regular producing role except Leader and DevOps; see Starters and [gates-and-evidence](docs/en_US/gates-and-evidence.md#two-layer-gate-generic-gate--professional-artifact-review).
 
-   ## Starters
+## Starters
 
-   | Starter | Use | Status |
-   | --- | --- | --- |
-   | [Software Development (Reviewed)](./templates/en_US/squad/software-development-reviewed/README.md) | Optional reviewed flow: dedicated Reviewer per regular role and a two-layer gate (generic gate + professional artifact review) | Optional |
-   | [Software Development](./templates/en_US/squad/software-development/README.md) | Default and recommended: short flow, one delivery by necessary implementers, independent verification and risk-triggered additions | Recommended |
-   | [Bug Fix](./templates/en_US/squad/bug-fix/README.md) | Root cause / fix / regression (routed by impact, skips Architect) | Experimental |
+| Starter | Use | Status |
+| --- | --- | --- |
+| [Software Development (Reviewed)](./templates/en_US/squad/software-development-reviewed/README.md) | Optional reviewed flow: dedicated Reviewer per regular role and a two-layer gate (generic gate + professional artifact review) | Optional |
+| [Software Development](./templates/en_US/squad/software-development/README.md) | Default and recommended: short flow, one delivery by necessary implementers, independent verification and risk-triggered additions | Recommended |
+| [Bug Fix](./templates/en_US/squad/bug-fix/README.md) | Root cause / fix / regression (routed by impact, skips Architect) | Experimental |
 
-   More starters (Technical Research, etc.) will be added after being validated on real tasks. **Don't pretend best practices are finished.**
+More starters (Technical Research, etc.) will be added after being validated on real tasks. **Don't pretend best practices are finished.**
 
-   ## Repository structure
+## Repository structure
 
-   ```text
-   AGENTS.md     ⭐ Agent entry: project conventions & change rules
-   GET-STARTED.md / GET-STARTED.en.md  Chinese / English guides to host setup and requirement-intake skills
-   QUICK-START.md / QUICK-START.en.md  Script setup: login, bootstrap, optional workspace bridge
-   multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
-   .cache/  Local config, caches, ownership and bridge/Issue recovery (Git-ignored)
-   .agents/skills/  Host setup and Issue intake (experimental; outside shared Squad skills)
-   templates/  ⭐ Start here: all copy-ready config
-   ├── zh_CN/              Chinese templates (default; copy the whole subdir)
-   │   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-private-intake / bridge-intake roles)
-   │   ├── skills/           Shared Skills (29, grouped by role: architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester; see skills/README.md for the four-layer model)
-   │   └── squad/            Squad starters
-   │       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
-   │       ├── software-development-reviewed/  Optional reviewed flow: dedicated Reviewer per role + two-layer gate
-   │       └── bug-fix/              Minimal fix combination (only the orchestration changes)
-   └── en_US/              English templates (matching roles/Starters/skill names; some attachments pending)
-   docs/          ⭐ Read this first: where instructions go / gates & evidence / common mistakes / adapt & scale
-   ├── zh_CN/              Chinese methodology
-   └── en_US/              English methodology
-   scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
-   ├── multica-login.py   Standalone CLI login helper
-   ├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
-   ├── multica-bridge/     Python single-task bridge, private mirror intake and public feedback
-   └── tests/              Isolated native-CLI / real-terminal cold setup and repeat acceptance
-   ```
+```text
+AGENTS.md     ⭐ Agent entry: project conventions & change rules
+GET-STARTED.md / GET-STARTED.en.md  Chinese / English guides to host setup and requirement-intake skills
+QUICK-START.md / QUICK-START.en.md  Script setup: login, bootstrap, optional workspace bridge
+multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
+.cache/  Local config, caches, ownership and bridge/Issue recovery (Git-ignored)
+.agents/skills/  Host setup and Issue intake (experimental; outside shared Squad skills)
+templates/  ⭐ Start here: all copy-ready config
+├── zh_CN/              Chinese templates (default; copy the whole subdir)
+│   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-private-intake / bridge-intake roles)
+│   ├── skills/           Shared Skills (29, grouped by role: architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester; see skills/README.md for the four-layer model)
+│   └── squad/            Squad starters
+│       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
+│       ├── software-development-reviewed/  Optional reviewed flow: dedicated Reviewer per role + two-layer gate
+│       └── bug-fix/              Minimal fix combination (only the orchestration changes)
+└── en_US/              English templates (matching roles/Starters, complete skill assets and translated docs)
+docs/          ⭐ Read this first: where instructions go / gates & evidence / common mistakes / adapt & scale
+├── zh_CN/              Chinese methodology
+└── en_US/              English methodology
+scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
+├── multica-login.py   Standalone CLI login helper
+├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
+├── multica-bridge/     Python single-task bridge, private mirror intake and public feedback
+└── tests/              Isolated native-CLI / real-terminal cold setup and repeat acceptance
+```
 
-   ## Full flow at a glance
+## Full flow at a glance
 
 Default development / fix Squads start with the short flow and add work packages only for actual dependencies and risk. See [FLOW](docs/en_US/FLOW.md) and the [reviewed Starter](templates/en_US/squad/software-development-reviewed/README.md) for the full professional-review route.
 
 ```mermaid
 flowchart TD
-    ISSUE[Issue and necessary upstream] --> G0[Human G0: scope / ACs / Owner / risk]
+    ISSUE[Issue and necessary upstream] --> G0[G0: auto-pass; human on high risk / conflict / missing input]
     G0 --> RISK{Extra controls required?}
     RISK -->|ordinary task| IMPL[Necessary implementers: brief plan / implementation / self-test]
     RISK -->|dependency or high risk| EXTRA[Confirm risk handling, add needed design / contract / independent review]
@@ -99,11 +99,13 @@ flowchart TD
     IMPL --> VERIFY[Leader independent verification: inspect trustworthy evidence / rerun gaps]
     VERIFY -->|FAIL| IMPL
     VERIFY -->|missing required evidence| BLOCKED[BLOCKED: obtain input / access / environment]
-    VERIFY -->|PASS| REVIEW[in_review: human G4 acceptance]
-    REVIEW -->|accepted| DONE[Done]
+    VERIFY -->|PASS| G4{G4: no high risk and acceptance objectively certain?}
+    G4 -->|Yes · auto-pass| DONE[Done]
+    G4 -->|High risk or uncertain| REVIEW[in_review: human G4 acceptance]
+    REVIEW -->|accepted| DONE
 ```
 
-> Deployed acceptance still requires real G2.5 URL and revision evidence. Escalate high risk to humans and add necessary independent review. Recheck affected work only; trustworthy evidence must match this revision / scope / environment. Agents cannot sign G0/G4; missing required capability means BLOCKED.
+> Deployed acceptance still requires real G2.5 URL and revision evidence. Escalate high risk to humans and add necessary independent review. Recheck affected work only; trustworthy evidence must match this revision / scope / environment. G0/G4 auto-pass when objectively confirmed with no real high risk (code tasks still push a non-protected branch and open a PR); escalated human G0/G4 can never be signed by an Agent. Missing required capability means BLOCKED.
 
 ## 5-minute quick start
 
@@ -139,13 +141,13 @@ Start with `python multica-setup.py --mode run --output-lang en --language en_US
 
 Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Old bridge protocols are not imported; retain historical tasks/evidence and configure. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
 
-Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all current Codex skills/configuration and distinguishes checked facts from evidence gaps. G0/G4 remain human decisions. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./QUICK-START.en.md#recommended-unified-setup).
+Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all enabled host skills and daily configuration across supported providers (`codex`, `antigravity`, `claude`, `grok`, `omp`) and distinguishes checked facts from evidence gaps; setup never signs off G0/G4, while execution follows the auto-pass + high-risk/uncertainty human-escalation policy. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./QUICK-START.en.md#recommended-unified-setup).
 
-Intake uses silent API machine feedback (without `/note` in the body), one idempotent receipt, automatic read-only preflight and one private execution Issue. Human G0/G4 may be given on the shared source or the same private Issue with actual author/order checks. --mode bridge-config only previews/refreshes without product setup or legacy migration. See [single-task guidance](./docs/en_US/single-task-bridge.md).
+Intake uses silent API machine feedback (without `/note` in the body), one idempotent receipt, automatic read-only preflight and one private execution Issue. When escalated for human confirmation, G0/G4 may be given on the shared source or the same private Issue with actual author/order checks. `--mode bridge-config` only previews/refreshes without product setup or legacy migration. See [single-task guidance](./docs/en_US/single-task-bridge.md).
 
-Optional Agent intake: add `--bridge` during setup; new bridges default to Agent intake. Preserve saved/legacy choices; use `--agent-intake` to explicitly switch existing setups. Create/reuse `<username>[<hostname>]接单` (for example `raptoravis[pc-work]接单`) in the shared workspace and assign active Issues without `hand-off`. External tasks stay shared for manual status updates; do not assign intake. Repeats reuse managed identities; `--no-agent-intake` restores member/label intake after stopping bridging and resolving pending maps. See the [quick start](./QUICK-START.en.md#optional-shared-agent-intake-default-on).
+Optional Agent intake: add `--bridge` during setup; new bridges default to Agent intake. Preserve saved/legacy choices; use `--agent-intake` to explicitly switch existing setups. Create/reuse `<username>[<hostname>]接单` (for example `alice[pc-work]接单`) in the shared workspace and assign active Issues without `hand-off`. External tasks stay shared for manual status updates; do not assign intake. Repeats reuse managed identities; `--no-agent-intake` restores member/label intake after stopping bridging and resolving pending maps. See the [quick start](./QUICK-START.en.md#optional-shared-agent-intake-default-on).
 
-Optional workspace bridging uses single-task execution: one private Issue per shared source, titled with its source identifier and directly assigned to a fixed Squad. Background code owns mapping, preflight, replies and idempotent return; no interface parent/child or interface-Agent relays. Keep independent verification, human G0/G4, fixed routing and recovery checks, without old-protocol compatibility migration. See the [single-task guide and flowchart](./docs/en_US/single-task-bridge.md).
+Optional workspace bridging uses single-task execution: one private mirror Issue per shared source, titled with its source identifier, routed first to `PrivateIntake` for in-place template formatting and then assigned on that SAME Issue to a fixed Squad. Background code owns mapping, preflight, replies and idempotent return; no interface parent/child or interface-Agent relays. Keep independent verification, G0/G4 (auto-pass when objectively confirmed; human confirmation on high risk or uncertainty), fixed routing and recovery checks, without old-protocol compatibility migration. See the [single-task guide and flowchart](./docs/en_US/single-task-bridge.md).
 
 From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Instructions and members switch together, and squad names no longer receive an automatic Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
 
@@ -178,7 +180,7 @@ cp squad-bootstrap.example.json ../../.cache/squad-bootstrap.json
 python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squad-bootstrap.json
 ```
 
-> Reading English templates? Add `$env:MULTICA_TEMPLATE_LANG = "en_US"` (default is `zh_CN`; some English supporting assets remain pending).
+> Reading English templates? Add `$env:MULTICA_TEMPLATE_LANG = "en_US"` (default is `zh_CN`; both language trees now contain complete skill packages).
 > Mode A already covers Steps 1–3; jump straight to **Step 4 — Create the Issue**.
 > For partial syncs, exact binding replacement or a specific runtime, see [`scripts/multica-sync/README.md`](./scripts/multica-sync/README.md).
 
@@ -240,7 +242,7 @@ Bind required skills for selected roles; see the [complete inventory](./template
 | `multica-platform-figma` | [`templates/en_US/skills/platform/multica-platform-figma/SKILL.md`](./templates/en_US/skills/platform/multica-platform-figma/SKILL.md) | Platform shell (design platform) |
 | `multica-review-*` (×6) | [`templates/en_US/skills/reviewer/multica-review-product/SKILL.md`](./templates/en_US/skills/reviewer/multica-review-product/SKILL.md) and others | Matching Reviewer |
 
-> Both language trees contain 29 shared skill names in four layers: content, orchestration, platform and review, plus `multica-manage-skills` tooling. See the [English inventory](./templates/en_US/skills/README.md) and [architecture](./docs/en_US/role-skills-architecture.md). There are six platform skills; only that layer implements platform connections and credential handling. Some English scripts/config/references remain pending; English import does not merge Chinese attachments. Track these gaps in [ROADMAP](./ROADMAP.md). Skills mount by name.
+> Both language trees contain 29 shared skill names in four layers: content, orchestration, platform and review, plus `multica-manage-skills` tooling. See the [English inventory](./templates/en_US/skills/README.md) and [architecture](./docs/en_US/role-skills-architecture.md). There are six platform skills; only that layer implements platform connections and credential handling. English packages include all supporting assets and translated Markdown, with shared scripts/config kept identical to the Chinese source. Import uses only the selected language tree. Package parity does not establish live platform validation; see [ROADMAP](./ROADMAP.md). Skills mount by name.
 
 #### Step 3 — Create the Squad
 
@@ -263,10 +265,10 @@ Assign the Issue to this Squad.
 Dispatch additional design, testing or review only for actual dependencies / risks; ordinary work stays in one implementation assignment.
 
 ```text
-Human G0 → plan / implementation / self-test → Leader independent verification → human G4
+G0 (auto-pass / human on high risk) → plan / implementation / self-test → Leader independent verification → G4 (auto-pass / human on high risk or uncertainty)
 ```
 
-Default to one delivery and one independent verification pass. Add necessary design, Tester, Reviewer and deployment by risk / dependency. Reuse valid independent evidence and rerun gaps; retain human G0/G4.
+Default to one delivery and one independent verification pass. Add necessary design, Tester, Reviewer and deployment by risk / dependency. Reuse valid independent evidence and rerun gaps; G0/G4 auto-pass when objectively confirmed with no real high risk, pausing for human confirmation on high risk, scope conflicts, missing essential input, or acceptance uncertainty.
 That's it. Run one real requirement, then tune it to your team.
 
 ## Where does an instruction go?
@@ -334,6 +336,9 @@ Details:
 | [common-mistakes](docs/en_US/common-mistakes.md) | Bad → Good examples |
 | [adapt-and-scale](docs/en_US/adapt-and-scale.md) | Cut down, extend, pilot, roll out |
 | [naming-conventions](docs/en_US/naming-conventions.md) | Agent naming rules (role + project + member-id) |
+| [single-task-bridge](docs/en_US/single-task-bridge.md) | Single-task bridge protocol, unique mirror flow, `PrivateIntake`, and public-return gates |
+| [workspace-bridge](docs/en_US/workspace-bridge.md) | Cross-workspace bridge overview, security boundaries, and internal-document preflight |
+| [onboarding-validation](docs/en_US/onboarding-validation.md) | Isolated native-CLI terminal replay acceptance stages and sanitized evidence |
 
 ## Relationship to related projects
 

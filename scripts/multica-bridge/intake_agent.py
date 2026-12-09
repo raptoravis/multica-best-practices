@@ -9,16 +9,28 @@ MARKER = 'MULTICA_BRIDGE_INTAKE'
 FIELDS = ('intake_agent_id', 'intake_runtime_id')
 
 
-def instructions(language, config, api):
+BINDING_KEYS = ('team_workspace_id', 'private_workspace_id', 'member_id', 'private_intake_agent_id', 'routes', 'project_id')
+LEGACY_BINDING_KEYS = ('team_workspace_id', 'private_workspace_id', 'member_id', 'agent_id', 'routes', 'project_id')
+
+
+def _instructions_for(language, keys, config, api):
     path = Path(__file__).resolve().parents[2] / 'templates' / language / 'agents/bridge-intake.md'
     try:
         text = path.read_text(encoding='utf-8-sig').split('```text\n', 1)[1].split('\n```', 1)[0]
     except (OSError, UnicodeError, IndexError):
         raise api.BridgeError('Cannot load shared intake Agent instructions.') from None
-    binding = {key: config.get(key) for key in
-               ('team_workspace_id', 'private_workspace_id', 'member_id', 'agent_id', 'routes', 'project_id')}
+    binding = {key: config.get(key) for key in keys}
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     return text + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:' + digest
+
+
+def instructions(language, config, api):
+    return _instructions_for(language, BINDING_KEYS, config, api)
+
+
+def legacy_instructions(language, config, api):
+    """Previous binding digest before private_intake_agent_id was bound."""
+    return _instructions_for(language, LEGACY_BINDING_KEYS, config, api)
 
 
 def runtime(cli, team, private_runtime, selector, api):
@@ -66,9 +78,15 @@ def is_owned_intake(record, config):
             and MARKER in record['instructions'])
 
 
-def _binding_matches(record, expected):
-    return (record['instructions'].split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]
-            == expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1])
+def _binding_matches(record, expected, legacy=None):
+    text = record.get('instructions') if isinstance(record, dict) else None
+    if not isinstance(text, str) or 'MULTICA_BRIDGE_INTAKE_BINDING:' not in text:
+        return False
+    actual = text.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]
+    allowed = {expected.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1]}
+    if legacy is not None:
+        allowed.add(legacy.split('MULTICA_BRIDGE_INTAKE_BINDING:')[-1])
+    return actual in allowed
 
 
 def can_update_in_place(record, config):
@@ -142,7 +160,8 @@ def prepare(cli, config, private_runtime, language, selector, api, current_agent
     existing = matches[0] if matches else None
     if current_agent_id:
         saved = cli.call(team, ['agent', 'get', current_agent_id])
-        if (saved.get('id') != current_agent_id or saved.get('name') not in (name, legacy_name)
+        if (not isinstance(saved, dict) or saved.get('id') != current_agent_id
+                or saved.get('name') not in (name, legacy_name)
                 or (existing and existing.get('id') != current_agent_id)):
             raise api.BridgeError('Shared intake Agent name or saved identity changed; no retargeting performed.')
         existing = saved
@@ -153,14 +172,18 @@ def prepare(cli, config, private_runtime, language, selector, api, current_agent
 def provision(cli, config, plan, api):
     team = config['team_workspace_id']
     expected = instructions(plan['language'], config, api)
+    legacy_expected = legacy_instructions(plan['language'], config, api)
     config['intake_runtime_id'] = plan['runtime_id']
     # Discover again after taking the config lock, including recovery of a lost create response.
-    matches = [x for x in cli.call(team, ['agent', 'list', '--include-archived']) if x.get('name') == plan['name']]
+    values = cli.call(team, ['agent', 'list', '--include-archived'])
+    if not isinstance(values, list) or any(not isinstance(x, dict) for x in values):
+        raise api.BridgeError('Malformed shared Agent inventory.')
+    matches = [x for x in values if x.get('name') == plan['name']]
     if len(matches) > 1:
         raise api.BridgeError('Shared intake Agent name became ambiguous.')
     if plan.get('current_agent_id'):
         saved = cli.call(team, ['agent', 'get', plan['current_agent_id']])
-        if (saved.get('id') != plan['current_agent_id']
+        if (not isinstance(saved, dict) or saved.get('id') != plan['current_agent_id']
                 or saved.get('name') not in (plan['existing']['name'], plan['name'])
                 or (matches and matches[0].get('id') != saved['id'])):
             raise api.BridgeError('Shared intake Agent name or saved identity changed; no retargeting performed.')
@@ -168,6 +191,8 @@ def provision(cli, config, plan, api):
     create_new = not matches
     if matches:
         record = cli.call(team, ['agent', 'get', matches[0]['id']])
+        if not isinstance(record, dict):
+            raise api.BridgeError('Malformed shared intake Agent record.')
         if plan.get('allow_replace_stale'):
             if not is_owned_intake(record, config):
                 raise api.BridgeError('Shared intake identity, ownership, runtime, permissions or instructions changed.')
@@ -184,13 +209,15 @@ def provision(cli, config, plan, api):
             check_config = dict(config, intake_runtime_id=current_runtime) if switching else config
             validate(record, check_config, api)
             # A binding mismatch must never retarget an existing shared entry point.
-            if not _binding_matches(record, expected):
+            if not _binding_matches(record, expected, legacy_expected):
                 raise api.BridgeError('Shared intake Agent belongs to another bridge binding.')
     settings = api.intake_model({} if create_new else record, plan['runtime_id'], plan['provider'], 'bridge-intake')
     if create_new:
         record = cli.call(team, ['agent', 'create', '--name', plan['name'], '--runtime-id', plan['runtime_id'],
                          '--instructions', expected, '--permission-mode', 'public_to', '--public-to-workspace',
                          '--custom-args', '[]', '--max-concurrent-tasks', '1'] + model_cli_args(settings))
+        if not isinstance(record, dict):
+            raise api.BridgeError('Invalid shared intake Agent creation response.')
     else:
         _update_in_place(cli, team, record, plan['runtime_id'], expected, settings, plan['name'])
     config['intake_agent_id'] = api.uid(record.get('id'))

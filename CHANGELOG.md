@@ -3,6 +3,38 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.143 - 2026-12-08 · 修复命令注入与失效验收重试 / Fix command injection and stale acceptance retries
+
+### Changed / 变更
+
+- Apifox 的 `.cmd` / `.bat` 入口改为解析同目录 npm 包中的 JavaScript 入口并通过 Node 执行；找不到入口时阻断，参数不再交给 shell。同步双语脚本并覆盖含空格路径和 shell 元字符参数。/ Resolve Apifox batch shims to the adjacent npm package's JavaScript entry and execute with Node without a shell; fail closed when missing, with bilingual scripts and regressions for spaces and shell metacharacters.
+- 桥接最终摘要重试前先核验最新回复、验收和执行证据；只读识别丢响应回声，通过门禁后沿用原始正文和幂等 key 重试。覆盖发送失败后撤回验收、执行状态变化及已发送摘要丢响应恢复。/ Revalidate current replies, acceptance and execution evidence before retrying final summaries; recognize lost-response echoes read-only and replay the original body and idempotency key only after gates pass. Cover withdrawn acceptance, execution-state changes and lost responses.
+
+## v0.0.142 - 2026-12-08 · 英文技能包补齐与翻译 / Complete English skill assets and translations
+
+### Added / 新增
+
+- 为 10 个英文技能补齐 79 个缺失附件，覆盖 Jira、Confluence、Jenkins、PRD 发布、CI/CD、架构发布及评审资料；全部 29 个技能包的附件路径与中文源对应，脚本和配置保持字节一致。/ Add 79 missing assets across 10 English skills; all 29 packages now match Chinese-source file paths with byte-identical scripts and configuration.
+- 文档校验新增附件完整性、非 Markdown 文件一致性及英文正文漏译检查，并加入导入包、协议枚举与示例 JSON 回归。/ Add checks and regressions for asset completeness, machine-file parity, translated English prose, import payloads and protocol/example compatibility.
+
+### Changed / 变更
+
+- 翻译 27 份已有中文参考文档及新增说明、评审清单和 6 份 Confluence 模板；保留共享脚本要求的精确口令、枚举与接单名称后缀。同步英文技能依赖元数据与根文档、技能索引、QUICK-START、GET-STARTED、ROADMAP 的资源状态；完整包不代表真实平台验收。/ Translate 27 existing Chinese reference documents and new guides/checklists/templates, preserving required protocol literals; align dependency metadata and language-status documentation without claiming live platform acceptance.
+- 修正双语文档中的旧 API 管理命令、Jenkins 参数、Confluence 拉取参数、T1 步骤/预期与统计示例、P0 优先级及阶段 A 提前生成 XMind 的矛盾。/ Correct bilingual CLI examples, T1 step/expectation counts and totals, priorities, and Phase A XMind contradictions.
+
+## v0.0.141 - 2026-12-08 · 全量代码与文档审校修复 / Full code & documentation review remediation
+
+### Fixed / 修复
+
+- **集成回归补齐**：修复 Confluence / Jira / PRD 发布脚本中 heredoc 抢占 JSON 管道 stdin 的问题，以及 Git Bash 路径传给 Windows 原生 Python 时的路径兼容问题；新增离线正文、JSON 链接、真实换行、跨域重定向凭据隔离与 Jira ADF 回归，CI 在三个系统运行完整 Bridge 测试。/ Fix heredocs consuming JSON pipeline stdin and Git Bash paths passed to native Windows Python; add offline regressions for page bodies, JSON links, real newlines, credential isolation across redirects and Jira ADF, and run the full bridge suite in the three-platform CI matrix.
+- **单任务桥接可靠性与门禁加固**：修复最终摘要丢响应/被新结果覆盖后的回声死锁、非预期网络/HTTP/JSON 异常导致 worker 崩溃、私有镜像 `/note` 绕过 G0/G4 排除、编号审批与英文条件拒绝误判、`intake_agent.py` 哈希字段不匹配、`_cycle()` 单任务异常阻塞其余任务与不安全 `BRIDGE_RESULT:` 跳过补交提醒，以及 `task_preflight.collect()` 调用 `daemon status` 触发的 `UNOBSERVED` 误报。/ Harden single-task bridge final-echo recovery, transient network/HTTP/JSON resilience, private-mirror `/note` exclusion for G0/G4, numbered/conditional approval parsing, `intake_agent.py` identity hashing, per-task `_cycle()` isolation and completion-repair triggers, and `task_preflight.collect()` `daemon status` inspection.
+- **初始化、同步脚本与 CI 回归修复**：修复现有测试套件失败（`test_create_issue.py`、`test_launch.py`、`test_setup_console.py`）、`clone_squad.py` 返回元组/方法缺失崩溃、`squad_mapping.py` 通用 Reviewer 误映射、`single_configure.py` 传递 `--intake-runtime None`、`bootstrap_squad.py` slug 工作区重跑校验、`sync_skills.py` 符号链接祖先目录误丢附件，以及 `verify_onboarding.py` 验收夹具漂移。/ Fix failing setup/sync test suites (`test_create_issue.py`, `test_launch.py`, `test_setup_console.py`), `clone_squad.py` tuple/method errors, general Reviewer mapping in `squad_mapping.py`, `--intake-runtime None` in `single_configure.py`, slug workspace re-runs in `bootstrap_squad.py`, symlink-ancestor attachment filtering in `sync_skills.py`, and `verify_onboarding.py` fixture drift.
+- **模板技能脚本安全、可移植性与脱敏**：修复 Confluence 图片下载向第三方 URL 泄露认证头、`fetch_page_by_url.py` HTML 标签正则误用、Jira ADF 解析 `NameError`、`publish-prd.sh` 与 `confluence.sh` 输出格式不匹配、Shell 内联 Python 变量注入、Apifox 硬编码示例域名与 Windows `.cmd` 执行兼容性、Jenkins 脚本配置/目录校验崩溃，并清理模板与脚本中残留的内部系统名、账号、路径与项目键；同步 `.gitattributes` 保障 `.sh` 脚本 LF 换行并在 `.gitignore` 增加 `.ruff_cache/`。/ Fix Confluence auth-header leakage to external image URLs and broken tag stripping, Jira ADF `NameError`, `publish-prd.sh`/`confluence.sh` output mismatch, shell-to-Python injection, Apifox hardcoded base URL and Windows `.cmd` invocation, Jenkins script crashes, and residual internal identifiers/paths in template scripts/configs; enforce LF for `.sh` in `.gitattributes` and ignore `.ruff_cache/` in `.gitignore`.
+
+### Changed / 变更
+
+- **文档、模板与双语契约对齐**：统一根文档、`docs/{zh_CN,en_US}/`、Starter、Agent 与 Skill 模板的 G0/G4 自动放行与高风险/不确定升级规则、经 `PrivateIntake` 原位整理再派发固定小队的单任务桥接路径、内部文档 + `bridge_context` SHA-256 预检存储、无父子任务约束、9 角色 Starter 能力池、四层技能清单与 5 种 Provider 表述；修正 `QUICK-START` / `single-task-bridge` 中 `--mode flush` 与 `--mode stop` 顺序、断链/错误语言链接/损坏表格、`en_US` 模板契约漂移与未翻译中文词条、`ROADMAP.md` 英文参考文档追踪，以及 `CHANGELOG.md` / `ROADMAP.md` 中历史遗留的内网地址、前缀与公司系统名脱敏。/ Align root docs, `docs/{zh_CN,en_US}/`, Starters, agents and skills on auto-pass + high-risk/uncertainty human-escalation G0/G4, `PrivateIntake` in-place formatting → fixed-Squad dispatch, internal-document + `bridge_context` SHA-256 preflight storage, single-mirror (no parent/child) semantics, 9-role Starter capability pool, four-layer skill inventories, and 5-provider wording; fix `--mode flush` before `--mode stop`, language/broken links and tables, `en_US` skill contract drift and untranslated tokens, `ROADMAP.md` tracking of untranslated `en_US` reference docs, and redaction of residual internal hosts/prefixes/system names in `CHANGELOG.md` and `ROADMAP.md`.
+
 ## v0.0.140 - 2026-12-08 · 无变化桥接轮询提前退出 / Exit unchanged bridge polls early
 
 ### Changed / 变更
@@ -147,7 +179,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed / 变更
 
-- 共享接单 Agent 改用 `用户名[机器名]接单`（如 `raptoravis[pc-work]接单`），机器名读取设置宿主的 hostname，避免同一成员多机器入口重名。已有桥接停止后可按保存的 Agent ID 原地迁移旧名称，保留映射并同步归属回执；预览只读、冲突或其他机器名称阻塞，全新设置不接管未关联旧入口。同步中英文文档、模板与离线回归。/ Name shared intake Agents `username[hostname]接单` using the setup host hostname. Existing stopped bridges rename the saved legacy Agent in place, preserving IDs, mappings and ownership receipts; previews remain read-only, conflicts and other-machine names block changes, and fresh setups leave unlinked legacy entries alone. Sync bilingual docs, templates and offline regressions.
+- 共享接单 Agent 改用 `用户名[机器名]接单`（如 `alice[pc-work]接单`），机器名读取设置宿主的 hostname，避免同一成员多机器入口重名。已有桥接停止后可按保存的 Agent ID 原地迁移旧名称，保留映射并同步归属回执；预览只读、冲突或其他机器名称阻塞，全新设置不接管未关联旧入口。同步中英文文档、模板与离线回归。/ Name shared intake Agents `username[hostname]接单` using the setup host hostname. Existing stopped bridges rename the saved legacy Agent in place, preserving IDs, mappings and ownership receipts; previews remain read-only, conflicts and other-machine names block changes, and fresh setups leave unlinked legacy entries alone. Sync bilingual docs, templates and offline regressions.
 
 ## v0.0.117 - 2026-12-07 · 快速上手补充 skill 与命令行设置/切换 Provider 说明 / Document skill and CLI provider setup/switching in QUICK-START
 
@@ -329,7 +361,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added / 新增
 
-- multica-setup 新增缓存式 `--agent-intake` / `--no-agent-intake` 开关，新设置默认关闭，须配合桥接。开启后按当前用户 username（缺失回退 name）创建或复用“用户名 + 接单Agent”，如 `raptoravis接单Agent`；共享区活动任务直接指派即接入，无需 hand-off。external 仍在指派前添加。/ Add cached optional Agent intake, off for new setups, requiring bridging. Create/reuse `<username>接单Agent` (profile name fallback); active shared Issues enroll by assignment without hand-off. Add external before assignment when needed.
+- multica-setup 新增缓存式 `--agent-intake` / `--no-agent-intake` 开关，新设置默认关闭，须配合桥接。开启后按当前用户 username（缺失回退 name）创建或复用“用户名 + 接单Agent”，如 `alice接单Agent`；共享区活动任务直接指派即接入，无需 hand-off。external 仍在指派前添加。/ Add cached optional Agent intake, off for new setups, requiring bridging. Create/reuse `<username>接单Agent` (profile name fallback); active shared Issues enroll by assignment without hand-off. Add external before assignment when needed.
 - 固定并回读共享接单 Agent 的工作区、所有权、调用权限、runtime 和受管绑定；默认按同 daemon/provider 查共享 runtime，歧义用 --intake-runtime；共享角色不持私有凭据、不实现、不代签 G0/G4。提供双语可复制角色及配置样例，仍为实验性。/ Pin and read back intake identity, ownership, access, runtime and managed binding. Match the shared runtime by daemon/provider or exact --intake-runtime. The shared role holds no private credentials, implements nothing and cannot approve human gates; bilingual role/examples remain experimental.
 
 ### Changed / 变更
@@ -633,7 +665,7 @@ All notable changes to this project will be documented in this file.
 
 - 文档、复制模板与宿主报告统一表述为保留所有现有技能，不单独点名或统计某个外部技能；只读预检行为保持不变。/ Use generic preservation wording in docs, copyable templates and host reports without naming or separately counting an external skill; preserve read-only preflight behavior.
 
-## v0.0.56 - 2026-12-04 · 安装提示命令可回放 / Replayable onboarding guidance
+## v0.0.56 - 2026-12-05 · 安装提示命令可回放 / Replayable onboarding guidance
 
 ### Changed / 变更
 
@@ -650,7 +682,7 @@ All notable changes to this project will be documented in this file.
 
 - 默认初始化按项目标识与配置发现根目录和子项目，不限 frontend/backend 名称；补齐可靠事实，仅在必需项缺少依据或有歧义时提问，保留已有有效声明、字节与安全写入边界。/ Discover root/nested projects by manifests and configuration rather than directory names; fill reliable facts and ask only unresolved or ambiguous required fields, preserving declarations and safe persistence.
 - 同步中英文模板与指令，区分宿主技能可用、小队实际调用与实际运行证据；不再要求为预检禁用个人技能，也不把 online 或清单读取成功当成开工验证通过。/ Align bilingual templates/instructions around availability, invocation and execution evidence without disabling personal skills or treating online/inventory as readiness.
-- Windows 完整回归通过 170 项初始化、164 项桥接和 4 项验收辅助测试；Windows / Linux 原生 CLI 隔离验收通过首次、重跑、失败恢复及宿主报告检查。覆盖动态配置、逐项目候选范围、链接路径与逐队名册边界，日常 Codex 配置保持不变；这些结果不替代实际任务证据或人工门禁。/ Pass 170 setup,164 bridge and4 helper regressions on Windows, plus Windows/Linux native-CLI isolated cold/repeat/recovery and host-report acceptance. Cover dynamic configuration, per-project scope, links and per-Squad rosters without changing daily Codex configuration; actual-task evidence and human gates remain separate.
+- Windows 完整回归通过 170 项初始化、164 项桥接和 4 项验收辅助测试；Windows / Linux 原生 CLI 隔离验收通过首次、重跑、失败恢复及宿主报告检查。覆盖动态配置、逐项目候选范围、链接路径与逐队名册边界，日常 Codex 配置保持不变；这些结果不替代实际任务证据或人工门禁。/ Pass 170 setup, 164 bridge and 4 helper regressions on Windows, plus Windows/Linux native-CLI isolated cold/repeat/recovery and host-report acceptance. Cover dynamic configuration, per-project scope, links and per-Squad rosters without changing daily Codex configuration; actual-task evidence and human gates remain separate.
 
 ### Removed / 移除
 
@@ -944,7 +976,7 @@ All notable changes to this project will be documented in this file.
 - **5 个 skill 改名对齐内网当前命名**（内网在回流前已主动改名，公开版此前停留在旧名）：
   `multica-requirement-analysis` → `multica-pm-requirement-spec`；`multica-artifact-req-sync` → `multica-pm-artifact-publish`；`multica-artifact-design-sync` → `multica-artifact-architect`；`multica-artifact-api-sync` → `multica-artifact-backend`；`multica-artifact-ui-sync` → `multica-design-ui-impl`（内网 v0.0.47）。两语言树同步，`name:` 与全库引用（docs / README / squad / agents / 配置）一并更新。
 - **删除 `multica-gate-setup`**（内网从无此 skill，CI 硬门禁概念由 `multica-artifact-cicd-sync` + `multica-verification` 承载）。G2「CI 硬门禁」叙事在 `squad.md`、`gates-and-evidence.md`、`adapt-and-scale.md`、`README`、`AGENTS.md`、技能索引、配置中全部改挂 `multica-artifact-cicd-sync`；squad-bootstrap 的 DevOps 技能组移除该条目。删除后全仓断链 **0**。
-- **公开 `multica-platform-knowledge-base`**（从内网迁移并脱敏）：`http://192.168.34.138:3910` → `http://kb-bridge.example.com:3910`；`KB138_*` → `KB_*`；「138 Cursor Bridge / 团队知识库」等内网表述全部泛化。已加入 `platform/` 层表格（技能索引 + 中英架构文档）。脱敏后校验：**0 处 `138` / `192.168`**。
+- **公开 `multica-platform-knowledge-base`**（从内网迁移并脱敏）：`<internal-kb-url>` → `http://kb-bridge.example.com:3910`；`<INTERNAL_KB_PREFIX>_*` → `KB_*`；内部 Bridge / 知识库等内网表述全部泛化。已加入 `platform/` 层表格（技能索引 + 中英架构文档）。脱敏后校验：**0 处内网地址与内部前缀**。
 - **补 en_US 缺失的 5 个测试类 skill**（`tester/` 组，从 zh_CN 复制）：`multica-test-orchestration` / `multica-test-t1-design` / `multica-test-t2-coverage` / `multica-test-t3-api-automation` / `multica-test-t3-ui-automation`。至此 en_US 由 18 → **22** 个，原 3 处断链消除。
 
 ### 对照内网（收敛后）/ Compared with internal after convergence
@@ -954,7 +986,7 @@ All notable changes to this project will be documented in this file.
 | 命名已对齐 | 5 个改名后的 skill 名称现已与内网一致 |
 | 删除 | `multica-gate-setup`（内网本无，公开版自有 → 移除） |
 | 新增（脱敏公开） | `multica-platform-knowledge-base`（内网红线 skill，已泛化 Bridge 地址与变量后公开） |
-| 仍不迁移（红线） | `multica-design-ui-impl`（绑定 BOSS / AngelAlign）——公开版以内容层 `multica-frontend-impl` 承载，未引入该实现 |
+| 仍不迁移（红线） | `multica-design-ui-impl`（绑定内部设计系统）——公开版以内容层 `multica-frontend-impl` 承载，未引入该实现 |
 | 净数量 | zh_CN **29**（删 1 增 1，持平）、en_US **22**；全仓相对链接 **0 断链** |
 
 ## v0.0.16 - 2026-09-10 · skills 按角色分组（对齐内网目录）/ Group skills by role (align with internal layout)
@@ -972,9 +1004,9 @@ All notable changes to this project will be documented in this file.
 | --- | --- | --- |
 | 公开版**多出** | `multica-gate-setup` | 内网无（CI 硬门禁模板，公开版自有） |
 | 公开版**多出** | `multica-design-ui-impl` | 内网无对应（内网 designer 组只有 `multica-design-ui-impl`） |
-| 内网有、**公开无** | `multica-design-ui-impl` | 红线：绑定 BOSS / AngelAlign，明确不迁移 |
-| 内网有、**公开无** | `multica-platform-knowledge-base` | 红线：绑定 138 Bridge，明确不迁移 |
-| **命名差异**（4 组） | `multica-artifact-backend` ← `multica-artifact-backend`；`multica-artifact-architect` ← `multica-artifact-architect`；`multica-pm-artifact-publish` ← `multica-pm-artifact-publish`；`multica-pm-requirement-spec` ← `multica-pm-requirement-spec` | 公开版采用 v0.0.12 的新命名 |
+| 内网有、**公开无** | `multica-design-ui-impl` | 红线：绑定内部设计系统，明确不迁移 |
+| 内网有、**公开无** | `multica-platform-knowledge-base` | 红线：绑定内网 Bridge，明确不迁移 |
+| **命名差异**（4 组） | `multica-artifact-backend` ← `multica-artifact-api-sync`；`multica-artifact-architect` ← `multica-artifact-design-sync`；`multica-pm-artifact-publish` ← `multica-artifact-req-sync`；`multica-pm-requirement-spec` ← `multica-requirement-analysis` | 公开版采用 v0.0.12 的旧命名 |
 
 其余 **23 个同名一致**（含 `multica-review-test`，内网版同样无 frontmatter）。/ the other 23 match by name.
 
@@ -1036,20 +1068,20 @@ All notable changes to this project will be documented in this file.
 ### Added / 新增（回流自内部版，已脱敏）
 
 - **新增 10 个 skill（zh_CN）**：`multica-backend-impl`、`multica-frontend-impl`、`multica-artifact-frontend`、`multica-test-orchestration`、`multica-test-t1-design`、`multica-test-t2-coverage`、`multica-test-t3-ui-automation`、`multica-test-t3-api-automation`、`multica-platform-apifox`、`multica-platform-figma`
-- **升级 15 个现有 skill（zh_CN，就地覆盖为内部版更成熟内容）**：`multica-review-*`（×6）、`multica-technical-design`、`multica-verification`、`multica-artifact-cicd-sync`、`multica-platform-jira`、`multica-platform-confluence`，以及内部版已重命名的 4 个：`multica-pm-requirement-spec`→`multica-pm-requirement-spec`、`multica-pm-artifact-publish`→`multica-pm-artifact-publish`、`multica-artifact-architect`→`multica-artifact-architect`、`multica-artifact-backend`→`multica-artifact-backend`
+- **升级 15 个现有 skill（zh_CN，就地覆盖为内部版更成熟内容）**：`multica-review-*`（×6）、`multica-technical-design`、`multica-verification`、`multica-artifact-cicd-sync`、`multica-platform-jira`、`multica-platform-confluence`，以及内部版已重命名的 4 个：`multica-pm-requirement-spec`→`multica-requirement-analysis`、`multica-pm-artifact-publish`→`multica-artifact-req-sync`、`multica-artifact-architect`→`multica-artifact-design-sync`、`multica-artifact-backend`→`multica-artifact-api-sync`
 - **`MULTICA.md` 机制落地**：产品仓库根目录上下文模板（layout / 测试自动化路径 / 构建验证命令 / 分支约定），分仓各一份，缺失即 BLOCKED
 
 ### Changed / 变更
 
 - **移除被取代的 3 个 skill（zh + en）**：`multica-test-design`、`multica-test-automation`、`multica-artifact-test-sync`，统一由 `multica-test-orchestration` + `multica-test-t1/t2/t3-*` 取代
 - **全局引用更新**：agents / squad（zh+en）/ docs（zh+en）/ README（zh+en）/ skills 索引 全部改指向新 skill 名；`multica-design-ui-impl`、`multica-platform-knowledge-base` 等未随附能力标记为「可选、本仓库未随附」
-- **脱敏闭环**：内部域名 / IP / 域账号变量 / 业务系统名 / 项目 Key / 138 Bridge 全部替换为占位或通用示例；凭据与平台基址一律走环境变量 / `.env`（如 `JIRA_USERNAME`、`ATLASSIAN_PASS`、`APIFOX_API_BASE_URL`、`TEAM_KB_URL`）
+- **脱敏闭环**：内部域名 / IP / 域账号变量 / 业务系统名 / 项目 Key / 内网 Bridge 全部替换为占位或通用示例；凭据与平台基址一律走环境变量 / `.env`（如 `JIRA_USERNAME`、`ATLASSIAN_PASS`、`APIFOX_API_BASE_URL`、`TEAM_KB_URL`）
 - **`templates/zh_CN/skills/README.md`** 重写为四层（内容 / 编排 / 平台 / 评审）索引
 - **ROADMAP 红线更新**：明确 `multica-implementation` 保留（未被取代）
 
 ### Migration notes / 迁移说明
 
-- **未迁移**（绑定公司内部系统，已在 ROADMAP 红线记录）：`multica-design-ui-impl`（BOSS 母版 / AngelAlign）、`multica-platform-knowledge-base`（138 Bridge）、`import_to_jira.py`（SynapseRT，改为团队自备脚本 + `references/import-contract.md` 约定）
+- **未迁移**（绑定公司内部系统，已在 ROADMAP 红线记录）：`multica-design-ui-impl`（内部设计系统与母版）、`multica-platform-knowledge-base`（内网 Bridge）、`import_to_jira.py`（内部测试管理工具，改为团队自备脚本 + `references/import-contract.md` 约定）
 - **Skill 英文版滞后**：本次 zh_CN 全量回流；`en_US/skills` 仍为旧版（仅移除被取代项、修正失效引用），新增 / 升级内容待 B2–B3 完成后补齐，状态在 CHANGELOG 跟踪 / skill `en_US` lags behind `zh_CN` and is tracked here
 - 后续：完善 `en_US/skills` 双语、补齐 `software-development-reviewed` squad 与 agents 的细化挂载 / finish `en_US/skills` i18n and the reviewed-Starter wiring
 
@@ -1073,8 +1105,8 @@ All notable changes to this project will be documented in this file.
 
 ### Migration notes / 迁移说明
 
-- 回流自内部分叉版本，**已脱敏**：移除内部域名 / IP / 域账号变量（`SHIDAITS_DOMAIN_*` → `ATLASSIAN_USER` / `ATLASSIAN_PASS`）、内部系统名（BOSS / AngelAlign / SynapseRT / 138 Bridge）、公司项目名示例（`cds-*` → `acme-*`）/ desensitized: internal hosts, account env vars, internal system names and project examples replaced with placeholders
-- **未迁移**（绑定公司内部系统，记录在 ROADMAP 红线）：`multica-design-ui-impl`（BOSS 母版 / AngelAlign 规范）、`multica-platform-knowledge-base`（138 Bridge）、`import_to_jira.py`（SynapseRT）/ skipped as company-coupled
+- 回流自内部分叉版本，**已脱敏**：移除内部域名 / IP / 域账号变量（`<INTERNAL_DOMAIN>_*` → `ATLASSIAN_USER` / `ATLASSIAN_PASS`）、内部系统名（内部设计系统 / 测试管理工具 / 内网 Bridge）、公司项目名示例（`<internal-prefix>-*` → `acme-*`）/ desensitized: internal hosts, account env vars, internal system names and project examples replaced with placeholders
+- **未迁移**（绑定公司内部系统，记录在 ROADMAP 红线）：`multica-design-ui-impl`（内部设计系统与母版规范）、`multica-platform-knowledge-base`（内网 Bridge）、`import_to_jira.py`（内部测试管理工具）/ skipped as company-coupled
 - **Skill 英文版滞后**：本批次只落地 `docs/` 与根目录文档的双语；新增 / 升级的 skill 先保证 `zh_CN`，`en_US` 在 B2–B3 完成后补齐并在此文件追踪 / skill `en_US` lags behind `zh_CN` and is tracked here as pending
 - 后续批次：B2 新增 9 个 skill、B3 升级现有 skill、B4 agents / squad 同步与收尾 / upcoming: B2 adds 9 skills, B3 upgrades existing ones, B4 syncs agents/squads
 

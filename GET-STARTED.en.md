@@ -2,7 +2,7 @@
 
 [中文](./GET-STARTED.md) | English
 
-> **Language asset status:** both languages contain 29 skill names, but some English scripts/config/references are still pending. `--output-lang en` changes terminal output only; `--language en_US` selects imported assets without merging Chinese attachments. Keep the default `zh_CN` template language when you need the existing complete implementations; see [ROADMAP](./ROADMAP.md).
+> **Language asset status:** both languages contain 29 complete skill packages, including scripts/configuration and translated Markdown. `--output-lang en` changes terminal output only; `--language en_US` selects imported assets without cross-language merging. Scripts/configuration remain identical to the Chinese source; package completeness does not establish live platform validation. See [ROADMAP](./ROADMAP.md).
 
 **Simplest usage**: open this template repository in an Agent tool supporting project-local skills, replace `<PRODUCT_REPO>` with your product repository path (and `<REPO_URL>` with its credential-free GitHub URL if the local repo does not already have a GitHub `origin` remote), and send:
 
@@ -13,7 +13,7 @@ Use multica-setup to complete Multica setup for <PRODUCT_REPO> (GitHub repo: <RE
 For example:
 
 ```text
-Use multica-setup to complete Multica setup for D:\dev\product-repo (GitHub repo: https://github.com/org/product-repo). Analyze and configure it for me, asking only for decisions I must make.
+Use multica-setup to complete Multica setup for <path/to/product-repo> (GitHub repo: https://github.com/org/product-repo). Analyze and configure it for me, asking only for decisions I must make.
 ```
 
 Follow the prompts for required authorization and choices. The remaining sections provide details to consult when needed.
@@ -65,7 +65,7 @@ After initialization, if a team workspace is not yet associated, the Agent proac
 
 `--provider` supports `codex`, `antigravity`, `claude`, `grok`, and `omp`. Bootstrap assigns and verifies model and reasoning defaults by role. For an existing single-task bridge, run `--mode stop` before `--mode run --bridge --provider <provider>` to switch Squad Agents and both intake Agents in place, retaining their IDs and task mappings. See [role models and effort](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort) for the full configuration.
 
-Successful initialization does not establish actual model business execution. Humans confirm **G0 scope** before implementation and **G4 delivery acceptance** after independent verification/review. Request services and task enrollment explicitly when needed; initialization does not start them by default.
+Successful initialization does not establish actual model business execution and never signs off gates. During execution, **G0 scope** and **G4 delivery acceptance** auto-pass when objectively confirmed with no real high risk, pausing for your confirmation only on real high risk, scope conflicts, missing essential input, or acceptance uncertainty. Request services and task enrollment explicitly when needed; initialization does not start them by default.
 
 ## Other useful requests
 
@@ -112,4 +112,4 @@ Choose the appropriate Issue template and ask only for decisions I must make.
 
 The Agent selects the regular/reviewed development or Bug template, reads existing product context, organizes scope and testable acceptance, creates a real Issue and verifies assignment. It reuses workspace, Squad and language selections; ambiguities require only meaningful names or essential business decisions, not JSON or UUIDs. Add “draft only, do not create” when you only want a draft.
 
-By default it creates in this product's private execution workspace and assigns the Squad without directly starting a model; humans still confirm G0/G4. Explicit team intake creates a source task and opts it into existing bridging, reporting source enrollment separately from private mirror intake/dispatch. Failed assignment or lost creation responses recover the original request rather than creating duplicates. This skill remains experimental; see [ROADMAP](./ROADMAP.md) for real creation validation.
+By default it creates in this product's private execution workspace and assigns the Squad without directly starting a model; execution still follows G0/G4 (auto-pass when objectively confirmed with no real high risk; human confirmation on real high risk, scope conflicts, missing essential input, or acceptance uncertainty). Explicit team intake creates a source task and opts it into existing bridging, reporting source enrollment separately from private mirror intake/dispatch. Failed assignment or lost creation responses recover the original request rather than creating duplicates. This skill remains experimental; see [ROADMAP](./ROADMAP.md) for real creation validation.

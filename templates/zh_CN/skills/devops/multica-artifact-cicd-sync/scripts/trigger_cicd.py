@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from resolve_skills import resolve_skill_dir  # noqa: E402
 
 
-def run_python(script: Path, args: list[str]) -> tuple[int, str]:
+def run_python(script: Path, args: list[str], *, stdout_to_stderr: bool = False) -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, str(script), *args],
         capture_output=True,
@@ -30,7 +30,7 @@ def run_python(script: Path, args: list[str]) -> tuple[int, str]:
     )
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.stdout:
-        print(proc.stdout, end="")
+        print(proc.stdout, end="", file=sys.stderr if stdout_to_stderr else sys.stdout)
     if proc.stderr:
         print(proc.stderr, end="", file=sys.stderr)
     return proc.returncode, output
@@ -104,18 +104,18 @@ def main() -> int:
             tw_args.extend(["--param", p])
         if args.no_last_success:
             tw_args.append("--no-last-success")
-        rc, log = run_python(jenkins_scripts / "jenkins_cli.py", tw_args)
+        rc, log = run_python(jenkins_scripts / "jenkins_cli.py", tw_args, stdout_to_stderr=args.json)
     elif args.promote_prod or (args.profile == "prod"):
         if args.project:
             if len(args.project) != len(args.version):
                 print("ERROR: each --project needs --version", file=sys.stderr)
                 return 1
             pp_args: list[str] = []
-            for p, v in zip(args.project, args.version, strict=True):
+            for p, v in zip(args.project, args.version):
                 pp_args.extend(["--project", p, "--version", v])
-            rc, log = run_python(jenkins_scripts / "promote_prod.py", pp_args)
+            rc, log = run_python(jenkins_scripts / "promote_prod.py", pp_args, stdout_to_stderr=args.json)
         else:
-            rc, log = run_python(jenkins_scripts / "promote_prod.py", [])
+            rc, log = run_python(jenkins_scripts / "promote_prod.py", [], stdout_to_stderr=args.json)
     elif services:
         te_args = ["--env", env]
         for svc in services:
@@ -132,7 +132,7 @@ def main() -> int:
             te_args.extend(["--param", p])
         if args.json:
             te_args.append("--json")
-        rc, log = run_python(jenkins_scripts / "trigger_env.py", te_args)
+        rc, log = run_python(jenkins_scripts / "trigger_env.py", te_args, stdout_to_stderr=args.json)
     else:
         print("ERROR: specify --service acme or configure issue_service_map for Issue prefix", file=sys.stderr)
         return 1
@@ -142,7 +142,7 @@ def main() -> int:
     deploy_base = ((jenkins_cfg.get("environments") or {}).get(env) or {}).get("deploy_base_url", "")
 
     append = (orch_cfg.get("defaults") or {}).get("append_jira", True)
-    if append and args.issue and build_urls:
+    if append and args.issue and build_urls and rc == 0 and not args.discover_only:
         try:
             jira_skill = resolve_skill_dir("multica-platform-jira", SKILL_DIR)
             heading = (orch_cfg.get("jira") or {}).get("cicd_heading", "h3. CI/CD 部署 (Build / Deploy)")

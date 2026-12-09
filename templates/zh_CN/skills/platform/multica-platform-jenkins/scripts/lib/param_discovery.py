@@ -83,7 +83,7 @@ class ParameterDiscovery:
         if use_last_success:
             last_build = self.client.get_last_successful_build(job_path)
             if last_build:
-                last_params = self.client.get_last_successful_build_params(job_path)
+                last_params = self.client.extract_build_params(last_build)
 
         resolved: dict[str, str] = {}
         rows: list[dict[str, Any]] = []

@@ -22,7 +22,7 @@ G2 PASS + push 后，调用 `multica-platform-jenkins` 触发 dev/sit Job。**�
 | `multica-platform-jenkins` | `trigger_env.py` / `trigger_cicd.py` 触发与轮询 |
 | `multica-platform-jira` | 可选读 Issue；回写部署链接 |
 
-凭据：`JIRA_USERNAME / JIRA_PASSWORD`（与 JIRA 共用域账户）。CLI 细节见 platform-jenkins SKILL。
+凭据与 CLI 细节只查 `multica-platform-jenkins` / `multica-platform-jira`（编排层不重复声明平台凭据）。
 
 ## Agent 流程
 
@@ -65,12 +65,12 @@ python scripts/trigger_cicd.py \
   --json
 ```
 
-`acme` / `MSD` / `ERP` / `IAM` 等前缀已在 `config.yaml` → `issue_service_map` 配置，可省略 `--service`。
+在 `config.yaml` → `issue_service_map` 中配置好的项目前缀（如 `PROJ` / `SVC-A` 等）可省略 `--service`。
 
 ## Workflow C：多服务
 
 ```bash
-python scripts/trigger_cicd.py --env sit --service mes2,mes-ui-v2 --branch release/MSD-26092-xxx --json
+python scripts/trigger_cicd.py --env sit --service svc-a,svc-b --branch release/<ISSUE-KEY>-xxx --json
 ```
 
 ## 用法（角色侧）

@@ -49,8 +49,9 @@ def resolve(text, source, now=None):
         if (attachment.get('workspace_id') != source.get('workspace_id')
                 or attachment.get('issue_id') != source.get('id')):
             continue
+        attachment_id = attachment.get('id')
         stable, download, original = (attachment.get(k) for k in ('markdown_url', 'download_url', 'url'))
-        if not all(isinstance(x, str) and x for x in (stable, download, original)):
+        if not all(isinstance(x, str) and x for x in (attachment_id, stable, download, original)):
             continue
         try:
             parts = urlsplit(download)
@@ -58,7 +59,7 @@ def resolve(text, source, now=None):
             if (parts.scheme != 'https' or parts.username or parts.password
                     or parts.fragment or not parts.query or re.search(r'[\s<>"()]', download)
                     or download.partition('?')[0] != original
-                    or stable_parts.path != '/api/attachments/' + attachment.get('id', '') + '/download'
+                    or stable_parts.path != '/api/attachments/' + attachment_id + '/download'
                     or expires_at(download) <= now + 300):
                 continue
         except ValueError:

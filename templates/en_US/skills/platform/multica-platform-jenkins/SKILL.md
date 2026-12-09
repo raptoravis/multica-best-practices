@@ -1,99 +1,113 @@
 ---
 name: multica-platform-jenkins
-description: Platform-layer skill (placeholder shell): read/write capability for CI/CD systems (Jenkins-class) — trigger parameterized builds, poll status, fetch console logs. Parameters are auto-discovered; never hardcode. Credentials injected via runtime env. Concrete CI URL / Job list in config.yaml, never in role prompts.
+description: Jenkins reads/writes including parameterized builds, polling and console logs. Platform skill with domain-credential priority; Python implementation for Windows/Linux.
 metadata:
-  layer: platform
-  replaces: any CI/CD system (Jenkins / GitLab CI / GitHub Actions / self-hosted pipeline / etc.)
+  credentials:
+    priority:
+      - ATLASSIAN_USER / ATLASSIAN_PASS
+      - JIRA_USERNAME / JIRA_PASSWORD
+      - JENKINS_USER / JENKINS_PASSWORD
   runtime:
     python: ">=3.10"
+    deps: scripts/requirements.txt
 ---
 
-# Platform · Jenkins (placeholder shell)
-
-> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
-
-> This is a **platform-layer placeholder shell**. The public multica-best-practices binds to no specific company's internal URLs or credentials.
-> To onboard your own CI/CD system, only edit this skill's `config.yaml` and `scripts/`; all upstream orchestration skills stay untouched.
+# Platform · Jenkins
 
 ## Purpose
 
-CI/CD system **read + write**: trigger Jobs, poll builds, fetch `consoleText`, return build URLs.
+Trigger Jobs, poll builds, fetch consoleText and return build URLs. Python commands work across Windows/Linux. Job parameters are discovered from Jenkins API; never hardcode them.
+Base URL: config jenkins.base_url / JENKINS_URL, with placeholder `http://<JENKINS_URL>` until configured.
 
-> **Parameter auto-discovery**: connect to the CI system API to read each Job's required parameters; Agents must not hardcode parameter names.
-
-Default CI URL configured in `config.yaml` → `jenkins.base_url` (placeholder: `http://<your-cicd-host>`).
-
-## Agent standard flow (required)
+## Required Agent flow
 
 ```text
-1. Resolve service (jobs-catalog / issue_service_map) + **deploy branch** (from the Issue source + affected ends, not feature; for linked Issues use the branch in the external system)
-2. discover (required) — default copy from lastSuccessfulBuild, only override deploy branch
-3. ready=false → fill missing params or BLOCKED ask human
-4. trigger: multica-artifact-cicd-sync → trigger script
+1. Resolve service (jobs-catalog / issue_service_map) and Issue deploy branch, not feature branch.
+2. Discover live parameters, seeding from lastSuccessfulBuild and overriding deploy branch:
+   python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --discover-only --json
+3. ready=false → provide missing --param values or BLOCKED with essential question.
+4. Trigger through multica-artifact-cicd-sync → trigger_cicd.py --json.
 ```
 
-**Parameter priority**: `--param` > **branch hint** (branchName etc.) > **last SUCCESS build params** > CI default
+Priority: --param > branch hint (branchName, etc.) > latest SUCCESS parameters > Jenkins defaults.
 
-## Files (suggested structure)
+## Files
 
 ```text
 multica-platform-jenkins/
 ├── SKILL.md
 ├── config.yaml
-├── jobs-catalog.yaml     # per-env Job list (service → Job name)
+├── jobs-catalog.yaml     # dev/sit service → job mappings
+├── reference.md
 ├── .env.example
 └── scripts/
-    ├── trigger_env.py    # trigger by env + service
-    ├── list_jobs.py      # list / query Jobs
-    ├── jenkins_cli.py       # low-level API
+    ├── trigger_env.py
+    ├── list_jobs.py
+    ├── jenkins_cli.py
+    ├── build_sit.py      # Compatibility alias for trigger_env --env sit
     └── lib/
 ```
 
-## Install deps (once)
+## Dependencies
 
 ```bash
 pip install -r scripts/requirements.txt
 ```
 
-## List Jobs
+## List jobs
 
 ```bash
 python scripts/list_jobs.py --env dev
 python scripts/list_jobs.py --env sit --service <service>
 ```
 
-## Discover parameters (live from CI, per Job)
+## Discover parameters
 
 ```bash
-python scripts/jenkins_cli.py discover-params --env sit --service <service> --branch release/<ISSUE>-<slug> --json
+python scripts/jenkins_cli.py discover-params --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --json
 ```
 
-## Trigger build (auto-params by default)
+Example excerpt:
+
+```json
+{
+  "ready":true,
+  "last_success":{
+    "number":795,
+    "url":"http://<JENKINS_URL>/job/<JENKINS_JOB_NAME>/<BUILD_ID>/",
+    "params":{"env":"sit","deployVersion":"1.75.0_795","branchName":"release/20260826"}
+  },
+  "parameters":[
+    {"name":"branchName","last_success_value":"release/20260826","resolved":"release/<ISSUE-KEY>-<slug>","source":"hint:branch"},
+    {"name":"deployVersion","last_success_value":"1.75.0_795","resolved":"1.75.0_795","source":"last_success"}
+  ]
+}
+```
+
+## Trigger (automatic parameter discovery)
 
 ```bash
-python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE>-<slug> --json
-python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE>-<slug> --param deployVersion=1.0.0_795 --json
+python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --json
+python scripts/trigger_env.py --env sit --service <service> --branch release/<ISSUE-KEY>-<slug> --param deployVersion=1.75.0_795 --json
 ```
 
 ## Credentials
 
-| Variable | Description |
+| Variable | Meaning |
 | --- | --- |
-| `ATLASSIAN_USER` / `ATLASSIAN_PASS` | Preferred account variables in the Chinese-source adapter |
-| `JENKINS_USER` / `JENKINS_PASSWORD` | Fallback account variables |
+| ATLASSIAN_USER / ATLASSIAN_PASS | Preferred domain credentials |
+| JIRA_USERNAME / JIRA_PASSWORD | Secondary domain-credential aliases |
+| JENKINS_USER / JENKINS_PASSWORD | Skill .env fallback |
+| JENKINS_CURL_RESOLVE | host:port:ip DNS override; see reference.md |
 
-## Success criteria
+## Success
 
-- script exit code `0`
-- every build `result=SUCCESS`
-- return build URL list
+Exit code 0, every build result=SUCCESS, and build URL list returned.
 
-## Relationship to orchestration skill
+## Orchestration relationship
 
-| Orchestration skill | Calls |
-| --- | --- |
-| `multica-artifact-cicd-sync` | `trigger_cicd.py` → internally calls this skill's Python scripts |
+`multica-artifact-cicd-sync` / trigger_cicd.py calls this package's Python scripts.
 
 ## Why it works
 
-Parameter discovery: different projects have different parameter names, so the Agent discovers then triggers, avoiding hardcoding branchName. Job names live in `jobs-catalog.yaml`. A swappable platform layer is the core of "copy-paste-run".
+Discover-before-trigger accommodates per-project parameter names. Job mappings stay in jobs-catalog.yaml, keeping infrastructure details out of role prompts.

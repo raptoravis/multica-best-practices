@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_LEADER, PRIVATE_INTAKE, RUNTIME
+from test_single_task import SingleCLI, SINGLE_CONFIG, PRIVATE_INTAKE, RUNTIME
 from test_bridge import bridge, TEAM, PRIVATE, SOURCE, AGENT
 import task_preflight
 
@@ -93,7 +93,6 @@ class PreflightTests(unittest.TestCase):
 
     def test_modified_mirror_evidence_and_corrupt_state_are_held(self):
         bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
-        mirror = self.cli.records[PRIVATE][0]
         self.cli.documents[next(iter(self.cli.documents))]['content'] += '\nTampered'
         with self.assertRaisesRegex(bridge.BridgeError, 'preflight changed'):
             bridge.Bridge(copy.deepcopy(SINGLE_CONFIG), self.runtime, self.cli).cycle()
@@ -292,6 +291,83 @@ class PreflightTests(unittest.TestCase):
                                 current_configuration=False)
         with self.assertRaises(bridge.BridgeError):
             task_preflight.validate(report, config, mirror_id, bridge.BridgeError, SOURCE)
+
+    def test_real_cli_call_allows_daemon_status_and_preflight_records_it(self):
+        import subprocess
+        import sys
+        client = bridge.CLI(sys.executable, 1)
+        completed = subprocess.CompletedProcess([], 0, b'{"status":"running"}', b'')
+        with patch.object(bridge.subprocess, 'run', return_value=completed) as run:
+            result = client._call(None, ['daemon', 'status'])
+            self.assertEqual(result, {'status': 'running'})
+            self.assertEqual(run.call_args.args[0][1:], ['daemon', 'status', '--output', 'json'])
+        with self.assertRaisesRegex(bridge.BridgeError, 'omit a workspace UUID'):
+            client._call(None, ['issue', 'list'])
+        # Collect through a wrapper delegating daemon status to real CLI._call.
+        leader_skills = ['multica-verification', 'multica-manage-skills', 'multica-platform-knowledge-base']
+
+        def call(workspace, args, body=None, raw=False):
+            if workspace is None and args == ['daemon', 'status']:
+                with patch.object(bridge.subprocess, 'run', return_value=completed):
+                    return client._call(workspace, args, body, raw)
+            if args[:2] == ['runtime', 'list']:
+                return [dict(id=RUNTIME, workspace_id=PRIVATE, status='online')]
+            if args[:3] == ['squad', 'member', 'list']:
+                return []
+            if args[:3] == ['agent', 'skills', 'list']:
+                names = ['multica-create-issue'] if args[3] == PRIVATE_INTAKE else leader_skills
+                return [dict(name=name, enabled=True) for name in names]
+            if args[:2] == ['agent', 'get']:
+                actor = next(copy.deepcopy(x) for x in self.cli.agents if x['id'] == args[2])
+                actor.update(runtime_id=RUNTIME, instructions='Follow Squad Instructions.',
+                             name='PrivateIntake' if actor['id'] == PRIVATE_INTAKE else 'Leader')
+                return actor
+            return self.cli.call(workspace, args, body, raw)
+
+        fake = type('DaemonAwareCLI', (), {'call': staticmethod(call)})()
+        with patch.dict(os.environ, {}, clear=True):
+            report = task_preflight.collect(copy.deepcopy(SINGLE_CONFIG), dict(id=SOURCE), fake)
+        self.assertEqual(report['status'], 'COLLECTED')
+        self.assertEqual(report['daemon_status'], 'RUNNING')
+
+    def test_collection_uses_local_squad_bootstrap_catalog_for_custom_agent_names(self):
+        import local_state
+        custom_catalog = Path(self.temp.name) / 'squad-bootstrap.json'
+        custom_catalog.write_text(json.dumps({
+            'agents': [{
+                'stem': 'leader',
+                'name': 'Leader-demo-u1024',
+                'skills': ['multica-verification', 'multica-manage-skills'],
+            }]
+        }), encoding='utf-8')
+        config = copy.deepcopy(SINGLE_CONFIG)
+
+        def call(workspace, args, body=None, raw=False):
+            if args[:2] == ['runtime', 'list']:
+                return [dict(id=RUNTIME, workspace_id=PRIVATE, status='online')]
+            if args[:2] == ['daemon', 'status']:
+                return {'status': 'running'}
+            if args[:3] == ['squad', 'member', 'list']:
+                return []
+            if args[:3] == ['agent', 'skills', 'list']:
+                names = ['multica-create-issue'] if args[3] == PRIVATE_INTAKE else ['multica-verification', 'multica-manage-skills']
+                return [dict(name=name, enabled=True) for name in names]
+            if args[:2] == ['agent', 'get']:
+                actor = next(copy.deepcopy(x) for x in self.cli.agents if x['id'] == args[2])
+                actor.update(runtime_id=RUNTIME, instructions='Follow Squad Instructions.',
+                             name='PrivateIntake' if actor['id'] == PRIVATE_INTAKE else 'Leader-demo-u1024')
+                return actor
+            return self.cli.call(workspace, args, body, raw)
+
+        fake = type('CustomCatalogCLI', (), {'call': staticmethod(call)})()
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(local_state, 'read_path', return_value=custom_catalog):
+            report = task_preflight.collect(config, dict(id=SOURCE), fake)
+        self.assertEqual(report['status'], 'COLLECTED')
+        self.assertEqual(report['roles']['status'], 'DECLARED')
+        leaders = [x for x in report['roles']['details'] if x['role'] == 'leader']
+        self.assertEqual(len(leaders), 2)
+        self.assertTrue(all(not x['missing_skills'] for x in leaders))
 
 
 if __name__ == '__main__':

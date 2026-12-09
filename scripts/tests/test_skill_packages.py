@@ -1,9 +1,12 @@
 """Portable packages must resolve dependencies without the retired shared _lib."""
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,8 +16,10 @@ PYTHON_RESOLVERS = [
     ROOT / f'templates/{lang}/skills/tester/{skill}/scripts/resolve_skills.py'
     for lang in ('zh_CN', 'en_US')
     for skill in ('multica-test-t1-design', 'multica-test-t3-api-automation')
-] + [ROOT / 'templates/zh_CN/skills/devops/multica-artifact-cicd-sync/scripts/resolve_skills.py']
-SHELL_RESOLVERS = [ROOT / f'templates/zh_CN/skills/{rel}/resolve_skills.sh' for rel in (
+] + [ROOT / f'templates/{lang}/skills/devops/multica-artifact-cicd-sync/scripts/resolve_skills.py'
+     for lang in ('zh_CN', 'en_US')]
+SHELL_RESOLVERS = [ROOT / f'templates/{lang}/skills/{rel}/resolve_skills.sh'
+                   for lang in ('zh_CN', 'en_US') for rel in (
     'architect/multica-artifact-architect/scripts',
     'product-manager/multica-pm-artifact-publish/scripts',
     'platform/multica-platform-confluence/scripts/lib',
@@ -29,6 +34,64 @@ def package(path):
 
 
 class SkillPackageTests(unittest.TestCase):
+    def test_all_bilingual_import_payloads_have_complete_matching_assets(self):
+        sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
+        import sync_skills
+        chinese = ROOT / 'templates/zh_CN/skills'
+        english = ROOT / 'templates/en_US/skills'
+        sources = sorted(chinese.rglob('SKILL.md'))
+        self.assertEqual(len(sources), 29)
+        for source in sources:
+            relative = source.parent.relative_to(chinese)
+            with self.subTest(skill=relative.as_posix()):
+                left = sync_skills.build_payload(source.parent)
+                right = sync_skills.build_payload(english / relative)
+                self.assertEqual(left['name'], right['name'])
+                left_files = {entry['path']: entry['content'] for entry in left['files']}
+                right_files = {entry['path']: entry['content'] for entry in right['files']}
+                self.assertEqual(set(left_files), set(right_files))
+                for name in left_files:
+                    if not name.endswith('.md'):
+                        self.assertEqual(left_files[name], right_files[name], name)
+                self.assertFalse(any(name == '.env' or '__pycache__' in name
+                                     or ('.local.' in name and not name.endswith('.example'))
+                                     for name in right_files))
+
+    @unittest.skipUnless(importlib.util.find_spec('yaml'), 'PyYAML required for skill frontmatter validation')
+    def test_bilingual_frontmatter_preserves_execution_metadata(self):
+        import yaml
+        chinese = ROOT / 'templates/zh_CN/skills'
+        english = ROOT / 'templates/en_US/skills'
+        for source in chinese.rglob('SKILL.md'):
+            with self.subTest(skill=source.parent.name):
+                left = yaml.safe_load(source.read_text(encoding='utf-8-sig').split('---', 2)[1])
+                right = yaml.safe_load((english / source.relative_to(chinese)).read_text(encoding='utf-8-sig').split('---', 2)[1])
+                self.assertEqual(left['name'], right['name'])
+                for key in ('orchestrates', 'runtime', 'credentials', 'local_draft', 'origin'):
+                    self.assertEqual((left.get('metadata') or {}).get(key),
+                                     (right.get('metadata') or {}).get(key), key)
+
+    def test_bilingual_t1_json_example_obeys_shared_script_contract(self):
+        import re
+        for language in ('zh_CN', 'en_US'):
+            base = ROOT / f'templates/{language}/skills/tester/multica-test-t1-design'
+            text = (base / 'references/output-format.md').read_text(encoding='utf-8')
+            data = json.loads(re.search(r'```json\n(.*?)\n```', text, re.S)[1])
+            spec = importlib.util.spec_from_file_location('t1_example_contract', base / 'scripts/generate_test_cases.py')
+            module = importlib.util.module_from_spec(spec)
+            with patch.dict(sys.modules, {spec.name: module}), \
+                    patch.object(sys, 'stdout', io.StringIO()), patch.object(sys, 'stderr', io.StringIO()):
+                spec.loader.exec_module(module)
+                for case in data['functional']:
+                    with self.subTest(language=language, case=case['case_id']):
+                        module.FunctionalTestCase(**case)
+                        self.assertTrue(case['steps'])
+                        self.assertEqual(len(case['steps']), len(case['expected_results']))
+                        self.assertIn(case['priority'], ('P1', 'P2', 'P3'))
+            expected = {'functional': len(data['functional']), 'api': len(data['api'])}
+            expected['total'] = sum(expected.values())
+            self.assertEqual(data['generated_summary'], expected)
+
     def test_control_plane_scope_keeps_complete_local_delivery_and_independent_gates(self):
         for language in ('zh_CN', 'en_US'):
             for role, name in (('tester', 'multica-test-t1-design'), ('tester', 'multica-test-orchestration'),

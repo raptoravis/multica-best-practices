@@ -154,8 +154,8 @@ class LaunchTests(unittest.TestCase):
         self.state_path = self.folder / "state.json"
         self.sync_dir = self.folder / "repo/scripts/multica-sync"
         self.sync_dir.mkdir(parents=True)
-        shutil.copyfile(ROOT / "scripts/multica-sync/launch.py", self.sync_dir / "launch.py")
-        shutil.copyfile(ROOT / "scripts/multica-sync/local_state.py", self.sync_dir / "local_state.py")
+        for name in ("launch.py", "local_state.py", "agent_args.py", "multica_client.py"):
+            shutil.copyfile(ROOT / "scripts/multica-sync" / name, self.sync_dir / name)
         (self.sync_dir / "config.local.json").write_text(json.dumps({
             "base_url": "https://fixture.example.com", "api_token": "FIXTURE_TOKEN"
         }), encoding="utf-8")
@@ -358,6 +358,34 @@ class ChildOutputTests(unittest.TestCase):
                             launcher.child(['fixture'], {}, structured)
                         self.assertNotIn(secret, str(raised.exception))
                 self.assertEqual(output.getvalue() + errors.getvalue(), '')
+
+    def test_native_cli_skips_windows_path_shim_and_falls_back_to_desktop_exe(self):
+        with tempfile.TemporaryDirectory(prefix='multica-cli-shim-') as folder:
+            root = Path(folder)
+            shim = root / 'multica.cmd'
+            shim.write_text('@echo off\n', encoding='utf-8')
+            local_app = root / 'LocalAppData'
+            bundled = local_app / 'Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe'
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(b'MZ')
+            bundled.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k not in ('MULTICA_CLI_PATH', 'LOCALAPPDATA')}
+            env['LOCALAPPDATA'] = str(local_app)
+            env['PATH'] = str(root)
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(launcher.os, 'name', 'nt'), \
+                    patch.object(launcher.os, 'access', return_value=True), \
+                    patch.object(launcher.shutil, 'which', return_value=str(shim)):
+                self.assertEqual(launcher.native_cli(), str(bundled.resolve()))
+                with self.assertRaises(launcher.LaunchError):
+                    launcher.native_cli(str(shim))
+            env.pop('LOCALAPPDATA')
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(launcher.os, 'name', 'nt'), \
+                    patch.object(launcher.os, 'access', return_value=True), \
+                    patch.object(launcher.shutil, 'which', return_value=str(shim)):
+                with self.assertRaises(launcher.LaunchError):
+                    launcher.native_cli()
 
 
 class LoginTests(unittest.TestCase):

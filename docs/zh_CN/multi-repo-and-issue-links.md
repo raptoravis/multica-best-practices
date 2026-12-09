@@ -10,7 +10,7 @@
 
 **不能自动识别。** Multica 不会扫描 GitLab 组织或 JIRA 字段推断涉及哪些仓库。
 
-**唯一事实来源**：Issue 模板中的 **仓库矩阵**（见 `templates/zh_CN/squad/*/issue.md` § Git 分支）。Leader G0 据此派活；DevOps 按矩阵逐仓触发 Jenkins。
+**唯一事实来源**：多仓任务时在 Issue 正文的「范围 / 备注」中附上下方的**仓库矩阵**表（配合各仓根目录的 `MULTICA.md` 与 Project 仓库绑定；`issue.md` 模板不再包含单独的「Git 分支」章节）。Leader G0 据此派活；DevOps 按矩阵逐仓触发 Jenkins。
 
 ### 1.2 Issue 中应写什么
 

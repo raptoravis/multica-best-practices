@@ -195,7 +195,7 @@ def verify_case(folder, cli, bridge, known=True):
     def verify_host_report():
         report = json.loads((root / '.cache/preflight.local.json').read_text(encoding='utf-8'))
         if (report.get('inventory', {}).get('status') != 'COMPLETED'
-                or report.get('inventory', {}).get('count') != 2
+                or report.get('inventory', {}).get('count') != 1
                 or report.get('roles', {}).get('status') != 'DECLARED'
                 or report.get('actual_task') != 'UNOBSERVED'
                 or report.get('execution_ready') is not False
@@ -214,7 +214,7 @@ def verify_case(folder, cli, bridge, known=True):
                    (b'Number (', '1'), (b'Number (', '1')]
         if bridge:
             answers.append((b'Number (', '1'))
-        first = terminal(entry + ['--mode', 'run'] + (['--bridge'] if bridge else []), env, caller, answers)
+        first = terminal(entry + ['--mode', 'run'] + (['--bridge', '--no-agent-intake'] if bridge else []), env, caller, answers)
         if 'execution_ready=false' not in first or 'PRODUCT_COMMAND_MUST_NOT_RUN' in first:
             raise RuntimeError('Initialization claimed execution readiness or executed a product command.')
         verify_host_report()

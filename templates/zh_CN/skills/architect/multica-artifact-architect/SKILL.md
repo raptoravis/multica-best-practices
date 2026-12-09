@@ -14,7 +14,7 @@ metadata:
 
 **只规定架构师产物写什么、发布前怎么自检**；Confluence 上传、父页面解析、JIRA 回写全部由 platform skill 封装。
 
-> 本 skill **不含脚本**；跨平台请直接调用 platform 层的 Python CLI（Windows / macOS / Linux 均可）。
+> 本 skill 内含可选的 Unix 封装脚本 `scripts/publish-design.sh`（自动解析依赖并调用平台层）；跨平台（Windows / macOS / Linux）建议直接调用 `multica-platform-confluence` 的 Python CLI。
 
 ## Platform 协作
 

@@ -58,17 +58,17 @@
 │  multica-test-t1-design / -t2-coverage / -t3-*             │
 └────────────────────────┬──────────────────────────────────┘
                          │ 按 skill 名调用
-┌─ 编排层  orchestration ─┴── 产物落到团队平台并回传稳定链接 ─┐
-│  multica-pm-artifact-publish / -design-sync / -api-sync      │
-│  multica-design-ui-impl / -frontend / -cicd-sync         │
-│  multica-test-orchestration（测试跨阶段路由）               │
-└────────────────────────┬──────────────────────────────────┘
+┌─ 编排层  orchestration ─┴── 产物落到团队平台并回传稳定链接 ──────┐
+│  multica-pm-artifact-publish / multica-design-ui-impl           │
+│  multica-artifact-architect / -backend / -frontend / -cicd-sync │
+│  multica-test-orchestration（测试跨阶段路由）                    │
+└────────────────────────┬────────────────────────────────────────┘
                          │ 按 skill 名调用
-┌─ 平台层  platform ──────┴── 唯一连外部系统的一层 ──────────┐
-│  multica-platform-confluence / -jira / -jenkins            │
-│  multica-platform-apifox / -figma                          │
-│  只在这里出现 URL、凭据、REST 细节                          │
-└────────────────────────────────────────────────────────────┘
+┌─ 平台层  platform ──────┴── 唯一连外部系统的一层 ────────────────┐
+│  multica-platform-confluence / -jira / -jenkins                 │
+│  multica-platform-apifox / -figma / -knowledge-base             │
+│  只在这里出现 URL、凭据、REST 细节                               │
+└─────────────────────────────────────────────────────────────────┘
 
 ┌─ 评审层  review ───────── 由「非产出者」执行 ──────────────┐
 │  multica-review-product / -architect / -designer           │
@@ -137,7 +137,6 @@
 | `multica-review-frontend` | FrontendReviewer | 边界态、影响面、8 个维度 |
 | `multica-review-backend` | BackendReviewer | 契约、错误处理、兼容性 |
 | `multica-review-test` | TestReviewer | 用例可执行性与覆盖真实性 |
-
 | `multica-verification` | Leader | 独立通用门禁：证据齐不齐、AC 对不对 |
 
 ### 工具

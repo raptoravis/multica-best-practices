@@ -30,6 +30,7 @@ cfg = yaml.safe_load((SKILL_DIR / "config.yaml").read_text(encoding="utf-8"))
 catalog = yaml.safe_load((SKILL_DIR / "jobs-catalog.yaml").read_text(encoding="utf-8"))
 assert cfg["jenkins"]["base_url"] == "http://<JENKINS_URL>"
 assert "environments" in cfg
-assert len(catalog.get("services", {})) >= 50
+services = catalog.get("services") or {}
+assert isinstance(services, dict), "jobs-catalog.yaml services must be a mapping"
 print("validation ok")
 

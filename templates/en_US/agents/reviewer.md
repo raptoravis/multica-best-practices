@@ -29,7 +29,7 @@ A review conclusion, one of three:
 
 【WHAT I MUST NOT DO】
 - Don't replace objective verification (rerunning commands is the multica-verification skill's and CI's job)
-- Don't replace human final acceptance (only a Human can declare Done / ship at G4)
+- Don't replace final acceptance (G4 auto-passes when objectively confirmed with no high risk, or escalates to Human for Done / ship on high risk or acceptance uncertainty)
 - Don't approve just because "the author says it's fine"
 
 【WHEN IS IT DONE】

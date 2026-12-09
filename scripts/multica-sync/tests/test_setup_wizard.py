@@ -1,6 +1,5 @@
 """Offline setup flow and write-boundary tests; never contact a real account."""
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -122,7 +121,7 @@ if args[:2] == ['runtime', 'list']:
                 for idx, item in enumerate(values)]
     output(values); sys.exit(0)
 if args[:3] == ['user','profile','get']:
-    output(dict(id=member if state.get('failure')!='foreign_member' else label_id,username='raptoravis')); sys.exit(0)
+    output(dict(id=member if state.get('failure')!='foreign_member' else label_id,username='alice')); sys.exit(0)
 if args[:3] == ['workspace','member','list']: output([dict(user_id=member,name='Member')]); sys.exit(0)
 if args[:2] == ['squad','list']: output(state.get('squads',[])); sys.exit(0)
 if args[:2] == ['squad','get']:
@@ -775,7 +774,7 @@ class NativeSetupTests(unittest.TestCase):
             with self.subTest(mode=mode, interactive=interactive, replacement=replacement):
                 args = self.base(); args[1] = mode
                 with patch.object(os, 'environ', env), patch.object(wizard, 'stdin_terminal', return_value=interactive), \
-                        patch('builtins.input') as inputs, \
+                        patch('builtins.input'), \
                         patch.object(wizard.getpass, 'getpass', side_effect=[replacement]) as token, \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(main_en(args, self.root), expected)
@@ -1518,7 +1517,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         config=json.loads((self.cache/'bridge.local.json').read_text(encoding='utf-8'))
         self.reload()
-        self.assertEqual(self.state['intake_agents'][0]['name'],f'raptoravis[{socket.gethostname()}]接单')
+        self.assertEqual(self.state['intake_agents'][0]['name'],f'alice[{socket.gethostname()}]接单')
         self.assertEqual(config['intake_agent_id'],'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')
         self.assertIn('no hand-off',result.stdout)
         before=(self.cache/'bridge.local.json').read_bytes()
@@ -1600,7 +1599,7 @@ class NativeSetupTests(unittest.TestCase):
         before=path.read_bytes()
         self.reload()
         actor=self.state['intake_agents'][0]
-        actor['name']='raptoravis接单Agent'
+        actor['name']='alice接单Agent'
         self.save()
         journal=self.cache/'setup-owned.local.json'
         owned=json.loads(journal.read_text(encoding='utf-8'))
@@ -1619,7 +1618,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertEqual(len(self.state['intake_agents']),1)
         updated=self.state['intake_agents'][0]
         self.assertEqual(updated['id'],actor['id'])
-        self.assertEqual(updated['name'],f'raptoravis[{socket.gethostname()}]接单')
+        self.assertEqual(updated['name'],f'alice[{socket.gethostname()}]接单')
         self.assertEqual(path.read_bytes(),before)
         receipts=json.loads(journal.read_text(encoding='utf-8'))['resources']
         self.assertEqual(next(x for x in receipts if x['id']==actor['id'])['name'],updated['name'])
@@ -1747,6 +1746,77 @@ class NativeSetupTests(unittest.TestCase):
             self.assertIn('UNVERIFIED',result.stdout)
         self.assertEqual(sum('daemon' in x and 'start' in x for x in self.calls()),1)
         self.assertEqual(len((self.folder/'bootstrap.jsonl').read_text().splitlines()),count)
+
+    def test_windows_path_shim_falls_back_to_desktop_cli_and_guards_empty_localappdata(self):
+        with tempfile.TemporaryDirectory(prefix='multica-wizard-shim-') as folder:
+            root = Path(folder)
+            shim = root / 'multica.cmd'
+            shim.write_text('@echo off\n', encoding='utf-8')
+            local_app = root / 'LocalAppData'
+            bundled = local_app / 'Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe'
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(b'MZ')
+            bundled.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k not in ('MULTICA_CLI_PATH', 'LOCALAPPDATA')}
+            env['LOCALAPPDATA'] = str(local_app)
+            env['PATH'] = str(root)
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(wizard.os, 'name', 'nt'), \
+                    patch.object(wizard.os, 'access', return_value=True), \
+                    patch.object(wizard.shutil, 'which', return_value=str(shim)):
+                self.assertEqual(wizard.native_cli(), str(bundled.resolve()))
+                with self.assertRaises(wizard.SetupError):
+                    wizard.native_cli(str(shim))
+            env.pop('LOCALAPPDATA')
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(wizard.os, 'name', 'nt'), \
+                    patch.object(wizard.os, 'access', return_value=True), \
+                    patch.object(wizard.shutil, 'which', return_value=str(shim)):
+                with self.assertRaises(wizard.SetupError):
+                    wizard.native_cli()
+
+    def test_bridge_config_rejects_non_interactive_and_resolves_runtime_name_reuse(self):
+        with self.assertRaises(wizard.SetupError):
+            wizard.validate_args(wizard.parser().parse_args(['--mode', 'bridge-config', '--non-interactive']))
+        result = self.run_setup(*self.base(bridge=True, agent_intake=None))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = self.cache / 'bridge.local.json'
+        stamp = path.stat().st_mtime_ns
+        # Passing the shared runtime by exact name should reuse read-only.
+        result = self.run_setup('--mode', 'bridge-config', '--apply', '--intake-runtime', 'runtime')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('reused read-only', result.stdout)
+        self.assertEqual(path.stat().st_mtime_ns, stamp)
+        # Switching to another valid shared runtime by name must NOT reuse read-only.
+        self.reload()
+        self.state['extra_runtimes'] = [dict(
+            id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', name='second-runtime', provider='claude',
+            daemon_id=RUNTIME, device_info=socket.gethostname() + ' runtime', metadata=dict(launched_by='desktop'),
+        )]
+        self.save()
+        result = self.run_setup('--mode', 'bridge-config', '--apply', '--intake-runtime', 'second-runtime')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('reused read-only', result.stdout)
+        self.reload()
+        self.assertEqual(self.state['intake_agents'][0]['runtime_id'], str(wizard.uuid.UUID(int=901)))
+
+    def test_next_steps_sanitizes_and_redacts_remote_intake_agent_name(self):
+        args = wizard.parser(output_lang='en').parse_args(['--mode', 'run'])
+        w = wizard.Wizard(args, root=self.root)
+        w.used_tokens = {'SUPER_SECRET_TOKEN'}
+        w.agent_intake = True
+        w.cli = unittest.mock.Mock()
+        w.cli.path = 'multica'
+        w.cli.call.return_value = {'name': 'alice\x1b[31mSUPER_SECRET_TOKEN\x07[host]接单'}
+        w.bridge_config = unittest.mock.Mock(return_value=(None, {'team_workspace_id': TEAM, 'intake_agent_id': LABEL}))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            w.next_steps({'software-development': 'DevSquad', 'bug-fix': 'BugfixSquad'}, bridge=True)
+        out = buf.getvalue()
+        self.assertIn('[redacted]', out)
+        self.assertNotIn('SUPER_SECRET_TOKEN', out)
+        self.assertNotIn('\x1b', out)
+        self.assertNotIn('\x07', out)
 
 
 if __name__=='__main__': unittest.main()

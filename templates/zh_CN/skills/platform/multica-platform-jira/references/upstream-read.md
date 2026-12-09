@@ -56,7 +56,7 @@ python scripts/get_issue.py --url "<JIRA_URL>" --with-linked -o data/jira-full.j
 
 ## 与知识库（KB）的关系
 
-`团队知识库（可选）` 仅 **Step 0.5 背景/术语**；**不能替代** 读关联 JIRA/Confluence 正文。KB 答案须在产出中标注「参考 KB，非 AC 来源」。
+`multica-platform-knowledge-base` 仅 **Step 0.5 背景/术语**；**不能替代** 读关联 JIRA/Confluence 正文。KB 答案须在产出中标注「参考 KB，非 AC 来源」。
 
 ---
 

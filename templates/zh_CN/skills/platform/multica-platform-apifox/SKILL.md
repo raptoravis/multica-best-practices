@@ -114,7 +114,7 @@ node scripts/sync_openapi.js \
 ```bash
 pip install -r scripts/requirements.txt
 python scripts/run_apifox.py \
-  --issue AAI-2466 \
+  --issue <ISSUE-KEY> \
   --base-url "https://sit.example.com" \
   --json
 ```

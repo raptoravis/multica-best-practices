@@ -26,7 +26,7 @@ JIRA Issue 描述（及 remote link）中的 **第一个 Confluence pageId** = �
 
 - 下游文档产物（技术设计等）以该页为 **Confluence 父页面**（由 `multica-platform-confluence` `publish_design.py` 自动解析）。
 - Leader / 下游读 PRD：本 skill 解析链接 → Confluence `fetch_page.py`。
-- **关联 Issue**：`get_issue.py` 输出 `linked_issues`；开工前必读规则见 [`references/upstream-read.md`](references/upstream-read.md) 与 `docs/multi-repo-and-issue-links.md` §2。
+- **关联 Issue**：`get_issue.py` 输出 `linked_issues`；开工前必读规则见 [`references/upstream-read.md`](references/upstream-read.md) 与 `docs/zh_CN/multi-repo-and-issue-links.md` §2。
 
 ## Files
 

@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import private_intake
 
 FULL_RECHECK_SECONDS = 300
@@ -15,9 +15,14 @@ class ValidationReads:
     def __init__(self, cli, requests):
         self.cli = cli
         requests = dict.fromkeys((workspace, tuple(args)) for workspace, args in requests)
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            pending = {key: executor.submit(cli.call, key[0], list(key[1])) for key in requests}
-            self.values = {key: future.result() for key, future in pending.items()}
+        executor = ThreadPoolExecutor(max_workers=4)
+        try:
+            pending = {executor.submit(cli.call, key[0], list(key[1])): key for key in requests}
+            self.values = {}
+            for future in as_completed(pending):
+                self.values[pending[future]] = future.result()
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
 
     def call(self, workspace, args):
         key = (workspace, tuple(args))
@@ -116,8 +121,12 @@ def marker(config, source_id):
 
 
 def accepted(text):
+    if not isinstance(text, str):
+        return False
     # A transport probe, quoted non-acceptance or a vague acknowledgement cannot be G4.
-    if re.search(r'不代表\s*(?:G[04]|人类验收)|不是\s*G4|暂不验收|不予验收|尚未验收|未验收|还没验收|未完成|没完成|仍需|还需|还要|前提|条件|但|provided that|pending|PROBE_REPLY', text, re.I):
+    if re.search(
+            r'不代表\s*(?:G[04]|人类验收)|不是\s*G4|暂不验收|不予验收|尚未验收|未验收|还没验收|未完成|没完成|仍需|还需|还要|前提|条件|但|provided that|pending|PROBE_REPLY|\b(?:but|however|unless|still needs?|not approved|not accepted)\b',
+            text, re.I):
         return False
     pattern = r'^(?:验收通过|同意验收|acceptance (?:passed|approved)|accepted for delivery)(?:[，。！!,.\s]|$)'
     return any(re.search(pattern, line, re.I) for line in plain_lines(text))
@@ -169,10 +178,18 @@ def selected_approval(text, question, gate):
     option = options.get(number)
     if option is None or len(options) < 2:
         return False
-    normalize = lambda value: re.sub(r'[\s*_`]', '', value).casefold()
-    # A repeated description must be an exact excerpt, not an extra instruction.
-    if echo and normalize(echo) not in normalize(option):
-        return False
+    def normalize(value):
+        return re.sub(r'[\s*_`]', '', value).casefold()
+
+    # A repeated description must be a start-anchored prefix, never a negated/conditional override.
+    if echo:
+        norm_echo, norm_option = normalize(echo), normalize(option)
+        if not norm_option.startswith(norm_echo):
+            return False
+        if norm_echo != norm_option and re.search(
+                r'不|否|暂不|未|没|但|前提|条件|\b(?:no|not|never|but|however|unless|still needs?|pending|provided that)\b',
+                echo, re.I):
+            return False
     option = re.sub(r'[*_`]', '', option)
     if gate == 'g4':
         return accepted(option)
@@ -228,6 +245,26 @@ class SingleBridge:
                         raise api.BridgeError('Invalid persisted event.')
                     if event.get('returned_id'):
                         api.uid(event['returned_id'])
+                        if field == 'inbound':
+                            api.comment_order({'id': event['returned_id'], 'created_at': event.get('sent_at')})
+            for field in ('receipt', 'final', 'completion_repair'):
+                if field in e:
+                    event = e[field]
+                    if not isinstance(event, dict) or not isinstance(event.get('body'), str) or not event['body'].strip():
+                        raise api.BridgeError('Invalid persisted event.')
+                    if field == 'final':
+                        api.uid(event.get('origin_id'))
+                    if event.get('returned_id'):
+                        api.uid(event['returned_id'])
+                    if event.get('sent_at') is not None:
+                        api.comment_order({'id': event.get('returned_id') or source, 'created_at': event['sent_at']})
+            if 'echoed_finals' in e:
+                if not isinstance(e['echoed_finals'], list):
+                    raise api.BridgeError('Invalid persisted event.')
+                for item in e['echoed_finals']:
+                    api.uid(item)
+            if 'rejected_updates' in e and not isinstance(e['rejected_updates'], dict):
+                raise api.BridgeError('Invalid event journal.')
             if 'preflight' in e:
                 if not isinstance(e['preflight'], dict):
                     raise api.BridgeError('Invalid task preflight journal.')
@@ -300,14 +337,14 @@ class SingleBridge:
         cli = ValidationReads(self.cli, requests)
         for workspace in (c['team_workspace_id'], private):
             record = cli.call(workspace, ['workspace', 'get', workspace])
-            if record.get('id') != workspace:
+            if not isinstance(record, dict) or record.get('id') != workspace:
                 raise self.api.BridgeError('Workspace identity changed.')
             if workspace == private:
                 self.names = [record.get('name'), record.get('slug')]
         self.api.select_record(cli.call(c['team_workspace_id'], ['workspace', 'member', 'list', c['team_workspace_id']]),
                                c['member_id'], 'user_id')
         profile = cli.call(c['team_workspace_id'], ['user', 'profile', 'get'])
-        if profile.get('id') != c['member_id']:
+        if not isinstance(profile, dict) or profile.get('id') != c['member_id']:
             raise self.api.BridgeError('Authenticated member differs from the fixed bridge owner.')
         private_actor = private_intake.validate(cli, c, self.api, allowed_runtimes=allowed_runtimes)
         self.names.append(private_actor.get('name'))
@@ -317,22 +354,28 @@ class SingleBridge:
             if squad['leader_id'] != pinned['leader_id']:
                 raise self.api.BridgeError('Fixed Squad Leader changed.')
             actor = cli.call(private, ['agent', 'get', pinned['leader_id']])
-            if actor.get('id') != pinned['leader_id'] or actor.get('workspace_id') != private or actor.get('archived_at'):
+            if not isinstance(actor, dict) or actor.get('id') != pinned['leader_id'] or actor.get('workspace_id') != private or actor.get('archived_at'):
                 raise self.api.BridgeError('Invalid fixed Leader.')
             if route == 'development' and actor.get('runtime_id') not in valid_runtimes:
                 raise self.api.BridgeError('Fixed development runtime changed; writes held.')
             self.names.extend([squad.get('name'), actor.get('name')])
             members = cli.call(private, ['squad', 'member', 'list', pinned['squad_id']])
+            if not isinstance(members, list) or any(not isinstance(x, dict) for x in members):
+                raise self.api.BridgeError('Malformed Squad member list.')
             self.pool[route] = {x.get('member_id', x.get('agent_id')) for x in members if x.get('member_type') in (None, 'agent')}
         if c.get('project_id'):
             project = cli.call(private, ['project', 'get', c['project_id']])
-            if project.get('id') != c['project_id'] or project.get('workspace_id') != private or project.get('archived_at'):
+            if not isinstance(project, dict) or project.get('id') != c['project_id'] or project.get('workspace_id') != private or project.get('archived_at'):
                 raise self.api.BridgeError('Fixed Project changed.')
         if c.get('intake_agent_id'):
             import intake_agent
             intake_record = cli.call(c['team_workspace_id'], ['agent', 'get', c['intake_agent_id']])
             intake_agent.validate(intake_record, c, self.api, allowed_runtimes=allowed_intake_runtimes)
-            if intake_record['instructions'] not in {intake_agent.instructions(lang, c, self.api) for lang in ('zh_CN', 'en_US')}:
+            allowed_instructions = (
+                {intake_agent.instructions(lang, c, self.api) for lang in ('zh_CN', 'en_US')}
+                | {intake_agent.legacy_instructions(lang, c, self.api) for lang in ('zh_CN', 'en_US')}
+            )
+            if intake_record['instructions'] not in allowed_instructions:
                 raise self.api.BridgeError('Shared intake Agent instructions/binding changed; writes held.')
 
     def check_task(self, source, e, task, unassigned=False):
@@ -385,13 +428,19 @@ class SingleBridge:
                 self.save()
                 document = self.cli.call(private, ['doc', 'create', '--title',
                     'Bridge execution context ' + task['id'], '--content-stdin'], tp.document_content(internal))
+                if not isinstance(document, dict):
+                    raise self.api.BridgeError('Execution context document creation failed; description retained.')
                 e['context_document'] = {'id': self.api.uid(document.get('id'))}
                 self.save()
             elif not document_state.get('id'):
                 raise self.api.BridgeError('Context document creation outcome uncertain; explicit recovery required.')
             document = self.cli.call(private, ['doc', 'get', e['context_document']['id']])
-            if (document.get('id') != e['context_document']['id'] or tp.document_context(document) != internal
-                    or document.get('workspace_id') != private):
+            try:
+                doc_content = tp.document_context(document) if isinstance(document, dict) else None
+            except (ValueError, KeyError, TypeError):
+                doc_content = None
+            if (not isinstance(document, dict) or document.get('id') != e['context_document']['id']
+                    or doc_content != internal or document.get('workspace_id') != private):
                 raise self.api.BridgeError('Execution context document read-back failed; description retained.')
             stored = tp.document_reference(document)
             self.cli.call(private, ['issue', 'metadata', 'set', task['id'], '--key', tp.CONTEXT_KEY,
@@ -424,8 +473,15 @@ class SingleBridge:
             return False
         if private_prefix and re.search(r'\b' + re.escape(private_prefix) + r'-\d+\b', text, re.I):
             return False
-        return bool(text.strip()) and 'mention://' not in text.lower() and not any(
-            isinstance(x, str) and x and x.casefold() in text.casefold() for x in forbidden)
+
+        def contains(token):
+            if not isinstance(token, str) or not token:
+                return False
+            left = r'(?<![A-Za-z0-9_])' if re.match(r'[A-Za-z0-9_]', token[0]) else ''
+            right = r'(?![A-Za-z0-9_])' if re.match(r'[A-Za-z0-9_]', token[-1]) else ''
+            return bool(re.search(left + re.escape(token) + right, text, re.I))
+
+        return bool(text.strip()) and 'mention://' not in text.lower() and not any(contains(x) for x in forbidden)
 
     def write_event(self, source, e, direction, event_id, event):
         if event.get('returned_id'):
@@ -453,7 +509,8 @@ class SingleBridge:
         if row.get('issue_id') != target or self.api.description_text(row.get('content')) != self.api.description_text(event['body']):
             raise self.api.BridgeError('Comment response differs from persisted intent; retry the same key.')
         self.order(row)
-        event['returned_id'] = self.api.uid(row.get('id'))
+        returned_id = self.api.uid(row.get('id'))
+        event['returned_id'] = returned_id
         event['sent_at'] = row['created_at']
         self.save()
 
@@ -479,6 +536,16 @@ class SingleBridge:
         self.write_event(source, e, 'completion_repair', source, e['completion_repair'])
         if not sent:
             print('Completion held: missing or invalid delivery protocol; one private Leader repair reminder sent.', flush=True)
+
+    def pending_final_echoes(self, source, e, public):
+        """Recognize possible lost-response echoes without publishing or confirming delivery."""
+        event = e.get('final', {})
+        if not event or event.get('returned_id'):
+            return set()
+        return {row['id'] for row in public
+                if row.get('issue_id') == source and row.get('author_type') == 'member'
+                and row.get('author_id') == self.config['member_id']
+                and row.get('content') == event['body']}
 
     def feedback(self, source, e, task, intake_transition=False):
         c = self.config
@@ -514,7 +581,10 @@ class SingleBridge:
                 self.save()
             self.write_event(source, e, 'outbound', key, e['outbound'][key])
         public = self.comments(c['team_workspace_id'], source)
-        echoed = {x.get('returned_id') for x in e['outbound'].values()} | {e.get('receipt', {}).get('returned_id'), e.get('final', {}).get('returned_id')}
+        echoed = ({x.get('returned_id') for x in e['outbound'].values()}
+                  | self.pending_final_echoes(source, e, public)
+                  | set(e.get('echoed_finals') or ())
+                  | {e.get('receipt', {}).get('returned_id'), e.get('final', {}).get('returned_id')})
         for row in sorted(public, key=self.order):
             text = row.get('content', '')
             if (row.get('id') in echoed or row.get('author_type') != 'member' or row.get('author_id') != c['member_id']
@@ -590,24 +660,32 @@ class SingleBridge:
         repair_id = e.get('completion_repair', {}).get('returned_id')
         if repair_id and repair_id in (receipt[key] for key in required - {'mode'}):
             raise self.api.BridgeError('Completion held: a repair reminder is not approval or execution evidence.')
+        # Exclude bridge-authored forwards and machine comments, whose author is also the configured transport member.
+        transported = ({x.get('returned_id') for x in list(e['inbound'].values()) + list(e['outbound'].values())}
+                       | self.pending_final_echoes(source, e, public)
+                       | set(e.get('echoed_finals') or ())
+                       | {e.get(kind, {}).get('returned_id') for kind in ('mode_change', 'receipt', 'final', 'completion_repair')})
+        bridge_prefixes = ('Authorized source member reply', 'Bridge completion repair (not human approval):')
         # Default G0 auto-approval references the source UUID; explicit human G0 (for high risk / scope conflict / missing input) is also accepted.
         default_g0 = receipt['g0_ref'] == source
         g0 = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g0_ref']), None)
         private_g0 = by_id.get(receipt['g0_ref'], {})
-        original_g0 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g0_ref']), None) if g0 else private_g0
-        choice_g0 = (original_g0 and original_g0.get('author_type') == 'member'
+        direct_private_g0 = (not g0 and private_g0.get('author_type') == 'member'
+                             and private_g0.get('author_id') == self.config['member_id']
+                             and private_g0.get('id') not in transported
+                             and not self.api.is_note(private_g0.get('content', ''))
+                             and not (isinstance(private_g0.get('content'), str) and private_g0['content'].startswith(bridge_prefixes)))
+        original_g0 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g0_ref']), None) if g0 else (private_g0 if direct_private_g0 else None)
+        choice_g0 = (bool(original_g0) and original_g0.get('author_type') == 'member'
                      and original_g0.get('author_id') == self.config['member_id']
+                     and not self.api.is_note(original_g0.get('content', ''))
                      and self.choice_approved(original_g0, comments, public, e, leader, 'g0'))
         if not (default_g0 or choice_g0 or (g0 and scope_approved(g0['source_text']))
-                or (private_g0.get('author_type') == 'member'
-                    and private_g0.get('author_id') == self.config['member_id']
-                    and scope_approved(private_g0.get('content')))):
+                or (direct_private_g0 and scope_approved(private_g0.get('content')))):
             raise self.api.BridgeError('Completion held: valid G0 reference (source UUID or actual human G0 approval) is required.')
         human_rows = [x for x in public + comments if x.get('author_type') == 'member' and x.get('author_id') == self.config['member_id']
-                      and not self.api.is_note(x.get('content', '')) and not x.get('content', '').startswith('Authorized source member reply')]
-        # Exclude bridge-authored private forwards, whose author is also the configured transport member.
-        transported = {x.get('returned_id') for x in list(e['inbound'].values()) + list(e['outbound'].values())} | {
-            e.get(kind, {}).get('returned_id') for kind in ('mode_change', 'receipt', 'final', 'completion_repair')}
+                      and not self.api.is_note(x.get('content', ''))
+                      and not (isinstance(x.get('content'), str) and x['content'].startswith(bridge_prefixes))]
         human_rows = [x for x in human_rows if x['id'] not in transported]
         ready, approval = None, None
         if human_g4:
@@ -618,12 +696,17 @@ class SingleBridge:
                 raise self.api.BridgeError('Completion held: evidence must be publicly delivered before G4.')
             forwarded = next((x for x in e['inbound'].values() if x.get('returned_id') == receipt['g4_ref']), None)
             private_g4 = by_id.get(receipt['g4_ref'], {})
-            original_g4 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None) if forwarded else private_g4
-            choice_g4 = (original_g4 and original_g4.get('author_type') == 'member'
+            direct_private_g4 = (not forwarded and private_g4.get('author_type') == 'member'
+                                 and private_g4.get('author_id') == self.config['member_id']
+                                 and private_g4.get('id') not in transported
+                                 and not self.api.is_note(private_g4.get('content', ''))
+                                 and not (isinstance(private_g4.get('content'), str) and private_g4['content'].startswith(bridge_prefixes)))
+            original_g4 = next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None) if forwarded else (private_g4 if direct_private_g4 else None)
+            choice_g4 = (bool(original_g4) and original_g4.get('author_type') == 'member'
                          and original_g4.get('author_id') == self.config['member_id']
+                         and not self.api.is_note(original_g4.get('content', ''))
                          and self.choice_approved(original_g4, comments, public, e, leader, 'g4', ready=ready))
-            direct = (private_g4.get('author_type') == 'member' and private_g4.get('author_id') == self.config['member_id']
-                      and (accepted(private_g4.get('content', '')) or choice_g4) and not forwarded)
+            direct = direct_private_g4 and (accepted(private_g4.get('content', '')) or choice_g4)
             if not direct and (not forwarded or not (accepted(forwarded['source_text']) or choice_g4)):
                 raise self.api.BridgeError('Completion held: explicit human G4 is required.')
             approval = private_g4 if direct else next((x for x in public if e['inbound'].get(x['id'], {}).get('returned_id') == receipt['g4_ref']), None)
@@ -644,7 +727,7 @@ class SingleBridge:
             raise self.api.BridgeError('Completion held: independent verification and producer evidence are required.')
         if not human_g4 and self.order(result) <= self.order(verified):
             raise self.api.BridgeError('Completion held: final result predates independent verification.')
-        latest = max((self.order({'id': x['returned_id'], 'created_at': x['sent_at']}) for x in e['inbound'].values() if x.get('returned_id')), default=None)
+        latest = max((self.order({'id': x['returned_id'], 'created_at': x.get('sent_at')}) for x in e['inbound'].values() if x.get('returned_id')), default=None)
         if latest and self.order(result) <= latest:
             raise self.api.BridgeError('Completion held: a fresh final result must follow the latest member reply.')
         latest_direct = max((self.order(x) for x in human_rows if x['id'] in by_id), default=None)
@@ -748,26 +831,29 @@ class SingleBridge:
         self._pending_probes = {}
         self._full_checked_at = None
         try:
-            self._cycle(dry_run)
+            first_error = self._cycle(dry_run)
         except Exception:
-            # Neither a failed probe nor an uncertain write establishes a baseline.
+            # Global failure (listing, validation, or unexpected error) invalidates all baselines.
             self.invalidate_change_probe()
             raise
         if not dry_run:
             for source, fingerprint in self._pending_probes.items():
-                if self.state['mappings'][source]['phase'] in ('created', 'assigned'):
+                if source in self.state['mappings'] and self.state['mappings'][source]['phase'] in ('created', 'assigned'):
                     self._change_probe[source] = (fingerprint, self._full_checked_at)
+        if first_error is not None:
+            raise first_error
 
     def _cycle(self, dry_run=False):
         c = self.config
-        team, private = c['team_workspace_id'], c['private_workspace_id']
+        team = c['team_workspace_id']
         sources = self.cli.issues(team, ['--assignee-id', c.get('intake_agent_id') or c['member_id']])
         tasks = None
         ids = [x['id'] for x in sources if self.api.eligible(x, c)]
         ids += [key for key, e in self.state['mappings'].items() if key not in ids and e['phase'] != 'synced']
         if not any(self.state['mappings'].get(key, {}).get('phase') != 'synced' for key in ids):
-            return
+            return None
         validated = False
+        first_error = None
         for source_id in ids:
             e = self.state['mappings'].get(source_id)
             # Retired external journals remain historical: never dispatch, replay or auto-complete them.
@@ -775,194 +861,229 @@ class SingleBridge:
                 continue
             if e and e['phase'] == 'synced':
                 continue
-            if not dry_run and self.unchanged(source_id, e):
-                continue
+            if not dry_run:
+                try:
+                    if self.unchanged(source_id, e):
+                        continue
+                except self.api.BridgeError as exc:
+                    self._change_probe.pop(source_id, None)
+                    self._pending_probes.pop(source_id, None)
+                    if first_error is None:
+                        first_error = exc
+                    continue
             if not validated:
                 self.validate()
                 self._full_checked_at = time.monotonic()
                 validated = True
-            source = self.get(team, source_id)
-            if e and e.get('mirror_id'):
-                historical = self.get(private, e['mirror_id'])
-                if external_task(historical):
-                    continue
-            if e and e['phase'] == 'commented' and source['status'] == 'done':
-                task = self.get(private, e['mirror_id'])
-                self.check_task(source_id, e, task)
-                if task['status'] != 'done':
-                    raise self.api.BridgeError('Execution completion changed before final acknowledgement.')
-                e['phase'] = 'synced'
-                self.save()
-                continue
-            if not self.api.eligible(source, c):
-                continue
-            if not e or not e.get('mirror_id'):
-                if tasks is None:
-                    tasks = self.cli.issues(private)
-                matches = [x for x in tasks if self.api.description_text(x.get('description')).startswith(marker(c, source_id) + '\n')]
-            else:
-                matches = self.cli.issues(private, ['--metadata', 'bridge_source_id=' + source_id]) if e['phase'] != 'created' or e.get('intake_assigned') else []
-                if (e['phase'] != 'created' or e.get('intake_assigned')) and (len(matches) != 1 or matches[0]['id'] != e['mirror_id']):
-                    raise self.api.BridgeError('Execution source index is missing or duplicated; writes held.')
-            if len(matches) > 1:
-                raise self.api.BridgeError('Duplicate single execution tasks; no dispatch performed.')
-            if not e:
-                if dry_run:
-                    print('Dry-run: one private mirror Issue (private intake -> multica-create-issue -> Squad); no child tasks.')
-                    continue
-                if matches:
-                    raise self.api.BridgeError('Unjournaled execution task exists; explicit recovery required.')
-                hint = (source.get('metadata') or {}).get('bridge_route_hint')
-                if hint is not None and hint not in c['routes']:
-                    raise self.api.BridgeError('Invalid structured route hint.')
-                route = hint or ('bug_fix' if source.get('type', source.get('issue_type')) in ('bug', 'bug_fix') else 'development')
-                import task_preflight
-                e = {'phase': 'created', 'route': route, 'scope_digest': self.scope(source), 'create_pending': True,
-                     'inbound': {}, 'outbound': {},
-                     'preflight': task_preflight.collect(c, source, self.cli)}
-                body = self.brief(source, route, e['preflight'])
-                fresh = self.get(team, source_id)
-                if not self.api.eligible(fresh, c) or self.scope(fresh) != e['scope_digest']:
-                    raise self.api.BridgeError('Source changed before execution creation; no execution created.')
-                command = ['issue', 'create', '--title', self.api.mirror_title(source), '--status', 'todo', '--description-stdin']
-                if c.get('project_id'):
-                    command += ['--project', c['project_id']]
-                # Preparation is read-only and retryable; journal uncertainty only
-                # immediately before the request that can create an execution.
-                self.state['mappings'][source_id] = e
-                self.save()
-                task = self.api.issue_record(self.cli.call(private, command, body), private)
-                if self.api.description_text(task.get('description')) != self.api.description_text(body) or task.get('assignee_id'):
-                    raise self.api.BridgeError('Unexpected execution creation response; intent retained.')
-                e['mirror_id'] = task['id']
-                e.pop('create_pending')
-                self.save()
-                tasks.append(task)
-            elif not e.get('mirror_id'):
-                if not matches:
-                    raise self.api.BridgeError('Execution creation outcome is uncertain; no duplicate creation attempted.')
-                task = matches[0]
-                import task_preflight
-                lines = task_preflight.context(task, self.cli).splitlines()
-                try:
-                    binding = json.loads(lines[2])
-                except (ValueError, IndexError):
-                    raise self.api.BridgeError('Cannot recover execution binding.') from None
-                if not isinstance(binding, dict):
-                    raise self.api.BridgeError('Cannot recover execution binding.')
-                # Old internal create intents included external=false; retain their identity.
-                if binding.get('external') is False:
-                    binding.pop('external')
-                if binding != self._binding(source, e['route']):
-                    raise self.api.BridgeError('Recovered execution binding changed.')
-                e['mirror_id'] = task['id']
-                e.pop('create_pending', None)
-                if not dry_run:
-                    self.save()
-            if self.scope(source) != e['scope_digest']:
-                raise self.api.BridgeError('Source scope changed after dispatch; explicit reconciliation required.')
-            task = self.get(private, e['mirror_id'])
-            self.check_task(source_id, e, task, unassigned=(e['phase'] == 'created' and not e.get('intake_assigned')))
-            if dry_run:
-                continue
-            task = self.internalize_context(source_id, e, task)
-            task = self.refresh_source_attachments(source, e, task)
-            intake_transition = False
-            if e['phase'] == 'created':
-                fresh = self.get(team, source_id)
-                if not self.api.eligible(fresh, c) or self.scope(fresh) != e['scope_digest']:
-                    raise self.api.BridgeError('Source changed before dispatch; no execution started.')
-                if (task.get('metadata') or {}).get('bridge_source_id') is None:
-                    self.cli.call(private, ['issue', 'metadata', 'set', task['id'], '--key', 'bridge_source_id', '--value', source_id, '--type', 'string'])
-                    task = self.get(private, task['id'])
-                self.check_task(source_id, e, task, unassigned=not e.get('intake_assigned'))
-                indexed = self.cli.issues(private, ['--metadata', 'bridge_source_id=' + source_id])
-                if len(indexed) != 1 or indexed[0]['id'] != task['id']:
-                    raise self.api.BridgeError('Duplicate or missing execution source index before dispatch.')
-                if not e.get('intake_assigned'):
-                    # All enrolled tasks first use private template intake.
-                    if not task.get('assignee_id'):
-                        self.validate()
-                        self.check_task(source_id, e, self.get(private, task['id']), unassigned=True)
-                        self.cli.call(private, ['issue', 'assign', task['id'], '--to-id', c['private_intake_agent_id']])
-                    task = self.get(private, task['id'])
-                    e['intake_assigned'] = True
-                    self.check_task(source_id, e, task)
-                    self.save()
-                elif task.get('assignee_type') == 'squad':
-                    picked_route = next((r for r, v in c['routes'].items() if v['squad_id'] == task.get('assignee_id')), None)
-                    if not picked_route:
-                        raise self.api.BridgeError('Mirror was assigned to an unauthorized Squad; writes held.')
-                    hint = (fresh.get('metadata') or {}).get('bridge_route_hint')
-                    if hint and picked_route != hint:
-                        raise self.api.BridgeError('Intake Squad differs from pinned bridge_route_hint; writes held.')
-                    meta_route = (task.get('metadata') or {}).get('bridge_route')
-                    if meta_route is not None and meta_route != picked_route:
-                        raise self.api.BridgeError('Mirror bridge_route metadata differs from assigned Squad; writes held.')
-                    e['route'] = picked_route
-                    e['phase'] = 'assigned'
-                    e.pop('intake_assigned', None)
-                    intake_transition = True
-                    self.check_task(source_id, e, task)
-                    self.save()
-            # A validated private dispatch is acceptance of the shared work.
-            # Reconcile older receipts too; read-back makes lost responses retryable.
-            fresh = self.get(team, source_id)
-            if not self.api.eligible(fresh, c):
-                continue
-            if self.scope(fresh) != e['scope_digest']:
-                raise self.api.BridgeError('Source changed before intake status update; writes held.')
-            if fresh['status'] == 'todo':
-                self.cli.call(team, ['issue', 'status', source_id, 'in_progress', '--no-start'])
-                fresh = self.get(team, source_id)
-                if (fresh['status'] != 'in_progress' or not self.api.eligible(fresh, c)
-                        or self.scope(fresh) != e['scope_digest']):
-                    raise self.api.BridgeError('Source intake status read-back failed; receipt held.')
-            if c.get('intake_agent_id'):
-                if 'receipt' not in e:
-                    e['receipt'] = {'body': public_body('已接单，等待后续处理')}
-                    self.save()
-                self.write_event(source_id, e, 'receipt', source_id, e['receipt'])
-            comments, public = self.feedback(source_id, e, task, intake_transition=intake_transition)
-            if e['phase'] == 'created' or task['status'] != 'done':
-                continue
-            finals = [x for x in comments if x.get('author_type') == 'agent' and x.get('author_id') == c['routes'][e['route']]['leader_id']
-                      and x.get('content', '').startswith('BRIDGE_RESULT:')]
-            if not finals:
-                self.request_completion_repair(source_id, e)
-                continue
-            result = max(finals, key=self.order)
             try:
-                human_g4 = self.gates(source_id, e, task, comments, public, result)
-            except self.api.BridgeError:
-                self.request_completion_repair(source_id, e)
-                raise
+                tasks = self._process_task(source_id, e, tasks, dry_run)
+            except self.api.BridgeError as exc:
+                self._change_probe.pop(source_id, None)
+                self._pending_probes.pop(source_id, None)
+                if first_error is None:
+                    first_error = exc
+        return first_error
+
+    def _process_task(self, source_id, e, tasks, dry_run):
+        c = self.config
+        team, private = c['team_workspace_id'], c['private_workspace_id']
+        source = self.get(team, source_id)
+        if e and e.get('mirror_id'):
+            historical = self.get(private, e['mirror_id'])
+            if external_task(historical):
+                return tasks
+        if e and e['phase'] == 'commented' and source['status'] == 'done':
+            task = self.get(private, e['mirror_id'])
+            self.check_task(source_id, e, task)
+            if task['status'] != 'done':
+                raise self.api.BridgeError('Execution completion changed before final acknowledgement.')
+            e['phase'] = 'synced'
+            self.save()
+            return tasks
+        if not self.api.eligible(source, c):
+            return tasks
+        if not e or not e.get('mirror_id'):
+            if tasks is None:
+                tasks = self.cli.issues(private)
+            matches = [x for x in tasks if self.api.description_text(x.get('description')).startswith(marker(c, source_id) + '\n')]
+        else:
+            matches = self.cli.issues(private, ['--metadata', 'bridge_source_id=' + source_id]) if e['phase'] != 'created' or e.get('intake_assigned') else []
+            if (e['phase'] != 'created' or e.get('intake_assigned')) and (len(matches) != 1 or matches[0]['id'] != e['mirror_id']):
+                raise self.api.BridgeError('Execution source index is missing or duplicated; writes held.')
+        if len(matches) > 1:
+            raise self.api.BridgeError('Duplicate single execution tasks; no dispatch performed.')
+        if not e:
+            if dry_run:
+                print('Dry-run: one private mirror Issue (private intake -> multica-create-issue -> Squad); no child tasks.')
+                return tasks
+            if matches:
+                raise self.api.BridgeError('Unjournaled execution task exists; explicit recovery required.')
+            hint = (source.get('metadata') or {}).get('bridge_route_hint')
+            if hint is not None and hint not in c['routes']:
+                raise self.api.BridgeError('Invalid structured route hint.')
+            route = hint or ('bug_fix' if source.get('type', source.get('issue_type')) in ('bug', 'bug_fix') else 'development')
+            import task_preflight
+            e = {'phase': 'created', 'route': route, 'scope_digest': self.scope(source), 'create_pending': True,
+                 'inbound': {}, 'outbound': {},
+                 'preflight': task_preflight.collect(c, source, self.cli)}
+            body = self.brief(source, route, e['preflight'])
+            fresh = self.get(team, source_id)
+            if not self.api.eligible(fresh, c) or self.scope(fresh) != e['scope_digest']:
+                raise self.api.BridgeError('Source changed before execution creation; no execution created.')
+            command = ['issue', 'create', '--title', self.api.mirror_title(source), '--status', 'todo', '--description-stdin']
+            if c.get('project_id'):
+                command += ['--project', c['project_id']]
+            # Preparation is read-only and retryable; journal uncertainty only
+            # immediately before the request that can create an execution.
+            self.state['mappings'][source_id] = e
+            self.save()
+            task = self.api.issue_record(self.cli.call(private, command, body), private)
+            if self.api.description_text(task.get('description')) != self.api.description_text(body) or task.get('assignee_id'):
+                raise self.api.BridgeError('Unexpected execution creation response; intent retained.')
+            e['mirror_id'] = task['id']
+            e.pop('create_pending')
+            self.save()
+            tasks.append(task)
+        elif not e.get('mirror_id'):
+            if not matches:
+                raise self.api.BridgeError('Execution creation outcome is uncertain; no duplicate creation attempted.')
+            task = matches[0]
+            import task_preflight
+            lines = task_preflight.context(task, self.cli).splitlines()
+            try:
+                binding = json.loads(lines[2])
+            except (ValueError, IndexError):
+                raise self.api.BridgeError('Cannot recover execution binding.') from None
+            if not isinstance(binding, dict):
+                raise self.api.BridgeError('Cannot recover execution binding.')
+            # Old internal create intents included external=false; retain their identity.
+            if binding.get('external') is False:
+                binding.pop('external')
+            if binding != self._binding(source, e['route']):
+                raise self.api.BridgeError('Recovered execution binding changed.')
+            e['mirror_id'] = task['id']
+            e.pop('create_pending', None)
+            if not dry_run:
+                self.save()
+        if self.scope(source) != e['scope_digest']:
+            raise self.api.BridgeError('Source scope changed after dispatch; explicit reconciliation required.')
+        task = self.get(private, e['mirror_id'])
+        self.check_task(source_id, e, task, unassigned=(e['phase'] == 'created' and not e.get('intake_assigned')))
+        if dry_run:
+            return tasks
+        task = self.internalize_context(source_id, e, task)
+        task = self.refresh_source_attachments(source, e, task)
+        intake_transition = False
+        if e['phase'] == 'created':
+            fresh = self.get(team, source_id)
+            if not self.api.eligible(fresh, c) or self.scope(fresh) != e['scope_digest']:
+                raise self.api.BridgeError('Source changed before dispatch; no execution started.')
+            if (task.get('metadata') or {}).get('bridge_source_id') is None:
+                self.cli.call(private, ['issue', 'metadata', 'set', task['id'], '--key', 'bridge_source_id', '--value', source_id, '--type', 'string'])
+                task = self.get(private, task['id'])
+            self.check_task(source_id, e, task, unassigned=not e.get('intake_assigned'))
+            indexed = self.cli.issues(private, ['--metadata', 'bridge_source_id=' + source_id])
+            if len(indexed) != 1 or indexed[0]['id'] != task['id']:
+                raise self.api.BridgeError('Duplicate or missing execution source index before dispatch.')
+            if not e.get('intake_assigned'):
+                # All enrolled tasks first use private template intake.
+                if not task.get('assignee_id'):
+                    self.validate()
+                    self.check_task(source_id, e, self.get(private, task['id']), unassigned=True)
+                    self.cli.call(private, ['issue', 'assign', task['id'], '--to-id', c['private_intake_agent_id']])
+                task = self.get(private, task['id'])
+                candidate = dict(e, intake_assigned=True)
+                self.check_task(source_id, candidate, task)
+                e['intake_assigned'] = True
+                self.save()
+            elif task.get('assignee_type') == 'squad':
+                picked_route = next((r for r, v in c['routes'].items() if v['squad_id'] == task.get('assignee_id')), None)
+                if not picked_route:
+                    raise self.api.BridgeError('Mirror was assigned to an unauthorized Squad; writes held.')
+                hint = (fresh.get('metadata') or {}).get('bridge_route_hint')
+                if hint and picked_route != hint:
+                    raise self.api.BridgeError('Intake Squad differs from pinned bridge_route_hint; writes held.')
+                meta_route = (task.get('metadata') or {}).get('bridge_route')
+                if meta_route is not None and meta_route != picked_route:
+                    raise self.api.BridgeError('Mirror bridge_route metadata differs from assigned Squad; writes held.')
+                candidate = dict(e, route=picked_route, phase='assigned')
+                candidate.pop('intake_assigned', None)
+                self.check_task(source_id, candidate, task)
+                e['route'] = picked_route
+                e['phase'] = 'assigned'
+                e.pop('intake_assigned', None)
+                intake_transition = True
+                self.save()
+        # A validated private dispatch is acceptance of the shared work.
+        # Reconcile older receipts too; read-back makes lost responses retryable.
+        fresh = self.get(team, source_id)
+        if not self.api.eligible(fresh, c):
+            return tasks
+        if self.scope(fresh) != e['scope_digest']:
+            raise self.api.BridgeError('Source changed before intake status update; writes held.')
+        if fresh['status'] == 'todo':
+            self.cli.call(team, ['issue', 'status', source_id, 'in_progress', '--no-start'])
+            fresh = self.get(team, source_id)
+            if (fresh['status'] != 'in_progress' or not self.api.eligible(fresh, c)
+                    or self.scope(fresh) != e['scope_digest']):
+                raise self.api.BridgeError('Source intake status read-back failed; receipt held.')
+        if c.get('intake_agent_id'):
+            if 'receipt' not in e:
+                e['receipt'] = {'body': public_body('已接单，等待后续处理')}
+                self.save()
+            self.write_event(source_id, e, 'receipt', source_id, e['receipt'])
+        # Final echoes are recognized read-only in feedback/gates. Replay their exact
+        # persisted key only below, after current delivery evidence and acceptance pass.
+        if 'completion_repair' in e and not e['completion_repair'].get('returned_id') and task['status'] == 'done':
+            self.write_event(source_id, e, 'completion_repair', source_id, e['completion_repair'])
+        comments, public = self.feedback(source_id, e, task, intake_transition=intake_transition)
+        if e['phase'] == 'created' or task['status'] != 'done':
+            return tasks
+        finals = [x for x in comments if x.get('author_type') == 'agent' and x.get('author_id') == c['routes'][e['route']]['leader_id']
+                  and x.get('content', '').startswith('BRIDGE_RESULT:')]
+        if not finals:
+            self.request_completion_repair(source_id, e)
+            return tasks
+        result = max(finals, key=self.order)
+        try:
+            human_g4 = self.gates(source_id, e, task, comments, public, result)
             text = result['content'][len('BRIDGE_RESULT:'):].strip()
             if not self.safe(text, task):
                 raise self.api.BridgeError('Unsafe final result held.')
-            header = ('Bridge completion summary (verification and human acceptance recorded):\n\n' if human_g4
-                      else 'Bridge completion summary (independent verification passed):\n\n')
-            body = public_body(header + text)
-            if 'final' not in e or e['final']['origin_id'] != result['id']:
-                e['final'] = {'origin_id': result['id'], 'body': body}
-                e['phase'] = 'result_pending'
-                self.save()
-            if not same_public_body(e['final']['body'], body):
-                raise self.api.BridgeError('Persisted final result changed.')
-            self.write_event(source_id, e, 'final', result['id'], e['final'])
-            e['phase'] = 'commented'
+        except self.api.BridgeError:
+            self.request_completion_repair(source_id, e)
+            raise
+        header = ('Bridge completion summary (verification and human acceptance recorded):\n\n' if human_g4
+                  else 'Bridge completion summary (independent verification passed):\n\n')
+        body = public_body(header + text)
+        if 'final' not in e or e['final']['origin_id'] != result['id']:
+            prior_returned = e.get('final', {}).get('returned_id')
+            prior_echoes = self.pending_final_echoes(source_id, e, public)
+            if prior_returned or prior_echoes:
+                echoed_finals = e.setdefault('echoed_finals', [])
+                for echoed_id in sorted(prior_echoes | ({prior_returned} if prior_returned else set())):
+                    if echoed_id not in echoed_finals:
+                        echoed_finals.append(echoed_id)
+            e['final'] = {'origin_id': result['id'], 'body': body}
+            e['phase'] = 'result_pending'
             self.save()
-            task = self.get(private, task['id'])
-            self.check_task(source_id, e, task)
-            comments, public = self.feedback(source_id, e, task)
-            self.gates(source_id, e, task, comments, public, result)
-            if task['status'] != 'done':
-                raise self.api.BridgeError('Completion changed before source write.')
-            self.validate()
-            if not self.api.eligible(self.get(team, source_id), c):
-                continue
-            self.cli.call(team, ['issue', 'status', source_id, 'done', '--no-start'])
-            e['phase'] = 'synced'
-            self.save()
-            print('Single execution and shared source completed after independent verification and human G4.' if human_g4
-                  else 'Single execution and shared source completed after independent verification (auto-G4).')
+        if not same_public_body(e['final']['body'], body):
+            raise self.api.BridgeError('Persisted final result changed.')
+        self.write_event(source_id, e, 'final', result['id'], e['final'])
+        e['phase'] = 'commented'
+        self.save()
+        task = self.get(private, task['id'])
+        self.check_task(source_id, e, task)
+        comments, public = self.feedback(source_id, e, task)
+        self.gates(source_id, e, task, comments, public, result)
+        if task['status'] != 'done':
+            raise self.api.BridgeError('Completion changed before source write.')
+        self.validate()
+        if not self.api.eligible(self.get(team, source_id), c):
+            return tasks
+        self.cli.call(team, ['issue', 'status', source_id, 'done', '--no-start'])
+        e['phase'] = 'synced'
+        self.save()
+        print('Single execution and shared source completed after independent verification and human G4.' if human_g4
+              else 'Single execution and shared source completed after independent verification (auto-G4).')
+        return tasks

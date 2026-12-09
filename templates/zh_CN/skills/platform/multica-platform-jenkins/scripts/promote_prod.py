@@ -40,9 +40,15 @@ def main() -> int:
 
     skill_dir = SCRIPT_DIR.parent
     cfg = load_config(skill_dir)
-    prod = cfg["profiles"]["prod"]
+    profiles = cfg.get("profiles") or cfg.get("legacy_profiles") or {}
+    prod = profiles.get("prod")
+    if not isinstance(prod, dict) or not prod.get("job_path"):
+        print(
+            "ERROR: 'prod' profile is not configured in config.yaml (profiles / legacy_profiles).",
+            file=sys.stderr,
+        )
+        return 1
     job_path = prod["job_path"]
-    sit_job_path = cfg["profiles"]["sit"]["job_path"]
 
     client = make_client(skill_dir)
     if args.timeout_seconds:
@@ -54,9 +60,18 @@ def main() -> int:
         if len(args.project) != len(args.version):
             print("ERROR: each --project needs matching --version", file=sys.stderr)
             return 1
-        for project, version in zip(args.project, args.version, strict=True):
+        for project, version in zip(args.project, args.version):
             promote_one(client, job_path, project, version)
         return 0
+
+    sit = profiles.get("sit")
+    if not isinstance(sit, dict) or not sit.get("job_path"):
+        print(
+            "ERROR: 'sit' profile is not configured in config.yaml (profiles / legacy_profiles).",
+            file=sys.stderr,
+        )
+        return 1
+    sit_job_path = sit["job_path"]
 
     env_projects = os.environ.get("BUILD_PROD_PROJECTS", "").split()
     projects = env_projects if env_projects else list(prod.get("projects", []))

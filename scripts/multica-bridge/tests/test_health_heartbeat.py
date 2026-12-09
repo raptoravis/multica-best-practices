@@ -1,6 +1,6 @@
 """Tests for bridge health.json tracking, foreground heartbeats, and background notifications."""
 import io
-import json
+import os
 import sys
 import tempfile
 import unittest
@@ -169,6 +169,77 @@ class HealthAndHeartbeatTests(unittest.TestCase):
         self.assertIn("RuntimeError", health["last_error"])
         self.assertEqual(len(notifications), 1)
         self.assertIn("Crashed", notifications[0][0])
+
+    def test_start_tolerates_transient_ready_read_errors_and_non_dict(self):
+        args = SimpleNamespace(cli_path="fake-cli")
+        child = mock.Mock()
+        child.poll.return_value = None
+        ready = self.runtime / 'ready.json'
+
+        def spawn(command, **kwargs):
+            self.nonce = command[command.index('--nonce') + 1]
+            ready.write_text('[]', encoding='utf-8')
+            return child
+
+        step = [0]
+
+        def on_sleep(_):
+            step[0] += 1
+            if step[0] == 1:
+                ready.write_text('{partial', encoding='utf-8')
+            else:
+                bridge_mod.atomic_json(ready, {'nonce': self.nonce})
+
+        with mock.patch.object(bridge_mod, 'CLI', return_value=SimpleNamespace(path='fake-cli')), \
+             mock.patch.object(bridge_mod, 'is_running', side_effect=[False, True]), \
+             mock.patch.object(bridge_mod.subprocess, 'Popen', side_effect=spawn), \
+             mock.patch.object(bridge_mod.time, 'sleep', side_effect=on_sleep), \
+             redirect_stdout(io.StringIO()):
+            bridge_mod.start(args, self.config_path, self.config, self.runtime)
+        self.assertEqual(step[0], 2)
+
+    def test_worker_tolerates_transient_permission_error_unlinking_flush(self):
+        stop_file = self.runtime / "stop"
+        flush_file = self.runtime / "flush"
+        flush_file.touch()
+        fake = FakeBridge(["ok"], stop_file)
+        fake.invalidate_change_probe = mock.Mock()
+        args = SimpleNamespace(mode="once", cli_path="fake-cli", nonce="test-nonce")
+        real_unlink = Path.unlink
+
+        def flaky_unlink(path_self, *a, **kw):
+            if path_self == flush_file:
+                raise PermissionError("locked by flush")
+            return real_unlink(path_self, *a, **kw)
+
+        with mock.patch.object(bridge_mod, "Bridge", return_value=fake), \
+             mock.patch.object(bridge_mod, "CLI", return_value=fake.cli), \
+             mock.patch.object(Path, "unlink", flaky_unlink):
+            bridge_mod.worker(args, self.config_path, self.config, self.runtime, background=False)
+        fake.invalidate_change_probe.assert_called_once()
+
+    def test_notify_user_uses_windows_env_vars_and_reaps_finished_procs(self):
+        proc1 = mock.Mock()
+        proc1.poll.return_value = 0
+        proc2 = mock.Mock()
+        proc2.poll.return_value = None
+        bridge_mod._NOTIFY_PROCS[:] = []
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(bridge_mod.os, "name", "nt"), \
+             mock.patch.object(bridge_mod.subprocess, "Popen", side_effect=[proc1, proc2]) as popen:
+            bridge_mod.notify_user("Title ‘smart’ 'quote'", "Body ’inject‘")
+            cmd = popen.call_args.args[0]
+            env = popen.call_args.kwargs["env"]
+            self.assertNotIn("smart", cmd[-1])
+            self.assertNotIn("inject", cmd[-1])
+            self.assertIn("$env:MULTICA_NOTIFY_TITLE", cmd[-1])
+            self.assertIn("$env:MULTICA_NOTIFY_MESSAGE", cmd[-1])
+            self.assertEqual(env["MULTICA_NOTIFY_TITLE"], "Title ‘smart’ 'quote'")
+            self.assertEqual(env["MULTICA_NOTIFY_MESSAGE"], "Body ’inject‘")
+            bridge_mod.notify_user("Second", "Message")
+        proc1.poll.assert_called_once()
+        self.assertEqual(bridge_mod._NOTIFY_PROCS, [proc2])
+        bridge_mod._NOTIFY_PROCS[:] = []
 
 
 if __name__ == "__main__":

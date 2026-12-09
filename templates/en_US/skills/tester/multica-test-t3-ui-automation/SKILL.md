@@ -2,9 +2,7 @@
 name: multica-test-t3-ui-automation
 description: T3 UI automation—only after G2.5 PASS; run pytest+Playwright 1:1 by MULTICA §2 e2e path and T1 cases; join overall verdict with API side. No local mock.
 version: 1.2.0
-metadata:
-  orchestrates:
-    - multica-test-orchestration
+metadata: {}
 ---
 
 # UI Automation (T3 · UI)
@@ -44,7 +42,7 @@ Cases source: T1 Confluence t1-cases + T2 supplement. Missing script path → in
 - conclusion: PASS | FAIL | BLOCKED
 ```
 
-`multica-test-orchestration` merges with API side: **one side only** verifies a given AC, missing that side → **whole ticket cannot be PASS**; errors → triage (`references/t3-failure-triage.md`).
+`multica-test-orchestration` merges with API side: **one side only** verifies a given AC, missing that side → **whole ticket cannot be PASS**; errors → triage (`multica-test-orchestration/references/t3-failure-triage.md`).
 
 ## Why it works
 

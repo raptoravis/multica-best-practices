@@ -25,7 +25,7 @@ CONTROL_PLANE_READONLY
 
 | 阶段 | 评审对象 | 结论模型 |
 | --- | --- | --- |
-| **T1 阶段 A** | `test_cases.json` + `test_cases_{KEY}.xmind` + 设计追溯 | **Block / Revise / Pass** |
+| **T1 阶段 A** | Confluence 全文 `t1-cases.md` + `test_cases.json` + 设计追溯（阶段 A 不要求 XMind） | **Block / Revise / Pass** |
 | **T2** | `multica-test-t2-coverage` 输出 | 评估完成 / 评估 BLOCKED |
 | **T3** | 合并报告 + UI mapping + Apifox JSON | **PASS / FAIL / BLOCKED**（Leader 门禁） |
 
@@ -41,21 +41,23 @@ CONTROL_PLANE_READONLY
 
 | 必需 | 说明 |
 | --- | --- |
-| 功能用例 JSON | `jira_key` + `functional[]` |
-| XMind | `test_cases_{JIRA_KEY}.xmind` |
+| 用例主交付 | Confluence 全文 `t1-cases.md` 或功能用例 JSON（`jira_key` + `functional[]`） |
 | 需求依据 | Jira AC / 已采集 PRD |
+
+> 阶段 A **不要求**生成 `test_cases_{JIRA_KEY}.xmind`（XMind 与 JIRA 导入属于人工口令后的阶段 C）。若在阶段 C 或人工补充场景下提供了 XMind，一并核对 Key 与内容一致性。
 
 **材料源（有其一即可还原 functional，不必要求评论里贴 JSON 路径）：**
 
+- Confluence 全文 `t1-cases.md`，或
 - 功能用例 JSON（`jira_key` + `functional`），或
-- XMind：`test_cases_{JIRA_KEY}.xmind`（含 Issue 附件），或
+- XMind：`test_cases_{JIRA_KEY}.xmind`（仅阶段 C 或含 Issue 附件时），或
 - 已导入的 JIRA/测试管理平台 用例集（步骤 + 预期）
 
 **用例源与需求依据都缺** → Block，列出缺失项后停止。
 
 ### 审核顺序（不可跳步）
 
-1. **锁定材料** — Key 与 XMind 文件名一致；缺材料 → Block
+1. **锁定材料** — Key 与 Confluence 页面 / JSON（及阶段 C 如有 XMind）一致；缺材料 → Block
 2. **机械校验** — steps/expected 等长；无 P0；无 wiki/TBD/缺少Figma/XXX；module 用 `/` 分层
 3. **需求对齐** — AC 对照表；假覆盖；**用法二分**（操作桶应进步骤，规则桶不得进 expected）
 4. **可执行性** — **P1 全审**；P2/P3 **抽样**（至少每模块 1 条 P2 + 1 条 P3，大模块可增抽）；检查入口路径、权限语义、造数、预期可判定、优先级 P1/P2/P3
@@ -77,7 +79,7 @@ CONTROL_PLANE_READONLY
 | **Revise** | 无 Critical，有 Major |
 | **Pass** | 无 Critical；Major=0（或用户书面接受）；可有 Minor |
 
-Revise 且用户授权修改 → 改 JSON → `multica-test-t1-design` 的 `generate_xmind.py` → **再审一轮**；仍不 import。
+Revise 且用户授权修改 → 改 JSON 并更新 Confluence `t1-cases.md`（阶段 A 不生成 XMind；仅已进入阶段 C 时再由 `multica-test-t1-design` 的 `generate_xmind.py` 重生 XMind）→ **再审一轮**；仍不 import。
 
 ### T1 输出模板（强制）
 
@@ -88,8 +90,9 @@ Revise 且用户授权修改 → 改 JSON → `multica-test-t1-design` 的 `gene
 **{Block|Revise|Pass}** — {一句话}
 
 ## 材料
+- Confluence: {url}
 - JSON: {path}
-- XMind: {path}
+- XMind: {阶段 A 为 N/A；阶段 C 填 path}
 - 需求依据: {摘要}
 - 功能用例数: {n}
 
@@ -105,8 +108,8 @@ Revise 且用户授权修改 → 改 JSON → `multica-test-t1-design` 的 `gene
 - 规则扩写: 无/有
 
 ## 导入建议
-- Block/Revise: 禁止导入；先修订并重生 XMind
-- Pass: 可提交人工确认；**本 skill 不执行导入**。确认后对 Tester 下达「审核通过，导入 JIRA」
+- Block/Revise: 禁止导入；先修订 JSON 并更新 Confluence（阶段 A 不生成 XMind）
+- Pass: 可提交人工确认；**本 skill 不执行导入**。确认后对 Tester 下达「审核通过，导入 JIRA」（阶段 C 再生成 XMind 并导入）
 ```
 
 ---

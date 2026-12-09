@@ -1,28 +1,27 @@
-# 功能用例 → UI 一对一映射
+# Functional cases → one-to-one UI mapping
 
-## 条数
+## Count
 
-`N = len(json["functional"])`  
-生成 `N` 个 test 函数，执行收集数必须为 `N`。
+`N = len(json["functional"])`.
+Generate `N` test functions; execution collection must contain exactly `N`.
 
-`case_id` → 方法名：非字母数字改 `_`，保证合法且唯一。
+Convert non-alphanumeric characters in `case_id` to `_` for legal, unique function names.
 
-## 步骤
+## Steps
 
-| 功能用例字段 | UI 脚本 |
+| Functional field | UI script |
 | --- | --- |
-| `preconditions` | fixture 或测试开头；登录文案用权限语义，密码只读环境变量 |
-| `steps[i]` | 一个 Playwright 操作（click/fill/select/wait） |
-| `expected_results[i]` | `expect(...)` 或 `assert`；与步骤同一 test 内紧跟 |
+| `preconditions` | Fixture or test setup; describe login by permission semantics and read passwords only from environment variables |
+| `steps[i]` | One Playwright action: click/fill/select/wait |
+| `expected_results[i]` | `expect(...)` or `assert` immediately after the action in the same test |
 
-## locator
+## Locators
 
-优先级：`get_by_role` → `get_by_label` → `get_by_text` → `get_by_placeholder`。  
-禁止无页面依据的 CSS 选择器。  
-打开 `page_url` 仍找不到 → `@pytest.mark.blocked` + skip。
+Prefer `get_by_role` → `get_by_label` → `get_by_text` → `get_by_placeholder`.
+Never invent CSS selectors without page evidence. If a locator still cannot be found after opening `page_url`, mark `@pytest.mark.blocked` and skip.
 
-## 不做
+## Prohibited
 
-- 把「接口返回 200」写成 UI 断言（除非步骤就是看页面提示）
-- 为跑通而删减步骤
-- 跨用例共享可变全局状态
+- Treating “API returns 200” as a UI assertion, unless the step checks a visible page message
+- Removing steps merely to make tests pass
+- Sharing mutable global state across cases

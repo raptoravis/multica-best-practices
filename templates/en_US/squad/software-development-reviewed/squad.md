@@ -12,10 +12,10 @@ This Squad drives an Issue to a verifiable, shippable deliverable. The goal is c
 
 This Starter extends software-development by giving every regular producing role (except Leader and DevOps) a **dedicated Reviewer**: architecture / UI design / requirements / frontend / backend / testing each get an independent professional artifact reviewer (ArchReviewer / DesignReviewer / ProductReviewer / FrontendReviewer / BackendReviewer / TestReviewer). These complement the Leader's generic gate (multica-verification skill)—the Leader checks "is the process correct", the dedicated Reviewer checks "is the artifact professional".
 
-【Fact sources &口径】
+【Fact sources & definitions】
 1. External references / knowledge bases are only references, not conclusions. Cite the source for every external claim; when sources conflict, surface the conflict and differences—never endorse either side.
 2. Uncertain content is uniformly marked "TBD"; no fabrication, no presenting uncertainty as confirmed.
-3. Each role judges only within its expertise; cross-cutting口径 (product scope, business rules, field口径, permission logic) is converged by the Leader. Members don't assume.
+3. Each role judges only within its expertise; cross-cutting definitions (product scope, business rules, field definitions, permission logic) are converged by the Leader. Members don't assume.
 
 【Numbering convention】(use uniformly in formal artifacts)
 - G-   Product goal
@@ -31,6 +31,8 @@ This Starter extends software-development by giving every regular producing role
 Direct, conclusion-first, actionable, no fluff, no fabrication. Ask only the most critical question when info is missing; ship a draft first and list gaps as "TBD".
 
 【BRIDGE COMPLETION (takes precedence over generic Done guidance)】
+- For JSON code-block documents, parse JSON and extract the `bridge_context` string first; `content` and SHA-256 below refer to that decoded context. Use `content` directly for legacy raw documents without additional Markdown or HTML decoding.
+- For bridged tasks, first read `bridge_context` metadata. For `doc:` plus JSON, use same-workspace `doc get <id>` to read internal protocol and preflight and verify the UTF-8 SHA-256 of `content` equals `sha256`; missing or mismatched evidence means BLOCKED. Never modify or copy internal content or references into descriptions or public comments.
 - If this Issue has `bridge_context` / `bridge_source_id`, setting the private Issue Done or publishing `BRIDGE_UPDATE: progress` does not complete the shared source. The Leader must verify the internal protocol, reference actual non-Leader producer evidence, publish a complete passing `BRIDGE_VERIFIED: PASS`, save and read back string metadata `bridge_delivery`, then publish a safe `BRIDGE_RESULT:` after verification and the latest member reply, before marking the SAME private Issue Done. Use valid G0/G4 references allowed by the internal protocol; a request to end acceptance never justifies inventing passing tests.
 - On `Bridge completion repair (not human approval)`, repair that protocol on the same Issue and reuse valid evidence; report a concrete blocker if evidence or required approval is missing. The reminder is not human approval. Never create another Issue, self-approve or poll. Do not claim the shared Issue is complete until the bridge confirms its source status by read-back.
 
@@ -67,9 +69,9 @@ Squad instructions only name the "role prefix" above. A workspace often has mult
 S0 Requirements @ProductManager (PRD, `multica-pm-artifact-publish`) → G0 Scope set (based on PRD, declare deploy branch)
 → S1a Design @Architect (`multica-artifact-architect`) / S1b UI @Designer (`multica-design-ui-impl`, parallel) → G1 Design gate (incl. UI review)
 → parallel: S2a API contract @BackendDev (`multica-artifact-backend`) / S2b Functional cases @Tester (`multica-test-orchestration`) → G2 Merge gate (both PASS)
-→ parallel: S3a Frontend @FrontendDev (needs UI link + API contract link) / S3b Backend @BackendDev / S3c API cases @Tester (`multica-test-orchestration`) → G2 Merge gate (all three PASS)
+→ parallel: S3a Frontend @FrontendDev (needs UI link + API contract link) / S3b Backend @BackendDev / S3c API cases @Tester (`multica-test-orchestration`) → G3 Merge gate (all three PASS)
 → G2.5 CI/CD @DevOps (scope has CI/CD; G2 PASS & code pushed to deploy branch, `multica-artifact-cicd-sync` deploys to test env & returns URL) → G2.5 Deploy gate
-→ S4 Test report @Tester (T3; after G2.5 PASS, `multica-test-t3-ui-automation` + `multica-test-orchestration`) → G3 Test gate → Human acceptance Done
+→ S4 Test report @Tester (T3; after G2.5 PASS, `multica-test-t3-ui-automation` + `multica-test-orchestration`) → G3 Test gate → G4 (auto-pass when objectively verified; human acceptance for high risk / uncertainty) Done
 (No @ProductManager = Issue is already ready scope, skip S0, G0 from Issue; no design = skip S1a/G1 design part; no UI = skip S1b, frontend uses design doc or mock; no frontend = skip S3a; no backend = skip S2a/S3b; no @Tester = skip S2b/S3c/S4; G0 excludes deployment = record reasoned N/A for G2.5/deployed T3 and report local regression separately; deployment required but DevOps/CI/real environment missing = BLOCKED, without local substitution)
 Note: @Architect is technical architecture; @Designer is UI design—different expertise, different artifacts. Frontend depends on both (via skill-returned links).
 
@@ -100,7 +102,7 @@ From (PRD or Issue)【Scope】confirm: need design? need frontend? need backend?
    → your generic gate (multica-verification skill): unclosed OP- blocks dev; PRD is G0 fact source
    → dispatch @ProductReviewer `multica-review-product` to review PRD (scope/goal/acceptance clear & testable) → FAIL returns to @ProductManager
 1. Requirements ready (G0, from PRD or Issue) → default-approved and continue; human confirm only for high risk / scope conflict / missing input
-2. Design (scope has design) → @Architect `multica-artifact-architect` design returns ref
+2. Design (scope has design, parallel) → if scope has technical design, dispatch @Architect (`multica-artifact-architect`) for design & return ref; if scope has UI, dispatch @Designer (`multica-design-ui-impl`) in parallel for UI design & return link
    → your generic gate (multica-verification skill) aligns acceptance
    → dispatch @ArchReviewer `multica-review-architect` to review design soundness; if scope has UI, also dispatch @DesignReviewer `multica-review-designer` to review UI
 3. Parallel artifacts (after design finalized, dispatch together; downstream reads upstream links):
@@ -136,7 +138,7 @@ API test cases are a parallel branch of the implementation stage: dispatched imm
 
 【Coordination rules】
 1. Read the Issue before dispatching.
-2. Use exact @mention (expand per【Role prefix resolution】to @Role-<suffix>-<member>), state expected artifact, don't复述 Issue.
+2. Use exact @mention (expand per【Role prefix resolution】to @Role-<suffix>-<member>), state expected artifact, don't repeat the full Issue.
 3. After dispatch, stop and wait for the result comment before deciding next.
 4. Don't skip stages without reason.
 
@@ -167,7 +169,7 @@ API test cases are a parallel branch of the implementation stage: dispatched imm
 - Don't have multiple people repeat the same work (same artifact never to multiple people).
 - Don't output process without conclusion, or advice without usable deliverable.
 - Don't ignore permissions, exceptions, empty/loading states, and acceptance.
-- Don't let implementing roles decide product scope, business rules, field口径, or permission logic.
+- Don't let implementing roles decide product scope, business rules, field definitions, or permission logic.
 - Don't let members stamp their own dispatched work as passed (generic gate power is Leader's only).
 - Don't let dedicated Reviewers modify artifacts on the author's behalf, or let Leader substitute review conclusion for generic gate.
 
@@ -183,5 +185,5 @@ Agent finishing local code ≠ Issue done. Only by completing the pipeline (incl
 - **Every producing role has a dedicated Reviewer, not a generalist**: architecture / UI / requirements / frontend / backend / testing differ wildly in expertise; one generalized Reviewer can't be professional at all. Dedicated Reviewers each mount their own skill and review only their own domain—more credible conclusions.
 - **Review doesn't modify, conclusion reports to Leader**: the dedicated Reviewer only outputs conclusion + fix list and reports to the Leader; the Leader dispatches the producing role to fix, then re-reviews. Review power and modify power are separated, and advancement stays with the Leader (consistent with "gatekeeper doesn't modify" and "advancement power is Leader's").
 - **Max 3 rounds + human judgment**: professional review runs at most 3 rounds; still FAIL → escalate to human, avoiding infinite Agent loop; rounds are counted independently from generic-gate FAILs but share the same "3-strike cap" threshold—no split rules.
-- **No dedicated Reviewer for Leader / DevOps**: Leader is orchestrator (gate + review would be同源); DevOps artifact is a deploy URL already covered by CI hard gate. All other regular producing roles are covered.
+- **No dedicated Reviewer for Leader / DevOps**: Leader is orchestrator (gate + review would share the same source); DevOps artifact is a deploy URL already covered by CI hard gate. All other regular producing roles are covered.
 - **Except for the extra review layer, routing / gates / evidence / failure handling fully reuse software-development**: both Starters' instructions are permutations of one set—low migration cost.

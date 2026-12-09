@@ -12,7 +12,7 @@
 
 本条仅证明上述控制面路径；浏览器 UI、业务交付、真实丢响应恢复、停用/清理矩阵与完整宿主隔离仍按下方待办验证。宿主清单/边界声明不等于所有实际调用均已隔离，通用采集器的 UNOBSERVED/UNVERIFIED 字段未被改写为 PASS。/ This proves only the stated control-plane path. Browser UI, business delivery, real lost-response recovery, disable/cleanup matrices and complete host isolation remain pending below. Inventory/declarations do not prove every invocation is isolated; generic UNOBSERVED/UNVERIFIED fields were not relabeled PASS.
 
-- [ ] 真实 Multica UI 验证 新桥接 Agent 接单默认开启及缓存/旧桥接兼容、用户名[机器名]接单 命名、首次/重复/失败恢复、默认同机 runtime 解析、仅指派 Agent 即接入、接单者不实现/不改状态，以及评论转交、G0/G4、唯一父子任务与公开回传；同时验证停用/重新启用及只清理关联共享入口。离线及原生 CLI 隔离回归不替代真实模型行为验收。/ Validate default-on new unified bridges and saved/legacy compatibility, username[hostname] naming and legacy in-place rename, first/repeated/recovered setup, same-machine runtime selection, assignment-only enrollment, passive intake behavior, reply forwarding, human gates, unique private tasks and public return in the real UI. Validate disable/re-enable and scoped shared-entry cleanup; offline/native-CLI fixtures do not establish live model behavior.
+- [ ] 真实 Multica UI 验证 新桥接 Agent 接单默认开启及缓存/旧桥接兼容、用户名[机器名]接单 命名、首次/重复/失败恢复、默认同机 runtime 解析、仅指派 Agent 即接入、接单者不实现/不改状态，以及评论转交、G0/G4、唯一个人区镜像任务（无父子任务）与公开回传；同时验证停用/重新启用及只清理关联共享入口。离线及原生 CLI 隔离回归不替代真实模型行为验收。/ Validate default-on new unified bridges and saved/legacy compatibility, username[hostname] naming and legacy in-place rename, first/repeated/recovered setup, same-machine runtime selection, assignment-only enrollment, passive intake behavior, reply forwarding, human gates, unique private mirror Issue (no parent/child tasks) and public return in the real UI. Validate disable/re-enable and scoped shared-entry cleanup; offline/native-CLI fixtures do not establish live model behavior.
 
 ## 接单优化验证 / Intake optimization validation
 
@@ -60,7 +60,7 @@ Shared templates
 ### 迁移红线 / Migration red lines
 
 - 不引入内部域名 / IP / 账号体系变量，一律占位化 / no internal hosts, IPs, or account-system env vars — placeholders only
-- 不迁移绑定公司内部系统的实现（`multica-design-ui-impl` 的 BOSS / AngelAlign、`multica-platform-knowledge-base` 的 138 Bridge、`import_to_jira.py` 的 SynapseRT）/ skip company-coupled implementations
+- 不迁移绑定公司内部系统的实现（`multica-design-ui-impl` 的内部设计系统、`multica-platform-knowledge-base` 的内网 Bridge、`import_to_jira.py` 的内部测试管理工具）/ skip company-coupled implementations
 - 保留公开版既有 skill 名，只做内容升级、不做重命名 / keep public skill names; upgrade in place, no renames
 - Skill 英文版可滞后，但 `docs/` 与根目录文档必须中英同步 / skill `en_US` may lag, but `docs/` and root docs stay in sync
 
@@ -70,7 +70,7 @@ Shared templates
 
 - [ ] 真实验证简短标题推断与最少澄清：桥接测试、明确异常修复、缺少关键业务决定及只读调查，确认事实 / 推断分离、不重复提问且保留 G0/G4；附件安装与文本断言不替代真实模型行为验收 / validate live short-title inference/minimal clarification, bridge tests, clear failures, essential business decisions and bounded investigation, with explicit evidence and human gates; package/text checks do not establish model behavior
 
-- [ ] 在真实执行工作区验证 Project 创建 / 手工项目复用、GitHub / 本地多仓关联、未知写入恢复、旧桥接空映射升级，以及镜像与接口执行子任务的 Project 归属；隔离回归不替代实际模型调用与 G0/G4 验收 / validate live Project provisioning/manual reuse, GitHub/local multi-repository resources, uncertain-write recovery, empty-map bridge upgrades and parent/child Project identity; offline regressions do not establish model execution or human acceptance
+- [ ] 在真实执行工作区验证 Project 创建 / 手工项目复用、GitHub / 本地多仓关联、未知写入恢复、旧桥接空映射升级，以及单任务桥接镜像的 Project 归属；隔离回归不替代实际模型调用与 G0/G4 验收 / validate live Project provisioning/manual reuse, GitHub/local multi-repository resources, uncertain-write recovery, empty-map bridge upgrades and single-task mirror Project identity; offline regressions do not establish model execution or human acceptance
 
 - [ ] 真实 coding agent 引导验证认证与设置分离：终端 `--mode auth` 仅隐藏输入 Token 后退出，`--mode discover` 查询候选，工作区 / runtime / 桥接等选择留在对话内，由宿主以 `--non-interactive` 执行；离线回归不替代真实 skill 接入 / validate live coding-agent guidance with auth-only masked terminal input, read-only candidate discovery, in-chat workspace/runtime/bridge choices and host-executed noninteractive setup; offline regressions do not establish live skill onboarding
 
@@ -83,9 +83,9 @@ Shared templates
 
 已勾选条目保留交付当时的范围与测试数量，不表示当前总量；现状以上方状态表及最新检查为准。/ Completed items retain their delivery-time scope and test counts, not current totals; use the state table above and current checks for present behavior.
 
-- [ ] 补齐英文 skill 的脚本、配置和参考资料：两种语言均已有 29 个 `SKILL.md`，但部分英文内容仍是接口壳，不具备中文源目录的完整附件。优先 Jira / Confluence / Jenkins、PRD 发布、CI/CD 编排及评审参考；当前英文目录不自动混入中文附件，不能以名称齐全宣称可执行资源已双语同步 / complete English skill scripts, config and references, especially Jira/Confluence/Jenkins, PRD publication, CI/CD and review references. Both languages contain 29 SKILL.md files, but some English entries remain interface shells. Import does not automatically merge Chinese attachments; name parity does not prove executable-asset parity
+- [x] 补齐英文技能附件与翻译：2026-12-08 为 10 个技能补入 79 个缺失文件，翻译 27 份既有中文参考文档及新增说明/模板；两种语言 29 个技能包的全部附件路径对应，非 Markdown 文件字节一致。文档校验覆盖缺附件、机器文件漂移和英文正文漏译；精确口令/枚举保留协议原值。仅完成资源与离线验证，不代表真实平台验收。/ Complete English skill assets and translations: add 79 missing files across 10 skills and translate 27 existing Chinese reference documents plus new guides/templates. All 29 packages have matching asset paths and byte-identical non-Markdown files. Checks reject missing assets, machine-file drift and untranslated prose while preserving protocol literals. Resource/offline validation does not establish live platform acceptance.
 
-- [ ] 实验性宿主 skill `multica-create-issue` 的真实建单验证：自然语言功能 / Bug、最少必要提问、普通 / 评审 / 修复队路由、创建结果未知后的恢复、并发接手保护，以及团队桥接接入与真实子任务分配的证据区分。已提供中英文指令、配套脚本和隔离测试；真实模型 / 工作区未验证前不纳入默认小队绑定 / validate natural-language feature/Bug intake, minimal questions, regular/reviewed/fix routing, uncertain creation recovery, concurrent-owner protection and bridge enrollment versus actual child assignment; bilingual instructions/helper and isolated tests exist, with default Squad binding deferred until real validation
+- [ ] 实验性宿主 skill `multica-create-issue` 的真实建单验证：自然语言功能 / Bug、最少必要提问、普通 / 评审 / 修复队路由、创建结果未知后的恢复、并发接手保护，以及团队桥接接入与真实小队派发的证据区分。已提供中英文指令、配套脚本和隔离测试；真实模型 / 工作区未验证前不纳入默认小队绑定 / validate natural-language feature/Bug intake, minimal questions, regular/reviewed/fix routing, uncertain creation recovery, concurrent-owner protection and bridge enrollment versus actual Squad dispatch; bilingual instructions/helper and isolated tests exist, with default Squad binding deferred until real validation
 
 - [x] 提供独立的 [GET-STARTED 中文版](./GET-STARTED.md)与[英文版](./GET-STARTED.en.md)，说明宿主 skills 的调用与必要人类步骤；真实接入验证仍单独跟踪 / provide separate Chinese and English guides to invoking host skills and required human actions; real onboarding validation remains separate
 
@@ -119,8 +119,8 @@ Shared templates
 
 - [x] 独立跨工作区桥接入口：只读配置、预览、单次/持续/后台、显式公开摘要回传与离线恢复测试 / separate workspace bridge with read-only setup, preview, once/polling/background, explicit public results and offline recovery tests
 - [ ] 真实业务需求交付试点：跨端接口、CI/CD部署和人类业务验收；本地CLI小功能按范围将这些阶段标为N/A / business-delivery pilot with cross-service contracts, CI/CD deployment and human business acceptance; those stages were N/A for the local CLI feature
-- [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5--agent squads by Starter
-- [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15--agent roster
+- [x] 启动脚本按 Starter 同步选择小队指令和 9 / 15 / 5 人成员组合 / launcher selects matching instructions and 9 / 15 / 5-agent squads by Starter
+- [x] 默认示例配置对齐专职评审指令与 15 人名单 / align the default example's reviewed instructions with its 15-agent roster
 - [x] 建队直接设置新建 / 空参数 Codex Agent 的 custom_args 并回读；保留非空自定义参数与其他 Agent，不再依赖 --agent 开关或工作区批量覆盖 / bootstrap directly writes and verifies new/empty target Codex custom_args while preserving nonempty values and unrelated Agents; no flag or workspace sweep needed
 - [x] 启动入口复用 CLI 默认工作区，建队与参数设置使用同一 UUID / reuse the current CLI workspace consistently across bootstrap and argument setup
 - [x] 按 Starter 使用英文小队名 `DevSquad` / `DevReviewSquad` / `BugfixSquad`，不再自动追加 Starter 后缀，仅按当前名称创建或复用 / use English Starter display names without automatic Starter suffixes and create or reuse by current names only

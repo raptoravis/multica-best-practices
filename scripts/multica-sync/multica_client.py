@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -169,8 +171,16 @@ class MulticaClient:
                 hint = " (check MULTICA_API_TOKEN or MULTICA_COOKIE/MULTICA_CSRF)"
             raise MulticaError(f"HTTP {e.code} {e.reason} — {method} {url}{hint}\n{detail}", status=e.code) from e
         except urllib.error.URLError as e:
+            is_timeout = isinstance(e.reason, (TimeoutError, socket.timeout))
             raise MulticaError(f"Network error — {method} {url}: {e.reason}",
-                               category='timeout' if isinstance(e.reason, TimeoutError) else 'network') from e
+                               category='timeout' if is_timeout else 'network') from e
+        except (http.client.HTTPException, TimeoutError, socket.timeout, OSError) as e:
+            is_timeout = isinstance(e, (TimeoutError, socket.timeout))
+            raise MulticaError(f"Network error — {method} {url}: {e}",
+                               category='timeout' if is_timeout else 'network') from e
+        except (UnicodeError, ValueError) as e:
+            raise MulticaError(f"Invalid JSON response — {method} {url}: {e}",
+                               category='invalid-data') from e
 
     # --- Agents ---
     def list_agents(self, workspace: str):

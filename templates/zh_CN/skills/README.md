@@ -6,7 +6,7 @@
 
 分层模型（详见 `docs/zh_CN/role-skills-architecture.md`）：**内容**（怎么写好）+ **编排**（落地到团队平台）+ **平台**（唯一连外部系统）+ **评审**（由非产出者执行）。
 
-当前共 **29 个共享技能**：8 个内容、7 个编排、6 个平台、7 个评审 / 独立门禁，另有 1 个工具。宿主 `multica-setup` / `multica-create-issue` 不计入，也不加入默认小队绑定；`multica-create-issue` 另有显式桥接配置时仅绑定个人区接入 Agent 的镜像接入分支。英文技能名称已齐全，但部分脚本、配置与参考附件仍待补齐，导入不会跨语言合并；进度见 [ROADMAP](../../../ROADMAP.md)。
+当前共 **29 个共享技能**：8 个内容、7 个编排、6 个平台、7 个评审 / 独立门禁，另有 1 个工具。宿主 `multica-setup` / `multica-create-issue` 不计入，也不加入默认小队绑定；`multica-create-issue` 另有显式桥接配置时仅绑定个人区接入 Agent 的镜像接入分支。两种语言的全部附件路径已对应，英文 Markdown 已翻译，脚本与配置保持一致；精确口令和序列化枚举保留原值。导入仅打包所选语言，完整性不替代真实验证；见 [ROADMAP](../../../ROADMAP.md)。
 
 ## 一、平台层（Platform，含占位外壳；真实 URL / 凭据由使用方在 `.env` 提供）
 
@@ -24,7 +24,7 @@
 | Skill | 用途 | 主要入口 |
 |---|---|---|
 | `multica-pm-artifact-publish` | PRD / 需求 → 团队需求平台（默认 Confluence + JIRA） | `scripts/publish-prd.sh` |
-| `multica-artifact-architect` | 技术设计 → 文档平台 / Git | （纯编排） |
+| `multica-artifact-architect` | 技术设计 → 文档平台 / Git | `scripts/publish-design.sh`（Unix 封装；跨平台直调 `multica-platform-confluence`） |
 | `multica-artifact-backend` | API 契约 → 团队 API 平台（默认 Apifox） | （纯编排） |
 | `multica-design-ui-impl` | UI 规范 → 团队设计平台（默认 Figma） | （纯编排） |
 | `multica-artifact-frontend` | 前端实现说明 → 文档平台 | （纯编排） |

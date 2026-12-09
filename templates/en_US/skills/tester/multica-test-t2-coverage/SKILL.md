@@ -46,7 +46,7 @@ Supplemented cases must be written back to T1 Confluence: revise t1-cases → re
 
 ## Automation into repo (T2 · Git)
 
-See `docs/test-automation-in-repo.md`. **Read first** the **MULTICA.md §2** of each repo in the Issue matrix.
+See `docs/en_US/test-automation-in-repo.md`. **Read first** the **MULTICA.md §2** of each repo in the Issue matrix.
 
 | Type | Path source |
 | --- | --- |

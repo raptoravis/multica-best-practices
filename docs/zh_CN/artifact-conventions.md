@@ -44,6 +44,7 @@
 | 产品需求 PRD | @ProductManager | G-/FR-/BR-/AC-/KPI-/RISK-/OP- 编号化需求 | `multica-pm-artifact-publish`（默认 Wiki 平台） |
 | 开发设计文档 | @Architect | 当前架构、最小改动、受影响组件、实现步骤、风险 | `multica-artifact-architect`（默认 Git 仓库 / Wiki 平台） |
 | API 接口文档 | @BackendDev | 端点、入参 / 出参、错误码、鉴权、BR- 对应 | `multica-artifact-backend`（默认 API 工具） |
+| 前端实现规范 | @FrontendDev | 组件拆分、状态流转、接口对接、边界态 | `multica-artifact-frontend`（默认文档平台） |
 | 测试用例 / 报告 | @Tester | 功能 / 接口用例、覆盖 AC-、测试报告 | `multica-test-orchestration`（默认 用例平台） |
 | CI/CD 部署 | @DevOps | 构建 / 部署记录、环境 URL、日志摘要 | `multica-artifact-cicd-sync`（默认 CI 系统） |
 
@@ -54,7 +55,7 @@
 每个角色的「我产出什么」段落只写：
 
 ```text
-产出 <产物名>，用 `multica-artifact-<xxx>-sync` skill 落地到团队约定平台，并回传稳定链接给 Leader。
+产出 <产物名>，用 `<对应编排 skill>` 落地到团队约定平台，并回传稳定链接给 Leader。
 内容规范见本文第 2 表 / 对应角色指令。
 ```
 

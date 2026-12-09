@@ -8,17 +8,45 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 DEFAULT_BRIDGE = "http://kb-bridge.example.com:3910"
 MIN_TASK_ID = 500_000_000
+DEFAULT_POLL_TIMEOUT_SEC = 120
+_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.yaml"
+
+
+def _load_config_defaults() -> tuple[str, int, int]:
+    """Read simple scalar defaults from config.yaml without third-party dependencies."""
+    bridge = DEFAULT_BRIDGE
+    min_task_id = MIN_TASK_ID
+    timeout_sec = DEFAULT_POLL_TIMEOUT_SEC
+    if not _CONFIG_PATH.is_file():
+        return bridge, min_task_id, timeout_sec
+    try:
+        text = _CONFIG_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return bridge, min_task_id, timeout_sec
+    m_url = re.search(r'^\s*default_url\s*:\s*["\']?([^"\'#\n]+?)["\']?\s*(?:#.*)?$', text, re.MULTILINE)
+    if m_url:
+        bridge = m_url.group(1).strip()
+    m_min = re.search(r"^\s*min_task_id\s*:\s*(\d+)", text, re.MULTILINE)
+    if m_min:
+        min_task_id = int(m_min.group(1))
+    m_timeout = re.search(r"^\s*default_timeout_sec\s*:\s*(\d+)", text, re.MULTILINE)
+    if m_timeout:
+        timeout_sec = int(m_timeout.group(1))
+    return bridge, min_task_id, timeout_sec
 
 
 def _bridge_url() -> str:
-    return os.environ.get("KB_BRIDGE", DEFAULT_BRIDGE).rstrip("/")
+    cfg_bridge, _, _ = _load_config_defaults()
+    return os.environ.get("KB_BRIDGE", cfg_bridge).rstrip("/")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -77,14 +105,17 @@ def ask(
     poll_timeout: int | None = None,
     verbose: bool = True,
 ) -> dict:
+    _, cfg_min_task_id, cfg_timeout = _load_config_defaults()
     base = (bridge or _bridge_url()).rstrip("/")
     poll_interval = poll_interval if poll_interval is not None else _env_int("KB_POLL_INTERVAL", 2)
-    poll_timeout = poll_timeout if poll_timeout is not None else _env_int("KB_POLL_TIMEOUT", 600)
+    poll_interval = max(1, poll_interval)
+    poll_timeout = poll_timeout if poll_timeout is not None else _env_int("KB_POLL_TIMEOUT", cfg_timeout)
+    poll_timeout = max(1, poll_timeout)
     task_id = task_id if task_id is not None else int(
-        os.environ.get("KB_TASK_ID") or (MIN_TASK_ID + random.randint(0, 999_999))
+        os.environ.get("KB_TASK_ID") or (cfg_min_task_id + random.randint(0, 999_999))
     )
-    if task_id < MIN_TASK_ID:
-        raise ValueError(f"taskId 须 >= {MIN_TASK_ID}，当前 {task_id}")
+    if task_id < cfg_min_task_id:
+        raise ValueError(f"taskId 须 >= {cfg_min_task_id}，当前 {task_id}")
 
     check_health(base, verbose=verbose)
 
@@ -108,10 +139,14 @@ def ask(
     if verbose:
         print(f"runId={run_id} taskId={task_id}", file=sys.stderr)
 
-    elapsed = 0
-    while elapsed < poll_timeout:
-        time.sleep(poll_interval)
-        elapsed += poll_interval
+    start = time.monotonic()
+    deadline = start + poll_timeout
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval, remaining))
+        elapsed = int(time.monotonic() - start)
         run = http_json("GET", f"{base}/v1/runs/{run_id}")
         status = run.get("status")
         if verbose:

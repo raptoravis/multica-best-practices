@@ -98,9 +98,9 @@ python multica-setup.py --mode opt-in --issue '<TEAM-ISSUE-ID>'
 python multica-setup.py --mode status
 ```
 
-opt-in 按当前配置设置接单 Agent 或成员/标签，不直接启动模型；后台创建/恢复唯一个人执行任务并直接分配固定小队，无接口父镜像或子任务。`status` 不证明实际执行通过；查看同一任务中的产出、明确 PASS 的独立核验及真实人类 G0/G4 引用。用户可在共享源或该个人任务确认，不重复跨区验收。缺证、身份/范围变化和未完成均不得冒充成功，也不强制启动模型绕过阻塞。
+opt-in 按当前配置设置接单 Agent 或成员/标签，不直接启动模型；后台创建/恢复唯一一张个人区镜像 Issue，先交给 `PrivateIntake` 调用便携 `multica-create-issue` 原位整理模板后再分配固定小队，无接口父镜像或执行子任务。`status` 不证明实际执行通过；查看同一任务中的产出、明确 PASS 的独立核验及有效 G0/G4 引用（默认放行或高风险/不确定时的人类确认）。需要人类确认时可在共享源或该个人任务确认，不重复跨区验收。缺证、身份/范围变化和未完成均不得冒充成功，也不强制启动模型绕过阻塞。
 
-Opt-in sets the configured intake Agent or member/label without directly starting a model. background code creates/recovers one private execution and directly assigns its fixed Squad without interface parents/children. Status is not execution proof: inspect actual production, explicit independent PASS and human G0/G4 references on the same Issue. Humans may confirm on the source or that private Issue without duplicate cross-workspace acceptance. Missing evidence, changed identity/scope and unfinished work never count as success or justify forced model startup.
+Opt-in sets the configured intake Agent or member/label without directly starting a model. Background code creates/recovers one private mirror Issue and routes it first to `PrivateIntake` (which invokes portable `multica-create-issue` to format the template in place before assigning the fixed Squad), without interface parents or child tasks. Status is not execution proof: inspect actual production, explicit independent PASS and valid G0/G4 references (auto-pass or human confirmation when escalated) on the same Issue. When human confirmation is required, humans may confirm on the source or that private Issue without duplicate cross-workspace acceptance. Missing evidence, changed identity/scope and unfinished work never count as success or justify forced model startup.
 
 ## 可选 Agent 接单 / Optional Agent intake
 

@@ -42,10 +42,18 @@ except ImportError:
 
 
 def platform_script(skill_name: str, script_name: str) -> Path:
-    skill_dir = resolve_skill_dir(skill_name, SKILL_DIR)
+    try:
+        skill_dir = resolve_skill_dir(skill_name, SKILL_DIR)
+    except (FileNotFoundError, ValueError) as exc:
+        raise FileNotFoundError(
+            f"Platform skill '{skill_name}' not available ({exc}). "
+            f"Install {skill_name} or set MULTICA_SKILLS_ROOT."
+        ) from exc
     path = skill_dir / "scripts" / script_name
     if not path.is_file():
-        raise FileNotFoundError(f"Platform script not found: {path}")
+        raise FileNotFoundError(
+            f"Platform script missing: {path} (skill '{skill_name}' does not bundle scripts/{script_name})."
+        )
     return path
 
 
@@ -76,9 +84,11 @@ def main() -> None:
     parser.add_argument("--include-children", action="store_true", help="Confluence 包含子页面")
     args = parser.parse_args()
 
-    get_issue = platform_script("multica-platform-jira", "get_issue.py")
-    fetch_conf = platform_script("multica-platform-confluence", "fetch_page_by_url.py")
-    fetch_figma = platform_script("multica-platform-figma", "fetch_file.py")
+    try:
+        get_issue = platform_script("multica-platform-jira", "get_issue.py")
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     output_dir = os.path.abspath(args.output_dir)
     os.makedirs(output_dir, exist_ok=True)
@@ -96,16 +106,24 @@ def main() -> None:
     with open(jira_output, encoding="utf-8") as f:
         jira_data = json.load(f)
 
+    confluence_links = (jira_data.get("links") or {}).get("confluence_links") or []
+    figma_links = (jira_data.get("links") or {}).get("figma_links") or []
+
     print(f"  标题: {jira_data.get('summary', '')}", file=sys.stderr)
-    print(f"  Confluence 链接: {len(jira_data['links']['confluence_links'])} 个", file=sys.stderr)
-    print(f"  Figma 链接: {len(jira_data['links']['figma_links'])} 个", file=sys.stderr)
+    print(f"  Confluence 链接: {len(confluence_links)} 个", file=sys.stderr)
+    print(f"  Figma 链接: {len(figma_links)} 个", file=sys.stderr)
 
     # Step 2: Confluence
     confluence_results = []
-    if not args.no_confluence:
+    if not args.no_confluence and confluence_links:
+        try:
+            fetch_conf = platform_script("multica-platform-confluence", "fetch_page_by_url.py")
+        except FileNotFoundError as exc:
+            print(f"ERROR: {exc} (pass --no-confluence to skip)", file=sys.stderr)
+            sys.exit(1)
         print("\n=== Step 2: 采集 Confluence 需求文档 ===", file=sys.stderr)
-        for i, link in enumerate(jira_data["links"]["confluence_links"], 1):
-            print(f"  [{i}/{len(jira_data['links']['confluence_links'])}] {link}", file=sys.stderr)
+        for i, link in enumerate(confluence_links, 1):
+            print(f"  [{i}/{len(confluence_links)}] {link}", file=sys.stderr)
             md_output = os.path.join(output_dir, f"confluence_page_{i}_{timestamp}.md")
             json_output = os.path.join(output_dir, f"confluence_page_{i}_{timestamp}.json")
             image_dir = os.path.join(output_dir, f"confluence_images_{i}_{timestamp}")
@@ -139,10 +157,15 @@ def main() -> None:
 
     # Step 3: Figma
     figma_results = []
-    if not args.no_figma:
+    if not args.no_figma and figma_links:
+        try:
+            fetch_figma = platform_script("multica-platform-figma", "fetch_file.py")
+        except FileNotFoundError as exc:
+            print(f"ERROR: {exc} (pass --no-figma to skip)", file=sys.stderr)
+            sys.exit(1)
         print("\n=== Step 3: 采集 Figma 设计稿 ===", file=sys.stderr)
-        for i, link in enumerate(jira_data["links"]["figma_links"], 1):
-            print(f"  [{i}/{len(jira_data['links']['figma_links'])}] {link}", file=sys.stderr)
+        for i, link in enumerate(figma_links, 1):
+            print(f"  [{i}/{len(figma_links)}] {link}", file=sys.stderr)
             json_output = os.path.join(output_dir, f"figma_file_{i}_{timestamp}.json")
             summary_output = os.path.join(output_dir, f"figma_file_{i}_{timestamp}_summary.txt")
 

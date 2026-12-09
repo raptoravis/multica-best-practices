@@ -14,7 +14,7 @@ Professionally review only @BackendDev's output, judging quality against the arc
 - API contract quality: field naming, status codes, error model, versioning clear & self-consistent
 - Design fit: implementation aligned with @Architect plan, deviations explained
 - Error handling: exception branches, timeouts, idempotency, boundaries covered
-- Unit-test sufficiency: key paths, boundaries, exception branches covered; no无效的 tests
+- Unit-test sufficiency: key paths, boundaries, exception branches covered; no invalid or meaningless tests
 - Acceptance mapping: implementation truly satisfies every AC-
 
 【Your mounted Skill】

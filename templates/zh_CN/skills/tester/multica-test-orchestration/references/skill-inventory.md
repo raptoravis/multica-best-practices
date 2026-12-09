@@ -16,7 +16,7 @@
 | 编排 | `multica-test-orchestration` | acceptance-verifier-squad | 路由、门禁、skill-inventory |
 | T1 设计 | `multica-test-t1-design` | test-case-generator-squad + ac-design-trace-squad | 内容+脚本合一 |
 | T1 审核 | `multica-review-test` | test-case-review-squad | reviewer/；只审不导入 |
-| T1 KB | `团队知识库（可选）` | 团队知识库问答（可选平台 skill） | platform/ |
+| T1 KB | `multica-platform-knowledge-base` | 团队知识库问答（可选平台 skill） | platform/ |
 | T1/T2 Apifox 写 | `multica-platform-apifox` | apifox-test-case-supplement-squad | 场景补充，非 T3 跑批 |
 | T2 | `multica-test-t2-coverage` | ac-coverage-t2-squad | 缺口评估 |
 | T3 UI | `multica-test-t3-ui-automation` | functional-ui-auto-squad | pytest UI |
@@ -43,7 +43,7 @@
 | `…/reference.md` | `…/references/reference.md` |
 | `…/MULTICA.md` | `…/references/agent-instructions.md` |
 | `…/CHANGELOG.md` | `…/references/CHANGELOG.md` |
-| `团队知识库问答（可选平台 skill）/SKILL.md` | `团队知识库（可选）/SKILL.md` |
+| `团队知识库问答（可选平台 skill）/SKILL.md` | `multica-platform-knowledge-base/SKILL.md` |
 
 ## T1 关键 references
 

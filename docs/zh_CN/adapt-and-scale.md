@@ -22,8 +22,9 @@
 2 Agents  → Frontend/BackendDev + Reviewer（实现 + 独立业务评审）
 3 Agents  → Leader + Frontend/BackendDev + Reviewer（有人判门 + 评审）
 4 Agents  → Leader + Architect + Frontend/BackendDev + Reviewer（有设计环节）
-5 Agents  → 完整 Starter（+ Tester）
-6+ Agents → 前后端同场（FrontendDev + BackendDev 并行）
+5 Agents  → Bug Fix Starter（Leader + FrontendDev + BackendDev + Tester + Reviewer）
+9 Agents  → 完整 software-development Starter 能力池（+ ProductManager / Architect / Designer / DevOps，按需启用）
+15 Agents → software-development-reviewed Starter（每个常规产出角色配专属 Reviewer）
 ```
 
 每加一个 Agent，都要问：**新增的独立判断点，值不值得额外的上下文损耗？**
@@ -72,9 +73,9 @@
 
 ## 常见问题（FAQ）
 
-**Q：Starter 里没有 PM / QA，够用吗？前端 / 后端呢？**
+**Q：Starter 有 9 个角色，每个需求都要全员跑一遍吗？前端 / 后端怎么分工？**
 
-A：普通功能六个角色已足够。PM 职责可以用 Issue 模板替代（背景 / 目标 / 非目标），QA 职责由 multica-verification skill 判门 + Tester + CI 承担。前端 / 后端已经拆分为 FrontendDev / BackendDev（前端要对接 UI 设计，后端不接触 UI），且**按 Issue 的「涉及端」范围路由，任意角色可缺失**——无设计 / 无前端 / 无后端都是同一套 Squad 指令的排列组合。
+A：不用。`software-development` Starter 的 9 个角色（Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer）是**能力池**，不是每单必经流水线。需求边界清晰时可跳过 ProductManager；无 UI 变更跳过 Designer；无需改动发布链路跳过 DevOps；QA 职责由 `multica-verification` 判门 + Tester + CI 共同承担。前端 / 后端已拆分为 FrontendDev / BackendDev（前端对接 UI 设计，后端不接触 UI），且**按 Issue 的「涉及端」范围路由，任意角色可按需跳过**——普通任务通常只需 Leader + 必要实现者即可收敛。
 
 **Q：我可以用自己的 Squad 流程吗？**
 

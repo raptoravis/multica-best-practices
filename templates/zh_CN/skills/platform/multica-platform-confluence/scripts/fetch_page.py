@@ -10,7 +10,6 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin
 
 import requests
 import yaml
@@ -31,14 +30,12 @@ def load_config() -> dict:
 def resolve_credentials() -> tuple[str, str]:
     user = (
         os.environ.get("JIRA_USERNAME")
-        or os.environ.get("JIRA_USERNAME")
         or os.environ.get("CONFLUENCE_USER")
         or os.environ.get("JIRA_USER")
         or ""
     )
     password = (
         os.environ.get("JIRA_PASSWORD")
-        or os.environ.get("JIRA_PASSWORD")
         or os.environ.get("CONFLUENCE_PASS")
         or os.environ.get("JIRA_PASS")
         or ""
@@ -53,7 +50,10 @@ def resolve_credentials() -> tuple[str, str]:
 
 
 def api_prefix(base_url: str) -> str:
-    return "/wiki/rest/api" if "atlassian.net" in base_url else "/rest/api"
+    cleaned = base_url.rstrip("/")
+    if "atlassian.net" in cleaned and not cleaned.endswith("/wiki"):
+        return "/wiki/rest/api"
+    return "/rest/api"
 
 
 def sanitize_filename(name: str) -> str:
@@ -86,7 +86,7 @@ def main() -> None:
     session.headers.update({"Accept": "application/json"})
 
     prefix = api_prefix(base_url)
-    url = urljoin(base_url.rstrip("/") + "/", f"{prefix.lstrip('/')}/content/{args.page_id}")
+    url = f"{base_url.rstrip('/')}{prefix}/content/{args.page_id}"
     resp = session.get(url, params={"expand": "body.storage,space,version"}, timeout=60)
     resp.raise_for_status()
     page = resp.json()

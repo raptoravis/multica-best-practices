@@ -2,11 +2,11 @@
 
 [English](./QUICK-START.en.md) | 中文
 
-> **语言资源状态**：共享技能两种语言各 29 项，但部分英文脚本、配置和参考附件尚未补齐。`--output-lang en` 仅改变终端显示；`--language en_US` 才切换导入资源，且不会自动合并中文附件。需要现有完整脚本时保留默认 `zh_CN` 模板语言；待办见 [ROADMAP](./ROADMAP.md)。
+> **语言资源状态**：两种语言各含 29 个共享技能，英文脚本、配置和参考附件已齐全，Markdown 已翻译。`--output-lang en` 仅改变终端显示；`--language en_US` 才切换导入资源，不跨语言合并。脚本和配置沿用中文源，资源齐全不代表真实平台验证；验证待办见 [ROADMAP](./ROADMAP.md)。
 
 使用统一入口即可自动导入 Skills、创建或更新 Agents、默认建立 DevSquad 和 BugfixSquad、加入成员、绑定技能并初始化产品上下文；需要跨工作区接单时开启可选桥接。所有命令都在**本仓库根目录的终端（Windows、macOS 或 Linux）**执行。
 
-首次提供 API Token、选择执行工作区与产品仓库后，统一入口会自动发现项目配置、补齐可靠事实、建立开发与修复小队，并执行宿主只读预检。只有无法确定的必需事实才询问；已确认的选择会缓存复用。宿主保留所有现有技能和日常 Codex 配置，G0/G4 继续由人工确认。
+首次提供 API Token、选择执行工作区与产品仓库后，统一入口会自动发现项目配置、补齐可靠事实、建立开发与修复小队，并执行宿主只读预检。只有无法确定的必需事实才询问；已确认的选择会缓存复用。宿主保留所有已启用技能和日常配置（支持 `codex` / `antigravity` / `claude` / `grok` / `omp`）；G0/G4 遵循客观达标自动放行、真实高风险或不确定时升级人类确认，初始化不代签。
 
 设置完成后直接看[日常使用说明](#设置完成后日常怎么用)：独立模式通常不用终端命令，关联模式按需启动桥接、逐条接入任务，不必每天重新设置。
 
@@ -49,9 +49,9 @@ flowchart TB
     DAEMON --> READY
     READY --> TASK
     subgraph WORKSPACE["同一个执行工作区：独立模式"]
-        TASK["创建 Issue，按类型分配开发队或修复队<br/>无需桥接 / opt-in；普通宿主建单不直接启动模型"] --> G0["按正常工作流开始任务<br/>G0：人类确认范围"]
+        TASK["创建 Issue，按类型分配开发队或修复队<br/>无需桥接 / opt-in；普通宿主建单不直接启动模型"] --> G0["按正常工作流开始任务<br/>G0：默认放行；高风险 / 冲突 / 缺输入由人类确认"]
         G0 --> WORK["在产品仓库交付、测试与独立验证<br/>按范围执行评审和部署"]
-        WORK --> G4["G4：人类验收<br/>等待时保持 in_review，需修改则退回产出者"]
+        WORK --> G4["G4：客观达标自动放行<br/>高风险或不确定时保持 in_review 请人类验收；需修改退回作者"]
         G4 -->|通过| DONE["原 Issue 完成"]
         DONE -. 下一条任务 .-> TASK
     end
@@ -70,9 +70,9 @@ flowchart TB
   R --> S["共享 Issue 指派 用户名[机器名]接单"]
   S --> B["后台：预检、创建意图与唯一个人区镜像"]
   B --> PI["个人区 PrivateIntake<br/>multica-create-issue 原位整理模板 → 派发固定小队"]
-  PI --> G0["人类 G0 范围批准"]
+  PI --> G0["G0：默认放行；高风险 / 冲突 / 缺输入由人类确认"]
   G0 --> W["最少实现者实施/自测 → Leader 独立核验"]
-  W --> A["交付证据 → 人类 G4<br/>可在共享源或同一个人任务确认"]
+  W --> A["交付证据 → G4（客观达标自动放行；高风险或不确定时<br/>可在共享源或同一个人任务由人类确认）"]
   A --> D["同一执行任务 done"]
   D --> C["后台核对真实证据/批准/新摘要<br/>一次静默回传，源任务 done"]
 ```
@@ -95,11 +95,11 @@ python multica-setup.py --mode run --bridge --agent-intake
 python multica-setup.py --mode run --bridge --no-agent-intake
 ```
 
-新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名[机器名]接单”，如 `raptoravis[pc-work]接单`；活动 Issue 直接指派即可，无需 `hand-off`。外部任务留共享区人工流转，不接入个人区桥接。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
+新桥接默认开启，省略参数优先复用 `.cache/setup.local.json` 的 `agent_intake`；没有该字段的旧桥接保留原接入方式。未选择桥接时不会创建共享区 Agent。开启后共享区创建/复用“用户名[机器名]接单”，如 `alice[pc-work]接单`；活动 Issue 直接指派即可，无需 `hand-off`。外部任务留共享区人工流转，不接入个人区桥接。个人接口、小队、Project、G0/G4 和仅转配置成员回复的规则不变。
 
 机器名读取运行设置命令的本机 `socket.gethostname()`。已有桥接保存的旧 `用户名接单Agent` 在停止桥接后重跑设置或应用 `--mode bridge-config --apply` 时按原 Agent ID 改名，保留任务映射；预览不写入，目标名称冲突或已有名称属于其他机器时停止。全新设置只按新名称匹配，不接管无配置关联的旧入口。
 
-重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 `--intake-runtime`。个人区只有一张带共享源编号前缀的镜像执行任务，无接口父镜像或子任务；保持独立核验、人类 G0/G4 和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
+重复设置复用受管身份及相同配置，正文/绑定不变时跳过更新。共享 runtime 按同 daemon/provider 解析，歧义用 `--intake-runtime`。个人区只有一张带共享源编号前缀的镜像执行任务，无接口父镜像或子任务；保持独立核验、G0/G4（客观达标自动放行；高风险或不确定时人类确认）和幂等恢复。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
 
 ### 只修改旧桥接接单方式
 
@@ -122,7 +122,7 @@ python multica-setup.py --mode bridge-config --agent-intake --apply
 用 multica-setup 按 QUICK-START 帮我设置 <PRODUCT_REPO>（GitHub 仓库：<REPO_URL>）。先分析仓库，自动补齐有依据的配置，只问必须由我决定的事项，并执行设置。
 ```
 
-它会代读项目与测试配置、分析上下文缺口并调用下方统一入口，保留已有声明与缓存；未知事实保留 `PENDING`，Token 仍由本机隐藏输入，G0/G4 仍由人类确认。此 skill 用于宿主引导，不绑定到产品小队；真实接入验证待完成，范围见 [ROADMAP](./ROADMAP.md)。
+它会代读项目与测试配置、分析上下文缺口并调用下方统一入口，保留已有声明与缓存；未知事实保留 `PENDING`，Token 仍由本机隐藏输入，初始化不代签 G0/G4（运行时客观达标自动放行，高风险或不确定时升级人类确认）。此 skill 用于宿主引导，不绑定到产品小队；真实接入验证待完成，范围见 [ROADMAP](./ROADMAP.md)。
 
 使用 skill 时，终端仅承担缺失 Token 的隐藏输入：在模板库根目录执行 `python multica-setup.py --mode auth`（或 `uv run multica-setup.py --mode auth`），验证并保存后即退出。工作区、runtime、项目事实及桥接选择均由 Agent 在对话中引导；Agent 用 `--mode discover` 查询候选，再传入 selector 并以 `--mode run --non-interactive` 执行。`discover --workspace '<WORKSPACE_SELECTOR>'` 会核验执行区并返回其 runtime 候选 JSON，不写配置、不采用旧选择缓存。自建 API / CLI 保留相同 `--api-url` / `--cli-path`；Token 不放进参数。
 
@@ -223,6 +223,8 @@ python multica-setup.py --mode start --start-bridge
 | `.cache/squad-bootstrap.json` | 可选的本机自定义建队配置，缺省仍用源码样例 |
 | `.cache/issue-intake/` | 按请求保存建单恢复与幂等状态 |
 | `.cache/bridge.local.runtime/` | 桥接任务映射、锁、停止信号与日志 |
+| `.cache/project-bindings.local.json` | 产品 Project 与仓库关联的未知写入恢复记录（`cleancache` 保留） |
+| `.cache/project-bindings.runtime/` | Project 绑定恢复记录的进程锁目录 |
 
 所有默认本地配置、缓存、创建记录和恢复数据统一放在模板库根目录 `.cache/`，与调用目录无关，源码样例仍在 `scripts/`。旧位置只读兼容，执行配置时安全迁移；桥接配置与映射 / 日志一起搬迁，保留任务身份，不清空恢复记录。运行中的旧桥接或建单会阻止迁移，先停止 / 等待结束；新旧配置或状态目录冲突时保留双方并停止。预览不创建目录或移动文件，显式 `--config` / 输出路径仍按调用者指定处理。
 
@@ -255,9 +257,9 @@ python multica-setup.py --mode start --start-bridge
 python multica-setup.py --provider codex                  # 或 antigravity / claude / grok / omp
 python multica-setup.py --mode run --provider codex
 
-# 2. 已启用单任务桥接时原地切换（保留既有 Agent ID 与任务映射）
-python multica-setup.py --mode stop
+# 2. 已启用单任务桥接时原地切换（保留既有 Agent ID 与任务映射；如需停止前先排空，先 flush 再 stop）
 python multica-setup.py --mode flush
+python multica-setup.py --mode stop
 python multica-setup.py --mode run --bridge --provider codex
 python multica-setup.py --mode start --start-bridge
 
@@ -294,7 +296,7 @@ Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端�
 
 不想手填模板时，在本模板库调用实验性 `multica-create-issue`，直接描述需求即可自动选择模板、创建任务并分配小队；默认仅记录归属，不启动模型。见[需求建单入门](./GET-STARTED.md#4-描述需求自动创建任务)。
 
-在 Multica 用[开发 Issue 模板](./templates/zh_CN/squad/software-development/issue.md)创建任务，写明产品仓库、目标、范围和可测试的验收标准，再分配给相应的开发队或修复队。Leader 汇总范围与未决项后，由你确认 **G0**，再派发实现；完成独立验证和评审后，由你做 **G4** 交付验收。初始化不会代签这两个门禁。
+在 Multica 用[开发 Issue 模板](./templates/zh_CN/squad/software-development/issue.md)创建任务，写明产品仓库、目标、范围和可测试的验收标准，再分配给相应的开发队或修复队。范围客观清晰且无真实高风险时 **G0** 默认放行并派发实施，仅高风险、范围冲突或缺少关键输入时暂停由你确认；完成独立验证且全部 AC 客观达标、无真实高风险时 **G4** 自动放行完成（代码任务仍推非保护分支并建 PR），仅高风险或无法确定验收时暂停由你做 **G4** 确认。初始化不会代签这两个门禁。
 
 上下文补齐不执行产品命令；模型授权、平台连接和实际任务证据按项目流程核验。凭据相关字段只填写环境变量名，密钥值由本机或平台的秘密配置提供。
 
@@ -332,7 +334,7 @@ Antigravity 的模型 ID 自带推理档位。OMP 使用 `openai-codex` 后端�
 | 可选 CLI 接入 | `python multica-setup.py --mode opt-in --issue APP-123` | 将 `APP-123` 替换为真实任务 key / UUID；设置成员与 `hand-off` 标签，保留任务状态 |
 | 暂不接单 | `python multica-setup.py --mode stop` | 停止本机桥接；不停止 runtime，也不取消已派发任务 |
 
-任务在**团队工作区**创建，逐条接入后由后台创建/恢复个人区唯一执行任务并直接分配固定小队。在共享源或同一张个人任务回复问题、确认 G0/G4，无需重复建单。接单身份无工具静默，不再有接口 Agent 转述或父子任务完成往返。
+任务在**团队工作区**创建，逐条接入后由后台创建/恢复个人区唯一镜像任务，先交 `PrivateIntake` 调用 `multica-create-issue` 原位按模板整理，再将同一张任务派发给固定小队。需要人类确认时，在共享源或同一张个人任务回复问题、确认 G0/G4，无需重复建单。接单身份无工具静默，不再有接口 Agent 转述或父子任务完成往返。
 
 ### 只有另行管理原生 CLI daemon 时，才执行这些命令
 

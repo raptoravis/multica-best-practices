@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Opt-in workspace snapshot bridge. Python 3.9+, standard library only."""
 import argparse
+import contextlib
 from datetime import datetime, timezone
+import http.client
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 import uuid
 from types import SimpleNamespace
 
@@ -21,7 +24,7 @@ BOOTSTRAP_DIR = Path(__file__).resolve().parent.parent / "multica-sync"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(BOOTSTRAP_DIR))
 from starter_names import STARTER_NAMES, squad_name
-from agent_args import CODEX_ARGS, ROLE_MODELS, arguments, default_model, model_settings, target_model
+from agent_args import CODEX_ARGS as CODEX_ARGS, ROLE_MODELS, arguments, default_model, model_settings, target_model
 from multica_client import MulticaClient, MulticaError
 import local_state
 ACTIVE = {"todo", "in_progress"}
@@ -90,8 +93,10 @@ def cli_path(explicit=None):
     if not selected:
         selected = shutil.which("multica")
     if not selected and os.name == "nt":
-        selected = str(Path(os.environ.get("LOCALAPPDATA", "")) /
-                       "Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe")
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            selected = str(Path(local_app_data) /
+                           "Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe")
     # Explicit relative files belong to the caller's directory on every OS.
     # PATH remains the discovery mechanism when no local file was selected.
     resolved = (str(Path(selected).resolve()) if selected and Path(selected).is_file()
@@ -118,9 +123,9 @@ class CLI:
         return self._call(workspace, args, body, raw)
 
     def _call(self, workspace, args, body=None, raw=False):
-        # Workspace discovery precedes selection; all scoped calls stay explicit.
-        if workspace is None and list(args) != ["workspace", "list"]:
-            raise BridgeError("Only workspace discovery may omit a workspace UUID.")
+        # Workspace discovery and daemon status sit outside workspace scope; all other calls stay explicit.
+        if workspace is None and list(args) not in (["workspace", "list"], ["daemon", "status"]):
+            raise BridgeError("Only workspace discovery or daemon status may omit a workspace UUID.")
         prefix = ["--workspace-id", uid(workspace)] if workspace is not None else []
         command = [self.path] + prefix + list(args)
         if not raw:
@@ -166,9 +171,22 @@ class CLI:
         settings = read_json(path) if path.exists() else {}
         if not isinstance(settings, dict):
             raise BridgeError('Invalid native CLI connection settings.')
-        url = os.environ.get('MULTICA_API_URL') or os.environ.get('MULTICA_SERVER_URL') or settings.get('server_url')
-        token = os.environ.get('MULTICA_API_TOKEN') or os.environ.get('MULTICA_TOKEN') or settings.get('token')
-        if not isinstance(url, str) or not url or not isinstance(token, str) or not token:
+        env_url = (os.environ.get('MULTICA_API_URL') or os.environ.get('MULTICA_SERVER_URL') or '').strip()
+        file_url = settings.get('server_url').strip() if isinstance(settings.get('server_url'), str) else ''
+        url = env_url or file_url
+        env_token = (os.environ.get('MULTICA_API_TOKEN') or os.environ.get('MULTICA_TOKEN') or '').strip()
+        file_token = settings.get('token').strip() if isinstance(settings.get('token'), str) else ''
+        if env_token:
+            token = env_token
+        elif not env_url:
+            token = file_token
+        else:
+            env_parts, file_parts = urlsplit(env_url), urlsplit(file_url) if file_url else None
+            same_origin = (file_parts is not None
+                           and env_parts.scheme.lower() == file_parts.scheme.lower()
+                           and env_parts.netloc.lower() == file_parts.netloc.lower())
+            token = file_token if same_origin else ''
+        if not url or not token:
             raise BridgeError('Bridge API access requires native CLI server/token settings or MULTICA_API_URL/MULTICA_API_TOKEN.')
         return MulticaClient(url, token=token, timeout=self.timeout)
 
@@ -178,7 +196,7 @@ class CLI:
         try:
             row, _ = self.api_client()._request('GET', '/api/issues/' + uid(source['id']),
                                                workspace=uid(source['workspace_id']))
-        except MulticaError:
+        except (MulticaError, http.client.HTTPException, OSError, ValueError, UnicodeError):
             raise BridgeError('Cannot read signed source attachment URLs; writes held.') from None
         row = issue_record(row, source['workspace_id'], source['id'])
         if description_text(row.get('description')) != description_text(source.get('description')):
@@ -194,7 +212,7 @@ class CLI:
                                          'content': content,
                                          'suppress_agent_ids': [uid(x) for x in suppressed],
                                      })
-        except (MulticaError, OSError, ValueError, UnicodeError):
+        except (MulticaError, http.client.HTTPException, OSError, ValueError, UnicodeError):
             raise BridgeError('Silent public comment failed; retry the same persisted key. Raw details suppressed.') from None
         if not isinstance(row, dict):
             raise BridgeError('Invalid public comment response; retry the same persisted key.')
@@ -315,15 +333,19 @@ class Lock:
         return self
 
     def __exit__(self, *args):
-        if self.stream:
-            if os.name == "nt":
-                import msvcrt
-                self.stream.seek(0)
-                msvcrt.locking(self.stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.stream, fcntl.LOCK_UN)
-            self.stream.close()
+        stream = self.stream
+        if stream:
+            self.stream = None
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream, fcntl.LOCK_UN)
+            finally:
+                stream.close()
 
 
 def select_record(records, selector, key):
@@ -449,40 +471,59 @@ def write_health(runtime, data):
         pass
 
 
+_NOTIFY_PROCS = []
+
+
+def _reap_notify_procs():
+    alive = []
+    for proc in _NOTIFY_PROCS:
+        try:
+            if proc.poll() is None:
+                alive.append(proc)
+        except OSError:
+            pass
+    _NOTIFY_PROCS[:] = alive
+
+
 def notify_user(title, message):
+    _reap_notify_procs()
     if os.environ.get("MULTICA_BRIDGE_NO_NOTIFY"):
         return
     safe_title = sanitize_health_text(title) or "Multica Bridge"
     safe_message = sanitize_health_text(message) or "Bridge status changed."
     try:
         if os.name == "nt":
-            ps_title = safe_title.replace("'", "''")
-            ps_msg = safe_message.replace("'", "''")
+            env = os.environ.copy()
+            env["MULTICA_NOTIFY_TITLE"] = safe_title
+            env["MULTICA_NOTIFY_MESSAGE"] = safe_message
             script = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
                 "$n = New-Object System.Windows.Forms.NotifyIcon; "
                 "$n.Icon = [System.Drawing.SystemIcons]::Warning; "
                 "$n.Visible = $true; "
-                f"$n.ShowBalloonTip(8000, '{ps_title}', '{ps_msg}', [System.Windows.Forms.ToolTipIcon]::Warning); "
+                "$n.ShowBalloonTip(8000, $env:MULTICA_NOTIFY_TITLE, $env:MULTICA_NOTIFY_MESSAGE, "
+                "[System.Windows.Forms.ToolTipIcon]::Warning); "
                 "Start-Sleep -Seconds 9; $n.Dispose()"
             )
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
             )
         elif sys.platform == "darwin":
-            esc_title = safe_title.replace("\\", "\\\\").replace('"', '\\"')
-            esc_msg = safe_message.replace("\\", "\\\\").replace('"', '\\"')
-            subprocess.Popen(
-                ["osascript", "-e", f'display notification "{esc_msg}" with title "{esc_title}"'],
+            proc = subprocess.Popen(
+                ["osascript", "-e",
+                 "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                 safe_title, safe_message],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         else:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 ["notify-send", safe_title, safe_message],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+        _NOTIFY_PROCS.append(proc)
     except OSError:
         pass
 
@@ -510,7 +551,7 @@ def status_snapshot(config, runtime):
             "synced": synced, "phases": phases}
 
 
-def worker(args, path, config, runtime, background=False):
+def worker(args, path, config, runtime, background=False, clear_stop=False):
     foreground = args.mode == "run"
     persistent = args.mode != "once"
     started_at = datetime.now(timezone.utc).isoformat()
@@ -526,7 +567,15 @@ def worker(args, path, config, runtime, background=False):
         "stopped_at": None,
     }
     notified_error = None
-    with Lock(runtime / "process.lock"):
+    with contextlib.ExitStack() as stack:
+        if clear_stop:
+            with Lock(runtime / "start.lock"):
+                stack.enter_context(Lock(runtime / "process.lock"))
+                stop_marker = runtime / "stop"
+                if stop_marker.exists():
+                    stop_marker.unlink()
+        else:
+            stack.enter_context(Lock(runtime / "process.lock"))
         bridge = Bridge(config, runtime, CLI(args.cli_path or config.get("cli_path"), config["timeout_seconds"]))
         bridge.preflight()
         stop = runtime / "stop"
@@ -549,12 +598,16 @@ def worker(args, path, config, runtime, background=False):
             while not stopped and not stop.exists():
                 # Consume before the cycle so requests arriving during remote work
                 # remain pending and trigger a further, serialized cycle.
-                try:
-                    (runtime / "flush").unlink()
-                except FileNotFoundError:
-                    pass
-                else:
-                    bridge.invalidate_change_probe()
+                flush_path = runtime / "flush"
+                if flush_path.exists():
+                    try:
+                        flush_path.unlink()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        bridge.invalidate_change_probe()
+                    else:
+                        bridge.invalidate_change_probe()
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     bridge.cycle()
@@ -627,6 +680,7 @@ def worker(args, path, config, runtime, background=False):
                     print(f"[{_heartbeat_stamp()}] STOPPED", flush=True)
             if background and ready.exists():
                 ready.unlink()
+            _reap_notify_procs()
 
 
 def start(args, path, config, runtime):
@@ -656,15 +710,22 @@ def start(args, path, config, runtime):
         while time.monotonic() < deadline:
             if child.poll() is not None:
                 raise BridgeError("Background bridge exited during startup. See redacted bridge.log.")
-            if ready.exists() and read_json(ready).get("nonce") == nonce and is_running(runtime):
-                print("Background bridge started. No autostart was registered.")
-                return
+            if ready.exists():
+                try:
+                    ready_data = read_json(ready)
+                except BridgeError:
+                    ready_data = None
+                if isinstance(ready_data, dict) and ready_data.get("nonce") == nonce and is_running(runtime):
+                    print("Background bridge started. No autostart was registered.")
+                    return
             time.sleep(0.1)
         stop.touch()
         raise BridgeError("Background startup timed out; safe stop requested.")
 
 
 def flush(runtime):
+    if not runtime.exists():
+        raise BridgeError("Bridge is not running; start it before flush.")
     with Lock(runtime / "start.lock"):
         if not is_running(runtime):
             raise BridgeError("Bridge is not running; start it before flush.")
@@ -728,15 +789,16 @@ def main(argv=None):
             else:
                 print("running" if is_running(runtime) else "stopped")
         elif args.mode == "stop":
-            with Lock(runtime / "start.lock"):
-                if is_running(runtime):
-                    (runtime / "stop").touch()
-                    deadline = time.monotonic() + config["timeout_seconds"] * 2 + 5
-                    while is_running(runtime) and time.monotonic() < deadline:
-                        time.sleep(0.1)
+            if runtime.exists():
+                with Lock(runtime / "start.lock"):
                     if is_running(runtime):
-                        raise BridgeError("Stop requested; still finishing CLI work. Check status later.")
-                print("stopped")
+                        (runtime / "stop").touch()
+                        deadline = time.monotonic() + config["timeout_seconds"] * 2 + 5
+                        while is_running(runtime) and time.monotonic() < deadline:
+                            time.sleep(0.1)
+                        if is_running(runtime):
+                            raise BridgeError("Stop requested; still finishing CLI work. Check status later.")
+            print("stopped")
         elif args.mode == "start":
             start(args, path, config, runtime)
         elif args.mode == "flush":
@@ -746,12 +808,7 @@ def main(argv=None):
             bridge.preflight()
             bridge.cycle(dry_run=True)
         else:
-            if args.mode != "_worker":
-                with Lock(runtime / "start.lock"):
-                    with Lock(runtime / "process.lock"):
-                        if (runtime / "stop").exists():
-                            (runtime / "stop").unlink()
-            worker(args, path, config, runtime, args.mode == "_worker")
+            worker(args, path, config, runtime, args.mode == "_worker", clear_stop=args.mode != "_worker")
         return 0
     except (BridgeError, local_state.LocalStateError) as exc:
         print("Bridge error: " + str(exc), file=sys.stderr, flush=True)

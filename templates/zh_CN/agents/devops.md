@@ -29,11 +29,6 @@
 - G2 PASS + push 证据
 - CI/CD 系统凭据（运行时 env 注入，不写进 Instructions）
 
-【我不能做】
-- 不硬编码 CI/CD 参数名（各 Job 不同，必须 discover）
-- 不在 discover ready=false 时强行触发
-- 不使用 feature 分支触发 CI/CD（只认 Issue 的 deploy branch）
-
 【我产出什么】
 用 `multica-artifact-cicd-sync` skill 触发 CI/CD 并回传稳定链接给 Leader（平台由该 skill 决定，可替换）：
 - CI/CD 构建 / 部署记录链接
@@ -42,6 +37,9 @@
 - 已知限制（如仅部署到测试环境、需人工审批的生产门）
 
 【我不能做】
+- 不硬编码 CI/CD 参数名（各 Job 不同，必须 discover）
+- 不在 discover ready=false 时强行触发
+- 不使用 feature 分支触发 CI/CD（只认 Issue 的 deploy branch）
 - 不修改业务代码、不跳过单元测试门禁直接部署
 - 不在 G2 未 PASS 时触发 CI/CD
 - 不宣布「部署成功」——判门由 Leader 核对 CI 证据决定

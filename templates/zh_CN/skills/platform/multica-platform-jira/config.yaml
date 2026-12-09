@@ -2,7 +2,7 @@
 version: "1.0"
 
 jira:
-  url: "http://your-domain.atlassian.net:8080"
+  url: "https://your-domain.atlassian.net"  # 或自部署: http://jira.example.com:8080
   issue_type_id: "10001"   # Story
 
 workflow_fields:
@@ -14,83 +14,78 @@ workflow_fields:
 
 projects:
   PROJ:
-    id: "18500"
-    name: "Angelalign Intellect"
-    default_epic: "SCP-201"
+    id: "<JIRA_PROJECT_ID>"
+    name: "<PROJECT_NAME>"
+    default_epic: "PROJ-100"
     epics:
-      - { key: "SCP-201", name: "2026年 - 示例项目" }
+      - { key: "PROJ-100", name: "示例项目 Epic" }
     fields:
       need_user:     { customId: "11700", type: "user",   label: "需求人",             required: true }
       background:    { customId: "12200", type: "string", label: "需求背景",            required: true }
-      center_source: { customId: "14700", type: "array",  label: "需求来源（中心级）",  required: true }
+      center_source: { customId: "14700", type: "array",  label: "需求来源（组织）",    required: true }
       region_source: { customId: "16100", type: "object", label: "需求来源（区域）",    required: true }
       req_type:      { customId: "14305", type: "array",  label: "需求类型",            required: true }
       compliance:    { customId: "14602", type: "object", label: "是否涉及合规",        required: true }
       epic_link:     { customId: "10000", type: "string", label: "Epic Link",          required: true }
     field_options:
       center_source:
-        - { label: "国内医学",          id: "14100" }
-        - { label: "产品研发中心",       id: "12906" }
-        - { label: "医学支持&教育中心",  id: "12903" }
-        - { label: "国内事业中心",       id: "12900" }
-        - { label: "软件研发中心",       id: "12904" }
-        - { label: "系统软件中心",       id: "12905" }
+        - { label: "研发中心", id: "<OPTION_ID_1>" }
+        - { label: "产品中心", id: "<OPTION_ID_2>" }
+        - { label: "业务中心", id: "<OPTION_ID_3>" }
       region_source:
-        - { label: "国内",     id: "14600" }
-        - { label: "集团",     id: "14606" }
-        - { label: "海外共享", id: "14601" }
+        - { label: "默认区域", id: "<REGION_ID_1>" }
+        - { label: "全球",     id: "<REGION_ID_2>" }
       req_type:
-        - { label: "业务需求", id: "12500" }
-        - { label: "产品需求", id: "12501" }
-        - { label: "技术需求", id: "12502" }
-        - { label: "配置需求", id: "14500" }
+        - { label: "业务需求", id: "<REQ_TYPE_1>" }
+        - { label: "产品需求", id: "<REQ_TYPE_2>" }
+        - { label: "技术需求", id: "<REQ_TYPE_3>" }
+        - { label: "配置需求", id: "<REQ_TYPE_4>" }
       compliance:
-        - { label: "涉及",   id: "12704" }
-        - { label: "不涉及", id: "12705" }
-  MDP:
-    id: "18700"
-    name: "主数据平台"
-    default_epic: "MDP-81"
+        - { label: "涉及",   id: "<COMPLIANCE_YES>" }
+        - { label: "不涉及", id: "<COMPLIANCE_NO>" }
+  APP:
+    id: "<APP_PROJECT_ID>"
+    name: "<APP_PROJECT_NAME>"
+    default_epic: "APP-100"
     epics:
-      - { key: "MDP-81", name: "主数据平台" }
+      - { key: "APP-100", name: "示例子项目 Epic" }
     fields:
       need_user:     { customId: "11700", type: "user",   label: "需求人",             required: true }
       background:    { customId: "12200", type: "string", label: "需求背景",            required: true }
-      center_source: { customId: "14700", type: "array",  label: "需求来源（中心级）",  required: true }
+      center_source: { customId: "14700", type: "array",  label: "需求来源（组织）",    required: true }
       region_source: { customId: "16100", type: "object", label: "需求来源（区域）",    required: true }
       req_type:      { customId: "14305", type: "array",  label: "需求类型",            required: true }
       compliance:    { customId: "14602", type: "object", label: "是否涉及合规",        required: true }
       epic_link:     { customId: "10000", type: "string", label: "Epic Link",          required: true }
     field_options:
       center_source:
-        - { label: "产品研发中心", id: "12906" }
-        - { label: "软件研发中心", id: "12904" }
-        - { label: "系统软件中心", id: "12905" }
+        - { label: "研发中心", id: "<OPTION_ID_1>" }
+        - { label: "产品中心", id: "<OPTION_ID_2>" }
       region_source:
-        - { label: "国内", id: "14600" }
-        - { label: "集团", id: "14606" }
+        - { label: "默认区域", id: "<REGION_ID_1>" }
+        - { label: "全球",     id: "<REGION_ID_2>" }
       req_type:
-        - { label: "产品需求", id: "12501" }
-        - { label: "技术需求", id: "12502" }
-        - { label: "配置需求", id: "14500" }
+        - { label: "产品需求", id: "<REQ_TYPE_2>" }
+        - { label: "技术需求", id: "<REQ_TYPE_3>" }
+        - { label: "配置需求", id: "<REQ_TYPE_4>" }
       compliance:
-        - { label: "涉及",   id: "12704" }
-        - { label: "不涉及", id: "12705" }
+        - { label: "涉及",   id: "<COMPLIANCE_YES>" }
+        - { label: "不涉及", id: "<COMPLIANCE_NO>" }
 
 defaults:
   project: "PROJ"
-  center_source: "国内医学"
-  region_source: "集团"
+  center_source: "研发中心"
+  region_source: "默认区域"
   req_type: "业务需求"
   compliance: "不涉及"
   need_user: "<requester-username>"
   background: "无"
 
 dingtalk:
-  enabled: true
+  enabled: false
   project_webhook_map:
     PROJ: "DINGTALK_PROJ_WEBHOOK"
-    MDP: "DINGTALK_MDP_WEBHOOK"
+    APP: "DINGTALK_APP_WEBHOOK"
 
 description_append:
   design_heading: "h3. 设计文档 (Design Document)"

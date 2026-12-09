@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
+  apifoxJson,
   buildUpdatePayload,
   assertPathOk,
   extractFirstJson,
@@ -51,4 +55,30 @@ test('CLI JSON extraction ignores warnings before and after object', () => {
   );
   assert.equal(parsed.success, true);
   assert.equal(parsed.data.text, '} inside');
+});
+
+test('batch shims use Node and preserve shell metacharacters as literal arguments', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apifox cli '));
+  const previous = process.env.APIFOX_CLI;
+  try {
+    const entry = path.join(dir, 'node_modules', 'apifox-cli', 'bin', 'cli.js');
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, 'console.log(JSON.stringify({args:process.argv.slice(2)}));');
+    const marker = path.join(dir, 'injected.txt');
+    const args = ['endpoint', 'list', '--branch', `ai/test&echo injected>"${marker}"&rem`, 'a b', '%PATH%', '"quoted"'];
+    for (const suffix of ['.cmd', '.bat']) {
+      const shim = path.join(dir, `apifox${suffix}`);
+      fs.writeFileSync(shim, '@echo off\r\necho {"unexpectedShell":true}\r\n');
+      process.env.APIFOX_CLI = shim;
+      assert.deepEqual(apifoxJson(args), { args });
+      assert.equal(fs.existsSync(marker), false);
+    }
+    fs.unlinkSync(entry);
+    assert.throws(() => apifoxJson(args), /set APIFOX_CLI to apifox-cli\/bin\/cli.js/);
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    if (previous === undefined) delete process.env.APIFOX_CLI;
+    else process.env.APIFOX_CLI = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

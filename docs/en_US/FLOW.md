@@ -152,7 +152,7 @@ flowchart TB
 | **On demand** | PRD, technical design, UI, API contract | Create them only when they reduce uncertainty or satisfy governance |
 | **On demand** | PM, Architect, Designer, Tester, DevOps | **Roles carry capability; they are not flow steps** |
 | **Per work package** | An independent Reviewer | The method layer looks at risk; the Starter: **enabled standard deliverables default to yes** |
-| **Per governance** | Human sign-off | Starter fixes **G0 / G4** |
+| **Per governance** | Human sign-off | G0 / G4 auto-pass when objectively confirmed; human confirmation only for real high risk, scope conflicts, missing essential input, or acceptance uncertainty |
 
 ---
 
@@ -274,7 +274,7 @@ sequenceDiagram
 | **G2 implementation** | There is an implementation change | Affected implementation + necessary cases are Ready | Doc-only tasks have no implementation |
 | **G2.5 environment** | Post-deployment verification is needed | **Reachable environment + version identifier** | N/A when deployment verification is not needed |
 | **G3 acceptance evidence** | Test / runtime evidence is needed | Required evidence types are complete | Skip inapplicable evidence types, never the done judgement |
-| **G4 decision** | Business acceptance / release is needed | 👤 someone entitled to decide | The Starter does not let an agent sign by default |
+| **G4 decision** | Business acceptance / release is needed | Auto-pass after independent verification PASS when all ACs are objectively met with no real high risk; 👤 human decision on high risk or acceptance uncertainty | Auto-pass when objectively confirmed (code tasks still push a non-protected branch and open a PR); escalated human G4 cannot be signed by an Agent |
 
 ---
 
@@ -421,7 +421,7 @@ Product review FAIL → Workflow B updates in place (do not create a duplicate s
 
 **T1 import:** case prose is maintained on the team platform (Confluence by default); only after a **human go-ahead** is it exported / imported into the test management platform, once per batch.
 
-**Verification skill:** [`multica-verification`](../../templates/en_US/skills/leader/multica-verification/SKILL.md) · **Review skills:** `templates/en_US/skills/multica-review-*/`
+**Verification skill:** [`multica-verification`](../../templates/en_US/skills/leader/multica-verification/SKILL.md) · **Review skills:** `templates/en_US/skills/reviewer/multica-review-*/`
 
 ---
 
@@ -429,8 +429,8 @@ Product review FAIL → Workflow B updates in place (do not create a duplicate s
 
 | Document | Content |
 | --- | --- |
-| `[software-development-reviewed/squad.md](../../templates/en_US/squad/software-development-reviewed/squad.md)` | The Squad Instructions themselves |
-| `[gates-and-evidence.md](gates-and-evidence.md)` | Gates and evidence |
-| `[cicd-and-test-pipeline.md](cicd-and-test-pipeline.md)` | G2 / G2.5 / T1–T3 |
-| `[role-skills-architecture.md](role-skills-architecture.md)` | The four skill layers |
-| `[templates/en_US/skills/README.md](../../templates/en_US/skills/)` | Skill index |
+| [software-development-reviewed/squad.md](../../templates/en_US/squad/software-development-reviewed/squad.md) | The Squad Instructions themselves |
+| [gates-and-evidence.md](gates-and-evidence.md) | Gates and evidence |
+| [cicd-and-test-pipeline.md](cicd-and-test-pipeline.md) | G2 / G2.5 / T1–T3 |
+| [role-skills-architecture.md](role-skills-architecture.md) | The four skill layers |
+| [templates/en_US/skills/README.md](../../templates/en_US/skills/README.md) | Skill index |

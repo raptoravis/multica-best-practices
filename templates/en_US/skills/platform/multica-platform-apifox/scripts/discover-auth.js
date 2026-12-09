@@ -8,8 +8,10 @@
  * - commonScript ID 必须能在当前项目 common-script list 解析到
  * - 脚本库关键词仅作候选列表，永不自动写入
  */
+const os = require('os');
 const path = require('path');
 const {
+  BASE_URL,
   apifoxJson,
   projectId,
   branchName,
@@ -56,7 +58,7 @@ const endpoint = call(
     '--branch',
     branch,
     '--api-base-url',
-    'https://apifox.example.com',
+    BASE_URL,
   ],
   '读取目标接口'
 );
@@ -69,7 +71,7 @@ if (!moduleId) {
 }
 
 const scripts = asArray(
-  call(['common-script', 'list', '--project', project, '--api-base-url', 'https://apifox.example.com'], '读取当前项目脚本库')
+  call(['common-script', 'list', '--project', project, '--api-base-url', BASE_URL], '读取当前项目脚本库')
 );
 const scriptById = new Map(scripts.map((script) => [String(script.id), script]));
 
@@ -85,7 +87,7 @@ const moduleEndpoints = asArray(
       '--module-id',
       String(moduleId),
       '--api-base-url',
-      'https://apifox.example.com',
+      BASE_URL,
     ],
     `列出同模块接口 moduleId=${moduleId}`
   )
@@ -208,7 +210,7 @@ function casesOnEndpoint(sourceEndpointId, source) {
         '--endpoint',
         String(sourceEndpointId),
         '--api-base-url',
-        'https://apifox.example.com',
+        BASE_URL,
       ],
       `列出同模块接口 ${sourceEndpointId} 用例`
     )
@@ -225,7 +227,7 @@ function casesOnEndpoint(sourceEndpointId, source) {
         '--branch',
         branch,
         '--api-base-url',
-        'https://apifox.example.com',
+        BASE_URL,
       ],
       `读取用例 ${item.id}`
     );
@@ -264,7 +266,7 @@ function collectFromScenario(scenarioId, sourceHint) {
       branch,
       '--with-case-detail',
       '--api-base-url',
-      'https://apifox.example.com',
+      BASE_URL,
     ],
     `读取场景 ${scenarioId}（with-case-detail）`
   );
@@ -353,7 +355,7 @@ if (preferredScenarioId) {
 // 4) 扫描场景，但只保留引用了本模块接口的场景
 const scenarios = asArray(
   call(
-    ['test-scenario', 'list', '--project', project, '--branch', branch, '--api-base-url', 'https://apifox.example.com'],
+    ['test-scenario', 'list', '--project', project, '--branch', branch, '--api-base-url', BASE_URL],
     '列出测试场景'
   )
 );
@@ -421,7 +423,7 @@ if (ranked.length) {
 
 const outPath =
   process.env.APIFOX_AUTH_OUT ||
-  path.join(process.env.TEMP || '.', `apifox-auth-discovery-${endpointId}.json`);
+  path.join(os.tmpdir(), `apifox-auth-discovery-${endpointId}.json`);
 writeJson(outPath, result);
 
 console.log(

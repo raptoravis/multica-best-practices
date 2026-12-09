@@ -51,9 +51,9 @@ Other business tasks retain the product-testing, team-platform and import-author
 | `multica-platform-confluence` | Collect `fetch_page`; **publish** `t1-cases.md` (see § Confluence landing) |
 | `multica-platform-figma` | `fetch_all` → `fetch_file.py` |
 | `multica-platform-apifox` | T1 parallel write interface scenarios |
-| team-knowledge-base (optional) | Step 0.5 terms/entry (binary usage; not bundled in this repo, connect per platform used) |
+| `multica-platform-knowledge-base` | Step 0.5 terms/entry (optional, binary usage) |
 
-Credentials: `JIRA_USERNAME / JIRA_PASSWORD` preferred → see platform skill + [`data-sources.md`](references/data-sources.md).
+Look up credentials and connection settings only in the corresponding `multica-platform-*` skills (see [`data-sources.md`](references/data-sources.md) for collection orchestration).
 
 ## references/ Index
 
@@ -80,7 +80,7 @@ Issue repo matrix → each repo Read root **MULTICA.md §2** (one per split repo
 
 ### Step 0.5 — Knowledge base (Step 0.5)
 
-Team knowledge-base Q&A script (optional) → `--health` + Q&A. **Binary usage**: operational bucket goes into steps, rules bucket is not AC. See `generation-workflow.md`.
+`multica-platform-knowledge-base` (optional) → `kb_ask.py --health` + Q&A. **Binary usage**: operational bucket goes into steps, rules bucket is not AC. See `generation-workflow.md`.
 
 ### Step 1 — Design traceability
 

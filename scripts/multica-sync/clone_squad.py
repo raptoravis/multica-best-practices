@@ -9,7 +9,7 @@ API. On the target workspace (all idempotent by *name*):
   1. skills  — create if missing; reuse existing skill id if name already exists
   2. agents  — create if missing (needs runtime on target); reuse if name exists
   3. squad   — create if missing (same name as source); reuse if name exists
-  4. members — add missing agent members (+ fix role when different)
+  4. members — add missing agent members (log skip when existing role differs)
   5. bindings — POST /api/agents/{id}/skills/add for skills not yet bound
 
 Existing skills/agents are NOT overwritten unless --update-skills / --update-agents.
@@ -190,7 +190,8 @@ def ensure_target_skills(
             continue
         try:
             created = client.create_skill(workspace, payload) or {}
-            skill_id = created.get("id") or ""
+            created_dict = created if isinstance(created, dict) else (created[0] or {})
+            skill_id = created_dict.get("id") or ""
             print(f"[CREATE] skill {name} ({skill_id or '?'})")
             if skill_id:
                 resolved[name] = skill_id
@@ -240,13 +241,9 @@ def ensure_target_agents(
             "visibility": "workspace",
             "skill_ids": desired_skill_ids,
         }
-        provider = runtime_provider(runtimes, runtime_id, workspace)
-        desired_args = default_args_for_provider(provider)
-        settings = default_model(provider, agent.role)
-        body.update({key: value for key, value in zip(MODEL_FIELDS, settings) if value})
-        if desired_args:
-            body['custom_args'] = desired_args
         if dry_run:
+            if runtime_id:
+                runtime_provider(runtimes, runtime_id, workspace)
             print(
                 f"[DRY-RUN] agent {agent.name}: create "
                 f"(runtime={runtime_id or 'MISSING'}, {len(desired_skill_ids)} skills)"
@@ -256,6 +253,12 @@ def ensure_target_agents(
         if not runtime_id:
             print(f"[FAIL] agent {agent.name}: runtime_id required (pass --runtime)")
             continue
+        provider = runtime_provider(runtimes, runtime_id, workspace)
+        desired_args = default_args_for_provider(provider)
+        settings = default_model(provider, agent.role)
+        body.update({key: value for key, value in zip(MODEL_FIELDS, settings) if value})
+        if desired_args:
+            body['custom_args'] = desired_args
         try:
             created = client.create_agent(workspace, body) or {}
             agent_id = created.get("id") or ""
@@ -359,12 +362,11 @@ def ensure_target_members(
                 continue
             if dry_run:
                 print(f"[DRY-RUN] member {agent.name}: role {existing_role!r} -> {role!r}")
-                continue
-            try:
-                client.update_squad_member_role(workspace, squad_id, agent_id, role)
-                print(f"[ROLE] member {agent.name}: {existing_role!r} -> {role!r}")
-            except MulticaError as e:
-                print(f"[FAIL] member {agent.name} role: {e}")
+            else:
+                print(
+                    f"[INFO] member {agent.name} already present with role {existing_role!r}; "
+                    f"re-add skipped (change role in the UI or delete the member first)"
+                )
             continue
         if dry_run:
             print(f"[DRY-RUN] member {agent.name}: add as {role or '(no role)'}")

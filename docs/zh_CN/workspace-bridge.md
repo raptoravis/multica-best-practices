@@ -21,7 +21,7 @@
 
 ## 自动只读宿主预检与配置刷新
 
-在首次指派个人镜像前，桥接自动采集只读宿主预检并写入镜像可信头部区：绑定源任务、固定配置、runtime 与采集时刻，带 `evidence_id` 摘要并持久化于映射。预检保留所有已启用宿主技能与日常配置，仅核对角色身份与必需 `multica-*` 技能绑定；未知项保持 `UNOBSERVED`、`execution_ready=false`，不替代人类 G0/G4 或实际执行证据。详见 [宿主预检与必需技能](./role-skills-architecture.md#宿主预检与必需技能)。
+在首次指派个人镜像前，桥接自动采集只读宿主预检，并与内部绑定、执行协议一并保存到同工作区的内部 JSON 代码块文档中，仅在 string metadata `bridge_context` 中保存文档引用与 UTF-8 SHA-256（`doc:{"id":...,"sha256":...}`），同时将 `evidence_id` 摘要持久化于本地映射。预检保留所有已启用宿主技能与日常配置，仅核对角色身份与必需 `multica-*` 技能绑定；未知项保持 `UNOBSERVED`、`execution_ready=false`，不替代实际执行证据或高风险/不确定时的人类 G0/G4 确认。详见 [宿主预检与必需技能](./role-skills-architecture.md#宿主预检与必需技能)。
 
 已有桥接配置可用 `python multica-setup.py --mode bridge-config` 只读预览、加 `--apply` 刷新配置：相同配置只读复用不重启服务；实际变更要求无未完成映射并自动停启恢复原服务状态。
 

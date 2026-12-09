@@ -22,7 +22,7 @@ version: 1.1.0
 
 | Platform skill | 用途 |
 | --- | --- |
-| `团队知识库（可选）` | 核对术语、模块边界、历史背景（**参考**） |
+| `multica-platform-knowledge-base` | 核对术语、模块边界、历史背景（**参考**） |
 | `multica-platform-confluence` / `multica-platform-jira` | Leader 未给全文时只读拉取 PRD（不创建/不改状态） |
 
 **KB 用法二分（与 PM spec 一致）：**

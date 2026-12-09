@@ -6,6 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if command -v cygpath >/dev/null 2>&1; then SCRIPT_DIR="$(cygpath -m "$SCRIPT_DIR")"; fi
 SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 CONFIG_FILE="$SKILL_DIR/config.yaml"
 
@@ -17,14 +18,14 @@ source "$SCRIPT_DIR/credentials.sh"
 load_skill_env "$SKILL_DIR"
 resolve_credentials
 
-# 用 Python 解析 YAML 配置
+# 用 Python 解析 YAML 配置（通过 sys.argv 传参，避免路径或键名注入）
 yaml_get() {
-  python3 -c "
+  python3 - "$CONFIG_FILE" "$1" <<'PY' 2>/dev/null
 import yaml, sys
 try:
-    with open('$CONFIG_FILE') as f:
+    with open(sys.argv[1], encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    keys = '$1'.split('.')
+    keys = sys.argv[2].split(".")
     val = config
     for k in keys:
         if isinstance(val, dict):
@@ -32,16 +33,16 @@ try:
         elif isinstance(val, list):
             val = val[int(k)]
         else:
-            print(f'ERROR: cannot index into {type(val)}', file=sys.stderr)
+            print(f"ERROR: cannot index into {type(val)}", file=sys.stderr)
             sys.exit(1)
     if isinstance(val, (dict, list)):
         print(yaml.dump(val, default_flow_style=False))
     else:
         print(val)
 except Exception as e:
-    print(f'CONFIG_ERROR: {e}', file=sys.stderr)
+    print(f"CONFIG_ERROR: {e}", file=sys.stderr)
     sys.exit(1)
-" 2>/dev/null
+PY
 }
 
 yaml_get_optional() {
@@ -49,9 +50,11 @@ yaml_get_optional() {
 }
 
 JIRA_URL="${JIRA_URL:-$(yaml_get_optional jira.url)}"
-JIRA_URL="${JIRA_URL:-http://your-domain.atlassian.net:8080}"
+JIRA_URL="${JIRA_URL:-https://your-domain.atlassian.net}"
+JIRA_URL="${JIRA_URL%/}"
 CONFLUENCE_URL="${CONFLUENCE_URL:-$(yaml_get_optional confluence.url)}"
-CONFLUENCE_URL="${CONFLUENCE_URL:-http://your-domain.atlassian.net/wiki:8090}"
+CONFLUENCE_URL="${CONFLUENCE_URL:-https://your-domain.atlassian.net/wiki}"
+CONFLUENCE_URL="${CONFLUENCE_URL%/}"
 
 # 从 config.yaml 获取项目字段映射
 get_project_field() {
@@ -124,146 +127,46 @@ get_field_option_id() {
   local project="$1"
   local field="$2"
   local label="$3"
-  python3 -c "
-import yaml
-with open('$CONFIG_FILE') as f:
-    config = yaml.safe_load(f)
-options = config['projects']['$project']['field_options']['$field']
+  python3 - "$CONFIG_FILE" "$project" "$field" "$label" <<'PY' 2>/dev/null
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    config = yaml.safe_load(f) or {}
+options = ((config.get("projects") or {}).get(sys.argv[2]) or {}).get("field_options", {}).get(sys.argv[3], [])
 for o in options:
-    if o['label'] == '$label':
-        print(o['id'])
+    if o.get("label") == sys.argv[4]:
+        print(o.get("id", ""))
         break
-" 2>/dev/null
+PY
 }
 
 # ── 凭据检查 ──────────────────────────────
 
+CURL_AUTH_FILE=""
+CURL_AUTH_ARGS=()
+
+cleanup_auth() {
+  if [ -n "$CURL_AUTH_FILE" ] && [ -f "$CURL_AUTH_FILE" ]; then
+    rm -f "$CURL_AUTH_FILE"
+  fi
+}
+trap cleanup_auth EXIT
+
 check_auth() {
   if [ -z "$JIRA_USER" ] || [ -z "$JIRA_PASS" ]; then
-    echo "❌ 未配置凭据。请设置 JIRA_USERNAME / JIRA_PASSWORD，或在 .env 中设置 JIRA_USER 和 JIRA_PASS"
+    echo "❌ 未配置凭据。请设置 JIRA_USERNAME / JIRA_PASSWORD，或在 .env 中设置 JIRA_USER 和 JIRA_PASS" >&2
     exit 1
   fi
-}
-
-# ── 周报记录（OBSIDIAN 集成）──────────────
-
-OBSIDIAN_ROOT="${OBSIDIAN_ROOT:-}"
-JIRA_NOTIFY_RECORD_DIR="${JIRA_NOTIFY_RECORD_DIR:-${OBSIDIAN_ROOT:+$OBSIDIAN_ROOT/06-收件箱/jira-notify-records}}"
-BASE_SERVICE_WEEKLY_DIR="${BASE_SERVICE_WEEKLY_DIR:-${OBSIDIAN_ROOT:+$OBSIDIAN_ROOT/06-收件箱/base-service-weekly-materials}}"
-ROLLUP_CONFIG_PATH="${ROLLUP_CONFIG_PATH:-${OBSIDIAN_ROOT:+$OBSIDIAN_ROOT/tools/dingtalk_progress_bot/config.local.json}}"
-ROLLUP_MAIN_PY="${ROLLUP_MAIN_PY:-${OBSIDIAN_ROOT:+$OBSIDIAN_ROOT/tools/dingtalk_progress_bot/main.py}}"
-
-ensure_dirs() {
-  if [ -z "$JIRA_NOTIFY_RECORD_DIR" ] || [ -z "$BASE_SERVICE_WEEKLY_DIR" ]; then
-    return 1
+  if [ -z "$CURL_AUTH_FILE" ] || [ ! -f "$CURL_AUTH_FILE" ]; then
+    CURL_AUTH_FILE="$(mktemp "${TMPDIR:-/tmp}/jira-curl-auth.XXXXXX")"
+    chmod 600 "$CURL_AUTH_FILE" 2>/dev/null || true
+    JIRA_USER="$JIRA_USER" JIRA_PASS="$JIRA_PASS" python3 - "$CURL_AUTH_FILE" <<'PY'
+import json, os, sys
+cred = f"{os.environ['JIRA_USER']}:{os.environ['JIRA_PASS']}"
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.write(f"user = {json.dumps(cred)}\n")
+PY
   fi
-  mkdir -p "$JIRA_NOTIFY_RECORD_DIR" "$BASE_SERVICE_WEEKLY_DIR"
-}
-
-sanitize_filename() {
-  echo "$1" | tr '[:space:]' '-' | tr -cd '[:alnum:]-_' | cut -c1-40
-}
-
-record_notify_for_weekly() {
-  local title="$1"
-  local content="$2"
-  local webhook_token="$3"
-  local project_type="$4"
-  local send_result="$5"
-
-  if ! ensure_dirs; then
-    return 0
-  fi
-
-  local now_date now_time unix_ts rand suffix msg_id short_title short_text
-  now_date="$(date +%Y%m%d)"
-  now_time="$(date '+%Y-%m-%d %H:%M:%S')"
-  unix_ts="$(date +%s)"
-  rand="$RANDOM"
-  short_title="$(sanitize_filename "$title")"
-  short_text="$(echo "$content" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g' | cut -c1-200)"
-  suffix="${now_date}-${short_title}-${unix_ts}-${rand}"
-  msg_id="jira-notify-${unix_ts}-${rand}"
-
-  local record_json="$JIRA_NOTIFY_RECORD_DIR/${suffix}.notify.json"
-  local record_md="$JIRA_NOTIFY_RECORD_DIR/${suffix}.notify.md"
-  local weekly_json="$BASE_SERVICE_WEEKLY_DIR/${now_date}-${short_title}-${msg_id}.weekly.json"
-  local weekly_md="$BASE_SERVICE_WEEKLY_DIR/${now_date}-${short_title}-${msg_id}.weekly.md"
-
-  cat > "$record_json" << EOF
-{
-  "msg_id": "$msg_id",
-  "received_at": "$now_time",
-  "sender": "jira.sh",
-  "sender_staff_id": "$JIRA_USER",
-  "conversation_id": "dingtalk-webhook:$project_type",
-  "conversation_title": "JIRA自动通知-$project_type",
-  "conversation_type": "webhook",
-  "receive_mode": "脚本直发",
-  "message_type": "markdown",
-  "text": "$short_text",
-  "title": "$title",
-  "project_type": "$project_type",
-  "webhook_token_masked": "${webhook_token:0:6}***${webhook_token: -6}",
-  "reason": "jira.sh notify-dingtalk 自动记录",
-  "send_result": $send_result
-}
-EOF
-
-  cat > "$record_md" << EOF
-# JIRA 通知发送记录
-
-- 时间：$now_time
-- 来源：jira.sh / notify-dingtalk
-- 项目类型：$project_type
-- 标题：$title
-- 内容摘要：$short_text
-
-## 发送结果
-
-\`\`\`json
-$send_result
-\`\`\`
-EOF
-
-  cat > "$weekly_json" << EOF
-{
-  "msg_id": "$msg_id",
-  "received_at": "$now_time",
-  "sender": "jira.sh",
-  "conversation_title": "JIRA自动通知-$project_type",
-  "receive_mode": "脚本直发",
-  "text": "[$title] $short_text",
-  "reason": "jira.sh notify-dingtalk 自动记录",
-  "weekly_sync_reason": "jira.sh 发钉钉通知成功后自动入周报素材"
-}
-EOF
-
-  cat > "$weekly_md" << EOF
-# 个人助手基础服务组周报素材记录
-
-- 接收时间：$now_time
-- 渠道：JIRA自动通知
-- 会话标题：JIRA自动通知-$project_type
-- 会话类型：webhook
-- 接收方式：脚本直发
-- 发送人：jira.sh
-- 消息类型：markdown
-- 记录轨道：base-service-weekly-materials
-- 分类结果：工作事项
-- 记录栏目：工作事项
-- 识别依据：jira.sh 发钉钉通知成功后自动入周报素材
-- 是否同步基础服务组周报素材：是
-- 基础服务组周报同步依据：jira.sh 发钉钉通知成功后自动入周报素材
-
-## 周报素材文本
-
-[$title] $short_text
-EOF
-
-  if [ -n "$ROLLUP_MAIN_PY" ] && [ -n "$ROLLUP_CONFIG_PATH" ] && [ -f "$ROLLUP_MAIN_PY" ] && [ -f "$ROLLUP_CONFIG_PATH" ]; then
-    python3 "$ROLLUP_MAIN_PY" --config "$ROLLUP_CONFIG_PATH" --rebuild-rollups >/dev/null 2>&1 || true
-  fi
+  CURL_AUTH_ARGS=(-K "$CURL_AUTH_FILE")
 }
 
 # ── 命令实现 ──────────────────────────────
@@ -292,10 +195,10 @@ create_story() {
   done
 
   if [ -z "$project" ] || [ -z "$summary" ]; then
-    echo "Usage: $0 create-story --project <PROJ|MDP> --summary \"标题\" [其他选项]"
+    echo "Usage: $0 create-story --project <PROJ|APP> --summary \"标题\" [其他选项]"
     echo ""
     echo "必填:"
-    echo "  --project       项目代码 (PROJ 或 MDP)"
+    echo "  --project       项目代码 (如 PROJ 或 APP)"
     echo "  --summary       Story 标题"
     echo ""
     echo "可选（未指定时使用 config.yaml 默认值）:"
@@ -411,10 +314,10 @@ PY
 
   # 发送请求
   local resp http_code
-  resp=$(curl -s -w "\n%{http_code}" -u "$JIRA_USER:$JIRA_PASS" \
+  resp=$(printf '%s' "$payload" | curl -s -w "\n%{http_code}" "${CURL_AUTH_ARGS[@]}" \
     -X POST "$JIRA_URL/rest/api/2/issue/" \
     -H "Content-Type: application/json" \
-    -d "$payload")
+    --data-binary @-)
 
   http_code=$(echo "$resp" | tail -1)
   local body
@@ -422,21 +325,24 @@ PY
 
   if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
     local issue_key
-    issue_key=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['key'])" 2>/dev/null)
+    issue_key=$(printf '%s' "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['key'])" 2>/dev/null)
     echo "✅ JIRA Story 创建成功: $issue_key"
     echo "   链接: $JIRA_URL/browse/$issue_key"
     echo "$issue_key"  # 输出 key 供后续使用
   else
     echo "❌ 创建失败 (HTTP $http_code)"
-    echo "$body" | python3 -c "
-import sys, json
+    printf '%s' "$body" | python3 -c 'import sys, json
+raw = sys.stdin.read()
 try:
-    d = json.load(sys.stdin)
-    if 'errors' in d:
-        for k, v in d['errors'].items():
-            print(f'  {k}: {v}')
-except: print(sys.stdin.read())
-" 2>/dev/null || echo "$body"
+    d = json.loads(raw)
+    if "errors" in d:
+        for k, v in d["errors"].items():
+            print(f"  {k}: {v}")
+    else:
+        print(raw)
+except Exception:
+    print(raw)
+' 2>/dev/null || echo "$body"
     exit 1
   fi
 }
@@ -447,7 +353,7 @@ get_issue() {
   if [ -z "$key" ]; then echo "Usage: $0 get-issue <ISSUE_KEY>"; exit 1; fi
   check_auth
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" "$JIRA_URL/rest/api/2/issue/$key" \
+  curl -s "${CURL_AUTH_ARGS[@]}" "$JIRA_URL/rest/api/2/issue/$key" \
     | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -581,8 +487,8 @@ search_issues() {
   if [ -z "$jql" ]; then echo "Usage: $0 search <JQL> [max_results]"; exit 1; fi
   check_auth
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" \
-    "$JIRA_URL/rest/api/2/search?jql=$(echo "$jql" | python3 -c "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))")&maxResults=$max" \
+  curl -s "${CURL_AUTH_ARGS[@]}" \
+    "$JIRA_URL/rest/api/2/search?jql=$(printf '%s' "$jql" | python3 -c "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))")&maxResults=$max" \
     | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -599,7 +505,7 @@ get_fields() {
   if [ -z "$key" ]; then echo "Usage: $0 get-fields <ISSUE_KEY>"; exit 1; fi
   check_auth
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" "$JIRA_URL/rest/api/2/issue/$key/editmeta" \
+  curl -s "${CURL_AUTH_ARGS[@]}" "$JIRA_URL/rest/api/2/issue/$key/editmeta" \
     | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -612,11 +518,12 @@ for name, field in d.get('fields', {}).items():
 
 # 获取 Epic 列表
 get_epics() {
-  local project_name="${1:-Angelalign Intellect}"
+  local project_name="${1:-$(get_default project)}"
+  project_name="${project_name:-PROJ}"
   check_auth
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" \
-    "$JIRA_URL/rest/api/2/search?jql=project=%22$(echo "$project_name" | python3 -c "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))")%22%20AND%20issuetype=Epic&maxResults=50" \
+  curl -s "${CURL_AUTH_ARGS[@]}" \
+    "$JIRA_URL/rest/api/2/search?jql=project=%22$(printf '%s' "$project_name" | python3 -c "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))")%22%20AND%20issuetype=Epic&maxResults=50" \
     | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -628,7 +535,7 @@ for issue in d.get('issues', []):
 # 列出所有项目
 list_projects() {
   check_auth
-  curl -s -u "$JIRA_USER:$JIRA_PASS" "$JIRA_URL/rest/api/2/project" \
+  curl -s "${CURL_AUTH_ARGS[@]}" "$JIRA_URL/rest/api/2/project" \
     | python3 -c "
 import sys, json
 for p in json.load(sys.stdin):
@@ -642,7 +549,7 @@ get_transitions() {
   if [ -z "$key" ]; then echo "Usage: $0 get-transitions <ISSUE_KEY>"; exit 1; fi
   check_auth
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" "$JIRA_URL/rest/api/2/issue/$key/transitions" \
+  curl -s "${CURL_AUTH_ARGS[@]}" "$JIRA_URL/rest/api/2/issue/$key/transitions" \
     | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -668,36 +575,36 @@ transition() {
 
   # 获取可用转换
   local transitions
-  transitions=$(curl -s -u "$JIRA_USER:$JIRA_PASS" "$JIRA_URL/rest/api/2/issue/$key/transitions")
+  transitions=$(curl -s "${CURL_AUTH_ARGS[@]}" "$JIRA_URL/rest/api/2/issue/$key/transitions")
 
   # 匹配目标状态
   local tid
-  tid=$(echo "$transitions" | python3 -c "
-import sys, json
-target = '$target'.strip()
-ts = json.load(sys.stdin).get('transitions', [])
+  tid=$(printf '%s' "$transitions" | python3 -c 'import sys, json
+target = sys.argv[1].strip()
+ts = json.load(sys.stdin).get("transitions", [])
 
 # 优先级匹配: name 精确 → to.name 精确 → name 包含 → to.name 包含
 for t in ts:
-    if t.get('name', '') == target:
-        print(t['id']); sys.exit(0)
+    if t.get("name", "") == target:
+        print(t["id"]); sys.exit(0)
 for t in ts:
-    if t.get('to', {}).get('name', '') == target:
-        print(t['id']); sys.exit(0)
+    if t.get("to", {}).get("name", "") == target:
+        print(t["id"]); sys.exit(0)
 for t in ts:
-    if target in t.get('name', ''):
-        print(t['id']); sys.exit(0)
+    if target in t.get("name", ""):
+        print(t["id"]); sys.exit(0)
 for t in ts:
-    if target in t.get('to', {}).get('name', ''):
-        print(t['id']); sys.exit(0)
-print('', file=sys.stderr)
+    if target in t.get("to", {}).get("name", ""):
+        print(t["id"]); sys.exit(0)
+print("", file=sys.stderr)
 sys.exit(1)
-" 2>/dev/null)
+' "$target" 2>/dev/null
+)
 
   if [ -z "$tid" ]; then
     echo "❌ 找不到到 '$target' 的状态转换"
     echo "可用转换:"
-    echo "$transitions" | python3 -c "
+    printf '%s' "$transitions" | python3 -c "
 import sys, json
 for t in json.load(sys.stdin).get('transitions', []):
     print(f\"  ID={t['id']:>4}  → {t['to']['name']}\")
@@ -707,45 +614,54 @@ for t in json.load(sys.stdin).get('transitions', []):
 
   # 可选：先更新 Sprint / 设计时间字段
   if [ -n "$sprint_id" ] || [ -n "$design_hours" ]; then
-    local project sprint_field design_hours_field
+    local project sprint_field design_hours_field update_payload
     project=$(get_issue_project "$key")
     sprint_field=$(workflow_field_key "$project" sprint "10004")
     design_hours_field=$(workflow_field_key "$project" design_hours "15700")
 
-    local field_updates="{"
-    [ -n "$sprint_id" ] && field_updates="$field_updates \"$sprint_field\": $sprint_id,"
-    [ -n "$design_hours" ] && field_updates="$field_updates \"$design_hours_field\": $design_hours,"
-    field_updates="${field_updates%,} }"
+    update_payload=$(python3 - "$sprint_field" "$sprint_id" "$design_hours_field" "$design_hours" <<'PY'
+import json, sys
+fields = {}
+if sys.argv[2]:
+    fields[sys.argv[1]] = int(sys.argv[2]) if sys.argv[2].isdigit() else sys.argv[2]
+if sys.argv[4]:
+    try:
+        fields[sys.argv[3]] = float(sys.argv[4]) if "." in sys.argv[4] else int(sys.argv[4])
+    except ValueError:
+        fields[sys.argv[3]] = sys.argv[4]
+print(json.dumps({"fields": fields}, ensure_ascii=False))
+PY
+)
 
-    curl -s -u "$JIRA_USER:$JIRA_PASS" -X PUT "$JIRA_URL/rest/api/2/issue/$key" \
+    printf '%s' "$update_payload" | curl -s "${CURL_AUTH_ARGS[@]}" -X PUT "$JIRA_URL/rest/api/2/issue/$key" \
       -H "Content-Type: application/json" \
-      -d "{\"fields\": $field_updates}" > /dev/null
+      --data-binary @- > /dev/null
     echo "  字段已更新: sprint=${sprint_id:-未设置}, 设计时间=${design_hours:-未设置}"
   fi
 
   # 执行转换
   local resp
-  resp=$(curl -s -u "$JIRA_USER:$JIRA_PASS" -X POST "$JIRA_URL/rest/api/2/issue/$key/transitions" \
+  resp=$(curl -s "${CURL_AUTH_ARGS[@]}" -X POST "$JIRA_URL/rest/api/2/issue/$key/transitions" \
     -H "Content-Type: application/json" \
     -d "{\"transition\": {\"id\": \"$tid\"}}")
 
   if [ -z "$resp" ]; then
     echo "✅ 状态已变更为: $target"
-  elif echo "$resp" | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if not d.get('errors') and not d.get('errorMessages') else 1)" 2>/dev/null; then
+  elif printf '%s' "$resp" | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if not d.get('errors') and not d.get('errorMessages') else 1)" 2>/dev/null; then
     echo "✅ 状态已变更为: $target"
   else
     echo "❌ 状态变更失败"
-    echo "$resp" | python3 -c "
-import sys, json
+    printf '%s' "$resp" | python3 -c 'import sys, json
+raw = sys.stdin.read()
 try:
-    d = json.load(sys.stdin)
-    for k, v in d.get('errors', {}).items():
-        print(f'  {k}: {v}')
-    for m in d.get('errorMessages', []):
-        print(f'  {m}')
-except:
-    print(sys.stdin.read())
-" 2>/dev/null || echo "$resp"
+    d = json.loads(raw)
+    for k, v in d.get("errors", {}).items():
+        print(f"  {k}: {v}")
+    for m in d.get("errorMessages", []):
+        print(f"  {m}")
+except Exception:
+    print(raw)
+' 2>/dev/null || echo "$resp"
     exit 1
   fi
 }
@@ -760,7 +676,7 @@ schedule() {
   if [ -z "$key" ] || [ -z "$test_owner" ] || [ -z "$est_test" ] || [ -z "$est_release" ]; then
     echo "Usage: $0 schedule <ISSUE_KEY> <测试Owner> <预计提测日期> <预计发布日期>"
     echo ""
-    echo "示例: $0 schedule PROJ-123 wangkang 2026-05-08 2026-05-14"
+    echo "示例: $0 schedule PROJ-123 <test-owner-username> 2026-05-08 2026-05-14"
     exit 1
   fi
   check_auth
@@ -793,9 +709,9 @@ print(json.dumps({
 PY
 )
 
-  curl -s -u "$JIRA_USER:$JIRA_PASS" -X PUT "$JIRA_URL/rest/api/2/issue/$key" \
+  printf '%s' "$payload" | curl -s "${CURL_AUTH_ARGS[@]}" -X PUT "$JIRA_URL/rest/api/2/issue/$key" \
     -H "Content-Type: application/json" \
-    -d "$payload" > /dev/null
+    --data-binary @- > /dev/null
   echo "  ✅ 测试Owner: $test_owner"
   echo "  ✅ 预计提测: $est_test"
   echo "  ✅ 预计发布: $est_release"
@@ -819,12 +735,12 @@ notify_dingtalk() {
 
   # 如果没传 webhook token，从 .env 中查找
   if [ -z "$webhook_token" ]; then
-    webhook_token="${DINGTALK_PROJ_WEBHOOK:-${DINGTALK_MDP_WEBHOOK:-}}"
+    webhook_token="${DINGTALK_PROJ_WEBHOOK:-${DINGTALK_APP_WEBHOOK:-}}"
   fi
 
   if [ -z "$webhook_token" ]; then
     echo "❌ 未配置钉钉 Webhook Token"
-    echo "   请在 .env 中设置 DINGTALK_PROJ_WEBHOOK 或 DINGTALK_MDP_WEBHOOK"
+    echo "   请在 .env 中设置 DINGTALK_PROJ_WEBHOOK 或 DINGTALK_APP_WEBHOOK"
     exit 1
   fi
 
@@ -848,12 +764,11 @@ PY
 )
 
   local result errcode
-  result=$(curl -s -X POST "$webhook" -H "Content-Type: application/json" -d "$payload")
-  errcode=$(echo "$result" | python3 -c "import sys,json; print(json.load(sys.stdin).get('errcode', -1))" 2>/dev/null)
+  result=$(printf '%s' "$payload" | curl -s -X POST "$webhook" -H "Content-Type: application/json" --data-binary @-)
+  errcode=$(printf '%s' "$result" | python3 -c "import sys,json; print(json.load(sys.stdin).get('errcode', -1))" 2>/dev/null)
 
   if [ "$errcode" = "0" ]; then
     echo "✅ 钉钉通知发送成功"
-    record_notify_for_weekly "$title" "$content" "$webhook_token" "$project_type" "$result"
   else
     echo "❌ 钉钉通知发送失败: $result"
   fi
@@ -902,12 +817,12 @@ else:
 notify_story() {
   local jira_key="$1"
   local confluence_id="${2:-}"
-  local project_type="${3:-aai}"
+  local project_type="${3:-proj}"
   local project_type_upper
   project_type_upper=$(echo "$project_type" | tr '[:lower:]' '[:upper:]')
 
   if [ -z "$jira_key" ]; then
-    echo "Usage: $0 notify-story <JIRA_KEY> [confluence_page_id] [aai|mdp]"
+    echo "Usage: $0 notify-story <JIRA_KEY> [confluence_page_id] [proj|app]"
     exit 1
   fi
   check_auth
@@ -932,27 +847,27 @@ notify_story() {
   compliance_field=$(field_key_or_default "$project" compliance "customfield_14602")
   epic_field=$(field_key_or_default "$project" epic_link "customfield_10000")
 
-  jira_data=$(curl -s -u "$JIRA_USER:$JIRA_PASS" \
+  jira_data=$(curl -s "${CURL_AUTH_ARGS[@]}" \
     "$JIRA_URL/rest/api/2/issue/$jira_key?fields=summary,description,$need_user_field,$center_source_field,$region_source_field,$req_type_field,$compliance_field,$epic_field")
 
   local summary desc need_user center_source region_source req_type compliance epic
-  summary=$(echo "$jira_data" | jira_json_field summary string 2>/dev/null)
-  desc=$(echo "$jira_data" | jira_json_field description string 2>/dev/null | sed 's/<[^>]*>//g' | tr '\n' ' ' | cut -c1-200)
-  need_user=$(echo "$jira_data" | jira_json_field "$need_user_field" user 2>/dev/null)
-  center_source=$(echo "$jira_data" | jira_json_field "$center_source_field" array_value 2>/dev/null)
-  region_source=$(echo "$jira_data" | jira_json_field "$region_source_field" object_value 2>/dev/null)
-  req_type=$(echo "$jira_data" | jira_json_field "$req_type_field" array_value 2>/dev/null)
-  compliance=$(echo "$jira_data" | jira_json_field "$compliance_field" object_value 2>/dev/null)
-  epic=$(echo "$jira_data" | jira_json_field "$epic_field" string 2>/dev/null)
+  summary=$(printf '%s' "$jira_data" | jira_json_field summary string 2>/dev/null)
+  desc=$(printf '%s' "$jira_data" | jira_json_field description string 2>/dev/null | sed 's/<[^>]*>//g' | tr '\n' ' ' | cut -c1-200)
+  need_user=$(printf '%s' "$jira_data" | jira_json_field "$need_user_field" user 2>/dev/null)
+  center_source=$(printf '%s' "$jira_data" | jira_json_field "$center_source_field" array_value 2>/dev/null)
+  region_source=$(printf '%s' "$jira_data" | jira_json_field "$region_source_field" object_value 2>/dev/null)
+  req_type=$(printf '%s' "$jira_data" | jira_json_field "$req_type_field" array_value 2>/dev/null)
+  compliance=$(printf '%s' "$jira_data" | jira_json_field "$compliance_field" object_value 2>/dev/null)
+  epic=$(printf '%s' "$jira_data" | jira_json_field "$epic_field" string 2>/dev/null)
 
   # 读取 Confluence 背景
   local confluence_bg="无"
   if [ -z "$confluence_id" ]; then
-    confluence_id=$(echo "$desc" | grep -o 'pageId=[0-9]*' | head -1 | cut -d= -f2)
+    confluence_id=$(printf '%s' "$desc" | grep -o 'pageId=[0-9]*' | head -1 | cut -d= -f2 || true)
   fi
   if [ -n "$confluence_id" ] && [ -n "${CONFLUENCE_URL:-}" ]; then
-    confluence_bg=$(curl -s -u "$JIRA_USER:$JIRA_PASS" \
-      "${CONFLUENCE_URL:-http://your-domain.atlassian.net/wiki:8090}/rest/api/content/$confluence_id?expand=body.storage" \
+    confluence_bg=$(curl -s "${CURL_AUTH_ARGS[@]}" \
+      "${CONFLUENCE_URL}/rest/api/content/$confluence_id?expand=body.storage" \
       | python3 -c "import sys,json; v=json.load(sys.stdin).get('body',{}).get('storage',{}).get('value',''); print(v)" 2>/dev/null \
       | sed 's/<[^>]*>//g' | tr '\n' ' ' | cut -c1-100)
   fi
@@ -995,7 +910,7 @@ JIRA API Wrapper v2.0 (配置驱动)
 
 ── 创建与管理 ──
   create-story    创建 Story（通用）
-    --project <PROJ|MDP> --summary "标题" [其他选项]
+    --project <PROJ|APP> --summary "标题" [其他选项]
   get-issue       <KEY>                  查看 Issue 详情
   get-confluence-url <KEY> [text|json]  从描述解析 Confluence 链接 / pageId
   append-description <KEY> '<wiki>'     追加 Wiki 块到描述（回写链接）
@@ -1011,29 +926,29 @@ JIRA API Wrapper v2.0 (配置驱动)
 
 ── 通知 ──
   notify-dingtalk <标题> <内容> [token] <type>  发送钉钉通知
-  notify-story    <KEY> [pageId] [aai|mdp]     从 JIRA 读取并通知
+  notify-story    <KEY> [pageId] [proj|app]    从 JIRA 读取并通知
 
 示例:
   # 创建 PROJ Story（使用默认值）
   jira.sh create-story --project PROJ --summary "【模块B】新功能" \
     --need-user <requester-username> --background "提升效率"
 
-  # 创建 MDP Story
-  jira.sh create-story --project MDP --summary "【主数据】XX管理" \
-    --need-user qishunmin --center-source "产品研发中心"
+  # 创建 APP Story
+  jira.sh create-story --project APP --summary "【模块C】XX管理" \
+    --need-user <requester-username> --center-source "研发中心"
 
   # 状态变更
-  jira.sh transition PROJ-2466 已完成
-  jira.sh transition MDP-82 已评审 902 8
+  jira.sh transition PROJ-123 已完成
+  jira.sh transition APP-102 已评审 902 8
 
   # 排期
-  jira.sh schedule PROJ-123 wangkang 2026-05-08 2026-05-14
+  jira.sh schedule PROJ-123 <test-owner-username> 2026-05-08 2026-05-14
 
   # 搜索我的 Story
   jira.sh search "project=PROJ AND assignee=currentuser()"
 
   # 发送通知
-  jira.sh notify-story PROJ-2466 131429035 aai
+  jira.sh notify-story PROJ-123 <PAGE_ID> proj
 
 配置:
   凭据（域账号优先）: JIRA_USERNAME / JIRA_PASSWORD，或 .env 中的 JIRA_USER / JIRA_PASS
@@ -1053,7 +968,7 @@ case "${1:-help}" in
   transition)         transition "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   schedule)           schedule "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   append-description) append_description "${2:-}" "${3:-}" ;;
-  get-epics)          get_epics "${2:-Angelalign Intellect}" ;;
+  get-epics)          get_epics "${2:-}" ;;
   list-projects)      list_projects ;;
   notify-dingtalk)    notify_dingtalk "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   notify-story)       notify_story "${2:-}" "${3:-}" "${4:-}" ;;

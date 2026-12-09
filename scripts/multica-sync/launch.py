@@ -26,14 +26,32 @@ class LaunchError(Exception):
     """Safe diagnostics, without raw CLI records or credentials."""
 
 
+SHIM_SUFFIXES = ('.cmd', '.bat', '.ps1')
+
+
+def _which_native(name):
+    found = shutil.which(name)
+    if found and Path(found).suffix.lower() not in SHIM_SUFFIXES:
+        return found
+    if os.name == 'nt' and found:
+        for directory in os.environ.get('PATH', '').split(os.pathsep):
+            if not directory:
+                continue
+            candidate = shutil.which(name, path=directory)
+            if candidate and Path(candidate).suffix.lower() not in SHIM_SUFFIXES:
+                return candidate
+    return None
+
+
 def native_cli(value=None):
-    selected = value or os.environ.get('MULTICA_CLI_PATH') or shutil.which('multica')
-    if not selected and os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
+    explicit = value or os.environ.get('MULTICA_CLI_PATH')
+    selected = explicit or _which_native('multica')
+    if not selected and not explicit and os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         selected = str(Path(os.environ['LOCALAPPDATA']) /
                        'Programs/@multicadesktop/resources/app.asar.unpacked/resources/bin/multica.exe')
     found = (str(Path(selected).resolve()) if selected and Path(selected).is_file()
              and os.access(selected, os.X_OK) else shutil.which(selected) if selected else None)
-    if not found or Path(found).suffix.lower() in ('.cmd', '.bat', '.ps1'):
+    if not found or Path(found).suffix.lower() in SHIM_SUFFIXES:
         raise LaunchError('Native Multica CLI not found; supply --cli-path with an executable.')
     return str(Path(found).resolve())
 

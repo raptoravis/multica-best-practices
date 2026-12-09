@@ -1,36 +1,86 @@
 ---
 name: multica-pm-artifact-publish
-description: Land product requirement / PRD artifacts to the requirement knowledge platform (default Confluence). Used by @ProductManager to upload PRD and return a link for downstream design / dev / test consumption. Swappable platform.
+description: ProductManager PRD publication orchestration for Confluence and JIRA Story creation/updates, stable links and optional DingTalk; supports revisions after review.
+metadata:
+  orchestrates:
+    - multica-platform-confluence
+    - multica-platform-jira
+  origin:
+    - multica-pm-artifact-publish
+  credentials:
+    priority:
+      - JIRA_USERNAME / JIRA_PASSWORD
+version: 2.0.0
 ---
 
-# Artifact · Requirement Sync
-
-> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+# PM artifact publication (orchestration)
 
 ## Purpose
 
-Land product requirement artifacts to the team's unified requirement platform and let downstream retrieve them via a stable reference.
+PRD-specific orchestration invokes platform skills to **create/update** Confluence pages and JIRA Stories and returns stable links. Do not duplicate REST scripts. `multica-pm-requirement-spec` owns content; this skill owns where to publish and how to revise.
 
-> This skill decouples "platform integration" from "role prompt": the role prompt only says "produce PRD", not which platform. Changing companies (Wiki / Yuque / Feishu / internal KB) means editing only this skill, not the @ProductManager prompt.
+## Platform collaboration
 
-## Default platform: Confluence
+| Skill | Use |
+| --- | --- |
+| `multica-platform-confluence` | Create/update/read PRD pages |
+| `multica-platform-jira` | Create/update Stories, append descriptions, transitions and DingTalk |
 
-- Output: PRD (or MRD / dashboard spec / cross-system spec / acceptance checklist, by type).
-- Upload: create / update a page in Confluence, keeping G-/FR-/BR-/AC-/KPI-/OP-/RISK- ids and stable headings (see `docs/en_US/gates-and-evidence.md` AI-readable discipline).
-- Retrieve: downstream @Architect / @Designer / @FrontendDev / @BackendDev / @Tester read via the **page link** — the link is the stable reference.
+Credentials: JIRA_USERNAME / JIRA_PASSWORD; consult platform skills for resolution.
+Copyable [Agent instructions](references/agent-instructions.md) and [publication workflow](references/publish-workflow.md).
 
-## Content spec (platform-independent part)
+## ProductManager flow
 
-PRD at least contains (see @ProductManager role instruction): one-line definition, background, goals G- + KPI-, users & permissions, scope, FR-/BR-/AC-, field definitions, empty/error/no-permission states, RISK-/OP-, revision log.
+```text
+1. multica-pm-requirement-spec → structured PRD + revision history
+2. multica-pm-artifact-publish → Confluence + JIRA + optional DingTalk
+```
 
-## Usage (role side writes only this line)
+## Workflow A: first publication (create)
 
-> @ProductManager: "Produce PRD, land it via `multica-pm-artifact-publish` skill to the team requirement platform, and return the page link."
+1. In the mounted `multica-platform-confluence` package, create a page under the PRD parent using HTML/Markdown from the spec:
 
-## Swap platform (no role-prompt change)
+```bash
+bash scripts/confluence.sh create-page "<title>" "<parent_id>" "<html>" "<space>"
+```
 
-Replace this skill's "default platform" section with your tool (Yuque / Feishu / Notion / internal Wiki), keeping the "upload + return stable link" interface unchanged.
+2. In `multica-platform-jira`, create a Story whose description contains the Confluence link:
+
+```bash
+bash scripts/jira.sh create-story --project <KEY> --summary "<title>" --description "<body and Confluence link>"
+```
+
+3. Optional DingTalk: Jira platform notify-story. Alternatively use this package's orchestration script:
+
+```bash
+export MULTICA_SKILLS_ROOT="<SKILLS_ROOT>"
+bash scripts/publish-prd.sh --project PROJ --summary "Title" --html-file prd.html -- --need-user <user> --background "..."
+```
+
+4. Return Confluence URL, JIRA Key, creation time and revision version to Leader.
+
+## Workflow B: update after review
+
+Never repeat create-story for the same requirement.
+
+1. Update/upsert the **same** Confluence page, preserving pageId and recording revisions in the body.
+2. Update/append the **same** Story summary/description with revision vN and Confluence link; never create a replacement Story.
+3. Return updated links/version for ProductReviewer re-review through Leader.
+
+## Workflows C–E
+
+Transitions, scheduling and Wiki-blocked fallback use the named platform skills. Workflow E places the full PRD in the JIRA description with an explicit degradation note; add the Confluence page/link after recovery.
+
+## Configuration
+
+- PRD parent/space: `multica-platform-confluence/config.yaml`
+- JIRA fields/project: `multica-platform-jira/config.yaml`
+- This package's config.yaml: PRD defaults/notification mapping for compatibility, never platform credentials
+
+## Role usage
+
+Structure with multica-pm-requirement-spec → publish here → on Review FAIL revise the spec and update via Workflow B, without creating another Story.
 
 ## Why it works
 
-Platforms differ greatly across teams; hard-coding the platform name into the role prompt freezes it. Sinking it into the skill keeps the role's "what to produce" description stable while the platform swaps with the skill.
+Shared platform skills centralize capabilities. Separate create/update flows prevent duplicate Stories during review. Resolve by skill name and MULTICA_SKILLS_ROOT rather than hardcoded paths.

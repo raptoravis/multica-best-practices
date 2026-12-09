@@ -1,14 +1,14 @@
-# JSON 输出与交付格式（强制）
+# JSON output and delivery format (mandatory)
 
-> 整合自 `test-case-generator-squad` Output Format / Output Delivery / 覆盖自查表。与 [`generation-workflow.md`](generation-workflow.md)、[`test-case-template.md`](test-case-template.md) 配合。
+Consolidated from `test-case-generator-squad` output/delivery rules. Use with [`generation-workflow.md`](generation-workflow.md) and [`test-case-template.md`](test-case-template.md).
 
-## JSON 结构（`test_cases.json`）
+## JSON (`test_cases.json`)
 
-**强制要求：** `steps` 与 `expected_results` **数组长度必须完全一致（1:1）**，禁止自动填充或占位。生成后须校验，不一致则中断报错。
+`steps` and `expected_results` arrays must have **exactly equal lengths (1:1)**. Never automatically fill missing expectations or placeholders. Validate after generation; stop with an error on mismatch.
 
-> **与步骤编写原则的关系：** 单步内可用 `1）` `2）` 在同一 `expected_results` 元素中列多个验证点；但 **数组层面** 仍须一步对应一条预期（一个数组元素）。
+One expected-results element may contain multiple numbered verification points (`1)` / `2)`), but each step still maps to one array element.
 
-**接口用例：** 存放在 `"api"` 键；同时导出 `test_cases_api.json` 作本地备份。**不参与** JIRA / XMind / 测试管理平台 导入。
+API cases use the sibling `api` key and a local `test_cases_api.json` backup. They never participate in JIRA/XMind/test-management import.
 
 ```json
 {
@@ -16,102 +16,86 @@
   "functional": [
     {
       "case_id": "TC-F-LOGIN-001",
-      "module": "用户登录",
+      "module": "User login",
       "coverage_dimension": "全量场景",
-      "title": "验证正确用户名密码登录成功",
-      "preconditions": ["已注册", "已打开登录页"],
-      "test_data": "user: test@c.com / pass: Abc@123456",
-      "steps": ["输入用户名", "输入密码", "点击登录"],
-      "expected_results": ["登录成功跳转首页"],
+      "title": "Valid credentials log in successfully",
+      "preconditions": ["A registered account with login permission", "Login page open"],
+      "test_data": "Credentials from secure test configuration",
+      "steps": ["Enter username", "Enter password", "Click Log in"],
+      "expected_results": ["Username is populated", "Password is masked", "Home page opens after successful login"],
       "priority": "P1",
-      "case_type": "功能流程"
+      "case_type": "Functional flow"
     }
   ],
   "api": [
     {
       "case_id": "TC-I-LOGIN-001",
-      "module": "用户登录",
+      "module": "User login",
       "coverage_dimension": "全量场景",
-      "title": "验证POST /api/v1/login正确参数返回成功"
+      "title": "POST /api/v1/login succeeds with valid parameters"
     }
   ],
-  "generated_summary": {
-    "total": 25,
-    "functional": 20,
-    "api": 5
-  }
+  "generated_summary": {"total": 2, "functional": 1, "api": 1}
 }
 ```
 
-### 字段要点
-
-| 字段 | 说明 |
+| Field | Meaning |
 | --- | --- |
-| `jira_key` | 与 XMind 文件名、导入目标 Story 一致 |
-| `coverage_dimension` | `全量场景` / `边界场景` / `页面检查` |
-| `priority` | P1 / P2 / P3；**禁止 P0** |
-| `generated_summary` | 阶段 A 汇报须含 total / functional / api |
+| `jira_key` | Matches XMind filename and target Story |
+| `coverage_dimension` | Serialized values are **`全量场景`** (full scenarios), **`边界场景`** (boundaries), **`页面检查`** (page checks). Keep these exact values: the shared scripts validate them; they are protocol tokens, not untranslated prose. |
+| `priority` | P1 / P2 / P3; **no P0** |
+| `generated_summary` | Phase A report includes total / functional / api |
 
----
+## Human-readable output
 
-## 输出到用户（可读格式）
-
-1. **功能与接口分开输出**
-2. **按模块分组**；模块内排序：全量场景 → 边界场景 → 页面检查（仅展示实际覆盖的维度）
-3. **每模块开头必须输出覆盖矩阵**：
+Separate functional and API cases, group by module, and order dimensions: full scenarios → boundaries → page checks. Show only covered dimensions. Begin each module with:
 
 ```text
 ========================================
-模块: {模块名}
+Module: {name}
 ========================================
-[覆盖矩阵]
-  ┌ 全量场景: {覆盖清单}
-  ┌ 边界场景: {覆盖清单}（未覆盖则不展示）
-  ┌ 页面检查: {覆盖清单}（未覆盖则不展示）
+[Coverage matrix]
+  Full scenarios: {coverage list}
+  Boundaries: {coverage list; omit if absent}
+  Page checks: {coverage list; omit if absent}
 
---- 用例 ---
-（用例详情）
+--- Cases ---
+(Case details)
 ```
 
----
+## Six delivery rules
 
-## Output Delivery 规则（六条）
+1. Separate functional/API output.
+2. Group by module, then actual covered dimensions.
+3. Include a coverage matrix; omit uncovered dimensions from the module display.
+4. If Figma/API documentation cannot be obtained, report blockers **before** generation rather than generating placeholders. Generate unaffected cases when expectations are independently clear.
+5. End generation with an awaiting-review declaration: Confluence updated, **no XMind/no JIRA import**, and the human import passphrase. Never claim import occurred.
+6. Only after the import phase report suite/case Issue Keys and relationship verification.
 
-1. **功能与接口分开输出**
-2. **按模块分组**；模块内按维度排序（仅展示实际覆盖维度）
-3. **必须输出覆盖矩阵** — 未覆盖维度不展示
-4. **材料不足时** — 缺 Figma/接口文档且无法获取 → **不得**生成占位符用例；生成前报告阻塞项。不依赖缺失材料即可写清预期时，正常生成
-5. **生成阶段结束必须声明待审** — Confluence 已更新；写明「未 XMind/未导入 JIRA」及导入口令；**不得**宣称已导入
-6. **导入阶段结束才汇报 Issue Key** — 仅 Step B 完成后输出用例/用例集 Key 与关联校验结果
-
----
-
-## 覆盖自查表（阶段 A 强制输出）
-
-生成结束时逐项检查并输出（仅列实际覆盖维度）：
+## Mandatory Phase A self-check
 
 ```text
-=== 覆盖检查报告 ===
+=== Coverage report ===
 
-=== 历史上下文参考（Step 0.5）===
-  Confluence 历史: {标题/链接列表，或「未命中」}
-  团队知识库: {问答摘要 + 引用来源，或「不可用/未命中」}
-  使用说明: 仅作背景理解；用例范围严格限于当前需求，未引入参考源中的额外测试点
+=== Historical context references (Step 0.5) ===
+  Confluence history: {titles/links, or no hits}
+  Knowledge base: {answer summary + returned citations, or unavailable/no hits}
+  Usage: Background only; scope remains within the current requirement without extra historical test points.
 
-模块: 用户登录
-  [✓] 全量场景 — 已覆盖 6/6 条业务路径
-  [✓] 边界场景 — 已覆盖 8/10 条边界条件 (缺: 并发登录、Token过期)
-  [✓] 页面检查 — 已覆盖 5/5 个页面元素
+Module: User login
+  [✓] Full scenarios — 6/6 paths
+  [ ] Boundaries — 8/10 (missing: concurrent login, token expiry)
+  [✓] Page checks — 5/5 elements
 
-模块: 商品列表
-  [✓] 全量场景 — 已覆盖 4/4 条业务路径
-  [ ] 边界场景 — 已覆盖 3/6 条边界条件 (缺: 分页边界、排序边界、筛选组合)
+Module: Product list
+  [✓] Full scenarios — 4/4 paths
+  [ ] Boundaries — 3/6 (missing: pagination/sort boundaries, filter combinations)
 
-=== 整体覆盖率 ===
-  [✓] 所有模块的全量场景已覆盖
-  [✓] 所有模块的边界场景已覆盖（未覆盖的模块已标注原因）
-  [✓] 所有模块的页面检查已覆盖（未覆盖的模块已标注原因）
-  [ ] 有维度未覆盖（列出原因）
+=== Overall ===
+  [✓] Every module's full scenarios covered
+  [ ] Every applicable boundary covered (explain exceptions)
+  [✓] Every applicable page check covered (explain skipped modules)
+  [ ] Uncovered dimensions and reasons listed
 ```
 
-可与 [`generation-workflow.md`](generation-workflow.md) 中的 Markdown 覆盖报告模板并用；**覆盖自查表不可省略**。
+Combine with the Markdown report in [`generation-workflow.md`](generation-workflow.md), but never omit the coverage self-check or claim incomplete coverage is complete.

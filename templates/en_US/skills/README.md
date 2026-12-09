@@ -2,7 +2,7 @@
 
 There are **29 shared skills** grouped by role. A skill is a subdirectory containing `SKILL.md`; its `name` is the binding key. Role directories are storage groups, independent of the four capability layers.
 
-**Translation status:** all 29 skill names exist in both languages, but some English skills still lack scripts, configuration and references from the Chinese source. In particular, Jira, Confluence, Jenkins, PRD publication and CI/CD contain interface examples whose supporting files are pending. Import uploads only files in the selected language tree; it does not merge Chinese attachments. Use the Chinese source package when those implementations are required, or supply and validate your own platform adapter. See [ROADMAP](../../../ROADMAP.md) for pending work. This inventory does not establish live validation.
+**Translation status:** all 29 skill packages include every Chinese-source supporting file, with translated English Markdown. Non-Markdown scripts/configuration are byte-identical across languages; the approval passphrase and serialized coverage enums retain their exact protocol values. Import packages only the selected tree, without merging languages. `scripts/check_docs.py` checks asset parity and English prose. Complete packages do not establish live platform validation; see [ROADMAP](../../../ROADMAP.md).
 
 The experimental host skills `multica-setup` and `multica-create-issue` are outside this inventory and default Squad bindings. `multica-create-issue` also has a portable mirror-intake branch bound only to the private mirror-intake Agent (`PrivateIntake`) during explicit bridge setup. See [getting started](../../../GET-STARTED.en.md).
 
@@ -68,4 +68,4 @@ Call platform skills by name, land artifacts and return stable references.
 
 Copy the complete skill directory or import through the [sync helpers](../../../scripts/multica-sync/README.md). Install each skill's declared dependencies separately; the sync helpers' Python 3.9+ / stdlib-only requirement does not apply to every skill implementation. Configure only platforms needed by the selected workflow. Environment variable names and loading behavior follow the actual platform entry point; never place credential values in Instructions.
 
-Bindings follow the [role matrix](../../../docs/en_US/role-skills-architecture.md). Preserve human G0/G4, independent review and the `multica-*` workflow boundary. A producer's self-check never replaces an independent gate.
+Bindings follow the [role matrix](../../../docs/en_US/role-skills-architecture.md). Preserve G0/G4 gates (auto-pass when objectively confirmed with no real high risk; escalate to human for high risk, conflicts, or acceptance uncertainty), independent review, and the `multica-*` workflow boundary. A producer's self-check never replaces an independent gate.

@@ -10,7 +10,7 @@ This page covers two things: how **multi-repo requirements** are identified and 
 
 **No.** Multica does not scan your Git organisation or your tracker fields to infer which repos are involved.
 
-**Single source of truth**: the **repo matrix** in the Issue template (see `templates/en_US/squad/*/issue.md`). The Leader dispatches work from it at G0; DevOps triggers CI per repo from it.
+**Single source of truth**: for multi-repo requirements, paste the **repo matrix** table below into the Issue's Scope / Notes section (paired with each repo's root `MULTICA.md` and Project repository bindings; the `issue.md` templates no longer carry a separate Git-branch section). The Leader dispatches work from it at G0; DevOps triggers CI per repo from it.
 
 ### 1.2 What the Issue must state
 

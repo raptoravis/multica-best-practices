@@ -1,6 +1,7 @@
 """Cross-workspace images must use valid, source-bound signed downloads."""
 import base64
 import copy
+import http.client
 import json
 import unittest
 from unittest.mock import patch
@@ -73,6 +74,24 @@ class SourceAttachmentsTests(unittest.TestCase):
             client._request.side_effect = bridge.MulticaError('secret remote error')
             with self.assertRaisesRegex(bridge.BridgeError, '^Cannot read signed source attachment URLs; writes held.$'):
                 cli.attachment_source(native)
+            for transient in (
+                http.client.RemoteDisconnected('Remote end closed connection'),
+                OSError('socket reset'),
+                ValueError('bad json'),
+                UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid'),
+            ):
+                with self.subTest(error=type(transient).__name__):
+                    client._request.side_effect = transient
+                    with self.assertRaisesRegex(bridge.BridgeError, '^Cannot read signed source attachment URLs; writes held.$'):
+                        cli.attachment_source(native)
+
+    def test_non_string_attachment_id_is_ignored_without_type_error(self):
+        source, asset = source_fixture()
+        text = '![image](' + asset['markdown_url'] + ')'
+        for bad_id in (None, 123, ''):
+            other = copy.deepcopy(source)
+            other['attachments'][0]['id'] = bad_id
+            self.assertEqual(attachments.resolve(text, other, now=1000), text)
 
 
 if __name__ == '__main__':

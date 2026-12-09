@@ -91,6 +91,32 @@ class RuntimeInventoryRequestTests(unittest.TestCase):
                 request.assert_not_called()
                 self.assertNotIn('SECRET', str(error.exception))
 
+    def test_http_exception_timeout_and_bad_json_are_wrapped_into_multica_error(self):
+        import http.client
+        import socket
+        client = MulticaClient('https://fixture.invalid', token='FIXTURE_TOKEN')
+        for exc, expected_cat in (
+            (http.client.RemoteDisconnected('closed'), 'network'),
+            (socket.timeout('timed out'), 'timeout'),
+            (OSError('reset by peer'), 'network'),
+        ):
+            with self.subTest(exc=type(exc).__name__), \
+                    patch.object(urllib.request, 'urlopen', side_effect=exc):
+                with self.assertRaises(MulticaError) as raised:
+                    client._request('GET', '/api/skills', workspace=PRIVATE)
+                self.assertEqual(raised.exception.category, expected_cat)
+
+        class BadJsonResponse:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b'{not-json'
+
+        with patch.object(urllib.request, 'urlopen', return_value=BadJsonResponse()):
+            with self.assertRaises(MulticaError) as raised:
+                client._request('GET', '/api/skills', workspace=PRIVATE)
+            self.assertEqual(raised.exception.category, 'invalid-data')
+
 
 if __name__ == '__main__':
     unittest.main()

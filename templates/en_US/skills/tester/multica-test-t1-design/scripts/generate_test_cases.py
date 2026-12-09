@@ -200,6 +200,11 @@ def validate_steps_expected(tc) -> None:
         print(f"WARNING: case_id={tc.get('case_id', '?')} title={tc.get('title', '?')} "
               f"有步骤但预期结果为空，标记记录")
         return
+    if len(steps) != len(expected):
+        print(
+            f"WARNING: case_id={tc.get('case_id', '?')} title={tc.get('title', '?')} "
+            f"步骤数({len(steps)})与预期结果数({len(expected)})不一致，已标记记录"
+        )
     # 检查是否存在空字符串预期结果
     for i, (step, exp) in enumerate(zip(steps, expected)):
         if not exp or not exp.strip():
@@ -257,7 +262,7 @@ if __name__ == "__main__":
     )
     print(format_functional_case(ftc))
 
-    print(print_coverage_checklist(
+    print_coverage_checklist(
         {
             "用户登录": {
                 DIMENSION_FULL: True,
@@ -271,4 +276,4 @@ if __name__ == "__main__":
             },
         },
         uncovered_notes="商品列表缺少分页边界场景 (缺少接口文档)",
-    ))
+    )

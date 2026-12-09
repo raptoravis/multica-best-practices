@@ -4,6 +4,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if command -v cygpath >/dev/null 2>&1; then SCRIPT_DIR="$(cygpath -m "$SCRIPT_DIR")"; fi
 SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 # shellcheck source=resolve_skills.sh
 source "$SCRIPT_DIR/resolve_skills.sh"
@@ -30,23 +31,47 @@ done
 
 [ -n "$PROJECT" ] && [ -n "$SUMMARY" ] && [ -f "$HTML_FILE" ] || usage
 
-PARENT=$(python3 -c "import yaml; c=yaml.safe_load(open('$CONFLUENCE_SKILL/config.yaml')); print(c['confluence']['default_parent_page_id'])")
-SPACE=$(python3 -c "import yaml; c=yaml.safe_load(open('$CONFLUENCE_SKILL/config.yaml')); print(c['confluence']['default_space'])")
-HTML=$(cat "$HTML_FILE")
+PARENT=$(python3 - "$CONFLUENCE_SKILL/config.yaml" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    c = yaml.safe_load(f) or {}
+print((c.get("confluence") or {}).get("default_parent_page_id", ""))
+PY
+)
+SPACE=$(python3 - "$CONFLUENCE_SKILL/config.yaml" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    c = yaml.safe_load(f) or {}
+print((c.get("confluence") or {}).get("default_space", ""))
+PY
+)
 
-PAGE_JSON=$(bash "$CONFLUENCE_SKILL/scripts/confluence.sh" create-page "$SUMMARY" "$PARENT" "$HTML" "$SPACE")
-PAGE_ID=$(echo "$PAGE_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
-PAGE_URL=$(echo "$PAGE_JSON" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-links=d.get('_links',{})
-base=links.get('base','').rstrip('/')
-web=links.get('webui','')
-print(base+web if web else '')
-" 2>/dev/null || true)
+[ -n "$PARENT" ] && [ -n "$SPACE" ] || {
+  echo "ERROR: confluence.default_parent_page_id or confluence.default_space missing in $CONFLUENCE_SKILL/config.yaml" >&2
+  exit 1
+}
 
-DESC="h1. Requirement Document\n\nConfluence: ${PAGE_URL}\n"
-JIRA_OUT=$(bash "$JIRA_SKILL/scripts/jira.sh" create-story --project "$PROJECT" --summary "$SUMMARY" --description "$DESC" "${JIRA_ARGS[@]}")
+PAGE_JSON=$(bash "$CONFLUENCE_SKILL/scripts/confluence.sh" create-page --json --content-file "$HTML_FILE" "$SUMMARY" "$PARENT" "" "$SPACE")
+PAGE_ID=$(printf '%s' "$PAGE_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))")
+PAGE_URL=$(printf '%s' "$PAGE_JSON" | python3 -c 'import json, sys
+d = json.load(sys.stdin)
+url = d.get("url") or ""
+if not url:
+    links = d.get("_links") or {}
+    base = (links.get("base") or "").rstrip("/")
+    web = links.get("webui") or ""
+    url = base + web if web else ""
+print(url)
+'
+)
+
+if [ -z "$PAGE_ID" ] || [ -z "$PAGE_URL" ]; then
+  echo "ERROR: failed to parse Confluence page id/url from create-page output" >&2
+  exit 1
+fi
+
+printf -v DESC 'h1. Requirement Document\n\nConfluence: %s\n' "$PAGE_URL"
+JIRA_OUT=$(bash "$JIRA_SKILL/scripts/jira.sh" create-story --project "$PROJECT" --summary "$SUMMARY" --description "$DESC" ${JIRA_ARGS[@]+"${JIRA_ARGS[@]}"})
 echo "$JIRA_OUT"
 echo "Confluence: $PAGE_URL"
 echo "PageId: $PAGE_ID"

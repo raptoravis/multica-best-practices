@@ -86,4 +86,4 @@ Validate fixed routes/member identity, create the shared source and use existing
 
 返回 enrolled=true、assignment_pending=true 仅表示源已接入，不能当作个人任务已分配/执行。若桥接运行，可只读检查其唯一执行任务、固定小队及实际运行；看不到就报告等待后台接入，不重复建单、伪造完成或强制启动。G0/G4 与独立验证保留。
 
-enrolled=true and assignment_pending=true establish source enrollment, not private assignment/execution. If bridging runs, read back its sole execution, fixed Squad and actual run evidence; otherwise report pending intake without duplicates, fabricated completion or forced starts. Preserve human G0/G4 and independent verification.
+enrolled=true and assignment_pending=true establish source enrollment, not private assignment/execution. If bridging runs, read back its sole execution, fixed Squad and actual run evidence; otherwise report pending intake without duplicates, fabricated completion or forced starts. Preserve G0/G4 gates (auto-pass when objectively confirmed; human confirmation for high risk or uncertainty) and independent verification.

@@ -6,8 +6,10 @@
  * 默认禁止修改 path/method/apiDetailId，且只允许 AI 分支。
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {
+  BASE_URL,
   apifoxJson,
   projectId,
   writeJson,
@@ -49,7 +51,7 @@ if (forbidden.length) {
 const got = apifoxJson([
   'test-case', 'get', String(caseId),
   '--project', project, '--branch', branch,
-  '--api-base-url', 'https://apifox.example.com',
+  '--api-base-url', BASE_URL,
 ]);
 if (!got.success) {
   console.error('get failed', got.error);
@@ -67,7 +69,7 @@ if (!identityBefore.path || !identityBefore.method || !identityBefore.apiDetailI
 }
 const payload = assertPathOk(buildUpdatePayload(got.data, patch));
 
-const tmp = path.join(process.env.TEMP || '.', `apifox-safe-update-${caseId}.json`);
+const tmp = path.join(os.tmpdir(), `apifox-safe-update-${caseId}.json`);
 writeJson(tmp, payload);
 
 try {
@@ -80,7 +82,7 @@ try {
     'test-case', 'update', String(caseId),
     '--project', project, '--branch', branch,
     '--file', tmp,
-    '--api-base-url', 'https://apifox.example.com',
+    '--api-base-url', BASE_URL,
   ]);
   if (!upd.success) {
     throw new Error(`update failed: ${JSON.stringify(upd.error)}`);
@@ -89,7 +91,7 @@ try {
   const afterResult = apifoxJson([
     'test-case', 'get', String(caseId),
     '--project', project, '--branch', branch,
-    '--api-base-url', 'https://apifox.example.com',
+    '--api-base-url', BASE_URL,
   ]);
   if (!afterResult.success || !afterResult.data) {
     const error = new Error(`update 后复查失败: ${JSON.stringify(afterResult.error)}`);

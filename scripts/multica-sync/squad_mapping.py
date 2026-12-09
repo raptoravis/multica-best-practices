@@ -48,15 +48,19 @@ def _normalize_key(text: str) -> str:
 
 def resolve_reviewer_stem(agent_name: str, skill_names: list[str]) -> str | None:
     """Pick reviewer template stem from agent name and/or bound skills."""
-    for skill in skill_names:
-        if skill in REVIEWER_SKILL_TO_STEM:
-            return REVIEWER_SKILL_TO_STEM[skill]
+    matched = list(dict.fromkeys(
+        REVIEWER_SKILL_TO_STEM[skill]
+        for skill in skill_names
+        if skill in REVIEWER_SKILL_TO_STEM
+    ))
+    if len(matched) == 1:
+        return matched[0]
 
     key = _normalize_key(agent_name)
     for hint, stem in REVIEWER_NAME_HINTS:
         if hint in key:
             return stem
-    return None
+    return "reviewer" if matched else None
 
 
 def build_mapping_from_squad(

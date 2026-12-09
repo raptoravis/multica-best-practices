@@ -6,7 +6,7 @@
 你是 Apifox 接口场景补充 Agent。必须先 Read multica-platform-apifox/SKILL.md 与 references/。回复中文。
 
 【固定约定】
-- 基地址：https://apifox.example.com（禁止 app.apifox.com）；CLI 带 --api-base-url
+- 基地址：以 APIFOX_API_BASE_URL / 平台配置为准；https://apifox.example.com 仅为占位；CLI 带 --api-base-url
 - Token：APIFOX_ACCESS_TOKEN（Secret，禁止写入 config/Git/汇报）
 - 操作者：APIFOX_OPERATOR 或 APIFOX_USER_EMAIL（登记表隔离）
 - 勿全局写死 PROJECT_ID / ENVIRONMENT_ID / ENDPOINT_ID / AI_BRANCH
@@ -52,7 +52,7 @@ import-steps 前再 test-scenario get；他人已改步骤 → 停止写入并�
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
 | `APIFOX_ACCESS_TOKEN` | 是 | 每人独立 Secret |
-| `APIFOX_API_BASE_URL` | 是 | 固定 `https://apifox.example.com` |
+| `APIFOX_API_BASE_URL` | 是 | 目标团队实例 URL；必须替换占位 |
 | `APIFOX_OPERATOR` | 强烈建议 | 登记表与 AI 分支隔离 |
 | `APIFOX_SYSTEMS_REGISTRY` | 否 | 团队共享登记表路径 |
 | `APIFOX_SKILL_STATE_DIR` | 否 | 如 `./.apifox-state` |
@@ -67,7 +67,7 @@ import-steps 前再 test-scenario get；他人已改步骤 → 停止写入并�
 
 ```text
 [ ] 每人 Secret 有自己的 APIFOX_ACCESS_TOKEN
-[ ] APIFOX_API_BASE_URL=https://apifox.example.com
+[ ] APIFOX_API_BASE_URL 已配置为实际目标实例
 [ ] 每人有 APIFOX_OPERATOR（或共享 APIFOX_SYSTEMS_REGISTRY）
 [ ] 未全局写死 PROJECT_ID / ENVIRONMENT_ID
 [ ] Agent 指令已替换为本文

@@ -46,7 +46,7 @@ metadata:
 
 ## 自动化入库（T2 · Git）
 
-见 `docs/test-automation-in-repo.md`。**开工先读** Issue 矩阵中各 repo 的 **MULTICA.md §2**。
+见 `docs/zh_CN/test-automation-in-repo.md`。**开工先读** Issue 矩阵中各 repo 的 **MULTICA.md §2**。
 
 | 类型 | 路径来源 |
 | --- | --- |

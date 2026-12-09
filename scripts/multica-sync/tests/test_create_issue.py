@@ -107,11 +107,14 @@ class FakeTeamCLI(FakeCLI):
         if args[:3] == ['agent', 'skills', 'list']:
             return [dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace)]
         if args[:2] == ['skill', 'get']:
+            import mirror_intake_skill
             return dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace,
-                        content='MULTICA_CREATE_ISSUE_MIRROR')
+                        content=mirror_intake_skill.payload('zh_CN', intake.bridge)[0])
         if args[:2] == ['agent', 'get']:
+            import private_intake
             return dict(id=args[2], workspace_id=self.workspace, name='fixture-agent', runtime_id=self.runtime,
-                        custom_args=[], permission_mode='private', instructions='MULTICA_PRIVATE_INTAKE')
+                        custom_args=[], permission_mode='private',
+                        instructions=private_intake.template_instructions('zh_CN', intake.bridge))
         if args == ['workspace', 'list']:
             return [dict(id=self.workspace, name='private-fixture'), dict(id=self.team, name='team-fixture')]
         if args[:2] == ['workspace', 'get']:
@@ -426,7 +429,7 @@ class CreateIssueTests(unittest.TestCase):
             root = Path(temp)
             subprocess.run(['git', 'init', '--quiet', str(root)], check=True, capture_output=True, env=os.environ.copy())
             (root / '.gitignore').write_text('*.local.json\n*.runtime/\n', encoding='utf-8')
-            plan = self.bridge_plan(temp)
+            self.bridge_plan(temp)
             self.cli.path = 'fixture-cli'
             bridge_path = root / '.cache/bridge.local.json'
             bridge_path.parent.mkdir(parents=True)
@@ -447,6 +450,38 @@ class CreateIssueTests(unittest.TestCase):
             self.assertEqual(result['phase'], 'enrolling')
             self.assertIn('network', result['error'])
             self.assertNotIn('fixture-secret', output.getvalue())
+
+    def test_empty_string_unassigned_assignee_type_is_accepted_for_direct_squad(self):
+        original_call = self.cli.call
+
+        def call_with_empty_assignee(workspace, args, body=None, raw=False):
+            result = original_call(workspace, args, body, raw)
+            if args[:2] == ['issue', 'create']:
+                self.cli.items[result['id']]['assignee_type'] = ''
+                result['assignee_type'] = ''
+            return result
+
+        with mock.patch.object(self.cli, 'call', side_effect=call_with_empty_assignee):
+            result = self.execute()
+        self.assertTrue(result['created'])
+        self.assertTrue(result['assigned'])
+        self.assertEqual(self.state['phase'], 'assigned')
+
+    def test_discover_mode_ignores_stale_cached_workspace_id(self):
+        cli = FakeTeamCLI()
+        wizard = mock.Mock()
+        wizard.cache.return_value = {'workspace_id': uid()}
+        wizard.connection.return_value = ({}, 'fixture-secret', cli.server_url)
+        wizard.env = {'MULTICA_API_TOKEN': 'fixture-secret', 'MULTICA_API_URL': cli.server_url}
+        output = io.StringIO()
+        with mock.patch.object(intake.setup, 'Wizard', return_value=wizard), \
+                mock.patch.object(intake, 'NativeCLI', return_value=cli), \
+                contextlib.redirect_stdout(output):
+            rc = intake.main(['--mode', 'discover'])
+        self.assertEqual(rc, 0, output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertEqual(len(report['workspaces']), 2)
+        self.assertEqual(report['squads'], [])
 
 
 if __name__ == '__main__':

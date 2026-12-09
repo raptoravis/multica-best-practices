@@ -2,13 +2,14 @@
  * 发现同模块历史场景目录，供补充用例挂载。
  * 输出：scenario-target.json
  *
- * 策略（WS-40 沉淀）：
+ * 策略（通用场景复用）：
  * - 同一 endpoint 默认只挂一个场景（selfHit → append-existing）
  * - 扩充覆盖 = 向该场景追加差异化步骤，禁止擅自 create 同接口多场景
  * - 仅当同接口尚无场景时，才允许 create-in-same-folder 新建一个
  *
  * 环境变量：APIFOX_PROJECT_ID、APIFOX_ENDPOINT_ID、APIFOX_SOURCE_BRANCH
  */
+const os = require('os');
 const path = require('path');
 const {
   apifoxJson,
@@ -138,7 +139,7 @@ const result = {
 
 const outPath =
   process.env.APIFOX_SCENARIO_TARGET_OUT ||
-  path.join(process.env.TEMP || '.', `apifox-scenario-target-${endpointId}.json`);
+  path.join(os.tmpdir(), `apifox-scenario-target-${endpointId}.json`);
 writeJson(outPath, result);
 console.log(
   JSON.stringify(

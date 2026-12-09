@@ -1,28 +1,33 @@
 ---
 name: multica-platform-jira
-description: Platform-layer skill (placeholder shell): read/write capability for Issue-tracking systems (JIRA-class) — Issue query, upstream-Wiki-link parsing, Story creation, transition, scheduling, description write-back, notification. Decoupled from the Wiki platform; called by artifact-orchestration skills. Concrete URLs / projects / fields live in config.yaml, never in role prompts.
+description: JIRA reads/writes including Issue queries, Confluence links, Story creation, transitions, scheduling, description write-back and DingTalk. Platform skill decoupled from Confluence; prefer cross-platform jira_cli.py.
 metadata:
-  layer: platform
-  replaces: any Issue-tracking system (JIRA / ZenTao / TAPD / GitHub Issues / etc.)
+  credentials:
+    priority:
+      - JIRA_USERNAME / JIRA_PASSWORD
+      - JIRA_USER / JIRA_PASS
 ---
 
-# Platform · JIRA (placeholder shell)
+# Platform · JIRA
 
-> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+## Platform collaboration
 
-> This is a **platform-layer placeholder shell**. The public multica-best-practices binds to no specific company's internal URLs or credentials.
-> To onboard your own Issue system, only edit this skill's `config.yaml` and `scripts/`; all upstream roles and orchestration skills stay untouched.
+Artifact and T1 skills invoke this **platform-layer** capability by name. Reads: get_issue.py / get-confluence-url. Writes: Story / append / transition. Instance URLs, projects and credentials stay in platform configuration, never role prompts.
 
 ## Purpose
 
-Provide **read + write** capability for "Issue-tracking system" class platforms:
+Query Issues, resolve the **Confluence requirement page (Issue Hub)**, create Stories, transition/schedule, append descriptions and notify DingTalk.
+Prefer `python scripts/jira_cli.py` on Windows/macOS/Linux. Optional `jira.sh` supplies the full Unix wrapper and is not required by artifact flows.
 
-- **Read**: query Issues, parse Wiki links from descriptions, JQL / conditional search.
-- **Write**: create Stories, transition states, schedule, append to description (write back Wiki links), notify.
+## Issue Hub
 
-Decoupled from `multica-platform-confluence` (Wiki); this skill only handles the Issue system, not Wiki page creation.
+The **first Confluence pageId** in the JIRA description/remote links is the current requirement's PRD/Hub.
 
-## Files (suggested structure)
+- Subsequent design artifacts become children of that page, resolved by `multica-platform-confluence` / publish_design.py.
+- Leader/downstream: resolve link here, then fetch full text with Confluence fetch_page.py.
+- `get_issue.py` returns linked_issues; mandatory upstream reading is specified in [`references/upstream-read.md`](references/upstream-read.md) and the [multi-repo guide](../../../../../docs/en_US/multi-repo-and-issue-links.md).
+
+## Files
 
 ```text
 multica-platform-jira/
@@ -30,51 +35,52 @@ multica-platform-jira/
 ├── config.yaml
 ├── .env.example
 └── scripts/
-    ├── credentials.sh
-    ├── jira.sh
-    └── validate.sh
+    ├── jira_cli.py          # Recommended cross-platform entry
+    ├── get_issue.py         # Issue JSON for Tester fetch_all
+    ├── jira.sh              # Optional Unix wrapper
+    ├── lib/jira_client.py
+    └── requirements.txt
 ```
 
-## Read (pull Issue / locate upstream Wiki)
+## Read
 
 ```bash
-bash scripts/jira.sh get-issue <ISSUE-KEY>
-bash scripts/jira.sh get-confluence-url <ISSUE-KEY> [text|json]
-bash scripts/jira.sh search "<JQL>" [max_results]
+pip install -r scripts/requirements.txt
+# Full JSON: Confluence/Figma links, attachments, linked_issues
+python scripts/jira_cli.py get-issue --url "https://jira.example.com/browse/PROJ-123" --output data/jira.json
+python scripts/get_issue.py --url "https://jira.example.com/browse/PROJ-123" --output data/jira.json
+# Include one level of linked Issue descriptions/links
+python scripts/get_issue.py --url "https://jira.example.com/browse/PROJ-123" --with-linked -o data/jira-full.json
+python scripts/jira_cli.py get-confluence-url <ISSUE-KEY> --json
+python scripts/jira_cli.py resolve-parent-page-id <ISSUE-KEY>
 ```
 
-**Typical chain**: `get-issue` reads acceptance criteria → `get-confluence-url` gets PRD pageId → `multica-platform-confluence` `fetch-page` pulls body.
+Optional Unix calls: `bash scripts/jira.sh get-issue <ISSUE-KEY>` or `search`.
 
-## Write (artifact / workflow write-back)
+## Write artifact links
 
 ```bash
-bash scripts/jira.sh create-story --project <PREFIX> --summary "..." ...
-bash scripts/jira.sh get-transitions <ISSUE-KEY>
-bash scripts/jira.sh transition <ISSUE-KEY> <state_name>
-bash scripts/jira.sh schedule <ISSUE-KEY> <owner> <start> <end>
-bash scripts/jira.sh append-description <ISSUE-KEY> "<wiki_link_block>"
-bash scripts/jira.sh notify <ISSUE-KEY> <wiki_page_id>
+python scripts/jira_cli.py append-description <ISSUE-KEY> "<wiki block>"
+python scripts/jira_cli.py append-artifact-link <ISSUE-KEY> --section "Design Document" --title "Example [AI]" --url "https://confluence.example.com/pages/viewpage.action?pageId=<PAGE_ID>" --source design.md
 ```
 
-## Wiki description format
+`publish_design.py --append-jira` invokes equivalent write-back after successful publication.
 
-The markup syntax for the appended block depends on the target system (Jira Wiki / Markdown / plain text), implemented inside `scripts/`; characters needing escaping are handled per target-system rules.
+## Artifact/phase relationships
 
-## Workflow: Wiki-blocked degradation (PRD)
-
-When Wiki creation fails, `multica-pm-artifact-publish` may write the full PRD into the Issue description (this skill's `create-story` / `append-description`), flagged "Wiki degraded"; after recovery, create the Wiki page and update the description link.
-
-## Relationship to artifact skills
-
-| Orchestration skill | Calls this skill |
+| Caller | Calls |
 | --- | --- |
-| `multica-pm-artifact-publish` | create-story / transition / schedule / notify / get-issue |
-| `multica-artifact-architect` | append-description (write back design Wiki link) |
+| `multica-pm-artifact-publish` | create-story / transition / scheduling / notifications |
+| `multica-artifact-architect` | get-confluence-url / append-artifact-link; Confluence publishes |
+| `multica-artifact-backend` / `-frontend` | append-artifact-link |
+| `multica-test-t1-design` | get_issue.py / get-issue; team-provided tracker importer is intentionally not shipped |
 
-## Adapting To A New Team
+Full [platform matrix](../../../../../docs/en_US/platform-collaboration.md).
 
-Edit `config.yaml`: `issue.url`, `projects.*.fields`, `field_options`, `defaults`, notification-webhook mapping.
+## Adapt to a new team
+
+Edit `config.yaml`: `jira.url`, `projects.*.fields` and notification mappings. Export credentials before Python CLI calls; shell entry points load `.env`.
 
 ## Why it works
 
-Issue-system custom fields vary widely across teams; isolating them in a platform skill means Wiki / design-publish changes don't affect Issue scripts; read/write separation lets Leader / Architect reliably locate upstream Wiki artifacts from the Issue.
+The Issue already carries its JIRA identity and PRD link, so roles need no hardcoded parent pages. The Python CLI avoids a Bash dependency on Windows.

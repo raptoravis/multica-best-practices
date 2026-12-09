@@ -69,11 +69,16 @@ def desired_resources(wizard, repos, runtime, workspace, repo_urls=None):
         try:
             daemon = wizard.cli.call(None, ['daemon', 'status'])
             import runtime_preflight
+            workspaces = daemon.get('workspaces', []) if isinstance(daemon, dict) else []
+            server_origin = runtime_preflight.origin(daemon.get('server_url')) if isinstance(daemon, dict) else None
             exact = (isinstance(daemon, dict) and daemon.get('status') == 'running'
                      and runtime.get('daemon_id') and daemon.get('daemon_id') == runtime['daemon_id']
-                     and runtime_preflight.origin(daemon.get('server_url')) == runtime_preflight.origin(wizard.env['MULTICA_API_URL'])
-                     and any(x.get('id') == workspace and runtime['id'] in x.get('runtimes', [])
-                             for x in daemon.get('workspaces', []) if isinstance(x, dict)))
+                     and server_origin is not None
+                     and server_origin == runtime_preflight.origin(wizard.env['MULTICA_API_URL'])
+                     and isinstance(workspaces, list)
+                     and any(isinstance(x, dict) and x.get('id') == workspace
+                             and isinstance(x.get('runtimes'), list) and runtime['id'] in x['runtimes']
+                             for x in workspaces))
             if exact:
                 local = api().uid(runtime['daemon_id'])
         except api().ChildError:

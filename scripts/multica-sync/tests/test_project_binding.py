@@ -194,6 +194,22 @@ class ProjectBindingTests(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError, 'provisioning lock'): self.provision()
         self.assertFalse(self.cli.writes)
 
+    def test_daemon_status_null_workspaces_runtimes_or_malformed_url_raise_setup_error_not_type_error(self):
+        self.runtime['metadata'] = {}
+        self.runtime['device_info'] = 'remote-host'
+        for daemon_payload in (
+            dict(status='running', daemon_id=DAEMON, server_url=self.wizard.env['MULTICA_API_URL'], workspaces=None),
+            dict(status='running', daemon_id=DAEMON, server_url=self.wizard.env['MULTICA_API_URL'],
+                 workspaces=[dict(id=WS, runtimes=None)]),
+            dict(status='running', daemon_id=DAEMON, server_url='not-a-valid-url',
+                 workspaces=[dict(id=WS, runtimes=[self.runtime['id']])]),
+        ):
+            with self.subTest(daemon=daemon_payload), \
+                    patch.object(self.cli, 'call', return_value=daemon_payload):
+                with self.assertRaisesRegex(setup.SetupError, 'same-device'):
+                    binding.desired_resources(self.wizard, [str(self.repo)], self.runtime, WS,
+                                              ['https://github.com/example/product'])
+
 
 if __name__ == '__main__':
     unittest.main()

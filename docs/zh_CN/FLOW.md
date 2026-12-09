@@ -156,7 +156,7 @@ flowchart TB
 | **按需**   | PRD、技术设计、UI、API 契约                  | 能降低不确定性或满足治理时才创建               |
 | **按需**   | PM、Architect、Designer、Tester、DevOps | **角色是能力承接方，不是流程节点**            |
 | **按工作包** | 独立 Reviewer                         | 方法层看风险；Starter：**已启用常规交付物默认要** |
-| **按治理**  | 人类签字                                | Starter 固定 **G0 / G4**         |
+| **按治理**  | 人类签字                                | G0 / G4 客观达标默认自动放行；仅真实高风险、范围冲突、缺关键输入或验收不确定时人类确认 |
 
 
 ---
@@ -290,7 +290,7 @@ sequenceDiagram
 | **G2 实现**   | 有实现变更                | 受影响实现 + 必要用例 Ready       | 纯文档任务无实现              |
 | **G2.5 环境** | 需部署后验证               | **可访问环境 + 版本标识**         | 不需要部署验证则 N/A          |
 | **G3 验收证据** | 需要测试 / 运行证据          | Required 证据类型齐备          | 跳过不适用的证据类型，不跳过完成判定    |
-| **G4 决策**   | 需业务验收 / 发布           | 👤 有权决策者                 | Starter 默认不可 Agent 代签 |
+| **G4 决策**   | 需业务验收 / 发布           | 独立验证 PASS 且全部 AC 客观达标、无真实高风险时自动放行；高风险或不确定时 👤 人类决策 | 达标自动放行（代码任务仍推非保护分支建 PR）；升级人类 G4 不可由 Agent 代签 |
 
 
 ---
@@ -441,19 +441,19 @@ PM Review FAIL → Workflow B 更新（不重复建 Story），同样遵循 §4.
 
 **T1 导入：** 用例正文维护在团队平台（默认 Confluence）；**人工口令** 后才导出 / 导入到测试管理平台，且每批只导入一次。
 
-**验证 Skill：** [`multica-verification`](../../templates/zh_CN/skills/leader/multica-verification/SKILL.md) · **评审 Skill：** `templates/zh_CN/skills/multica-review-*/`
+**验证 Skill：** [`multica-verification`](../../templates/zh_CN/skills/leader/multica-verification/SKILL.md) · **评审 Skill：** `templates/zh_CN/skills/reviewer/multica-review-*/`
 
 ---
 
 ## 附录 D. 延伸阅读
 
 
-| 文档                                                                                                    | 内容                    |
-| ----------------------------------------------------------------------------------------------------- | --------------------- |
-| `[software-development-reviewed/squad.md](../../templates/zh_CN/squad/software-development-reviewed/squad.md)` | Squad Instructions 原文 |
-| `[gates-and-evidence.md](gates-and-evidence.md)`                                                      | 门禁与证据                 |
-| `[cicd-and-test-pipeline.md](cicd-and-test-pipeline.md)`                                              | G2 / G2.5 / T1–T3     |
-| `[role-skills-architecture.md](role-skills-architecture.md)`                                          | Skill 四层架构            |
-| `[templates/zh_CN/skills/README.md](../../templates/zh_CN/skills/README.md)`                                         | Skill 索引              |
+| 文档 | 内容 |
+| --- | --- |
+| [software-development-reviewed/squad.md](../../templates/zh_CN/squad/software-development-reviewed/squad.md) | Squad Instructions 原文 |
+| [gates-and-evidence.md](gates-and-evidence.md) | 门禁与证据 |
+| [cicd-and-test-pipeline.md](cicd-and-test-pipeline.md) | G2 / G2.5 / T1–T3 |
+| [role-skills-architecture.md](role-skills-architecture.md) | Skill 四层架构 |
+| [templates/zh_CN/skills/README.md](../../templates/zh_CN/skills/README.md) | Skill 索引 |
 
 

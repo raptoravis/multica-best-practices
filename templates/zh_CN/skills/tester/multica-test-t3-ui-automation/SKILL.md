@@ -8,7 +8,7 @@ version: 1.2.0
 
 把 **T1 Confluence / T2 入库** 的 Playwright 用例在 **部署环境** 执行。
 
-> T2 应在 **MULTICA.md §2 UI E2E 路径** 编写/积累脚本（见 `docs/test-automation-in-repo.md`）。T3 门禁见 `multica-test-orchestration`。
+> T2 应在 **MULTICA.md §2 UI E2E 路径** 编写/积累脚本（见 `docs/zh_CN/test-automation-in-repo.md`）。T3 门禁见 `multica-test-orchestration`。
 
 ## Platform 协作
 

@@ -3,6 +3,7 @@
  * 条数完全由 caseSpecs 决定；无固定清单；证据、实测和预期均强校验。
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const skillDir = __dirname;
@@ -43,7 +44,7 @@ function loadConfig() {
     namePrefix: process.env.APIFOX_CASE_NAME_PREFIX || fileConfig.namePrefix || '接口',
     outputDir:
       process.env.APIFOX_CASE_OUTPUT_DIR ||
-      path.join(process.env.TEMP || '/tmp', `apifox-cases-${process.env.APIFOX_ENDPOINT_ID || 'custom'}`),
+      path.join(os.tmpdir(), `apifox-cases-${process.env.APIFOX_ENDPOINT_ID || 'custom'}`),
   };
 }
 
@@ -80,12 +81,12 @@ if (!cfg.apiDetailId || !cfg.apiPath) die('缺少 APIFOX_ENDPOINT_ID 或 endpoin
 if (/REPLACE_/i.test(String(cfg.apiPath)) || /REPLACE_/i.test(String(cfg.apiDetailId))) {
   die('endpoint 仍为占位符；请按当前任务填写真实 method/path/ID');
 }
+if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/i.test(cfg.method)) die(`不支持的 method: ${cfg.method}`);
+if (!cfg.targetEnvironment || typeof cfg.targetEnvironment !== 'object' || cfg.targetEnvironment.type !== 'non-production') {
+  die('targetEnvironment.type 必须明确为 non-production；默认禁止生产环境实测');
+}
 if (/REPLACE_/i.test(String(cfg.targetEnvironment.id || '')) || /REPLACE_/i.test(String(cfg.targetEnvironment.name || ''))) {
   die('targetEnvironment 仍为占位符；环境 ID/名称须属于当前已确认项目');
-}
-if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/i.test(cfg.method)) die(`不支持的 method: ${cfg.method}`);
-if (!cfg.targetEnvironment || cfg.targetEnvironment.type !== 'non-production') {
-  die('targetEnvironment.type 必须明确为 non-production；默认禁止生产环境实测');
 }
 if (!nonEmpty(String(cfg.targetEnvironment.id || ''))) die('targetEnvironment.id 必填');
 if (!Array.isArray(cfg.caseSpecs) || cfg.caseSpecs.length === 0) {
@@ -155,11 +156,14 @@ function deepClone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+const FORBIDDEN_PATH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(base, patch) {
   if (Array.isArray(patch)) return deepClone(patch);
   if (!patch || typeof patch !== 'object') return patch;
   const out = base && typeof base === 'object' && !Array.isArray(base) ? deepClone(base) : {};
   for (const [key, value] of Object.entries(patch)) {
+    if (FORBIDDEN_PATH_KEYS.has(key)) continue;
     out[key] =
       value && typeof value === 'object' && !Array.isArray(value)
         ? deepMerge(out[key], value)
@@ -175,9 +179,14 @@ function splitPath(dotPath) {
 function setByPath(obj, dotPath, value) {
   const parts = splitPath(dotPath);
   if (!parts.length) die(`无效 override 路径: ${dotPath}`);
+  if (parts.some((part) => FORBIDDEN_PATH_KEYS.has(part))) {
+    die(`禁止使用非法属性路径: ${dotPath}`);
+  }
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i += 1) {
-    if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+    if (!Object.prototype.hasOwnProperty.call(cur, parts[i]) || !cur[parts[i]] || typeof cur[parts[i]] !== 'object') {
+      cur[parts[i]] = {};
+    }
     cur = cur[parts[i]];
   }
   cur[parts.at(-1)] = deepClone(value);
@@ -185,9 +194,10 @@ function setByPath(obj, dotPath, value) {
 
 function deleteByPath(obj, dotPath) {
   const parts = splitPath(dotPath);
+  if (!parts.length || parts.some((part) => FORBIDDEN_PATH_KEYS.has(part))) return;
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i += 1) {
-    if (!cur || typeof cur !== 'object') return;
+    if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, parts[i])) return;
     cur = cur[parts[i]];
   }
   if (cur && typeof cur === 'object') delete cur[parts.at(-1)];

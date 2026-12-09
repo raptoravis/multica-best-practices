@@ -97,7 +97,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 **探测器没有识别、但你已查明的上下文**：按需读取[上下文候选交接](references/context-answers.md)，由你生成带证据的本地答案文件并调用本 skill 的 `scripts/align_context.py`。它复用现有校验，只补空白 / `PENDING`，拒绝覆盖冲突声明与并发修改，先校验全部仓库再逐仓原子写入；报告实际完成范围。不要修改探测器来迎合某个产品，也不把未提供的 `--context-*` 参数传给入口。
 
-认证后通过统一入口写入产品上下文、同步资源并刷新只读预检。按所选 runtime 与 Agent 角色配置模型及推理强度，并回读；Codex、Antigravity、Claude 均按角色分档，Tester 使用高档，所有 Codex 受管 Agent 禁用 astra（原生模型迁移为角色预设，自定义参数指定 astra 则报告阻塞）。已有桥接需先 `--mode stop`，再通过 `--mode run --bridge --provider <provider>` 原地切换小队和接单 Agent。沿用现有身份与映射，保护其他手工设置。详见[各角色的模型与推理强度](../../../scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
+认证后通过统一入口写入产品上下文、同步资源并刷新只读预检。按所选 runtime 与 Agent 角色配置模型及推理强度，并回读；Codex、Antigravity、Claude、Grok、Omp 均按角色分档，Tester 使用高档，所有 Codex 受管 Agent 禁用 astra（原生模型迁移为角色预设，自定义参数指定 astra 则报告阻塞）。已有桥接需先 `--mode stop`，再通过 `--mode run --bridge --provider <provider>` 原地切换小队和接单 Agent。沿用现有身份与映射，保护其他手工设置。详见[各角色的模型与推理强度](../../../scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 失败时保留已完成阶段与缓存，只处理当前缺口；远端写入失败先查询实际结果，验证身份后再决定是否重跑，不自动换工作区 / runtime、重建双队、清空缓存或循环重试。同一原因重复失败且无新证据时，停止重试并给出一个具体的解除阻塞动作。用户取消就停止。
 
@@ -105,7 +105,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 ## 交付与开工分开核验
 
-统一 setup 同时在执行工作区创建或复用 Multica Project，并关联产品仓库；它与本地 `MULTICA.md` 初始化是两步。一次 setup 对应一个产品 Project，重复 `--repo` 表示该产品的多仓；用 `--project <精确名称或 UUID>` 复用手工项目，省略时优先缓存，否则取首个产品目录名。同名歧义、归档或失效 ID 停止，不重建替代。每仓同时核验 URL 与实际目录：`--repo` 传目录，`--repo-url` 传无凭据 GitHub URL，重复时按顺序配对；URL 默认缓存 / origin，缺失需补齐，和有效 origin 冲突时阻塞。两种资源同时关联并回读，本地目录需同机 runtime，Git 工作区使用 worktree；保留已有资源与模式。交付需报告实际 Project 与仓库关联。未知创建结果从 `.cache/project-bindings.local.json` 恢复，不盲目重试；cleancache 保留此记录，cleanup 不删除 Project 或仓库资源。镜像固定归入该 Project，子任务继承父 Project。旧桥接新增 Project 前先停桥接；非空旧映射或不同 Project 需显式核对，不自动移动任务。
+统一 setup 同时在执行工作区创建或复用 Multica Project，并关联产品仓库；它与本地 `MULTICA.md` 初始化是两步。一次 setup 对应一个产品 Project，重复 `--repo` 表示该产品的多仓；用 `--project <精确名称或 UUID>` 复用手工项目，省略时优先缓存，否则取首个产品目录名。同名歧义、归档或失效 ID 停止，不重建替代。每仓同时核验 URL 与实际目录：`--repo` 传目录，`--repo-url` 传无凭据 GitHub URL，重复时按顺序配对；URL 默认缓存 / origin，缺失需补齐，和有效 origin 冲突时阻塞。两种资源同时关联并回读，本地目录需同机 runtime，Git 工作区使用 worktree；保留已有资源与模式。交付需报告实际 Project 与仓库关联。未知创建结果从 `.cache/project-bindings.local.json` 恢复，不盲目重试；cleancache 保留此记录，cleanup 不删除 Project 或仓库资源。桥接唯一镜像固定归入该 Project（无父/子任务树）。旧桥接新增 Project 前先停桥接；非空旧映射或不同 Project 需显式核对，不自动移动任务。
 
 初始化完成后运行只读入口复查，核对实际选中的仓库 / 工作区 / runtime、双队、绑定和本地预检报告；检查每仓 `MULTICA.md` 的必需字段及未决项。无新证据且上下文已完整时，重复操作应保留文件字节，不重复询问。辅助脚本 `--mode check` 退出 `2` 会保留整体 `BLOCKED`，需读取 `context.status` 与具体缺口，不能把它笼统当作初始化失败；统一入口退出码按 QUICK-START 解释。
 
@@ -123,7 +123,7 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 ## 单任务桥接与幂等
 
-当前只配置单任务桥接：每条共享 Issue 对应一张个人执行任务，标题带共享源编号；后台保存映射和幂等回传，不创建私有接口 Agent、父镜像、执行子任务或便携子任务 skill。新桥接默认 Agent 接单，用户名[机器名]接单；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 `--intake-runtime`。按接单角色补齐模型及推理强度，保留手工参数、宿主设置与 daemon 状态。
+当前只配置单任务桥接：每条共享 Issue 对应一张个人区唯一镜像 Issue，标题带共享源编号；后台保存映射与幂等回传，并配置个人区镜像接入 Agent（`PrivateIntake`）与便携 `multica-create-issue`（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理同一张镜像后再派发固定小队，不创建接口父镜像或执行子任务。新桥接默认 Agent 接单，用户名[机器名]接单；未启用桥接不创建共享身份。共享 runtime 按同 daemon/provider 精确解析，歧义用 `--intake-runtime`。按接单角色补齐模型及推理强度，保留手工参数、宿主设置与 daemon 状态。
 
 重跑复用相同身份/配置，正文/附件不变跳过写入，成员和绑定只补缺口。--mode bridge-config 默认预览现有桥接配置，--apply 刷新，不重复产品/Project 初始化；相同配置只读复用，固定身份/路线改变需要显式新配置。旧协议不兼容迁移；历史任务、配置、映射和证据保留，不静默删除或清空后冒充迁移成功。运行中的配置更新须无未完成任务，保留恢复记录并恢复原服务状态。
 

@@ -11,6 +11,40 @@ SPEC.loader.exec_module(docs)
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_skill_assets_require_mirrors_identical_scripts_and_translated_prose(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = []
+            for language in ('zh_CN', 'en_US'):
+                prefix = f'templates/{language}/skills/platform/multica-example/'
+                for name, body in (('SKILL.md', '# Example'), ('scripts/read.py', 'print(1)')):
+                    relative = prefix + name
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(body, encoding='utf-8')
+                    files.append(relative)
+            self.assertEqual(docs.check_skill_assets(root, files), [])
+            missing = files.pop()
+            self.assertTrue(any('missing skill asset mirror' in e for e in docs.check_skill_assets(root, files)))
+            files.append(missing)
+            (root / missing).write_text('print(2)', encoding='utf-8')
+            self.assertTrue(any('machine asset differs' in e for e in docs.check_skill_assets(root, files)))
+            english = 'templates/en_US/skills/platform/multica-example/SKILL.md'
+            (root / english).write_text('# 未翻译的使用说明', encoding='utf-8')
+            self.assertTrue(any('untranslated Chinese prose' in e for e in docs.check_skill_assets(root, files)))
+
+    def test_protocol_literals_are_allowed_only_at_documented_locations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relative = 'templates/en_US/skills/tester/multica-test-t1-design/references/output-format.md'
+            path = root / relative
+            path.parent.mkdir(parents=True)
+            path.write_text('Serialized full-scenario token: `全量场景`.', encoding='utf-8')
+            errors = docs.check_skill_assets(root, [relative])
+            self.assertFalse(any('untranslated Chinese prose' in e for e in errors))
+            path.write_text('Serialized token: `全量场景`. 未翻译的正文', encoding='utf-8')
+            self.assertTrue(any('untranslated Chinese prose' in e for e in docs.check_skill_assets(root, [relative])))
+
     def test_links_detect_missing_targets_and_unicode_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

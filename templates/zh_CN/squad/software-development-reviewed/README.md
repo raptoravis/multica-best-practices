@@ -14,7 +14,7 @@
 
 自动建队：在仓库根目录运行 `python scripts/multica-sync/launch.py --starter software-development-reviewed`，默认预览 15 人组合；加 `--mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
-可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人执行任务，后台直接分配固定小队，保留独立核验、自动放行（仅高风险或无法确定时人工 G0/G4）与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
+可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人区唯一镜像 Issue，先经个人区 `PrivateIntake` 调用便携 `multica-create-issue` 原位整理模板后再分配固定小队，保留独立核验、自动放行（仅高风险或无法确定时人工 G0/G4）与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
 
 默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 

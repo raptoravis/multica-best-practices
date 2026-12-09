@@ -1,37 +1,93 @@
 ---
 name: multica-artifact-architect
-description: Land technical design artifacts to the code repo or knowledge platform (default Git repo / Confluence). Used by @Architect to upload technical design for downstream implementation and test consumption. Swappable platform.
+description: Thin Architect artifact orchestration validating design drafts and publishing through multica-platform-confluence and multica-platform-jira.
+metadata:
+  orchestrates:
+    - multica-platform-confluence
+    - multica-platform-jira
+  local_draft: "docs/design/<ISSUE-KEY>/design.md"
 ---
 
-# Artifact · Technical Design Sync
-
-> **Package status:** English supporting scripts/config/references are not yet fully mirrored from the Chinese source. Commands and structures below describe the adapter interface, not files guaranteed to be included in this English package. Import does not merge languages. Before execution, provide the complete source implementation or a validated team adapter. See the [inventory](../../README.md) and [ROADMAP](../../../../../ROADMAP.md).
+# Artifact · Architect (thin orchestration)
 
 ## Purpose
 
-Land technical design docs to the team's unified technical-doc location and let downstream retrieve them via a stable reference.
+Define artifact content and pre-publication checks. Platform skills own Confluence upload, parent resolution and JIRA write-back.
+Optional Unix wrapper: `scripts/publish-design.sh` resolves dependencies and delegates. Prefer the Confluence Python CLI across Windows/macOS/Linux.
 
-> This skill decouples "platform integration" from "role prompt": the role prompt only says "produce technical design", not which platform. Changing companies means editing only this skill, not the @Architect prompt.
+## Platform collaboration
 
-## Default platform: Git repo / Confluence (choose one per team convention)
+| Platform | Use |
+| --- | --- |
+| `multica-platform-jira` | Resolve Issue Hub / Confluence requirement pageId |
+| `multica-platform-confluence` | publish_design.py publishes design.md |
 
-- Output: technical design (current arch, proposed change, affected components, steps, verification plan, risks).
-- Upload A (Git repo): place under the repo's agreed doc dir (e.g. `docs/design/<issue-id>.md`), reviewed together with the code PR — traceable.
-- Upload B (Confluence): create / update a technical design page, return the link.
-- Retrieve: downstream @FrontendDev / @BackendDev / @Tester read via the **file path or page link**.
+Consult only platform skills for credentials and CLI details.
 
-## Content spec (platform-independent part)
+## Architect workflow
 
-Per `multica-technical-design` skill: current architecture, minimal viable change, affected components, implementation steps, verification plan, risks. Keep stable headings and ids.
+```text
+1. multica-technical-design → docs/design/<ISSUE-KEY>/design.md
+2. Self-check below
+3. multica-platform-confluence → publish_design.py; parent defaults to Issue's Confluence requirement page
+4. multica-platform-jira → --append-jira performs write-back, or separately append-artifact-link
+5. Return Confluence link to Leader
+```
 
-## Usage (role side writes only this line)
+## Issue Hub parent rules
 
-> @Architect: "Produce technical design, land it via `multica-artifact-architect` skill to the team's agreed location (Git / KB), and return the reference."
+The Issue already has a JIRA Key; its linked Confluence requirement page is the document root.
 
-## Swap platform (no role-prompt change)
+| Rule | Meaning |
+| --- | --- |
+| Default parent | First pageId resolved by Jira get-confluence-url, the PRD/full requirement page |
+| Children | Technical design and later Confluence artifacts are children of that page |
+| Fallback | Confluence config design_parent_page_id only when JIRA has no requirement link |
 
-Replace this skill's "default platform" section with your tool (internal Wiki / Notion / Feishu), keeping the "upload + return stable reference" interface unchanged.
+Leader/downstream reads: Jira get-confluence-url → Confluence fetch-page.
+
+## Required draft self-check
+
+Draft: `docs/design/<ISSUE-KEY>/design.md`; baseline at `multica-platform-confluence/scripts/templates/design-template.md`.
+
+| Section | Required | Content |
+| --- | --- | --- |
+| Document header | Yes | Author, creation time, version, status, JIRA, upstream PRD |
+| Understanding | Yes | Align with PRD/Issue without scope expansion |
+| Non-goals | Yes | Explicit exclusions |
+| Proposed changes | Yes | Minimum viable solution |
+| Affected components | Yes | Component/file/service, change type, explanation |
+| Data/state | When applicable | Entities/fields/state changes |
+| API/contract boundaries | When applicable | Frontend/backend/UI responsibilities |
+| Implementation steps | Yes | Executable steps for FrontendDev/BackendDev |
+| Verification plan | Yes | Check, method, AC- |
+| Traceability | Yes | AC-/FR-/BR- → design decisions → implementation steps |
+| Risks/boundaries | Yes | RISK-n, risk, mitigation |
+| Review responses | Re-review | Respond to every ArchReviewer REV-n |
+| Revision history | Yes | Date, version, author, change |
+
+Failed self-check → revise draft before platform calls.
+
+## Publish through platform
+
+In the mounted `multica-platform-confluence` package, use the draft's actual path:
+
+```bash
+pip install -r scripts/requirements.txt
+python scripts/publish_design.py <ISSUE-KEY> <PRODUCT_REPO>/docs/design/<ISSUE-KEY>/design.md --append-jira --json
+```
+
+Default parent derives from JIRA. `--no-parent-from-jira` disables resolution; `--parent <pageId>` explicitly overrides it. Separate link write-back uses Jira `jira_cli.py append-artifact-link`.
+See the named platform skills for details. Optional local wrapper:
+
+```bash
+bash scripts/publish-design.sh <ISSUE-KEY> <path-to-design.md>
+```
+
+## Role usage
+
+Write with multica-technical-design → validate with multica-artifact-architect → publish through platform skills → return link.
 
 ## Why it works
 
-Design-doc locations vary by team (some in repo, some in Wiki). Sinking it into the skill keeps the role's "what to produce" description stable while the location swaps with the skill.
+Artifact rules/orchestration stay thin; platforms own connection capabilities. Issue-derived PRD links naturally group related documents without global hardcoded page IDs.

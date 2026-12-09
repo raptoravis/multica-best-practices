@@ -1,20 +1,20 @@
-# Changelog（Apifox 接口场景补充）
+# Changelog (Apifox API scenario supplementation)
 
-> 整合自 `apifox-test-case-supplement-squad` 版本历史；platform skill 脚本行为以此为准。
+Consolidated from `apifox-test-case-supplement-squad` history; records platform-script behavior.
 
 ## 1.4.9
 
-- 多人多项目：任务卡片、登记表路径可配置、按 OPERATOR 隔离
-- Skill 分发空登记模板；运行态/私有文件 gitignore
-- config.example 全占位；禁止照搬真实项目 ID
-- AI 分支按操作者复用；跨人冲突先问；场景 import 前并发检查
-- MULTICA 可复制指令（无本机绝对路径）
+- Multiple operators/projects: task card, configurable registry path, OPERATOR isolation
+- Distribute an empty registry template; ignore runtime/private files
+- Placeholder-only config.example; never copy real project IDs
+- Reuse AI branches per operator; ask about cross-user conflicts; check concurrency before import
+- Copyable Multica instructions without local absolute paths
 
 ## 1.4.8
 
-- 项目 ID 禁止写死示例清单；仅用户输入/登记精确命中/唯一按名
-- systems-registry lookup 取消模糊 includes
+- Never hardcode example project lists; accept user input, exact registry matches or unique exact names only
+- Remove fuzzy includes from systems-registry lookup
 
 ## 1.4.7
 
-- 同一接口只挂一个场景（WS-40）；断言质量约束
+- One scenario per endpoint; assertion-quality constraints

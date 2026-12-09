@@ -4,8 +4,10 @@ description: T3 API automation—only after G2.5 PASS; run Apifox scenarios by c
 version: 1.1.0
 metadata:
   orchestrates:
-    - multica-platform-apifox
-    - multica-test-orchestration
+  - multica-platform-apifox
+  credentials:
+    priority:
+    - APIFOX_ACCESS_TOKEN
 ---
 
 # API Automation (T3 · API)
@@ -26,9 +28,14 @@ T3 only after **G2.5 PASS**; an AC can only be verified by API → run this skil
 ## Flow
 
 ```bash
-python multica-platform-apifox/scripts/run_scenarios.py \
-  --project-id <id> --environment-id <id> --scenario-ids <ids> \
-  --deploy-url <deploy_url> --out ./reports/apifox.json
+pip install -r multica-platform-apifox/scripts/requirements.txt
+npm install -g apifox-cli
+export APIFOX_ACCESS_TOKEN=<token>
+
+python multica-platform-apifox/scripts/run_apifox.py \
+  --issue <ISSUE-KEY> \
+  --base-url "<deploy_url from comment>" \
+  --json
 ```
 
 Scenario source: T2 manifest (MULTICA.md §2 API manifest) or T1 Apifox branch. Missing → interruption list.
@@ -44,7 +51,7 @@ Scenario source: T2 manifest (MULTICA.md §2 API manifest) or T1 Apifox branch. 
 - conclusion: PASS | FAIL | BLOCKED
 ```
 
-`multica-test-orchestration` merges with UI side: **one side only** verifies a given AC, missing that side → **whole ticket cannot be PASS**; errors → triage (`references/t3-failure-triage.md`).
+`multica-test-orchestration` merges with UI side: **one side only** verifies a given AC, missing that side → **whole ticket cannot be PASS**; errors → triage (`multica-test-orchestration/references/t3-failure-triage.md`).
 
 ## Platform Collaboration
 

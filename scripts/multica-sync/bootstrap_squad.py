@@ -45,7 +45,7 @@ from multica_client import MulticaClient, MulticaError, load_local_config, utf8_
 from repo_paths import agents_dir, resolve_template_file
 from sync_agents import extract_instructions
 from sync_skills import build_payload, collect_skill_dirs, index_skills_by_name
-from starter_names import DEVELOPMENT_STEMS, STARTER_NAMES, STARTER_STEMS, squad_name
+from starter_names import STARTER_STEMS, squad_name
 from agent_args import (
     arguments,
     default_args_for_provider,
@@ -55,6 +55,7 @@ from agent_args import (
     read_agent,
     runtime_index,
     runtime_provider,
+    same_workspace,
     switch_runtime_and_args,
     target_model,
     verify_or_fill,
@@ -247,7 +248,7 @@ def ensure_skills(
                 skill_id = remote[name]["id"]
                 current = client.get_skill(workspace, skill_id)
                 if (not isinstance(current, dict) or current.get('id') != skill_id
-                        or current.get('workspace_id') != workspace or current.get('name') != name
+                        or not same_workspace(current, workspace) or current.get('name') != name
                         or current.get('archived_at') or not isinstance(current.get('content'), str)):
                     raise MulticaError('Skill identity or content read-back failed; later writes stopped.')
                 current_files = skill_files(current.get('files'))
@@ -469,7 +470,7 @@ def ensure_squad(
         try:
             current = client.get_squad(workspace, squad_id)
             if (not isinstance(current, dict) or current.get('id') != squad_id
-                    or current.get('workspace_id') != workspace or current.get('name') != name
+                    or not same_workspace(current, workspace) or current.get('name') != name
                     or current.get('archived_at')):
                 raise MulticaError('Squad identity read-back failed; later writes stopped.')
             if all(current.get(key) == value for key, value in body.items()):

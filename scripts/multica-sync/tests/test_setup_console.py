@@ -1,7 +1,6 @@
 """Presentation and read-only authentication boundary regressions."""
 import contextlib
 import io
-import json
 import os
 import shlex
 from pathlib import Path
@@ -301,6 +300,44 @@ class DiagnosticTests(unittest.TestCase):
                     patch.object(wizard.getpass, 'getpass') as prompt, self.assertRaises(wizard.ChildError):
                 obj.preflight_call(None, ['workspace', 'list'], interactive)
             prompt.assert_not_called()
+
+    def test_all_setup_errors_operations_and_stages_are_localized(self):
+        import ast
+        import setup_console
+        sync_dir = ROOT / 'scripts/multica-sync'
+        files = ('setup_wizard.py', 'setup_cleanup.py', 'project_binding.py',
+                 'single_configure.py', 'project_setup.py', 'local_state.py')
+        missing_errors, missing_ops, missing_stages = [], [], []
+        for filename in files:
+            tree = ast.parse((sync_dir / filename).read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = node.func.id if isinstance(node.func, ast.Name) else (
+                    node.func.attr if isinstance(node.func, ast.Attribute) else '')
+                if name in ('SetupError', 'MissingSelection', 'LocalStateError') and node.args:
+                    arg = node.args[0]
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        if arg.value not in setup_console.ERRORS:
+                            missing_errors.append(f'{filename}:{node.lineno}: {arg.value}')
+                if name == 'run_child':
+                    for kw in node.keywords:
+                        if kw.arg == 'operation' and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            if kw.value.value not in wizard.OPERATION_NAMES:
+                                missing_ops.append(f'{filename}:{node.lineno}: {kw.value.value}')
+                if name == 'stage' and node.args:
+                    arg = node.args[0]
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        if arg.value not in wizard.STAGES:
+                            missing_stages.append(f'{filename}:{node.lineno}: {arg.value}')
+        for dynamic_op in ('bridge service stop', 'bridge service flush',
+                           'single-task bridge preview', 'single-task bridge configuration',
+                           'Starter preview', 'Starter bootstrap'):
+            if dynamic_op not in wizard.OPERATION_NAMES:
+                missing_ops.append(dynamic_op)
+        self.assertEqual(missing_errors, [])
+        self.assertEqual(missing_ops, [])
+        self.assertEqual(missing_stages, [])
 
 
 if __name__ == '__main__':

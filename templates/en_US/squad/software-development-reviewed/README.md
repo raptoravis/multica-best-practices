@@ -14,7 +14,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter software-development-reviewed` from the repository root to preview the 15-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty) and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed private mirror Issue, routes it first to `PrivateIntake` (which invokes portable `multica-create-issue` to format the template in place before assigning the fixed Squad), and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty), and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
@@ -49,7 +49,7 @@ If you only want the lightweight flow, use `software-development` (just the Lead
 | @BackendDev (backend + API contract) | @BackendReviewer | multica-review-backend | contract quality, design fit, error handling, unit tests reasonable & sufficient |
 | @Tester (cases / report) | @TestReviewer | multica-review-test | coverage depth, coverage doc reasonableness, line-by-line acceptance mapping |
 
-> Leader and DevOps get **no** dedicated Reviewer: Leader is orchestrator (gate + review would be同源); DevOps artifact is a deploy URL already covered by CI hard gate.
+> Leader and DevOps get **no** dedicated Reviewer: Leader is orchestrator (gate + review would share the same source); DevOps artifact is a deploy URL already covered by CI hard gate.
 
 ## How the two-layer gate runs
 

@@ -6,6 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if command -v cygpath >/dev/null 2>&1; then SCRIPT_DIR="$(cygpath -m "$SCRIPT_DIR")"; fi
 SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 
 # 加载 .env 并解析凭据（域账号优先）
@@ -14,31 +15,32 @@ source "$SCRIPT_DIR/credentials.sh"
 load_skill_env "$SKILL_DIR"
 resolve_credentials
 
-# 加载 config.yaml（用 python 解析，因为 bash 处理 YAML 太痛苦）
+# 加载 config.yaml（通过 sys.argv 传参，避免路径或键名注入）
 parse_config() {
   local key="$1"
-  python3 -c "
+  python3 - "$SKILL_DIR/config.yaml" "$key" <<'PY' 2>/dev/null || echo ""
 import yaml, sys
 try:
-    with open('$SKILL_DIR/config.yaml') as f:
+    with open(sys.argv[1], encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    keys = '$key'.split('.')
+    keys = sys.argv[2].split(".")
     val = config
     for k in keys:
         val = val[k]
     print(val)
 except Exception as e:
-    print(f'ERROR: {e}', file=sys.stderr)
+    print(f"ERROR: {e}", file=sys.stderr)
     sys.exit(1)
-" 2>/dev/null || echo ""
+PY
 }
 
 # 获取凭据
-CONFLUENCE_URL="${CONFLUENCE_URL:-$(parse_config confluence.url 2>/dev/null || echo 'http://your-domain.atlassian.net/wiki:8090')}"
+CONFLUENCE_URL="${CONFLUENCE_URL:-$(parse_config confluence.url 2>/dev/null || echo 'https://your-domain.atlassian.net/wiki')}"
+CONFLUENCE_URL="${CONFLUENCE_URL%/}"
 CONFLUENCE_TOKEN="${CONFLUENCE_TOKEN:-${CONFLUENCE_PAT:-}}"
 CONFLUENCE_AUTH_MODE="${CONFLUENCE_AUTH_MODE:-basic}"  # basic | form | token
-DEFAULT_SPACE="${DEFAULT_SPACE:-$(parse_config confluence.default_space 2>/dev/null || echo 'CRM')}"
-DEFAULT_PARENT="${DEFAULT_PARENT:-$(parse_config confluence.default_parent_page_id 2>/dev/null || echo '125836668')}"
+DEFAULT_SPACE="${DEFAULT_SPACE:-$(parse_config confluence.default_space 2>/dev/null || echo 'PROJ')}"
+DEFAULT_PARENT="${DEFAULT_PARENT:-$(parse_config confluence.default_parent_page_id 2>/dev/null || echo '<DEFAULT_PARENT_PAGE_ID>')}"
 
 # 检查凭据
 CURL_AUTH_ARGS=()
@@ -120,47 +122,82 @@ print_auth_hint() {
 # ── 命令实现 ──────────────────────────────
 
 create_page() {
-  local title="${1:-}"
-  local parent_id="${2:-$DEFAULT_PARENT}"
-  local content="${3:-<p>空页面</p>}"
-  local space="${4:-$DEFAULT_SPACE}"
+  local json_out=0
+  local content_file=""
+  local pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json_out=1; shift ;;
+      --content-file) content_file="$2"; shift 2 ;;
+      --) shift; pos+=("$@"); break ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+
+  local title="${pos[0]:-}"
+  local parent_id="${pos[1]:-$DEFAULT_PARENT}"
+  local content="${pos[2]:-<p>空页面</p>}"
+  local space="${pos[3]:-$DEFAULT_SPACE}"
 
   if [ -z "$title" ] || [ -z "$parent_id" ]; then
-    echo "Usage: $0 create-page <title> [parent_id] [content] [space_key]"
-    echo ""
-    echo "当前默认值:"
-    echo "  Space: $DEFAULT_SPACE"
-    echo "  父页面ID: $DEFAULT_PARENT"
+    echo "Usage: $0 create-page [--json] [--content-file <path>] <title> [parent_id] [content] [space_key]" >&2
+    echo "" >&2
+    echo "当前默认值:" >&2
+    echo "  Space: $DEFAULT_SPACE" >&2
+    echo "  父页面ID: $DEFAULT_PARENT" >&2
     exit 1
   fi
 
   check_auth
 
   local resp
-  local payload
-  payload=$(TITLE="$title" PARENT_ID="$parent_id" CONTENT="$content" SPACE="$space" python3 - <<'PY'
+  if [ -n "$content_file" ]; then
+    resp=$(python3 - "$title" "$parent_id" "$space" "$content_file" <<'PY' | curl -s -w "\n%{http_code}" "${CURL_AUTH_ARGS[@]}" \
+      -X POST "$CONFLUENCE_URL/rest/api/content/" \
+      -H "Content-Type: application/json" \
+      --data-binary @-
 import json
-import os
+import sys
+
+with open(sys.argv[4], encoding="utf-8") as f:
+    body_html = f.read()
 
 print(json.dumps({
     "type": "page",
-    "title": os.environ["TITLE"],
-    "ancestors": [{"id": os.environ["PARENT_ID"]}],
-    "space": {"key": os.environ["SPACE"]},
+    "title": sys.argv[1],
+    "ancestors": [{"id": sys.argv[2]}],
+    "space": {"key": sys.argv[3]},
     "body": {
         "storage": {
-            "value": os.environ["CONTENT"],
+            "value": body_html,
             "representation": "storage",
         }
     },
 }, ensure_ascii=False))
 PY
 )
+  else
+    resp=$(printf '%s' "$content" | python3 -c 'import json
+import sys
 
-  resp=$(curl -s -w "\n%{http_code}" "${CURL_AUTH_ARGS[@]}" \
-    -X POST "$CONFLUENCE_URL/rest/api/content/" \
-    -H "Content-Type: application/json" \
-    -d "$payload")
+print(json.dumps({
+    "type": "page",
+    "title": sys.argv[1],
+    "ancestors": [{"id": sys.argv[2]}],
+    "space": {"key": sys.argv[3]},
+    "body": {
+        "storage": {
+            "value": sys.stdin.read(),
+            "representation": "storage",
+        }
+    },
+}, ensure_ascii=False))
+' "$title" "$parent_id" "$space" | curl -s -w "\n%{http_code}" "${CURL_AUTH_ARGS[@]}" \
+      -X POST "$CONFLUENCE_URL/rest/api/content/" \
+      -H "Content-Type: application/json" \
+      --data-binary @-
+)
+  fi
 
   local http_code
   http_code=$(echo "$resp" | tail -1)
@@ -168,17 +205,34 @@ PY
   body=$(echo "$resp" | sed '$d')
 
   if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
+    if [ "$json_out" = "1" ]; then
+      printf '%s' "$body" | python3 -c 'import json
+import sys
+
+d = json.load(sys.stdin)
+base_fallback = sys.argv[1].rstrip("/")
+links = d.get("_links") or {}
+base = (links.get("base") or base_fallback).rstrip("/")
+webui = links.get("webui") or ""
+page_id = str(d.get("id") or "")
+url = (base + webui) if webui else (f"{base_fallback}/pages/viewpage.action?pageId={page_id}" if page_id else "")
+out = dict(d)
+out["url"] = url
+print(json.dumps(out, ensure_ascii=False))
+' "$CONFLUENCE_URL"
+      return 0
+    fi
     local page_id title_out
-    page_id=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])" 2>/dev/null || echo "unknown")
-    title_out=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['title'])" 2>/dev/null || echo "$title")
+    page_id=$(printf '%s' "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])" 2>/dev/null || echo "unknown")
+    title_out=$(printf '%s' "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['title'])" 2>/dev/null || echo "$title")
     echo "✅ Confluence 页面创建成功"
     echo "  标题: $title_out"
     echo "  ID: $page_id"
     echo "  链接: $CONFLUENCE_URL/pages/viewpage.action?pageId=$page_id"
   else
-    echo "❌ 创建失败 (HTTP $http_code)"
-    echo "$body"
-    print_auth_hint "$body"
+    echo "❌ 创建失败 (HTTP $http_code)" >&2
+    echo "$body" >&2
+    print_auth_hint "$body" >&2
     exit 1
   fi
 }
@@ -278,30 +332,25 @@ update_page() {
   current_title=$(echo "$page_json" | python3 -c "import sys,json; print(json.load(sys.stdin)['title'])")
 
   local new_version=$((current_version + 1))
-  local payload
-  payload=$(PAGE_ID="$page_id" TITLE="$current_title" VERSION="$new_version" CONTENT="$content" python3 - <<'PY'
-import json
-import os
+  printf '%s' "$content" | python3 -c 'import json
+import sys
 
 print(json.dumps({
-    "id": os.environ["PAGE_ID"],
+    "id": sys.argv[1],
     "type": "page",
-    "title": os.environ["TITLE"],
-    "version": {"number": int(os.environ["VERSION"])},
+    "title": sys.argv[2],
+    "version": {"number": int(sys.argv[3])},
     "body": {
         "storage": {
-            "value": os.environ["CONTENT"],
+            "value": sys.stdin.read(),
             "representation": "storage",
         }
     },
 }, ensure_ascii=False))
-PY
-)
-
-  curl -s "${CURL_AUTH_ARGS[@]}" \
+' "$page_id" "$current_title" "$new_version" | curl -s "${CURL_AUTH_ARGS[@]}" \
     -X PUT "$CONFLUENCE_URL/rest/api/content/$page_id" \
     -H "Content-Type: application/json" \
-    -d "$payload" | python3 -c "import sys,json; d=json.load(sys.stdin); print(f\"✅ 页面已更新到版本 {d['version']['number']}\")"
+    --data-binary @- | python3 -c "import sys,json; d=json.load(sys.stdin); print(f\"✅ 页面已更新到版本 {d['version']['number']}\")"
 }
 
 list_spaces() {
@@ -325,7 +374,7 @@ Confluence API Wrapper v2.2
 用法: confluence.sh <命令> [参数]
 
 命令:
-  create-page <标题> [父页面ID] [内容] [Space]    创建新页面
+  create-page [--json] [--content-file <路径>] <标题> [父页面ID] [内容] [Space]  创建新页面
   fetch-page <页面ID> [输出目录] [JIRA_KEY]       拉取页面为 Markdown
   get-page <页面ID>                                获取页面内容
   update-page <页面ID> <内容>                      更新页面
@@ -335,10 +384,11 @@ Confluence API Wrapper v2.2
   help                                              显示此帮助
 
 示例:
-  confluence.sh create-page "产品需求-XXX" 125836668 "<h1>需求</h1>" CRM
-  confluence.sh get-page 131429035
+  confluence.sh create-page "产品需求-XXX" <PARENT_PAGE_ID> "<h1>需求</h1>" PROJ
+  confluence.sh create-page --json "产品需求-XXX" <PARENT_PAGE_ID> "<h1>需求</h1>" PROJ
+  confluence.sh get-page <PAGE_ID>
   confluence.sh find-page "概览看板"
-  confluence.sh list-pages CRM
+  confluence.sh list-pages PROJ
 
 配置:
   凭据通过 .env 或环境变量设置（域账号优先）:
@@ -355,7 +405,7 @@ HELP
 # ── 主入口 ────────────────────────────────
 
 case "${1:-help}" in
-  create-page)    create_page "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
+  create-page)    shift; create_page "$@" ;;
   fetch-page)     fetch_page "${2:-}" "${3:-}" "${4:-}" ;;
   get-page)       get_page "${2:-}" ;;
   update-page)    update_page "${2:-}" "${3:-}" ;;

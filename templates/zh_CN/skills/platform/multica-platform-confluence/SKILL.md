@@ -57,14 +57,16 @@ multica-platform-confluence/
         ├── prd-template.md
         ├── design-template.md
         ├── backend-api-template.md
-        └── frontend-impl-template.md
+        ├── frontend-impl-template.md
+        ├── test-t1-template.md
+        └── test-t2-template.md
 ```
 
 ## Read
 
 ```bash
 pip install -r scripts/requirements.txt
-python scripts/fetch_page.py <page_id> [output_dir] [jira_key]
+python scripts/fetch_page.py <page_id> --output-dir <output_dir> --jira-key <ISSUE-KEY>
 
 # 按 URL 拉取（含图片、子页面）— Tester fetch_all 使用
 python scripts/fetch_page_by_url.py --url "<confluence-url>" \

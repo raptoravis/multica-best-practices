@@ -4,9 +4,12 @@ description: Figma integration—read Figma file metadata / design summaries for
 version: 1.0.0
 metadata:
   scripts:
-    - scripts/fetch_file.py
+  - scripts/fetch_file.py
   externals:
-    - figma-api
+  - figma-api
+  credentials:
+    required:
+    - FIGMA_TOKEN
 ---
 
 # Figma Platform

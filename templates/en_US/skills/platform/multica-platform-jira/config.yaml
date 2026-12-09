@@ -1,0 +1,91 @@
+# multica-platform-jira — JIRA 平台配置（无凭据）
+version: "1.0"
+
+jira:
+  url: "https://your-domain.atlassian.net"  # 或自部署: http://jira.example.com:8080
+  issue_type_id: "10001"   # Story
+
+workflow_fields:
+  sprint:                 { customId: "10004", type: "number", label: "Sprint",       required: false }
+  design_hours:           { customId: "15700", type: "number", label: "设计时间",       required: false }
+  test_owner:             { customId: "14301", type: "user",   label: "测试Owner",     required: false }
+  estimated_test_date:    { customId: "14303", type: "date",   label: "预计提测时间",   required: false }
+  estimated_release_date: { customId: "12500", type: "date",   label: "预计发布日期",   required: false }
+
+projects:
+  PROJ:
+    id: "<JIRA_PROJECT_ID>"
+    name: "<PROJECT_NAME>"
+    default_epic: "PROJ-100"
+    epics:
+      - { key: "PROJ-100", name: "示例项目 Epic" }
+    fields:
+      need_user:     { customId: "11700", type: "user",   label: "需求人",             required: true }
+      background:    { customId: "12200", type: "string", label: "需求背景",            required: true }
+      center_source: { customId: "14700", type: "array",  label: "需求来源（组织）",    required: true }
+      region_source: { customId: "16100", type: "object", label: "需求来源（区域）",    required: true }
+      req_type:      { customId: "14305", type: "array",  label: "需求类型",            required: true }
+      compliance:    { customId: "14602", type: "object", label: "是否涉及合规",        required: true }
+      epic_link:     { customId: "10000", type: "string", label: "Epic Link",          required: true }
+    field_options:
+      center_source:
+        - { label: "研发中心", id: "<OPTION_ID_1>" }
+        - { label: "产品中心", id: "<OPTION_ID_2>" }
+        - { label: "业务中心", id: "<OPTION_ID_3>" }
+      region_source:
+        - { label: "默认区域", id: "<REGION_ID_1>" }
+        - { label: "全球",     id: "<REGION_ID_2>" }
+      req_type:
+        - { label: "业务需求", id: "<REQ_TYPE_1>" }
+        - { label: "产品需求", id: "<REQ_TYPE_2>" }
+        - { label: "技术需求", id: "<REQ_TYPE_3>" }
+        - { label: "配置需求", id: "<REQ_TYPE_4>" }
+      compliance:
+        - { label: "涉及",   id: "<COMPLIANCE_YES>" }
+        - { label: "不涉及", id: "<COMPLIANCE_NO>" }
+  APP:
+    id: "<APP_PROJECT_ID>"
+    name: "<APP_PROJECT_NAME>"
+    default_epic: "APP-100"
+    epics:
+      - { key: "APP-100", name: "示例子项目 Epic" }
+    fields:
+      need_user:     { customId: "11700", type: "user",   label: "需求人",             required: true }
+      background:    { customId: "12200", type: "string", label: "需求背景",            required: true }
+      center_source: { customId: "14700", type: "array",  label: "需求来源（组织）",    required: true }
+      region_source: { customId: "16100", type: "object", label: "需求来源（区域）",    required: true }
+      req_type:      { customId: "14305", type: "array",  label: "需求类型",            required: true }
+      compliance:    { customId: "14602", type: "object", label: "是否涉及合规",        required: true }
+      epic_link:     { customId: "10000", type: "string", label: "Epic Link",          required: true }
+    field_options:
+      center_source:
+        - { label: "研发中心", id: "<OPTION_ID_1>" }
+        - { label: "产品中心", id: "<OPTION_ID_2>" }
+      region_source:
+        - { label: "默认区域", id: "<REGION_ID_1>" }
+        - { label: "全球",     id: "<REGION_ID_2>" }
+      req_type:
+        - { label: "产品需求", id: "<REQ_TYPE_2>" }
+        - { label: "技术需求", id: "<REQ_TYPE_3>" }
+        - { label: "配置需求", id: "<REQ_TYPE_4>" }
+      compliance:
+        - { label: "涉及",   id: "<COMPLIANCE_YES>" }
+        - { label: "不涉及", id: "<COMPLIANCE_NO>" }
+
+defaults:
+  project: "PROJ"
+  center_source: "研发中心"
+  region_source: "默认区域"
+  req_type: "业务需求"
+  compliance: "不涉及"
+  need_user: "<requester-username>"
+  background: "无"
+
+dingtalk:
+  enabled: false
+  project_webhook_map:
+    PROJ: "DINGTALK_PROJ_WEBHOOK"
+    APP: "DINGTALK_APP_WEBHOOK"
+
+description_append:
+  design_heading: "h3. 设计文档 (Design Document)"

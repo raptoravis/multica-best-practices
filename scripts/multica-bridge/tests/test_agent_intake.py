@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_LEADER, FIX_SQUAD, PRIVATE_INTAKE, PRIVATE_SKILL, PRODUCER, RUNTIME
+from test_single_task import SingleCLI, SINGLE_CONFIG, DEV_LEADER, FIX_SQUAD, PRIVATE_INTAKE, PRIVATE_SKILL, PRODUCER, RUNTIME
 from test_bridge import bridge, TEAM, PRIVATE, MEMBER, SOURCE, AGENT, SQUAD
 from agent_args import model_settings
 import intake_agent
@@ -165,7 +165,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.assertEqual(value['intake_agent_id'], INTAKE)
         self.assertEqual(value['intake_runtime_id'], SHARED_RUNTIME)
         self.assertEqual(value['private_intake_agent_id'], PRIVATE_INTAKE)
-        self.assertEqual(self.cli.shared_agents[0]['name'], 'raptoravis[pc-work]接单')
+        self.assertEqual(self.cli.shared_agents[0]['name'], 'alice[pc-work]接单')
         self.assertEqual(model_settings(self.cli.shared_agents[0]), ('gpt-6-luna', 'low'))
         private = next(agent for agent in self.cli.agents if agent['id'] == PRIVATE_INTAKE)
         self.assertEqual(model_settings(private), ('gpt-6.2-sol', 'medium'))
@@ -182,7 +182,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         self.run_setup()
         before = self.path.read_bytes()
         actor = self.cli.shared_agents[0]
-        actor['name'] = 'raptoravis接单Agent'
+        actor['name'] = 'alice接单Agent'
         writes = list(self.writes())
         self.args.setup_mode = 'dry-run'
         self.run_setup()
@@ -193,7 +193,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
                 self.run_setup()
         self.assertEqual(self.writes(), writes)
         self.run_setup()
-        self.assertEqual(actor['name'], 'raptoravis[pc-work]接单')
+        self.assertEqual(actor['name'], 'alice[pc-work]接单')
         self.assertEqual(actor['id'], INTAKE)
         self.assertEqual(len(self.cli.shared_agents), 1)
         self.assertEqual(self.path.read_bytes(), before)
@@ -208,9 +208,9 @@ class AgentIntakeSetupTests(unittest.TestCase):
         with patch.object(intake_agent.socket, 'gethostname', return_value='pc-other'):
             with self.assertRaisesRegex(bridge.BridgeError, 'saved identity'):
                 self.run_setup()
-        self.cli.shared_agents[0]['name'] = 'raptoravis接单Agent'
+        self.cli.shared_agents[0]['name'] = 'alice接单Agent'
         self.cli.shared_agents.append(dict(self.cli.shared_agents[0],
-            id=str(bridge.uuid.UUID(int=99)), name='raptoravis[pc-work]接单'))
+            id=str(bridge.uuid.UUID(int=99)), name='alice[pc-work]接单'))
         with self.assertRaisesRegex(bridge.BridgeError, 'saved identity'):
             self.run_setup()
         self.assertEqual(self.path.read_bytes(), before)
@@ -218,10 +218,10 @@ class AgentIntakeSetupTests(unittest.TestCase):
 
     def test_fresh_setup_keeps_other_machine_intake_separate(self):
         self.cli.shared_agents.append(dict(id=str(bridge.uuid.UUID(int=99)),
-            name='raptoravis[pc-other]接单', workspace_id=TEAM))
+            name='alice[pc-other]接单', workspace_id=TEAM))
         self.run_setup()
         self.assertEqual([x['name'] for x in self.cli.shared_agents],
-                         ['raptoravis[pc-other]接单', 'raptoravis[pc-work]接单'])
+                         ['alice[pc-other]接单', 'alice[pc-work]接单'])
 
     def test_name_uses_profile_fallback_and_validates_hostname_and_length(self):
         self.assertEqual(intake_agent.name_for(dict(id=MEMBER, name=' Display '), MEMBER, bridge),
@@ -357,7 +357,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def test_fresh_setup_updates_active_owned_intake_agent_in_place(self):
         existing_id = str(bridge.uuid.UUID(int=99))
         self.cli.shared_agents.append(dict(
-            id=existing_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
+            id=existing_id, workspace_id=TEAM, name='alice[pc-work]接单',
             owner_id=MEMBER, runtime_id=RUNTIME,
             instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
             permission_mode='public_to',
@@ -374,7 +374,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
         updated = self.cli.shared_agents[0]
         self.assertEqual(updated['id'], existing_id)
         self.assertFalse(updated.get('archived_at'))
-        self.assertEqual(updated['name'], 'raptoravis[pc-work]接单')
+        self.assertEqual(updated['name'], 'alice[pc-work]接单')
         self.assertEqual(updated['runtime_id'], SHARED_RUNTIME)
         self.assertEqual(bridge.config_load(self.path)['intake_agent_id'], existing_id)
         self.assertFalse(any(x[1][:2] == ['agent', 'archive'] for x in self.writes()))
@@ -478,7 +478,7 @@ class AgentIntakeSetupTests(unittest.TestCase):
     def test_fresh_setup_renames_already_archived_same_name_intake_agent(self):
         stale_id = str(bridge.uuid.UUID(int=98))
         self.cli.shared_agents.append(dict(
-            id=stale_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
+            id=stale_id, workspace_id=TEAM, name='alice[pc-work]接单',
             owner_id=MEMBER, runtime_id=RUNTIME, archived_at='2026-12-05T00:00:00Z',
             instructions='old\n' + intake_agent.MARKER + '\n\nMULTICA_BRIDGE_INTAKE_BINDING:old-digest',
             permission_mode='public_to',
@@ -488,15 +488,15 @@ class AgentIntakeSetupTests(unittest.TestCase):
         stale = next(x for x in self.cli.shared_agents if x['id'] == stale_id)
         created = next(x for x in self.cli.shared_agents if x['id'] == INTAKE)
         self.assertTrue(stale.get('archived_at'))
-        self.assertNotEqual(stale['name'], 'raptoravis[pc-work]接单')
-        self.assertEqual(created['name'], 'raptoravis[pc-work]接单')
+        self.assertNotEqual(stale['name'], 'alice[pc-work]接单')
+        self.assertEqual(created['name'], 'alice[pc-work]接单')
 
     def test_fresh_setup_still_rejects_unowned_or_unmanaged_same_name_agent(self):
         stale_id = str(bridge.uuid.UUID(int=97))
         for bad in (dict(owner_id=AGENT, instructions=intake_agent.MARKER),
                     dict(owner_id=MEMBER, instructions='custom unmanaged agent')):
             self.cli.shared_agents = [dict(
-                id=stale_id, workspace_id=TEAM, name='raptoravis[pc-work]接单',
+                id=stale_id, workspace_id=TEAM, name='alice[pc-work]接单',
                 runtime_id=RUNTIME, permission_mode='public_to',
                 invocation_targets=[dict(target_type='workspace', target_id=TEAM)], custom_args=[], **bad,
             )]
@@ -505,6 +505,51 @@ class AgentIntakeSetupTests(unittest.TestCase):
                 self.run_setup()
             self.assertEqual(self.writes(), writes)
             self.assertFalse(self.path.exists())
+
+    def test_binding_digest_pins_private_intake_agent_id_and_upgrades_legacy_binding(self):
+        self.run_setup()
+        saved = bridge.config_load(self.path)
+        alt_config = dict(saved, private_intake_agent_id=str(bridge.uuid.UUID(int=777)))
+        self.assertNotEqual(intake_agent.instructions('zh_CN', saved, bridge),
+                            intake_agent.instructions('zh_CN', alt_config, bridge))
+        # Existing live Agent carrying legacy digest passes runtime validate and upgrades in-place once stopped.
+        actor = self.cli.shared_agents[0]
+        legacy_instr = intake_agent.legacy_instructions('zh_CN', saved, bridge)
+        self.assertNotEqual(actor['instructions'], legacy_instr)
+        actor['instructions'] = legacy_instr
+        bridge.Bridge(saved, bridge.runtime_path(self.path), self.cli).validate()
+        with bridge.Lock(bridge.runtime_path(self.path) / 'process.lock'):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Stop the bridge'):
+                self.run_setup()
+        self.run_setup()
+        self.assertEqual(actor['instructions'], intake_agent.instructions('zh_CN', saved, bridge))
+        # A foreign private_intake_agent_id binding is still rejected.
+        actor['instructions'] = intake_agent.instructions('zh_CN', alt_config, bridge)
+        with self.assertRaisesRegex(bridge.BridgeError, 'another binding'):
+            self.run_setup()
+
+    def test_configure_acquires_start_lock(self):
+        runtime_dir = bridge.runtime_path(self.path)
+        with bridge.Lock(runtime_dir / 'start.lock'):
+            with self.assertRaisesRegex(bridge.BridgeError, 'holds this config lock'):
+                self.run_setup()
+        self.assertFalse(self.path.exists())
+
+    def test_provision_rejects_malformed_agent_list_and_create_shapes(self):
+        self.run_setup()
+        saved = bridge.config_load(self.path)
+        plan = dict(name='alice[pc-work]接单', runtime_id=SHARED_RUNTIME, provider='codex',
+                    existing=None, language='zh_CN', current_agent_id=None, legacy_name='alice接单Agent')
+        original = self.cli.call
+        with patch.object(self.cli, 'call',
+                          side_effect=lambda ws, args, body=None, raw=False: 'bad' if args[:2] == ['agent', 'list'] else original(ws, args, body, raw)):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Malformed shared Agent inventory'):
+                intake_agent.provision(self.cli, copy.deepcopy(saved), plan, bridge)
+        self.cli.shared_agents = []
+        with patch.object(self.cli, 'call',
+                          side_effect=lambda ws, args, body=None, raw=False: ['not-a-dict'] if args[:2] == ['agent', 'create'] else original(ws, args, body, raw)):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Invalid shared intake Agent creation response'):
+                intake_agent.provision(self.cli, copy.deepcopy(saved), plan, bridge)
 
 
 class AssignmentBridgeTests(unittest.TestCase):
@@ -515,7 +560,7 @@ class AssignmentBridgeTests(unittest.TestCase):
         self.config = dict(copy.deepcopy(SINGLE_CONFIG), intake_agent_id=INTAKE, intake_runtime_id=SHARED_RUNTIME)
         self.cli = IntakeCLI()
         self.intake = dict(
-            id=INTAKE, name='raptoravis[pc-work]接单', workspace_id=TEAM, runtime_id=SHARED_RUNTIME,
+            id=INTAKE, name='alice[pc-work]接单', workspace_id=TEAM, runtime_id=SHARED_RUNTIME,
             owner_id=MEMBER, permission_mode='public_to', custom_args=[],
             invocation_targets=[dict(target_type='workspace', target_id=TEAM)],
             instructions=intake_agent.instructions('zh_CN', self.config, bridge),

@@ -4,22 +4,26 @@ on:
   pull_request:
     paths:
       - '**/*.md'
+      - 'multica-setup.py'
       - 'scripts/check_docs.py'
       - 'scripts/tests/test_check_docs.py'
       - 'scripts/tests/test_skill_packages.py'
       - 'templates/**'
-      - 'scripts/multica-sync/starter_names.py'
+      - 'scripts/multica-sync/*.py'
       - 'scripts/multica-sync/*.example.json'
+      - 'scripts/multica-bridge/*.py'
       - '.github/workflows/docs-consistency.yml'
   push:
     paths:
       - '**/*.md'
+      - 'multica-setup.py'
       - 'scripts/check_docs.py'
       - 'scripts/tests/test_check_docs.py'
       - 'scripts/tests/test_skill_packages.py'
       - 'templates/**'
-      - 'scripts/multica-sync/starter_names.py'
+      - 'scripts/multica-sync/*.py'
       - 'scripts/multica-sync/*.example.json'
+      - 'scripts/multica-bridge/*.py'
       - '.github/workflows/docs-consistency.yml'
   workflow_dispatch:
 

@@ -25,7 +25,7 @@ python3 - <<'PY'
 import pathlib, yaml, sys
 root = pathlib.Path(".")
 text = (root / "SKILL.md").read_text(encoding="utf-8")
-if not text.startswith("---\n"):
+if not text.lstrip("\ufeff").startswith("---"):
     sys.exit("SKILL.md missing YAML frontmatter")
 meta = yaml.safe_load(text.split("---", 2)[1])
 if meta.get("name") != "multica-pm-artifact-publish":

@@ -1,6 +1,6 @@
 # Apifox 用例补充 - 参考手册
 
-**固定基地址**：`https://apifox.example.com`
+**基地址**：由 `APIFOX_API_BASE_URL` / 平台配置指定；`https://apifox.example.com` 仅为占位，不是已验证实例。
 
 ---
 
@@ -285,7 +285,7 @@ apifox test-scenario import-steps <SCENARIO_ID> --project $APIFOX_PROJECT_ID --b
 5. 场景内已绑定同一 test-case / 等价步骤 → skip  
 6. 误建的同接口多余场景应删除并收拢步骤到唯一场景（用户要求保留除外）  
 
-### 断言反踩坑（WS-40）
+### 断言反踩坑
 
 | 错误做法 | 正确做法 |
 |----------|----------|

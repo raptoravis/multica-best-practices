@@ -123,12 +123,7 @@ class MarkdownToConfluenceConverter:
                     code_lines.append(lines[i])
                     i += 1
                 i += 1  # skip closing fence
-                code = "\n".join(code_lines)
-                escaped_code = (
-                    code.replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                )
+                code = "\n".join(code_lines).replace("]]>", "]]]]><![CDATA[>")
                 out.append(
                     f'<ac:structured-macro ac:name="code">'
                     f'<ac:parameter ac:name="language">{lang}</ac:parameter>'

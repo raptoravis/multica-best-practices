@@ -7,7 +7,7 @@
 
 ## Flow
 
-For complete initial setup, use the [unified entry point](../../../../QUICK-START.en.md#recommended-unified-setup): `python multica-setup.py --mode run --language en_US`. It installs development/fix Squads and product context by default. For shared workspace sync, follow the terminal's next steps and add `--bridge` to configure the interface. To sync only this fix Squad, keep using the standalone command below.
+For complete initial setup, use the [unified entry point](../../../../QUICK-START.en.md#recommended-unified-setup): `python multica-setup.py --mode run --output-lang en --language en_US`. It installs development/fix Squads and product context by default. For shared workspace sync, follow the terminal's next steps and add `--bridge` to configure the interface. To sync only this fix Squad, keep using the standalone command below.
 
 For Agent-assisted initial setup, invoke the experimental `multica-setup` host skill in the template repository; it stays outside this Squad's bindings and unified setup still installs both Squads by default. See [getting started](../../../../GET-STARTED.en.md).
 
@@ -15,7 +15,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter bug-fix` from the repository root to preview the 5-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed execution Issue, directly assigns the fixed Squad and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty) and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Optional shared-to-private bridging creates one source-prefixed private mirror Issue, routes it first to `PrivateIntake` (which invokes portable `multica-create-issue` to format the template in place before assigning the fixed Squad), and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty), and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 
@@ -38,7 +38,7 @@ Escalate security / permissions, money, data migration / loss, breaking compatib
 | Fix | Frontend / BackendDev | Minimal-scope fix + regression test | — |
 | Verify | Leader | Check independent evidence or rerun gaps (PASS / FAIL / BLOCKED) | Leader (multica-verification skill) |
 | Review | Reviewer | Business-risk judgment (when necessary) | Reviewer |
-| Accept | Human | Ship / Done decision | Human |
+| Accept | Auto-pass / Human on escalation | Auto-pass when objectively verified with no high risk; human ship / Done decision for high risk or uncertainty | Auto-pass / Human on escalation |
 
 ## Differences from software-development
 
@@ -48,7 +48,7 @@ Escalate security / permissions, money, data migration / loss, breaking compatib
 | Implementation | Frontend / BackendDev (per scope) | Frontend / BackendDev (per impact area) |
 | Gatekeeping | Leader independent verification (one default convergence) | Leader independent verification (one default convergence) |
 | Testing | Implementer self-tests; Tester for gaps | Targeted regression; Tester for gaps |
-| Acceptance | Human | Human |
+| Acceptance | G4 (auto-pass; Human on high risk / uncertainty) | G4 (auto-pass; Human on high risk / uncertainty) |
 
 ## Why there's no Architect
 

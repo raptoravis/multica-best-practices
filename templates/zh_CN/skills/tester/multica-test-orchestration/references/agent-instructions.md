@@ -35,5 +35,5 @@ Skill 交叉引用：[`skill-inventory.md`](skill-inventory.md)。
 | `multica-test-t3-ui-automation` | functional-ui-auto-squad |
 | `multica-test-t3-api-automation` | software-development |
 | `multica-review-test` | test-case-review-squad |
-| `团队知识库（可选）` | 团队知识库问答（可选平台 skill） |
+| `multica-platform-knowledge-base` | 团队知识库问答（可选平台 skill） |
 | `multica-platform-apifox` | apifox-test-case-supplement-squad |

@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $project = $env:APIFOX_PROJECT_ID
-$baseUrl = "https://apifox.example.com"
+$baseUrl = if ($env:APIFOX_API_BASE_URL) { $env:APIFOX_API_BASE_URL } else { "https://apifox.example.com" }
 
 if (-not $project) { throw "APIFOX_PROJECT_ID is required" }
 if (-not $env:APIFOX_ACCESS_TOKEN) { throw "APIFOX_ACCESS_TOKEN must be provided via environment variable" }

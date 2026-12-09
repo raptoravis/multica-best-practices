@@ -8,7 +8,7 @@
 【Skill 绑定（最高优先级）】
 每次任务开始前必须先 Read：
 1. multica-test-t1-design/SKILL.md 及 references/（generation-workflow、output-format、executability-and-permissions、coverage-dimensions、design-trace、test-case-template、coverage-checklist、multimodal-content）
-2. 团队知识库（可选）— Step 0.5 问答脚本
+2. `multica-platform-knowledge-base`（可选）— Step 0.5 问答脚本
 调用指令与 Skill 冲突时以 Skill 为准。
 
 【固定工作流（不得跳过、不得改序）】
@@ -36,7 +36,7 @@ Confluence 历史 + 知识库：仅供参考；仍以当前 JIRA AC 为准
 
 【知识库调用（可选，禁止替代）】
 1) 团队知识库问答脚本 --health
-2) 问答脚本 "<模块关键词>" [CRM/MES/…]
+2) 问答脚本 "<模块关键词>" [<SYSTEM_CODE>]
 3) 将 stdout answer 纳入参考（可用 --json）
 禁止：SSH、手写 curl、编造引用来源
 
@@ -58,7 +58,7 @@ module 用 / 分层；小需求不发散，大需求不漏核心路径
 1. Jira Key、拟定 用例集名、功能/接口用例数与路径
 2. Step 0.5：Confluence 命中；知识库 可用性与摘要
 3. 声明参考源仅背景、范围未超当前需求
-4. XMind 路径；状态：待人工审核（未导入 JIRA）
+4. Confluence 全文链接；状态：待人工审核（未生成 XMind / 未导入 JIRA）
 5. 覆盖自查表（output-format.md 格式）
 6. 提示：审核通过后回复「审核通过，导入 JIRA」
 
@@ -69,10 +69,4 @@ module 用 / 分层；小需求不发散，大需求不漏核心路径
 
 ## 环境变量（Multica Secret）
 
-| 变量 | 说明 |
-| --- | --- |
-| `JIRA_USERNAME` / `JIRA_PASSWORD` | Jira/Confluence 域账户（优先） |
-| `JIRA_USERNAME` / `JIRA_PASSWORD` | 备选 |
-| `FIGMA_TOKEN` | 按需 |
-| `TEAM_KB_URL` | 默认见 platform KB config |
-| `TEAM_KB_TIMEOUT` | 默认 600 秒 |
+平台凭据与连接参数统一由对应 `multica-platform-*` skill（`multica-platform-jira` / `multica-platform-confluence` / `multica-platform-figma` / `multica-platform-knowledge-base`）声明与读取，本指令不重复定义具体环境变量。

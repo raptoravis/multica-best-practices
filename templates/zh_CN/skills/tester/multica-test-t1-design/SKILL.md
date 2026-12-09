@@ -51,9 +51,9 @@ CONTROL_PLANE_READONLY
 | `multica-platform-confluence` | 采集 `fetch_page`；**发布** `t1-cases.md`（见 § Confluence 落地） |
 | `multica-platform-figma` | `fetch_all` → `fetch_file.py` |
 | `multica-platform-apifox` | T1 并行写接口场景 |
-| 团队知识库（可选） | Step 0.5 术语/入口（用法二分；本仓库未随附，按所用平台接入） |
+| `multica-platform-knowledge-base` | Step 0.5 术语/入口（可选，用法二分） |
 
-凭据：`JIRA_USERNAME / JIRA_PASSWORD` 优先 → 见 platform skill + [`data-sources.md`](references/data-sources.md)。
+凭据与连接参数只查对应 `multica-platform-*` skill（采集编排说明见 [`data-sources.md`](references/data-sources.md)）。
 
 ## references/ 索引
 
@@ -80,7 +80,7 @@ Issue 仓库矩阵 → 每个 repo Read 根目录 **MULTICA.md §2**（分仓各
 
 ### Step 0.5 — 知识库（Step 0.5）
 
-团队知识库问答脚本（可选接入）→ `--health` + 问答。**用法二分**：操作桶进步骤，规则桶不当 AC。见 `generation-workflow.md`。
+`multica-platform-knowledge-base`（可选）→ `kb_ask.py --health` + 问答。**用法二分**：操作桶进步骤，规则桶不当 AC。见 `generation-workflow.md`。
 
 ### Step 1 — 设计追溯
 

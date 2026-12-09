@@ -23,6 +23,7 @@ resolve_skill_dir() {
     for candidate in "$root/$skill_name" "$root"/*/"$skill_name"; do
       [ -f "$candidate/SKILL.md" ] || continue
       found="$(cd "$candidate" && pwd -P)"
+      if command -v cygpath >/dev/null 2>&1; then found="$(cygpath -m "$found")"; fi
       case " ${matches[*]:-} " in *" $found "*) continue ;; esac
       matches+=("$found")
     done

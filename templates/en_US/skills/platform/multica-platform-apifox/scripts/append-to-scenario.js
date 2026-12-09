@@ -13,6 +13,7 @@
  *   APIFOX_SCENARIO_FOLDER_ID + 场景名                → 同目录下找同名，没有则新建
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {
   apifoxJson,
@@ -233,7 +234,7 @@ const imported = call(
 
 const outPath =
   process.env.APIFOX_SCENARIO_OUT ||
-  path.join(process.env.TEMP || '.', `apifox-scenario-append-${scenarioId}.json`);
+  path.join(os.tmpdir(), `apifox-scenario-append-${scenarioId}.json`);
 writeJson(outPath, {
   ok: true,
   branch,

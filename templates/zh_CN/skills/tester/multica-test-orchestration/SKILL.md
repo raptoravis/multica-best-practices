@@ -9,7 +9,7 @@ metadata:
     - multica-test-t3-ui-automation
     - multica-test-t3-api-automation
     - multica-platform-jira
-    - 团队知识库（可选）
+    - multica-platform-knowledge-base
     - multica-platform-apifox
 ---
 
@@ -40,14 +40,14 @@ CONTROL_PLANE_READONLY
 1. 从当前 Issue / 稳定引用读取 AC、diff / 版本、产品 MULTICA.md 与已有测试证据；只补具体缺口，不强制创造 PRD、T1/T2 文档或外部用例平台。
 2. 按 MULTICA.md 运行相关真实回归与必需检查；回传命令、版本 / 环境、关键输出、完整日志引用、逐项 AC 和限制。短报告放当前 Issue；作者自测不作为独立证据。Leader 核验非产出者实际执行记录与覆盖，可信已覆盖部分不重复跑。
 3. 正式设计用例、覆盖评估或部署型自动化被明确要求时，才进入下文对应 T1 / T2 / T3 子 skill。只进入必需分支，不自动补齐所有阶段或外部发布 / 导入。已明确要求的正式产物仍遵循其落地、评审与授权规则。
-4. 无部署范围执行真实本地回归，不宣称部署型 T3 PASS；部署型 T3 仍硬依赖同版本 G2.5 环境证据，不以 mock 替代。保留独立验证、人类 G0/G4；缺必需输入 / 能力 / 环境为 BLOCKED。
+4. 无部署范围执行真实本地回归，不宣称部署型 T3 PASS；部署型 T3 仍硬依赖同版本 G2.5 环境证据，不以 mock 替代。保留独立验证及高风险或不确定时的 G0/G4 人类升级确认（常规任务客观达标且无高风险时自动放行）；缺必需输入 / 能力 / 环境为 BLOCKED。
 
 ## Platform 协作
 
 | Platform skill | 本 skill 用途 |
 | --- | --- |
 | `multica-platform-jira` | T2/T3 前读 Issue 全评论（`get-issue` / 等价） |
-| `团队知识库（可选）` | T1 Step 0（经 `multica-test-t1-design`） |
+| `multica-platform-knowledge-base` | T1 Step 0（经 `multica-test-t1-design`） |
 | `multica-platform-apifox` | T1 并行场景 + T3 跑批（经 t1-design / t3-api-automation） |
 
 T1 采集（JIRA / Confluence / Figma）经 `multica-test-t1-design` → platform-jira / confluence / figma。凭据与 CLI **只查 platform skill**。

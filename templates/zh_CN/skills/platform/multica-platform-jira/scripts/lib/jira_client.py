@@ -27,19 +27,17 @@ def load_config() -> dict:
 def resolve_credentials() -> tuple[str, str]:
     user = (
         os.environ.get("JIRA_USERNAME")
-        or os.environ.get("JIRA_USERNAME")
         or os.environ.get("JIRA_USER")
         or ""
     )
     password = (
         os.environ.get("JIRA_PASSWORD")
-        or os.environ.get("JIRA_PASSWORD")
         or os.environ.get("JIRA_PASS")
         or ""
     )
     if not user or not password:
         print(
-            "ERROR: missing credentials. Set JIRA_USERNAME/PASSWORD or JIRA_USER/JIRA_PASS",
+            "ERROR: missing credentials. Set JIRA_USERNAME/JIRA_PASSWORD or JIRA_USER/JIRA_PASS",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -81,7 +79,7 @@ def _request(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")
         print(f"ERROR: JIRA {method} {path} failed ({exc.code}): {detail}", file=sys.stderr)
-        sys.exit(exc.code if exc.code < 500 else 1)
+        sys.exit(1)
 
 
 def get_issue_description(issue_key: str, cfg: dict | None = None) -> str:

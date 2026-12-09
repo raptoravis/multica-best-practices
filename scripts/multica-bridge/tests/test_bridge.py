@@ -1,15 +1,13 @@
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -132,6 +130,54 @@ class UtilityTests(unittest.TestCase):
         self.assertEqual(bridge.select_record(members, MEMBER, "user_id")["user_id"], MEMBER)
         with self.assertRaises(bridge.BridgeError):
             bridge.select_record(members, "Dup", "user_id")
+
+    def test_lock_exit_closes_stream_and_clears_attribute_even_on_unlock_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock = bridge.Lock(Path(folder) / "process.lock")
+            lock.__enter__()
+            stream = lock.stream
+            self.assertIsNotNone(stream)
+            if os.name == "nt":
+                import msvcrt
+                patcher = patch.object(msvcrt, "locking", side_effect=OSError("unlock failed"))
+            else:
+                import fcntl
+                patcher = patch.object(fcntl, "flock", side_effect=OSError("unlock failed"))
+            with patcher, self.assertRaises(OSError):
+                lock.__exit__(None, None, None)
+            self.assertIsNone(lock.stream)
+            self.assertTrue(stream.closed)
+
+    def test_cli_path_skips_windows_fallback_when_localappdata_unset(self):
+        with patch.object(bridge.os, "name", "nt"), \
+             patch.dict(os.environ, {}, clear=True), \
+             patch.object(bridge.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(bridge.BridgeError, "Native Multica CLI not found"):
+                bridge.cli_path()
+
+    def test_flush_and_stop_do_not_create_missing_runtime_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config_path = Path(folder) / "bridge.local.json"
+            runtime = bridge.runtime_path(config_path)
+            self.assertFalse(runtime.exists())
+            with self.assertRaisesRegex(bridge.BridgeError, "not running"):
+                bridge.flush(runtime)
+            self.assertFalse(runtime.exists())
+            config_path.write_text(json.dumps(dict(
+                team_workspace_id=TEAM, private_workspace_id=PRIVATE, member_id=MEMBER,
+                private_intake_agent_id=AGENT, runtime_id=str(bridge.uuid.UUID(int=31)),
+                routes={
+                    "development": {"squad_id": SQUAD, "leader_id": AGENT},
+                    "bug_fix": {"squad_id": str(bridge.uuid.UUID(int=9)), "leader_id": AGENT},
+                },
+                label="hand-off",
+            )), encoding="utf-8")
+            out = io.StringIO()
+            with patch("sys.stdout", out):
+                rc = bridge.main(["stop", "--config", str(config_path)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue().strip(), "stopped")
+            self.assertFalse(runtime.exists())
 
 
 class CLITests(unittest.TestCase):

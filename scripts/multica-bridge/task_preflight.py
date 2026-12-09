@@ -134,13 +134,24 @@ def collect(config, source, cli):
         # Keep the native profile's daemon observation separate from Desktop/remote runtimes.
         try:
             daemon = cli.call(None,['daemon','status'])
-            report['daemon_status'] = str(daemon.get('status','unknown')).upper()
+            report['daemon_status'] = str(daemon.get('status','unknown')).upper() if isinstance(daemon, dict) else 'UNOBSERVED'
         except Exception:
             report['daemon_status'] = 'UNOBSERVED'
         report['local_ownership'] = 'UNOBSERVED'
-        catalog_path = Path(__file__).resolve().parent.parent/'multica-sync/squad-bootstrap.example.json'
-        specs = json.loads(catalog_path.read_text(encoding='utf-8-sig'))['agents']
-        by_name = {x.get('name') or x['stem']:x for x in specs}
+        import local_state
+        repo_root = Path(__file__).resolve().parents[2]
+        sync_dir = Path(__file__).resolve().parent.parent / 'multica-sync'
+        example_specs = json.loads((sync_dir / 'squad-bootstrap.example.json').read_text(encoding='utf-8-sig'))['agents']
+        by_name = {x.get('name') or x['stem']: x for x in example_specs if isinstance(x, dict) and x.get('stem')}
+        local_catalog = local_state.read_path(repo_root / '.cache/squad-bootstrap.json',
+                                              sync_dir / 'squad-bootstrap.json', repo_root)
+        if local_catalog.exists():
+            local_specs = json.loads(local_catalog.read_text(encoding='utf-8-sig'))['agents']
+            if not isinstance(local_specs, list):
+                raise ValueError()
+            for x in local_specs:
+                if isinstance(x, dict) and x.get('stem'):
+                    by_name[x.get('name') or x['stem']] = x
         actors = {config['private_intake_agent_id']: private_actor} if private_actor else {}
         for route in config['routes'].values():
             squad = cli.call(workspace,['squad','get',route['squad_id']])

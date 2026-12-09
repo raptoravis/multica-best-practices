@@ -6,7 +6,7 @@
 Python 3.9+，**仅标准库**，全部操作**幂等**。
 Optional automation that pushes this repo's templates to your Multica workspace — Python 3.9+, stdlib only, fully idempotent.
 
-**语言资源范围 / Language asset scope**：两种语言各有 29 个技能名，但部分英文技能仍缺脚本、配置或参考附件；同步仅打包所选目录，不从中文源自动合并。需要这些实现时使用完整中文包，或先补齐并验证团队适配器；见 [ROADMAP](../../ROADMAP.md)。/ Both trees contain 29 skill names, but some English entries lack supporting assets. Import packages only the selected tree without merging Chinese attachments. Use the complete Chinese package or supply and validate a team adapter before execution; see ROADMAP.
+**语言资源范围 / Language asset scope**：两种语言各有 29 个完整技能包，附件路径全部对应，英文 Markdown 已翻译，脚本/配置保持一致。同步仅打包所选目录，不跨语言合并；平台落点仍需配置并验证。/ Both trees contain 29 complete skill packages, with matching file paths, translated English Markdown and identical scripts/configuration. Import uses only the selected tree. Configure and validate each actual platform separately; see [ROADMAP](../../ROADMAP.md).
 
 维护者验证首次配置、缓存重跑和 macOS 行为时，使用[统一入口验证](../../docs/zh_CN/onboarding-validation.md)中的手动工作流与隔离终端验收程序；普通使用者仍只运行根目录入口。/ Maintainers can use the manual workflow and isolated terminal harness in [unified-entry validation](../../docs/en_US/onboarding-validation.md); normal onboarding still uses only the root entry.
 

@@ -11,44 +11,11 @@
 
 ## 1. 认证配置
 
-### Jira & Confluence（按优先级）
+所有外部平台的凭据变量名、优先级与连接配置**统一由对应 `multica-platform-*` skill 维护**，本内容 skill 不重复定义平台凭据：
 
-```bash
-# 方式 1（推荐）：域账户 — your-domain.atlassian.net / your-domain.atlassian.net/wiki
-export JIRA_USERNAME="your_domain_account"
-export JIRA_PASSWORD="your_domain_password"
-
-# 方式 2：自部署 Jira 用户名密码
-export JIRA_USERNAME="your_username"
-export JIRA_PASSWORD="your_password"
-
-# 方式 3：Atlassian Cloud
-export JIRA_EMAIL="your.name@company.com"
-export JIRA_API_TOKEN="your_atlassian_api_token"
-
-# 方式 4（兜底）：Cookie
-export JIRA_COOKIE="JSESSIONID=xxx"
-export CONFLUENCE_COOKIE="JSESSIONID=xxx"
-```
-
-> **优先级**：`JIRA_USERNAME / JIRA_PASSWORD` = `JIRA_USERNAME/PASSWORD` > Cloud Email+Token > Cookie。与 `AGENTS.md`、`multica-platform-jira` 一致。  
-> 也可复制 `config.local.env.example` → `config.local.env`（勿提交）。
-
-### Figma
-
-```bash
-export FIGMA_TOKEN="figd_xxxxx_your_figma_token"
-```
-
-### 团队知识库（Step 0.5b）
-
-```bash
-export TEAM_KB_URL="https://team-kb.example.com"   # 可选，默认见 platform config
-export TEAM_KB_TIMEOUT=600                         # 可选，秒
-export TEAM_KB_INTERVAL=2                          # 可选，秒
-```
-
-调用：团队知识库问答脚本（可选，本仓库未随附）。
+- **Jira / Confluence**：见 `multica-platform-jira` 与 `multica-platform-confluence`（本地调试可按需复制 `config.local.env.example` → `config.local.env`，勿提交 Git）。
+- **Figma**：见 `multica-platform-figma`。
+- **团队知识库（Step 0.5b，可选）**：见 `multica-platform-knowledge-base`（调用 `kb_ask.py`）。
 
 ---
 
@@ -182,6 +149,6 @@ python multica-platform-figma/scripts/fetch_file.py \
 
 1. **隐私安全**: API Token 不要提交到版本控制。建议使用环境变量或在 `.env` 文件中配置（已加入 `.gitignore`）
 2. **网络要求**: 需要能访问 Atlassian 和 Figma 的 API 端点。企业内网可能需要 VPN
-3. **频率限制**: Atlassian API 有速率限制（通常 100 请求/分钟），Figma 限制较宽松
+3. **频率限制**：以目标实例实际限流为准；遇限流按响应处理，不假定固定配额
 4. **大文件**: 非常大的 Figma 文件可能需要较长时间采集，脚本设置了 60 秒超时
 5. **图片**: Figma 的图片需要通过 `images` API 单独获取，脚本提供了相关函数的导出支持

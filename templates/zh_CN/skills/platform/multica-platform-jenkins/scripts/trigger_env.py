@@ -14,7 +14,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from lib.config import load_config  # noqa: E402
 from lib.jenkins_client import JenkinsError, parse_deploy_version  # noqa: E402
 from lib.jobs_catalog import job_api_path, load_jobs_catalog, resolve_job_name  # noqa: E402
-from lib.param_discovery import ParameterDiscovery, resolve_trigger_params  # noqa: E402
+from lib.param_discovery import ParameterDiscovery  # noqa: E402
 from lib import make_client  # noqa: E402
 
 
@@ -116,8 +116,9 @@ def main() -> int:
                 discoveries.append({"service": service, "job": job_name, "resolved": params})
                 continue
 
-        print(f"=== Trigger {args.env}/{service} → {job_name} ===")
-        print(f"    params: {params}")
+        progress_stream = sys.stderr if args.json else sys.stdout
+        print(f"=== Trigger {args.env}/{service} → {job_name} ===", file=progress_stream)
+        print(f"    params: {params}", file=progress_stream)
         data = client.trigger_and_wait(job_path, params)
         display = data.get("fullDisplayName", "")
         results.append(
@@ -133,7 +134,7 @@ def main() -> int:
                 "deployVersion": parse_deploy_version(display),
             }
         )
-        print(f"SUCCESS: {results[-1]['url']}")
+        print(f"SUCCESS: {results[-1]['url']}", file=progress_stream)
 
     if args.discover_only:
         payload = {"branch": branch, "env": args.env, "discoveries": discoveries}

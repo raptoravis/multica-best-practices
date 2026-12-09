@@ -99,7 +99,7 @@ node scripts/systems-registry.js upsert --name "<系统名>" --project-id <ID> .
 
 缺场景挂载 = **未完成**。
 
-## 同一接口 ↔ 单一场景（WS-40）
+## 同一接口 ↔ 单一场景
 
 **默认模型：** 一个 endpoint（同 projectId + apiDetailId）只挂**一个**场景用例；扩充覆盖 = 在该场景内追加差异化步骤。
 

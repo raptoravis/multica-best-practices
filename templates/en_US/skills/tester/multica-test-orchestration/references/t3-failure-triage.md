@@ -1,59 +1,50 @@
-# T3 自动化失败 · 分诊（Triage）
+# T3 automation failure triage
 
-**责任 Agent**：**@Tester**（验收标准验证者）。  
-实现者（FrontendDev / BackendDev）**不**自行改测试用例来「刷绿」，除非 Tester 分诊结论为「用例错误」且已书面派活。
+**Owner: @Tester**, the acceptance verifier. FrontendDev / BackendDev must not change tests merely to make them green unless Tester classifies a test defect and assigns the repair in writing.
 
----
-
-## 流程（FAIL 或 ERROR 时）
+## Flow for FAIL or ERROR
 
 ```mermaid
 flowchart TD
-  A[T3 跑批 FAIL/ERROR] --> B[Tester 分诊]
-  B --> C{类别?}
-  C -->|用例/脚本/数据| D[Tester 修用例或自动化]
-  C -->|产品缺陷| E[派 FrontendDev 或 BackendDev + 证据]
-  C -->|环境/部署| F[BLOCKED → Leader/DevOps]
-  C -->|无法判定| G[BLOCKED + 最小复现包]
-  D --> H[Tester 重跑 T3]
-  E --> I[实现者修复 → merge deploy branch]
-  I --> J[Leader G2 再验证后 Tester 重跑 T3]
+  A[T3 batch FAIL/ERROR] --> B[Tester triage]
+  B --> C{Category?}
+  C -->|Case/script/data| D[Tester fixes cases or automation]
+  C -->|Product defect| E[Assign FrontendDev or BackendDev with evidence]
+  C -->|Environment/deployment| F[BLOCKED: Leader/DevOps]
+  C -->|Undetermined| G[BLOCKED plus minimal reproduction]
+  D --> H[Tester reruns T3]
+  E --> I[Producer fixes and integrates into deploy branch]
+  I --> J[Leader revalidates G2 then Tester reruns T3]
 ```
 
----
+## Categories
 
-## 分诊类别
-
-| 类别 | 典型信号 | 负责 | 下一步 |
+| Category | Signals | Owner | Next step |
 | --- | --- | --- | --- |
-| **T-用例** | 步骤与 PRD/AC 不符；locator 过期但 UI 正确；Apifox 断言过脆；测试数据脏 | **Tester** | 修订 T1/自动化 → 重跑；重大修订走 `multica-review-test` |
-| **T-产品** | 复现步骤符合 AC，实际与期望不符；接口 5xx/错误码与契约不符 | **FrontendDev / BackendDev**（Tester 派活） | 开缺陷描述 + AC + 日志；实现者修代码 **不得删测试降标** |
-| **T-环境** | deploy_url 不可达；G2.5 未 PASS；Apifox 环境变量错 | **Leader / DevOps** | BLOCKED；补评论后再跑 |
-| **T-阻塞** | 无法稳定复现；缺权限/账号 | **Leader + 人类** | BLOCKED；列最小复现所需 |
+| **T-case** | Steps contradict PRD/AC; stale locator with correct UI; brittle Apifox assertions; dirty data | **Tester** | Revise T1/automation and rerun; major revisions require `multica-review-test` |
+| **T-product** | AC-compliant reproduction differs from expected behavior; 5xx/error codes contradict contract | **FrontendDev / BackendDev**, assigned by Tester | Defect description + AC + logs; fix product code without deleting tests or lowering criteria |
+| **T-environment** | Unreachable deploy_url; G2.5 not PASS; incorrect Apifox environment | **Leader / DevOps** | BLOCKED; rerun after comments supply corrected evidence |
+| **T-blocked** | Unstable reproduction; missing permissions/accounts | **Leader + human** | BLOCKED; list minimum reproduction inputs |
 
----
-
-## Tester 分诊输出（必填）
+## Required Tester report
 
 ```markdown
-## T3 分诊 — {JIRA_KEY}
+## T3 triage — {JIRA_KEY}
 
-| 项 | 值 |
+| Field | Value |
 | --- | --- |
-| 失败用例/CASE-ID | |
-| 分诊结论 | T-用例 / T-产品 / T-环境 / T-阻塞 |
-| 依据 | 日志摘录 + AC- 对照 |
-| 下一步负责人 | @Tester / @FrontendDev / @BackendDev / @Leader |
-| 是否重跑 T3 | 待修复后 / 立即重跑 |
+| Failed case/CASE-ID | |
+| Category | T-case / T-product / T-environment / T-blocked |
+| Evidence | Log excerpt + AC- comparison |
+| Next Owner | @Tester / @FrontendDev / @BackendDev / @Leader |
+| T3 rerun | After repair / Immediately |
 ```
 
-- **T-产品**：须 @ 具体角色并附 **AC-、期望、实际、截图/日志**  
-- **禁止**：Backend 未分诊就改 pytest/Apifox 断言；Tester 未分诊就判产品 FAIL 并关闭 Issue
+- For **T-product**, identify the role and attach **AC-, expected/actual behavior and screenshots/logs**.
+- Backend must not edit pytest/Apifox assertions before triage. Tester must not declare a product FAIL and close the Issue without triage.
 
----
+## G3
 
-## 与 G3 的关系
-
-- 分诊完成前，整单结论保持 **FAIL** 或 **BLOCKED**（非 PASS）  
-- 仅 Tester 在重跑通过后可将对应 AC 改为 PASS  
-- Leader G3 以 Tester 合并报告为准
+- Until triage finishes, the overall result stays **FAIL** or **BLOCKED**, never PASS.
+- Only Tester changes the affected AC to PASS after a successful rerun.
+- Leader's G3 uses the merged Tester report.

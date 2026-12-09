@@ -12,13 +12,12 @@ cp .env.example .env
 #   JENKINS_PASSWORD=<your-pass>
 ```
 
-也可在 `config.yaml` 中设置 `jenkins.url`、登录方式（`api-token` / `basic`）、以及 `curl_resolve`（若需绑定内网解析，填 `<JENKINS_URL>:<JENKINS_INTERNAL_IP>`）。
+也可在 `config.yaml` 中设置 `jenkins.base_url`、登录方式（`api-token` / `basic`）、以及 `curl_resolve`（若需绑定内网解析，填 `<JENKINS_URL>:<JENKINS_INTERNAL_IP>`）。
 
 ## 2. 安装依赖
 
 ```bash
-cd scripts
-pip install -r requirements.txt   # 仅 requests
+pip install -r scripts/requirements.txt
 ```
 
 ## 3. 主要脚本
@@ -26,10 +25,10 @@ pip install -r requirements.txt   # 仅 requests
 | 脚本 | 作用 | 示例 |
 |---|---|---|
 | `trigger_env.py` | 按 issue / service / 分支触发 dev 或 sit 构建 | `python scripts/trigger_env.py --env sit --service <service1>,<service2> --branch release/<ISSUE_KEY>-xxx --json` |
-| `build_sit.py` | 触发 sit 环境构建 | `python scripts/build_sit.py --service <service>` |
-| `promote_prod.py` | 将 sit 构建晋级到 prod（带双人复核） | `python scripts/promote_prod.py --job <JENKINS_JOB_NAME> --build <BUILD_ID>` |
+| `build_sit.py` | 触发 sit 环境构建 | `python scripts/build_sit.py --service <service> --branch <deploy-branch>` |
+| `promote_prod.py` | 按已配置项目晋级 prod（批准不由脚本提供） | `python scripts/promote_prod.py --project <project> --version <version>` |
 | `list_jobs.py` | 列出 catalog 中的 job | `python scripts/list_jobs.py` |
-| `validate.py` | 校验参数 / 分支命名 | `python scripts/validate.py --env sit --issue <ISSUE_KEY>` |
+| `validate.py` | 校验平台配置 | `python scripts/validate.py` |
 
 > job 清单在 `jobs-catalog.yaml`（已脱敏为占位骨架），按你的「service 名 → Jenkins job 全名」映射填写。
 

@@ -68,9 +68,13 @@ def main() -> int:
     if args.local_file:
         cmd.append(args.local_file)
     elif suite_id:
-        cmd.extend(["--access-token", token, "--test-suite", str(suite_id), "-e", str(env_id)])
+        cmd.extend(["--access-token", token, "--test-suite", str(suite_id)])
+        if env_id:
+            cmd.extend(["-e", str(env_id)])
     elif scenario_id:
-        cmd.extend(["--access-token", token, "-t", str(scenario_id), "-e", str(env_id)])
+        cmd.extend(["--access-token", token, "-t", str(scenario_id)])
+        if env_id:
+            cmd.extend(["-e", str(env_id)])
     else:
         print("ERROR: set scenario_id or test_suite_id in config or CLI", file=sys.stderr)
         return 1
@@ -82,7 +86,7 @@ def main() -> int:
     if upload and not args.local_file:
         cmd.append("--upload-report")
 
-    proc = subprocess.run(cmd, text=True)
+    proc = subprocess.run(cmd, stdout=sys.stderr if args.json else None, text=True)
     result = "PASS" if proc.returncode == 0 else "FAIL"
 
     reports = sorted(glob.glob(str(out_dir / "*.json")), key=os.path.getmtime, reverse=True)

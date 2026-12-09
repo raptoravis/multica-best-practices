@@ -1234,6 +1234,21 @@ class PythonProjectSetupTests(ProjectSetupFixture):
                                   capture_output=True,text=True,encoding='utf-8',timeout=30)
             self.assertEqual(result.returncode,expected,result.stderr)
 
+    def test_standalone_setup_uses_checked_repo_and_inspect_context_accepts_bold_branches(self):
+        self.node()
+        with mock.patch.object(setup, 'checked_repo', side_effect=setup.SetupError('Product repo links and reparse points are not supported.')) as checked:
+            with self.assertRaisesRegex(setup.SetupError, 'links and reparse points'):
+                setup.setup(setup.argparse.Namespace(repo=str(self.root), mode='dry-run', language='en_US', platform=[]))
+        checked.assert_called_once_with(str(self.root))
+        plan = setup.plan_completion(self.root, 'en_US')
+        with mock.patch('builtins.input', side_effect=['backend', 'N/A: library', 'N/A: no UI', 'N/A: no API', 'pnpm run test', 'n']):
+            setup.collect_completion(plan, True)
+        setup.write_completion(plan)
+        text = (self.root / 'MULTICA.md').read_text(encoding='utf-8')
+        bold_text = text.replace('| deploy branch |', '| **deploy branch** |').replace('| feature branch |', '| **feature branch** |')
+        self.assertIn('| **deploy branch** |', bold_text)
+        self.assertEqual(setup.inspect_context(self.root, bold_text)['status'], 'STATIC_OK')
+
 
 if __name__ == '__main__':
     unittest.main()

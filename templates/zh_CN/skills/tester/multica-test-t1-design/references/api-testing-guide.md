@@ -2,6 +2,8 @@
 
 ## 常见 Web API 测试场景模板
 
+以下为参考示例；实际状态码、限制与预期以当前需求和 API 契约为准。
+
 ### 1. 登录/认证类接口
 
 **典型接口:** `POST /api/v1/login` `POST /api/v1/register` `POST /api/v1/refresh-token`

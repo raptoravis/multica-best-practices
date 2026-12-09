@@ -8,7 +8,7 @@
 
 本仓库把「一个需求从 Issue 走到可上线」需要的**角色、流程、门禁、平台对接**做成可直接复制的配置。你不必从零写 Prompt：复制一个 Starter → 在平台壳里填 `.env` → 跑真实任务，再按团队情况裁剪。
 
-**默认短流程**：开发队与修复队均为 G0 人类确认 → 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4 人类验收。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
+**默认短流程**：开发队与修复队均为 G0（客观确认默认放行；真实高风险 / 范围冲突 / 缺关键输入时由人类确认）→ 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4（独立验证 PASS 且全部 AC 客观达标、无真实高风险时自动放行；高风险或无法确定验收时由人类确认）。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
 
 外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
 
@@ -20,15 +20,15 @@
 
 ![Multica Best Practices 介绍](./display.png)
 
-**Project 与仓库关联**：setup 创建或复用产品 Project，同时关联仓库 URL 与本地目录（`--repo-url` / `--repo`），桥接镜像与执行子任务归入该 Project。已有手工项目可用 `--project` 精确选择；详见[快速上手](./QUICK-START.md#产品-project-与仓库关联)。
+**Project 与仓库关联**：setup 创建或复用产品 Project，同时关联仓库 URL 与本地目录（`--repo-url` / `--repo`），单任务桥接的个人区镜像归入该 Project（不创建父子任务）。已有手工项目可用 `--project` 精确选择；详见[快速上手](./QUICK-START.md#产品-project-与仓库关联)。
 
 ## 这是什么
 
 一句话：**一套面向真实任务持续迭代的 Multica 小队配置**——每个 Agent 只负责一件事，Leader 负责编排与门禁，每步产出都要证据。
 
 ```text
-Issue → 人类 G0 → 方案 / 实现 / 自测 → Leader 独立验证 → 人类 G4
-                    按依赖 / 风险增加设计、测试、评审或部署
+Issue → G0（默认放行 / 高风险人类确认）→ 方案 / 实现 / 自测 → Leader 独立验证 → G4（客观达标自动放行 / 高风险或不确定人类确认）
+                                        按依赖 / 风险增加设计、测试、评审或部署
 ```
 
 ## 角色与职责（Agent Matrix）
@@ -74,7 +74,7 @@ templates/  ⭐ 从这里开始：可直接复制的全部配置
 │       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
 │       ├── software-development-reviewed/ 可选评审流程：每角色专属 Reviewer + 两层门禁
 │       └── bug-fix/             最小修复组合（只换编排）
-└── en_US/              英文模板（角色 / Starter / 技能名对应；部分技能附件待补齐）
+└── en_US/              英文模板（角色 / Starter 对应；技能附件齐全、文档已翻译）
 docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 / 裁剪扩展
 ├── zh_CN/              中文方法论
 └── en_US/              英文方法论
@@ -91,7 +91,7 @@ scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建�
 
 ```mermaid
 flowchart TD
-    ISSUE[Issue 与必要上游] --> G0[人类 G0：范围 / AC / Owner / 风险]
+    ISSUE[Issue 与必要上游] --> G0[G0：默认放行；高风险 / 冲突 / 缺输入由人类确认]
     G0 --> RISK{需要额外控制？}
     RISK -->|普通任务| IMPL[必要实现者：简短方案 / 实现 / 自测]
     RISK -->|明确依赖或高风险| EXTRA[先确认风险处置，再补必要设计 / 契约 / 独立评审]
@@ -99,11 +99,13 @@ flowchart TD
     IMPL --> VERIFY[Leader 独立验证：核验可信证据 / 复跑缺口]
     VERIFY -->|FAIL| IMPL
     VERIFY -->|缺必需证据| BLOCKED[BLOCKED：补输入 / 权限 / 环境]
-    VERIFY -->|PASS| REVIEW[in_review：人类 G4 验收]
-    REVIEW -->|接受| DONE[Done]
+    VERIFY -->|PASS| G4{G4：无高风险且验收客观确定？}
+    G4 -->|是 · 自动放行| DONE[Done]
+    G4 -->|高风险或不确定| REVIEW[in_review：人类 G4 验收]
+    REVIEW -->|接受| DONE
 ```
 
-> 部署验收仍需 G2.5 真实 URL 与版本证据；高风险先升级人类，增加必要独立评审。修改只重验受影响部分，可信证据必须匹配本次版本 / 范围 / 环境；G0/G4 不能由 Agent 代签。缺必需能力时 BLOCKED。
+> 部署验收仍需 G2.5 真实 URL 与版本证据；高风险先升级人类，增加必要独立评审。修改只重验受影响部分，可信证据必须匹配本次版本 / 范围 / 环境；客观达标且无真实高风险时 G0/G4 自动放行（代码任务仍推非保护分支建 PR），升级为人类确认的 G0/G4 不可由 Agent 代签。缺必需能力时 BLOCKED。
 
 ## 5 分钟快速开始
 
@@ -139,13 +141,13 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；旧桥接协议不自动导入；历史任务与证据保留，新流程配置。 终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
 
-统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有现有 Codex 技能和配置，分别报告可验证项与证据缺口；G0/G4 保留人工确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./QUICK-START.md#推荐统一入口)。
+统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有已启用宿主技能和日常配置（支持 `codex` / `antigravity` / `claude` / `grok` / `omp`），分别报告可验证项与证据缺口；初始化不代签 G0/G4，运行时按规则客观达标自动放行、高风险或不确定时升级人类确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./QUICK-START.md#推荐统一入口)。
 
-接单优化：机器消息使用静默评论 API（正文不含 `/note`），一次幂等回执、自动只读预检，个人区只保留一张执行任务；G0/G4 可在共享源或该个人任务确认，后台校验实际人类来源及先后关系。`--mode bridge-config` 仅预览/刷新既有桥接配置，不重复产品初始化、不迁移旧协议。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
+接单优化：机器消息使用静默评论 API（正文不含 `/note`），一次幂等回执、自动只读预检，个人区只保留一张执行任务；需要人类确认时，G0/G4 可在共享源或该个人任务确认，后台校验实际人类来源及先后关系。`--mode bridge-config` 仅预览/刷新既有桥接配置，不重复产品初始化、不迁移旧协议。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
 
-可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名[机器名]接单”（如 `raptoravis[pc-work]接单`），直接指派活动 Issue 即接入，不再要求 `hand-off`。外部任务留共享区人工流转，不指派接单 Agent。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
+可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名[机器名]接单”（如 `alice[pc-work]接单`），直接指派活动 Issue 即接入，不再要求 `hand-off`。外部任务留共享区人工流转，不指派接单 Agent。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
 
-可选跨工作区流转使用单任务桥接：每个共享 Issue 只创建一张标题带 `[共享源编号]` 的个人区执行任务，直接分配固定小队。后台维护映射、预检、回复与幂等回传，不再创建接口父镜像/子任务或让接口 Agent 转述。保留独立核验、人类 G0/G4、固定路由与恢复校验；不提供旧协议兼容迁移。见[单任务指南与流程图](./docs/zh_CN/single-task-bridge.md)。
+可选跨工作区流转使用单任务桥接：每个共享 Issue 只创建一张标题带 `[共享源编号]` 的个人区镜像任务，先交 `PrivateIntake` 原位按模板整理，再将同一张任务派发给固定小队。后台维护映射、预检、回复与幂等回传，不创建父镜像或执行子任务，也不用接口 Agent 转述。保留独立核验、G0/G4（客观达标自动放行；高风险或不确定时人类确认）、固定路由与恢复校验；不提供旧协议兼容迁移。见[单任务指南与流程图](./docs/zh_CN/single-task-bridge.md)。
 
 在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
@@ -239,7 +241,7 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 | `multica-platform-figma` | [`templates/zh_CN/skills/platform/multica-platform-figma/SKILL.md`](./templates/zh_CN/skills/platform/multica-platform-figma/SKILL.md) | 平台层占位壳（设计平台） |
 | `multica-review-*`（×6） | [`templates/zh_CN/skills/reviewer/multica-review-product/SKILL.md`](./templates/zh_CN/skills/reviewer/multica-review-product/SKILL.md) 等 | 对应 Reviewer |
 
-> 共享技能统一使用 `multica-` 前缀，按内容 / 编排 / 平台 / 评审四层组织，另有统计工具。完整清单见[技能索引](./templates/zh_CN/skills/README.md)，挂载以[角色矩阵](./docs/zh_CN/role-skills-architecture.md)和配置为准。6 个平台技能维护连接与凭据变量；`multica-verification` 是独立门禁，实现者自检不能代替 Leader / CI 判门。英文目录的部分附件仍待补齐，详见 [ROADMAP](./ROADMAP.md)。
+> 共享技能统一使用 `multica-` 前缀，按内容 / 编排 / 平台 / 评审四层组织，另有统计工具。完整清单见[技能索引](./templates/zh_CN/skills/README.md)，挂载以[角色矩阵](./docs/zh_CN/role-skills-architecture.md)和配置为准。6 个平台技能维护连接与凭据变量；`multica-verification` 是独立门禁，实现者自检不能代替 Leader / CI 判门。英文目录已补齐全部技能附件并翻译 Markdown；脚本/配置与中文源一致。资源完整性不代表真实平台验证，验证进度见 [ROADMAP](./ROADMAP.md)。
 
 #### Step 3 — 创建 Squad
 
@@ -260,10 +262,10 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 ### Step 6 — 运行
 
 ```text
-人类 G0 → 方案 / 实现 / 自测 → Leader 独立验证 → 人类 G4
+G0（默认放行 / 高风险人类确认）→ 方案 / 实现 / 自测 → Leader 独立验证 → G4（客观达标自动放行 / 高风险或不确定人类确认）
 ```
 
-默认一次交付、一次独立验证；必要设计、Tester、Reviewer 与部署按风险 / 依赖启用。有效独立证据可复用，缺口独立复跑，人类 G0/G4 保留。
+默认一次交付、一次独立验证；必要设计、Tester、Reviewer 与部署按风险 / 依赖启用。有效独立证据可复用，缺口独立复跑；G0/G4 在客观达标且无真实高风险时自动放行，高风险、范围冲突、缺关键输入或验收不确定时暂停由人类确认。
 就这些。先跑一个真实需求，再按你的团队调整。
 
 ## 一条指令该放哪？
@@ -331,6 +333,9 @@ CI / PR = 什么必须真的通过？
 | [common-mistakes](docs/zh_CN/common-mistakes.md) | Bad → Good 错误示范 |
 | [adapt-and-scale](docs/zh_CN/adapt-and-scale.md) | 裁剪、扩展、试点推广 |
 | [naming-conventions](docs/zh_CN/naming-conventions.md) | Agent 命名规范（角色+项目+成员标识） |
+| [single-task-bridge](docs/zh_CN/single-task-bridge.md) | 单任务桥接协议、唯一镜像流转、`PrivateIntake` 与公开回传门禁 |
+| [workspace-bridge](docs/zh_CN/workspace-bridge.md) | 跨工作区桥接总览、安全边界与内部文档预检约定 |
+| [onboarding-validation](docs/zh_CN/onboarding-validation.md) | 原生 CLI 隔离终端回放验收阶段与脱敏证据说明 |
 
 ## 与相关项目的关系
 

@@ -1,56 +1,56 @@
-# T3 合并报告模板
+# T3 merged report template
 
-> 由 `multica-test-orchestration` 在 UI + 接口两侧证据齐（或单侧可跑）后输出。对应 **G3**。
+Produced by `multica-test-orchestration` after UI/API evidence is available, or for the only applicable executable channel. Supplies **G3** evidence.
 
 ```markdown
-# T3 验收测试报告 — {JIRA_KEY}
+# T3 acceptance test report — {JIRA_KEY}
 
-## 整单结论
+## Overall verdict
 **PASS | FAIL | BLOCKED**
 
-> 任一侧 BLOCKED 且该侧 AC 无法他侧替代 → 整单不得 PASS。
+> If one channel is BLOCKED and its AC cannot be verified by the other, the overall result cannot PASS.
 
-## 环境
-- G2.5: {PASS | N/A | 未过}
+## Environment
+- G2.5: {PASS | N/A | Not passed}
 - deploy_url: {url}
-- page_url: {url 或同 deploy}
+- page_url: {url or same as deployment}
 
-## 通道摘要
-| 通道 | 结论 | 证据 |
+## Channel summary
+| Channel | Verdict | Evidence |
 | --- | --- | --- |
-| UI（pytest+Playwright） | PASS/FAIL/BLOCKED/N/A | case_map.md / Allure |
-| 接口（Apifox CLI） | PASS/FAIL/BLOCKED/N/A | run_apifox JSON / 日志 |
+| UI (pytest+Playwright) | PASS/FAIL/BLOCKED/N/A | case_map.md / Allure |
+| API (Apifox CLI) | PASS/FAIL/BLOCKED/N/A | run_apifox JSON / logs |
 
-## AC 逐条裁决
-| AC- | 结果 | 证据来源 |
+## Per-AC verdict
+| AC- | Result | Evidence source |
 | --- | --- | --- |
-| AC-1 | PASS/FAIL/BLOCKED | UI-xxx / Apifox-xxx / 人工附录* |
+| AC-1 | PASS/FAIL/BLOCKED | UI-xxx / Apifox-xxx / manual appendix* |
 
-*人工附录：仅 Leader 书面授权；标题须「非自动化、不替代 G2.5」；**不得**因此把整单自动化判 PASS。
+*Manual appendix requires written Leader authorization and the title “Non-automated; does not replace G2.5”. It cannot by itself turn the overall automation verdict into PASS.
 
-## FAIL 明细（如有）
-- AC-x：复现 / 期望 / 实际 / 严重度 / 证据路径
+## FAIL details (if any)
+- AC-x: reproduction / expected / actual / severity / evidence path
 
-## BLOCKED / 范围外（如有）
+## BLOCKED / out of scope (if any)
 - …
 
-## 附件
+## Attachments
 - UI: …
 - Apifox: …
 ```
 
-## 分流Reminder
+## Routing reminder
 
-| 情况 | 行为 |
+| Situation | Action |
 | --- | --- |
-| 仅 UI 材料齐 | 只跑 UI；Apifox 三 ID 标 N/A 不算缺失 |
-| 仅接口材料齐 | 只跑 Apifox |
-| 都齐 | 都跑后合并 |
-| 一侧缺材料 | 该侧中断；另一侧可跑；整单不得 PASS |
-| G2.5 N/A 且无 deploy_url | 两侧自动化 BLOCKED |
-| G2.5 N/A 但有 deploy_url + Leader 书面允跑 | 可跑；报告注明 G2.5 降级 |
+| Only UI applies and inputs are complete | Run UI only; mark three Apifox IDs N/A rather than missing |
+| Only API applies and inputs are complete | Run Apifox only |
+| Both complete | Run both and merge |
+| One channel lacks inputs | Block that channel; the other may run; no overall PASS |
+| G2.5 N/A and no deploy_url | Both automation channels BLOCKED |
+| G2.5 N/A but deploy_url exists and Leader authorizes execution in writing | May run; disclose downgraded G2.5 |
 
-## 人工附录（Leader 授权时）
+## Manual appendix (when Leader authorizes)
 
-- 可列手工步骤结果，标题 **「非自动化、不替代 G2.5」**
-- 整单自动化结论仍为 **BLOCKED**，除非所有 AC 已在部署环境被充分验证（Leader 书面确认）
+- List manual results under **“Non-automated; does not replace G2.5”**.
+- Overall automation remains **BLOCKED** unless all AC have been adequately verified against deployment with written Leader confirmation.

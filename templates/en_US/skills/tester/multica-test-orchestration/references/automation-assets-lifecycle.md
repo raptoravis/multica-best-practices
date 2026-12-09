@@ -1,58 +1,49 @@
-# 自动化资产生命周期（Apifox + Playwright + Git）
+# Automation asset lifecycle (Apifox + Playwright + Git)
 
-与 `docs/test-automation-in-repo.md` 配套；@Tester 在 T1/T2 开始积累，T3 执行。
+Companion to the repository's test-automation-in-repo guide. @Tester accumulates assets in T1/T2 and executes them in T3.
 
----
-
-## 总览
+## Overview
 
 ```text
-T1  Confluence 用例全文 + Apifox 场景（契约并行）
-    ↓ 👤 review + 口令
-    XMind → 测试管理平台（可选）
-T2  Confluence 增量 + Apifox 补场景 + MULTICA §2 e2e 骨架入库
-T3  deploy 环境跑 Apifox CLI + pytest（e2e_dir 来自 MULTICA）→ 修则 commit deploy branch
+T1  Full Confluence cases + Apifox scenarios (parallel with contracts)
+    ↓ human review + passphrase
+    XMind → test-management platform (optional)
+T2  Confluence increments + Apifox additions + E2E skeletons at MULTICA §2 paths
+T3  Run Apifox CLI + pytest against deployment (e2e_dir from MULTICA)
+    → authorized fixes committed on deploy branch
 ```
 
----
+## Apifox (API)
 
-## Apifox（接口）
-
-| 时机 | 动作 |
+| Stage | Action |
 | --- | --- |
-| T1 并行 | API 契约发布后：读 `openapi.json` / Confluence 契约 → `multica-platform-apifox` 补场景（**AI 分支**；见 openapi-branch-workflow.md） |
-| T2 | 按补充清单追加 endpoint 场景；更新 `tests/api/<ISSUE-KEY>/manifest.json` |
-| T3 | `multica-test-t3-api-automation` → `run_apifox.py`；scenarioIds 来自 manifest 或 Issue 评论 |
+| Parallel T1 | After API publication, read `openapi.json` / Confluence contract, then use `multica-platform-apifox` on an **AI branch**; see its openapi-branch-workflow.md |
+| T2 | Add endpoint scenarios from the supplement list; update `tests/api/<ISSUE-KEY>/manifest.json` |
+| T3 | `multica-test-t3-api-automation` → `run_apifox.py`; scenarioIds come from manifest or Issue comments |
 
-**禁止**：接口用例 import JIRA；主步骤只在 Apifox。
+Never import API cases into JIRA. Primary executable steps belong in Apifox.
 
----
+## Playwright (UI)
 
-## Playwright（UI）
-
-| 时机 | 动作 |
+| Stage | Action |
 | --- | --- |
-| T1 | 在 Confluence 写清 CASE-ID、步骤、预期（**不写脚本**） |
-| T2 | 对 T2 清单中 **必须** 自动化的 CASE：在 `{e2e_dir}/test_{case_id}.py` 建骨架（locator 可 TODO → T3 BLOCKED 若仍缺） |
-| T3 | `pytest {e2e_dir}/` 对 deploy_url；FAIL → t3-failure-triage → 修脚本 commit |
+| T1 | Document CASE-ID, steps and expectations in Confluence; **no scripts** |
+| T2 | For mandatory automation cases, create `{e2e_dir}/test_{case_id}.py` skeletons; locators may be TODO, but unresolved TODOs block T3 |
+| T3 | Run `pytest {e2e_dir}/` against deploy_url; on FAIL use t3-failure-triage, then commit authorized script fixes |
 
-框架：沿用 `multica-test-t3-ui-automation/references/framework-template.md`，**目标目录 = MULTICA.md §2 UI E2E 路径**，禁止每次新建临时目录。
+Follow `multica-test-t3-ui-automation/references/framework-template.md`. The target directory is the **MULTICA.md §2 UI E2E path**; do not create a new temporary directory for every task.
 
----
+## Git integration
 
-## Git 合入
+- Paths: each repository's root **MULTICA.md §2**; read each when repositories are split
+- Branch: same Issue deploy branch; commit before G2 when authorized
+- Commit E2E scripts and manifests; never `.env`
 
-- **路径**：各 repo 根目录 **MULTICA.md** §2（分仓读各自 MULTICA）
-- **分支**：与 Issue deploy branch 一致；G2 前 commit
-- **提交**：e2e 脚本、manifest；不提交 `.env`
+## Confluence and XMind
 
----
-
-## Confluence vs XMind（当前策略）
-
-| 阶段 | XMind |
+| Phase | XMind |
 | --- | --- |
-| T1/T2 阶段 A | **不生成** |
-| 👤 口令后阶段 C | `generate_xmind.py` → `import_to_tracker.py` |
+| T1/T2 Phase A | **Do not generate** |
+| Phase C after human passphrase | `generate_xmind.py` → team-provided `import_to_tracker.py` |
 
-Confluence 为 **审核与协作主副本**；JSON 可为生成/导入的工作文件，不必作为交付物对外宣称。
+Confluence is the **review/collaboration master**. JSON may be a generation/import working file and need not be presented as an external deliverable.

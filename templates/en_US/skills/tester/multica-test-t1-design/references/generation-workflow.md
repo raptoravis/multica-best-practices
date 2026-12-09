@@ -1,347 +1,270 @@
-# T1 生成工作流（强制规则）
+# T1 generation workflow (mandatory)
 
-> 整合自 `test-case-generator-squad` SKILL v3.5。与 [`design-trace.md`](design-trace.md)、[`test-case-template.md`](test-case-template.md)、[`coverage-checklist.md`](coverage-checklist.md) 配合使用。
+Consolidated from `test-case-generator-squad` SKILL v3.5. Use with [`design-trace.md`](design-trace.md), [`test-case-template.md`](test-case-template.md) and [`coverage-checklist.md`](coverage-checklist.md).
 
-## 三阶段交付（Confluence 主副本 → 人工审核 → XMind/JIRA）
+## Three delivery phases: Confluence master → human review → XMind/JIRA
 
-### 阶段 A：Confluence 维护（T1/T2 默认到此结束）
+### Phase A: maintain Confluence (default stopping point for T1/T2)
 
-1. 生成功能用例 JSON（工作文件，可选保留 `docs/test/<KEY>/test_cases.json`）
-2. 接口用例仅本地 `test_cases_api.json`（不 import JIRA）
-3. 编写 **完整用例正文** 到 `t1-cases.md`（非摘要），发布 Confluence Issue Hub 子页
-4. T2 同理：`t2-coverage.md` 增量发布 Confluence
-5. 并行：API 契约就绪 → `multica-platform-apifox` 补场景（AI 分支）
-6. **不生成 XMind**；输出覆盖报告 + **待审说明**，**停止**
+1. Generate functional JSON as a working file, optionally `docs/test/<KEY>/test_cases.json`.
+2. Keep API cases local in `test_cases_api.json`; no JIRA import.
+3. Write **complete case bodies**, not a summary, into `t1-cases.md` and publish an Issue Hub child page.
+4. Likewise publish T2 increments in `t2-coverage.md`.
+5. In parallel, after API contracts are ready, supplement `multica-platform-apifox` scenarios on an AI branch.
+6. **Do not generate XMind**. Return coverage report + awaiting-review statement and **stop**.
 
-**阶段 A 结束语（强制）**：
-
-```text
-状态：待人工审核（Confluence 已更新，未生成 XMind / 未导入 JIRA）
-Confluence: <t1-cases 或 t2-coverage URL>
-确认导入示例口令：「审核通过，导入 JIRA」
-```
-
-### 阶段 B：人工审核
-
-- `multica-review-test`：Block / Revise / Pass（审 Confluence 正文，非 XMind）
-- 人类在 Confluence 改稿 → Tester 更新本地 md → republish
-- Review Pass **≠** 导入授权
-
-### 阶段 C：XMind + JIRA（仅 👤 明确口令后）
-
-用户审核通过并明确下达导入指令后，**必须**依次：
-
-1. 从最新 Confluence/JSON 同步 → `generate_xmind.py` → `test_cases_{JIRA_KEY}.xmind`
-2. `import_to_tracker.py`（仅功能用例；唯一 `--suite-name`）
-3. Story ↔ 用例集 Task：**JIRA Relates**（禁止 Include 铺开用例）
-4. 更新 Confluence 状态为「已导入 JIRA」+ 用例集链接
+Required closing statement:
 
 ```text
-需求(Story)  --[JIRA Relates]-->  测试用例集(Task)
-测试用例     --[测试管理平台用例树]--> 测试用例集
-测试用例     --[测试管理平台需求面板]--> 测试用例集(Task)   ← 不是 Story
+Status: Awaiting human review (Confluence updated; no XMind generated / no JIRA import)
+Confluence: <t1-cases or t2-coverage URL>
+Example explicit import passphrase: “审核通过，导入 JIRA” (review approved, import to JIRA)
 ```
 
-| 禁止 | 原因 |
+### Phase B: human review
+
+- `multica-review-test` returns Block / Revise / Pass against Confluence full text, not mandatory XMind.
+- If a human edits Confluence, Tester updates local Markdown and republishes.
+- Review Pass **does not authorize import**.
+
+### Phase C: XMind + JIRA, only after explicit human import authorization
+
+Perform in order:
+
+1. Synchronize latest Confluence/JSON → `generate_xmind.py` → `test_cases_{JIRA_KEY}.xmind`.
+2. Team-provided `import_to_tracker.py`, functional cases only, with unique `--suite-name`.
+3. Story ↔ suite Task uses **JIRA Relates**, never Include expansion.
+4. Update Confluence status to Imported to JIRA and add suite link.
+
+```text
+Requirement Story --[JIRA Relates]--> Test suite Task
+Test cases --[test-management case tree]--> Test suite
+Test cases --[test-management requirements panel]--> Suite Task, not Story
+```
+
+| Prohibited | Reason |
 | --- | --- |
-| T1/T2 阶段 A 生成 XMind | 主副本在 Confluence，避免双源 |
-| 未经审核就 import | 用例未确认 |
-| 用例集→用例建 Include | 问题链接铺开全部用例 |
-| 用例需求面板挂 Story | Story 页测试面板铺开 |
-| 接口用例 import | 接口走 Apifox + manifest |
+| Phase A XMind generation | Confluence is the master; avoid dual sources |
+| Import before review | Cases unconfirmed |
+| Suite → case Include links | Expands every case as Issue links |
+| Attach cases to Story in requirements panel | Expands the Story testing panel |
+| API-case import | APIs use Apifox + manifest |
 
-### 明确导入口令（满足其一才可阶段 C）
+### Explicit import authorization
 
-- 「审核通过，导入 JIRA」
-- 「导入到 JIRA」/「导入 jira」
-- 「继续导入」/「确认导入」/「可以导入」
-- 「按 XX 测试集名称导入」
+Examples accepted by the workflow include the exact Chinese phrase **“审核通过，导入 JIRA”**, or explicit requests to import to JIRA, continue/confirm import, or import under a specified suite name. The phrase is preserved as an operational protocol example, not translated prose.
 
-含糊表述（「看起来可以」「再看看」）→ **不得**导入，应追问。
+Vague comments such as “looks okay” or “look again” do not authorize import; clarify. Even an initial “generate and import” task must finish Phase A Confluence publication and review first; never generate XMind or skip review in that same generation round.
 
-> 即使用户在任务卡片写「生成并导入」，仍须先完成阶段 A 发布 Confluence，**不得**同轮跳过审核或生成 XMind。
-
-### 阶段 C CLI（XMind → JIRA）
-
-**先生成 XMind**（仅功能用例）：
+### Phase C CLI
 
 ```bash
-python scripts/generate_xmind.py \
-  --input ./data/test_cases.json \
-  --output ./data/test_cases_{JIRA_KEY}.xmind
+# Generate functional-only XMind first
+python scripts/generate_xmind.py --input ./data/test_cases.json --output ./data/test_cases_{JIRA_KEY}.xmind
+# Team-provided importer
+python scripts/import_to_tracker.py --jira-url "https://your-domain.atlassian.net/browse/PROJ-123" --input ./data/test_cases.json --suite-name "Order status labels and filtering"
 ```
 
-**文件名**：`test_cases_{JIRA_KEY}.xmind`；**禁止删除其他 Key 的 xmind**。
+Filename must be `test_cases_{JIRA_KEY}.xmind`. Never delete other Keys' XMind files.
+Optional importer flags: `--dry-run`, `--manual`, `--update-existing`.
 
-### 导入 CLI（正确参数）
+### Never duplicate imports
+
+Import one batch **once**, into **one** suite. Do not import into several suites, repeat actual writes after a preview, or manually import and then run a second linking script.
+
+Before import:
+
+1. Confirm current JIRA Key is the intended target.
+2. Check the target platform/JIRA for an existing suite/import.
+3. Verify `--suite-name` is unique.
+4. Verify the name precisely matches this requirement without duplicating or resembling an unrelated suite.
+
+Already imported → report the existing cases rather than importing again.
+
+### Suite naming
+
+Always explicitly pass `--suite-name`; never rely on automatic inference.
+
+1. Read JIRA summary.
+2. Remove meaningless Backend/Module/Optimization/Bug prefixes.
+3. Extract concise business meaning (the Chinese source recommends 5–15 characters; use an equally concise English name).
+4. Do not invent meaning absent from the requirement.
+5. Pass the result explicitly.
+6. Check it does not exist, unless verified as the same requirement's existing suite.
+
+| Requirement title | Suite name |
+| --- | --- |
+| [Backend] Order export — quick receipt download | Order export receipt download |
+| [Module B] Order detail — new data display | Order detail data display |
+| Login UI refactor | Login UI refactor |
+| [Optimization] User management — batch import | User management batch import |
+| [Bug] Slow order-list query | Order query performance |
+
+If title is insufficient, use `{SYSTEM_PREFIX}-functional-cases`.
+
+### Post-import link validation
+
+Using a verified target-platform example:
+
+1. Story links only Relates to the suite Task, not every case.
+2. Suite Task links only Relates to Story, without bulk Include links.
+3. Cases exist in the platform case tree; their requirement panel points to **suite Task**, not Story.
+4. Correct Include/Story-panel mistakes and ensure the importer did not revert to legacy linking.
+
+## Step 0.5: historical context (Confluence + KB)
+
+### 0.5a: Confluence history
+
+Search requirement/design/API documents using current keywords. Treat results as **background**; current JIRA remains authoritative. Record titles/links in Historical context references.
+
+### 0.5b: optional team KB, two categories of use
+
+Use the platform Q&A script, never SSH/handwritten curl.
+
+| Information | Use | Destination |
+| --- | --- | --- |
+| Menu paths, entry points, permission names, wording aliases | **Use when relevant** | `preconditions` / `steps` / `module` |
+| Historical rules, other-system definitions, fields absent from current requirements | **Never new acceptance criteria** | Background only; `expected_results` uses current AC |
+
+Ask all three operational questions, not only rule keywords:
+
+1. Module entry point/menu path?
+2. Page flow: tabs, buttons, waits?
+3. Permission/role/capability names?
+
+Use a system code from the JIRA prefix where appropriate. In the mounted `multica-platform-knowledge-base` package:
 
 ```bash
-python scripts/import_to_tracker.py \
-  --jira-url "https://your-domain.atlassian.net/browse/PROJ-123" \
-  --input ./data/test_cases.json \
-  --suite-name "订单状态标签及筛选"
+python scripts/kb_ask.py --health
+python scripts/kb_ask.py "<module> entry points and operation paths" <SYSTEM_CODE>
+python scripts/kb_ask.py "<module> permissions and roles" <SYSTEM_CODE>
 ```
 
-可选：`--dry-run` 预览、`--manual` 逐条确认、`--update-existing` 更新已有用例描述。
+### Execution
 
-### 高危：禁止重复导入
+1. Extract 2–5 keywords: system/module/feature/entity/operation.
+2. Search historical requirement/design/API/test documents.
+3. Run KB health check, then ask using the same keywords and three questions.
+4. Persist operational context separately from historical rules: operations enrich steps; rules remain background.
+5. Record actual Confluence titles/links and script-returned KB summaries/citations. Never fabricate sources.
 
-每批用例 **只导入一次**、只归入 **一个** 测试管理平台 用例集。
+### Shared constraints
 
-禁止：
+- Historical rules never become AC; relevant entry points/permissions/wording must appear in steps.
+- Strictly preserve current requirement scope; do not invent test points.
+- Neither source contains a rule → no test evidence for it. Never invent menus.
+- Do not expand the entire historical module into this batch.
+- Precedence: JIRA AC > current Confluence PRD > API > Figma > history/KB.
 
-- 同一批导入到多个 测试管理平台用例集
-- 重复执行导入脚本（如 dry-run 后再实际导入两次）
-- 先手动导入再脚本二次关联（重复关联）
-
-**导入前前置校验（必做）：**
-
-1. 确认本次 JIRA Key（如 PROJ-123）为关联目标
-2. 确认该需求下测试用例尚未导入（JIRA 查看是否已有测试子任务）
-3. 确认 `--suite-name` **唯一**
-4. 确认测试集名称与当前需求严格对应，不与已有测试集重复或相似
-
-**若已导入过：** 不要再次导入，直接报告已有用例信息。
-
-### 测试用例集命名规则
-
-**必须手动指定 `--suite-name`，禁止依赖自动推导。**
-
-1. **读取需求标题** — JIRA summary
-2. **去除无意义前缀** — `【后端】`、`【模块B】`、`【优化】`、`【Bug】` 等
-3. **提取核心业务语义** — 简洁专业（5–15 字）
-4. **不胡编乱造** — 严格基于需求内容
-5. **显式传递** — 作为 `--suite-name` 传入
-6. **校验唯一性** — 在 测试管理平台用例集列表中不存在，或确认为同需求旧集
-
-| JIRA 需求标题 | 提炼后的测试集名称 |
-| --- | --- |
-| 【后端】订单导出-收货记录快捷下载 | 订单导出收货记录快捷下载 |
-| 【模块B】订单详情页-新增数据展示 | 订单详情页新增数据展示 |
-| 登录页UI重构 | 登录页UI重构 |
-| 【优化】用户管理-批量导入功能优化 | 用户管理-批量导入 |
-| 【Bug】订单列表查询慢 | 订单列表查询性能 |
-
-**回退规则：** 标题不足以提炼时 → `{系统前缀}-功能用例`。
-
-### 导入后关联校验（必做）
-
-导入完成后按现网样例自检（参考 PROJ-124 / PROJ-125）：
-
-1. **Story 问题链接**：仅 Relates 到测试用例集 Task，不直接列出全部用例
-2. **测试用例集问题链接**：仅 Relates 到 Story；**不得**大量 Include 指向各用例
-3. **单条用例**：已在 测试管理平台用例树；测试管理平台「需求」面板指向**用例集 Task**，不是 Story
-4. 若 Include 或需求面板挂了 Story：按规则修正，确认 `import_to_tracker.py` 未回退旧逻辑
-
----
-
-## Step 0.5 历史上下文（Confluence + 知识库）
-
-### Step 0.5a — Confluence 历史检索
-
-用需求关键词在 Confluence 搜索历史需求/设计/接口文档，作**背景参考**（仍以当前 JIRA 为准）。命中结果写入覆盖报告「历史上下文参考」节。
-
-### Step 0.5b — 团队知识库（用法二分）
-
-调用团队知识库问答脚本（可选，禁止 SSH/curl）。规则见团队知识库接入文档。
-
-| 信息类型 | 能否进用例 | 写哪里 |
+| Situation | Correct | Incorrect |
 | --- | --- | --- |
-| 菜单路径、页面入口、权限名、文案别名 | **应当使用** | `preconditions` / `steps` / `module` |
-| 历史规则、他系统口径、当前需求未写的字段 | **禁止当验收点** | 仅背景；`expected_results` 仍以当前 AC 为准 |
+| New batch import | Use historical template context for current-scope boundaries | Treat old fields A/B/C as current requirements |
+| Approval-flow change | Use history to understand exceptions, follow current nodes | Copy old cases despite changed nodes |
+| New query page | Use entity meanings for filter ideas | Invent current fields from old pages |
+| One wording change with rich KB history | Test only changed wording; use KB for terminology | Expand the entire module |
 
-**知识库三问（追问至少覆盖，不要只问规则关键词）：**
+Unavailable KB is disclosed without blocking generation; never invent rules. Follow the KB platform's timeout/stop rules.
 
-1. 模块**入口/菜单路径**是什么？
-2. 相关页面**操作流**（Tab、按钮、等待点）？
-3. **权限口径**（角色/能力名）？
+## Steps and expectations: five principles
 
-可按 JIRA 前缀传系统代码缩小范围（如 `CRM`、`MES` 等业务系统代码）。
+1. Combine an action and immediate verification when meaningful, e.g. click tab and confirm refresh.
+2. Number multiple checks within one expected element using `1)` / `2)` with blank lines.
+3. Any number of verification points is allowed, but `steps` / `expected_results` arrays remain **1:1**, as in [`output-format.md`](output-format.md).
+4. Similar operations use consistent expectation structures.
+5. No empty expectation; reconsider whether such a step is necessary.
 
-```bash
-python scripts/kb_ask.py（团队知识库问答脚本，可选） --health
-python scripts/kb_ask.py（团队知识库问答脚本，可选） "【模块名】入口与操作路径" <系统代码>
-python scripts/kb_ask.py（团队知识库问答脚本，可选） "【模块名】权限与角色要求" <系统代码>
-```
+Match each step's **immediate** feedback, not an unrelated final state. Never auto-fill missing expectations. Use concise definite language, not “should/might”. Remove unresolved wiki markers. No `{LQ}`, `{RQ}`, `[TBD]`, missing-Figma placeholders, literal XXX permissions or hardcoded credentials.
 
-### Step 0.5 执行流程
+## Module hierarchy and priority
 
-1. **提取关键词** — 从 JIRA 标题/描述/AC 提取 2–5 个核心业务词（系统代码、模块名、功能名、实体、操作类型）
-2. **Confluence 历史** — 用关键词搜历史需求/设计/接口/测试文档
-3. **团队知识库** — 同批关键词 + 三问；`--health` 通过后提问
-4. **分两桶落盘** — **操作桶**（路径/权限/文案）写进步骤；**规则桶**（历史规则/旧字段）仅理解
-5. **记录信息源** — 覆盖报告「历史上下文参考」：Confluence 标题/链接 + 知识库摘要与引用（以脚本返回为准，禁止编造）
+Use `/` paths consistently in JSON/XMind/JIRA.
 
-### Step 0.5 强制约束（Confluence 与 知识库 共用）
-
-- **规则不当验收，操作须进步骤** — 历史/知识库规则不得当 AC；入口/权限/文案在当前需求范围内**必须**写进步骤
-- **严格限于当前需求范围** — 不得生成当前 JIRA 未写的测试点
-- **禁止臆测** — 参考源未写且当前需求未写 → 不得当测试依据；菜单路径以参考源+现状为准，禁止凭空编菜单
-- **禁止发散** — 不得把历史整模块范围扩进本批用例
-- **冲突优先级** — JIRA AC > 当前 Confluence PRD > API > Figma > 历史/知识库
-
-### Step 0.5 场景示例
-
-| 场景 | 正确做法 | 错误做法 |
+| Level | Meaning | Rule |
 | --- | --- | --- |
-| 新增「批量导入」 | 查 Confluence+知识库 了解模板格式，辅助设计**当前需求范围内**的边界用例 | 把历史「导入字段 A/B/C」直接当当前测试点 |
-| 修改「审批流程」 | 查历史节点辅助异常场景，步骤/预期仍按**当前需求节点** | 照搬历史审批用例，忽略节点已变更 |
-| 新增查询页 | 查实体字段含义辅助筛选组合思路 | 把历史旧字段直接当当前页字段写用例 |
-| 知识库有完整 CRM 模块说明，当前只改一处文案 | 仅生成文案变更用例；KB 只用来避免误解术语 | 因 KB 丰富而扩大到整个模块 |
-
-知识库不可用：覆盖报告标注「知识库不可用」，**不阻断**生成；禁止臆造规则。超时停轮见团队知识库接入文档。
-
----
-
-## 步骤与预期（5 原则）
-
-1. **原子合并**：操作+即时验证可合并为一步（如「点击 Tab，确认列表刷新」）
-2. **完整预期集合**：同一步骤内用 `1）` `2）` 编号，全角 `）`，编号间空行
-3. **验证点数量不限**：同一步骤内用编号列多个验证点；但 JSON 数组层面 `steps`/`expected_results` 仍须 **1:1 等长**（见 [`output-format.md`](output-format.md)）
-4. **同类模板一致**：同类型操作（如图表检查）预期结构一致
-5. **禁止空预期**：无预期则重新审视步骤必要性
-
-**预期结果质量（不可协商）：**
-
-- 逐步骤对应；禁止脚本自动填充缺失预期
-- 精准匹配步骤的**即时反馈**，禁止跳跃到最终状态
-- 语言简洁，禁止「应该」「可能」等模糊词
-- 禁止未解析 wiki 标记进入用例正文
-
-**禁止**：`{LQ}` `{RQ}` `[待补充]` `[TBD]` `[缺少Figma]`、字面 `XXX` 权限占位、写死账号密码。
-
----
-
-## 模块层级与 priority
-
-**module 路径**：`/` 分隔；JSON `module` 与 XMind/JIRA 树形结构一致。
-
-### XMind / module 层级规范
-
-| 层级 | 含义 | 规则 |
-| --- | --- | --- |
-| 一级（根） | 系统名称 | Issue Key 前缀：如 `PROJ`；**不得默认其它项目前缀** |
-| 二级 | 需求名称 | 如「订单导出收货记录快捷下载」 |
-| 三级 | 业务域根模块 | 从需求内容提取（如「订单中心」「CRM」）；不可臆测、不可缺失 |
-| 四级 | 模块名 | 多业务域时带前缀（如 `CRM-订单导出`）；单域可直接用模块名 |
-| 五级+ | 子模块 | 按业务逻辑继续拆分；用例挂最后子模块 |
-
-**示例层级：**
+| 1 (root) | System | Issue Key prefix, e.g. PROJ; never another project's default |
+| 2 | Requirement | Concise business requirement name |
+| 3 | Business-domain root | Extract from current requirement; never omit/invent |
+| 4 | Module | Prefix when multiple domains; simple module name for one domain |
+| 5+ | Submodule | Follow business logic; cases attach at leaves |
 
 ```text
-多业务域：  CRM > 订单导出二期 > 订单 > 收货记录下载 > 具体用例
-单业务域：  CRM > 订单导出二期 > 收货记录下载 > 具体用例
-含子模块：  CRM > 订单导出二期 > 收货记录下载 > 下载格式配置 > 具体用例
-含业务域根： 订单中心 > 订单详情 > 新增数据展示 > 数据展示配置 > 具体用例
+{System prefix} > {Requirement} > {Business domain} > {Module} > [Submodules…] > Case
+PROJ > Order export phase 2 > Orders > Receipt download > Case
+PROJ > Order export phase 2 > Receipt download > Format configuration > Case
 ```
 
-**module JSON 示例：** `订单详情/新增数据展示/数据展示配置`（禁止扁平名如 `新增数据展示-数据展示配置`）
+Example `module`: `Order detail/New data display/Display configuration`; never flatten it into a single hyphenated label.
 
-```text
-{系统前缀} > {需求名} > {业务域根} > {模块} > [子模块…]
-```
-
-**priority**（禁止 P0）：
-
-| 级别 | 场景 |
+| Priority | Meaning |
 | --- | --- |
-| P1 | 核心主验收路径 |
-| P2 | 正常/辅助/页面检查 |
-| P3 | 异常、边界、权限拒绝 |
+| P1 | Core acceptance path |
+| P2 | Normal/supporting/page checks |
+| P3 | Exceptions, boundaries, permission denial |
 
-判定：异常/边界 → P3；核心主路径 → P1；其余 → P2。
+No P0. Classify exception/boundary → P3, core main path → P1, otherwise P2.
 
----
+## Executability and deduplication
 
-## 可执行性（全系统强制）
+See [`executability-and-permissions.md`](executability-and-permissions.md): executable real paths + AC traceability, actual permission names, waits/test-data aliases, operational context in steps and historical rules outside expectations.
 
-详见 [`executability-and-permissions.md`](executability-and-permissions.md)（双目标、**权限识别顺序**、模块命名、KB 自检、生成后清单）。
+During generation deduplicate module + scenario + action path; comparing against Jira cases is not required yet. The importer separately checks target-platform duplicates.
 
-摘要：
+Merge equivalent negative samples with the same entry/verification method using numbered expected checks. Keep critical boundaries or separately named PRD risks independent when merging obscures diagnosis.
 
-1. **双目标**：可执行（真实入口路径）+ 可追溯（映射 AC）
-2. **权限模板**：`登录具备 {系统}【{模块/操作}】权限的账号`（填真实权限名，非 XXX）
-3. **步骤可落地**：写清 系统 → 模块 → 功能 等路径；等待加载；造数别名
-4. **知识库操作桶进步骤**，规则桶不进 expected
+Self-check:
 
-### 生成时自动去重
+- [ ] No credentials/XXX placeholders
+- [ ] Real entry/backend trigger
+- [ ] Core AC traceable; uncovered items explained
+- [ ] Correct P1/P2/P3, no P0
+- [ ] Module matches product navigation
 
-生成过程中避免重复用例（相同模块、相同场景、相同操作路径只生成一次），无需与 Jira 已有用例对比。导入阶段 `import_to_tracker.py` 另有 JIRA 侧去重。
+## Missing Figma/API documentation
 
-### 合并与拆分策略
+Scan JIRA comments/descriptions/attachments for Figma before generation; use [`web-ui-checkpoints.md`](web-ui-checkpoints.md).
 
-- **可合并**：同入口、同验证手法的等价负向（如 Count=0 / ≤1mm / =1.0mm）可并成一条，预期内用编号列清各样本
-- **应独立**：合并后失败无法定位根因的关键边界，或 PRD 单独风险项（如详情与筛选一致性），保留独立用例
+1. Attempt to retrieve linked designs.
+2. If available, derive precise behavioral expectations from them.
+3. If absent but behavior is unambiguous (Cancel closes dialog), write that expectation directly.
+4. If expectations genuinely depend on missing design details, report blockers **before** generation.
 
-生成后自检见 [`coverage-checklist.md`](coverage-checklist.md) + 本节质量清单：
+Never insert missing-Figma placeholders. Likewise, unknown API request/response structures require blockers, not fabricated schemas.
 
-- [ ] 无写死账号/密码；无 XXX 占位
-- [ ] 步骤含真实入口或后台触发方式
-- [ ] 核心 AC 可追溯；未覆盖写 uncovered
-- [ ] 优先级 P1/P2/P3 正确；无 P0
-- [ ] module 与产品导航一致
+## JSON and mandatory Phase A coverage report
 
----
-
-## Figma 与接口文档（缺资源处理）
-
-生成前从 JIRA 评论/描述/附件扫描 Figma 链接。详见 [`web-ui-checkpoints.md`](web-ui-checkpoints.md)。
-
-**缺少 Figma 时（强制）：**
-
-1. 先按规则从 JIRA 查找 Figma 并尝试获取
-2. 找到设计稿 → 基于设计稿写精确预期
-3. 找不到但步骤可推导明确预期（如「取消」→ 弹窗关闭）→ 直接写明确预期
-4. 预期**必须依赖** Figma（颜色/位置/交互细节）→ **生成前**报告阻塞项
-
-**禁止**在用例中使用 `[缺少Figma…]` 等占位符。
-
-**缺少接口文档时：** 同样禁止占位符；无法确定请求/响应结构 → 生成前报告阻塞项。
-
----
-
-## JSON 与覆盖自查表
-
-完整 JSON schema、Output Delivery 六条、**覆盖自查表**格式见 [`output-format.md`](output-format.md)（阶段 A **强制**）。
-
-## 覆盖报告模板（阶段 A 必附）
+Use [`output-format.md`](output-format.md) for JSON, six delivery rules and mandatory self-check.
 
 ```markdown
-# 测试用例覆盖报告 — {JIRA_KEY}
+# Test-case coverage report — {JIRA_KEY}
 
-## 状态
-待人工审核（未导入 JIRA）
+## Status
+Awaiting human review (no XMind generated / no JIRA import)
 
-## 设计追溯
-（见 design-trace 表摘要）
+## Design traceability
+(design-trace table summary)
 
-## 模块覆盖矩阵
-| 模块 | 全量 | 边界 | 页面检查 | 用例数 |
+## Module coverage
+| Module | Full scenarios | Boundaries | Page checks | Cases |
 | --- | --- | --- | --- | --- |
 
-## AC 覆盖
-| AC-/规则 | 对应用例 | 状态 |
+## AC coverage
+| AC-/rule | Cases | Status |
 | --- | --- | --- |
 
-## 知识库/历史
-- 知识库：可用/不可用；操作桶是否写入步骤
-- Confluence 历史：引用标题
+## KB/history
+- KB available/unavailable; operational context applied to steps?
+- Confluence history titles/links
 
-## 产物
-- JSON: {path}
-- XMind: test_cases_{KEY}.xmind
-- API JSON（若有）: test_cases_api.json（不导入 JIRA）
+## Artifacts
+- Confluence: {full-text link}
+- Working JSON: {path}
+- XMind: not generated in Phase A; Phase C target test_cases_{KEY}.xmind
+- API JSON, if any: test_cases_api.json (never imported)
 
-## 阻塞/未覆盖
+## Blockers/uncovered
 - …
 ```
 
----
+## API cases: local only
 
-## 接口用例（本地 only）
-
-- 输出 `test_cases_api.json`；**永不** import JIRA / XMind / 测试管理平台
-- 可执行场景 → `multica-platform-apifox`
-
-维度选择与覆盖矩阵详见 [`coverage-dimensions.md`](coverage-dimensions.md)。（T1 并行）
-- 详见 [`api-testing-guide.md`](api-testing-guide.md)
+Output `test_cases_api.json`; never import to JIRA/XMind/test management. Executable scenarios use `multica-platform-apifox` in parallel T1. See [`coverage-dimensions.md`](coverage-dimensions.md) and [`api-testing-guide.md`](api-testing-guide.md).

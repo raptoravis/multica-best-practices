@@ -19,17 +19,23 @@ from types import SimpleNamespace
 sys.path.insert(0, sys.argv[1])
 import bridge
 runtime = Path(sys.argv[2])
+_real_sleep = time.sleep
 class FakeBridge:
     calls = 0
     def __init__(self, *args): pass
     def preflight(self): pass
     def invalidate_change_probe(self): (runtime / 'probe-invalidated').touch()
     def cycle(self):
-        self.calls += 1
-        (runtime / ('cycle%d' % self.calls)).touch()
-        if self.calls == 1 and sys.argv[3] == 'busy':
-            while not (runtime / 'release').exists(): time.sleep(.01)
-        if self.calls == 2: (runtime / 'stop').touch()
+        FakeBridge.calls += 1
+        (runtime / ('cycle%d' % FakeBridge.calls)).touch()
+        if FakeBridge.calls == 1 and sys.argv[3] == 'busy':
+            while not (runtime / 'release').exists(): _real_sleep(.01)
+        if FakeBridge.calls == 2: (runtime / 'stop').touch()
+def _watched_sleep(seconds):
+    if FakeBridge.calls == 1 and not (runtime / 'sleeping').exists():
+        (runtime / 'sleeping').touch()
+    _real_sleep(seconds)
+bridge.time.sleep = _watched_sleep
 bridge.Bridge = FakeBridge
 bridge.CLI = lambda *args: None
 bridge.worker(SimpleNamespace(mode='run', cli_path=None), runtime / 'config.json',
@@ -56,7 +62,7 @@ class FlushTests(unittest.TestCase):
                 try:
                     self.wait_file(runtime / 'cycle1', child)
                     if mode == 'idle':
-                        time.sleep(.3)  # Ensure the worker has entered its poll wait.
+                        self.wait_file(runtime / 'sleeping', child)
                     with contextlib.redirect_stdout(io.StringIO()):
                         bridge.flush(runtime)
                     if mode == 'busy':

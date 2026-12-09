@@ -85,6 +85,10 @@ class MulticaClient:
     # 底层请求
     # ------------------------------------------------------------------
     def _request(self, method, path, workspace=None, params=None):
+        if not self.base_url.startswith(("http://", "https://")):
+            raise MulticaError(
+                f"无效的 API 地址: {self.base_url}（请通过 --url 或环境变量 MULTICA_API_URL 配置有效 http(s) URL）"
+            )
         url = self.base_url + path
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
@@ -93,11 +97,19 @@ class MulticaClient:
             headers["X-Workspace-Slug"] = str(workspace)
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        req = urllib.request.Request(url, method=method, headers=headers)
+        try:
+            req = urllib.request.Request(url, method=method, headers=headers)
+        except ValueError as e:
+            raise MulticaError(f"无效的请求 URL — {url}: {e}") from e
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 body = resp.read().decode("utf-8")
-                return json.loads(body) if body else None
+                if not body:
+                    return None
+                try:
+                    return json.loads(body)
+                except json.JSONDecodeError as e:
+                    raise MulticaError(f"响应不是有效 JSON — {url}: {e}\n{body[:300]}") from e
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -292,8 +304,8 @@ def build_parser():
         description="multica 平台 API 查询工具（workspace / agent 统计）。"
                     "用法: multica_api <子命令> --workspace <slug|id>",
     )
-    p.add_argument("--url", help="API 地址（默认: env MULTICA_API_URL / ~/.multica/config.json / <MULTICA_API_URL>）")
-    p.add_argument("--token", help="API token（mul_ 开头），优先级高于 env 与 CLI 配置")
+    p.add_argument("--url", help="API 地址（默认: 环境变量 MULTICA_API_URL，否则 <MULTICA_API_URL>）")
+    p.add_argument("--token", help="API token（mul_ 开头），优先级高于环境变量 MULTICA_API_TOKEN")
     p.add_argument("--workspace", help="workspace slug 或 UUID（agents / run-counts / activity / report 使用）")
     p.add_argument("--json", action="store_true", help="JSON 输出")
     p.add_argument("--csv", action="store_true", help="CSV 输出")
@@ -385,7 +397,7 @@ def main(argv=None):
                     return
                 summary = []
                 for w in ws_list:
-                    rows = client.workspace_report(w["slug"])
+                    rows = client.workspace_report(w.get("slug") or w["id"])
                     summary.append({
                         "workspace_id": w["id"],
                         "workspace_name": w.get("name") or "",

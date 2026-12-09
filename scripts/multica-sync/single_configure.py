@@ -8,7 +8,8 @@ def run(w):
     import intake_agent
     import mirror_intake_skill
     import private_intake
-    w.connection();cli=sw.CLI(sw.native_cli(w.args.cli_path or c.get('cli_path')),w.env)
+    w.connection();w.python=sw.executable(w.args.python_path or sw.sys.executable,'Python')
+    cli=sw.CLI(sw.native_cli(w.args.cli_path or c.get('cli_path')),w.env)
     cached=w.cache();runtime=api.runtime_path(w.bridge_path)
     language=w.args.language or cached.get('language','zh_CN')
     command=[w.python,w.bridge_script,'single-setup','--config',w.bridge_path,
@@ -21,7 +22,8 @@ def run(w):
              '--language',language]
     enabled=w.args.agent_intake if w.args.agent_intake is not None else bool(c.get('intake_agent_id'))
     command+=['--agent-intake' if enabled else '--no-agent-intake']
-    if enabled:command+=['--intake-runtime',w.args.intake_runtime or c.get('intake_runtime_id')]
+    intake_runtime=w.args.intake_runtime or c.get('intake_runtime_id')
+    if enabled and intake_runtime:command+=['--intake-runtime',intake_runtime]
     if c.get('project_id'):command+=['--project',c['project_id']]
     sw.run_child(command+['--setup-mode','dry-run'],env=w.env,timeout=300,operation='single-task configuration preview')
     if not w.args.apply:return 0
@@ -45,13 +47,15 @@ def run(w):
     if enabled and same:
         actor=cli.call(c['team_workspace_id'],['agent','get',c['intake_agent_id']])
         profile=cli.call(c['team_workspace_id'],['user','profile','get'])
+        shared_runtime=intake_agent.runtime(
+            cli,c['team_workspace_id'],runtime_record,w.args.intake_runtime or c['intake_runtime_id'],api)
         same=(actor.get('name')==intake_agent.name_for(profile,c['member_id'],api)
               and actor.get('instructions')==intake_agent.instructions(language,c,api)
-              and w.args.intake_runtime in (None,c['intake_runtime_id']))
-        if same:
-            shared_runtime=intake_agent.runtime(cli,c['team_workspace_id'],runtime_record,c['intake_runtime_id'],api)
-            same=model_settings(actor)==api.intake_model(
-                actor,c['intake_runtime_id'],shared_runtime.get('provider'),'bridge-intake')
+              and shared_runtime['id']==c['intake_runtime_id']
+              and actor.get('runtime_id')==c['intake_runtime_id']
+              and actor.get('custom_args') in (None,[])
+              and model_settings(actor)==api.intake_model(
+                  actor,c['intake_runtime_id'],shared_runtime.get('provider'),'bridge-intake'))
     if same:
         api.Bridge(c,runtime,cli).validate()
         if receipt and receipt['phase']=='prepared' and receipt['was_running'] and not status['running']:

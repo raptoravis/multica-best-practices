@@ -14,6 +14,8 @@ Figma file reader (platform) — structured design metadata + text summary.
   - 文本摘要（可供 Claude 直接阅读）
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -26,7 +28,6 @@ if sys.platform == 'win32' and hasattr(sys.stdout, 'buffer'):
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
 from urllib.parse import urlparse, parse_qs
-from html import unescape
 
 try:
     import local_env  # noqa: F401  — 加载 config.local.env

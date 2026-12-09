@@ -2,11 +2,11 @@
 
 English | [中文](./QUICK-START.md)
 
-> **Language asset status:** both languages contain 29 skill names, but some English scripts/config/references are still pending. `--output-lang en` changes terminal output only; `--language en_US` selects imported assets without merging Chinese attachments. Keep the default `zh_CN` template language when you need the existing complete implementations; see [ROADMAP](./ROADMAP.md).
+> **Language asset status:** both languages contain 29 complete skill packages, including scripts/configuration and translated Markdown. `--output-lang en` changes terminal output only; `--language en_US` selects imported assets without cross-language merging. Scripts/configuration remain identical to the Chinese source; package completeness does not establish live platform validation. See [ROADMAP](./ROADMAP.md).
 
 Use the unified entry point to import Skills, create or update Agents, install DevSquad and BugfixSquad by default, add members, bind skills and initialize product context. Add optional bridging to receive team tasks privately. Run all commands in **a terminal at this repository's root on Windows, macOS or Linux**.
 
-Provide an API Token and select an execution workspace and product repository. Unified setup discovers project configuration, fills reliable facts, installs development/fix Squads and runs read-only host preflight. Only unresolved required facts prompt; confirmed selections are cached. Preserve all existing host skills and daily Codex configuration; G0/G4 remain human decisions.
+Provide an API Token and select an execution workspace and product repository. Unified setup discovers project configuration, fills reliable facts, installs development/fix Squads and runs read-only host preflight. Only unresolved required facts prompt; confirmed selections are cached. Preserve all enabled host skills and daily configuration across supported providers (`codex` / `antigravity` / `claude` / `grok` / `omp`); G0/G4 auto-pass when objectively confirmed and escalate to humans only for real high risk or uncertainty (initialization signs neither gate).
 
 After initialization, use the [daily-use guide](#after-setup-daily-use): independent mode normally needs no terminal commands; linked mode starts bridging as needed and enrolls individual tasks, without daily setup.
 
@@ -49,9 +49,9 @@ flowchart TB
     DAEMON --> READY
     READY --> TASK
     subgraph WORKSPACE["One execution workspace: independent mode"]
-        TASK["Create an Issue and select development or fix Squad<br/>No bridge / opt-in; ordinary host intake does not start a model"] --> G0["Start through normal workflow<br/>G0: human scope approval"]
+        TASK["Create an Issue and select development or fix Squad<br/>No bridge / opt-in; ordinary host intake does not start a model"] --> G0["Start through normal workflow<br/>G0: auto-pass; human on high risk / conflict / missing input"]
         G0 --> WORK["Deliver, test and independently verify in product repositories<br/>Review and deployment as required by scope"]
-        WORK --> G4["G4: human acceptance<br/>Retain in_review while waiting; return needed changes to the author"]
+        WORK --> G4["G4: auto-pass when objectively confirmed<br/>Keep in_review for human acceptance on high risk or uncertainty; return fixes to author"]
         G4 -->|Accepted| DONE["Original Issue completed"]
         DONE -. Next task .-> TASK
     end
@@ -70,9 +70,9 @@ flowchart TB
   R --> S["Assign shared Issue to username[hostname]接单"]
   S --> B["Background: preflight, create intent, single private mirror"]
   B --> PI["PrivateIntake Agent<br/>multica-create-issue in place → fixed Squad"]
-  PI --> G0["Human G0 scope approval"]
+  PI --> G0["G0: auto-pass; human on high risk / conflict / missing input"]
   G0 --> W["Minimum implementers/self-tests → independent Leader verification"]
-  W --> A["Deliver evidence → human G4<br/>On shared source or same private Issue"]
+  W --> A["Deliver evidence → G4 (auto-pass when objectively confirmed;<br/>human confirmation on shared source or same private Issue if high risk / uncertain)"]
   A --> D["Same execution Issue done"]
   D --> C["Background validates real evidence/approval/fresh summary<br/>One silent return, source done"]
 ```
@@ -95,11 +95,11 @@ python multica-setup.py --mode run --bridge --agent-intake --output-lang en
 python multica-setup.py --mode run --bridge --no-agent-intake --output-lang en
 ```
 
-New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>[<hostname>]接单`, for example `raptoravis[pc-work]接单`. Assign active shared Issues directly without `hand-off`; External tasks stay shared for manual status updates; do not enroll them in bridging. Preserve the private mirror intake/Squads/Project, G0/G4 and configured-member-only reply forwarding.
+New bridges default on; omission first reuses `agent_intake` from `.cache/setup.local.json`. Legacy bridges without that field retain their existing intake mode. Without bridging, no shared Agent is created. Enablement creates/reuses `<username>[<hostname>]接单`, for example `alice[pc-work]接单`. Assign active shared Issues directly without `hand-off`; External tasks stay shared for manual status updates; do not enroll them in bridging. Preserve the private mirror intake/Squads/Project, G0/G4 and configured-member-only reply forwarding.
 
 The machine name comes from `socket.gethostname()` on the setup host. For an existing bridge, stop bridging and rerun setup or apply `--mode bridge-config --apply` to rename the saved legacy `username接单Agent` by its original Agent ID while preserving task mappings. Preview stays read-only; target-name conflicts or an existing name for another machine block the change. Fresh setup matches only the new name and does not adopt unlinked legacy entries.
 
-Repeated setup reuses managed identities and unchanged config/bindings. Match shared runtime by daemon/provider or exact --intake-runtime. One private source-prefixed execution Issue replaces interface parents/children, retaining independent verification, human G0/G4 and idempotent recovery. See [single-task guidance](./docs/en_US/single-task-bridge.md).
+Repeated setup reuses managed identities and unchanged config/bindings. Match shared runtime by daemon/provider or exact --intake-runtime. One private source-prefixed execution Issue replaces interface parents/children, retaining independent verification, G0/G4 (auto-pass when objectively confirmed; human confirmation on high risk or uncertainty) and idempotent recovery. See [single-task guidance](./docs/en_US/single-task-bridge.md).
 
 ### Change only an existing bridge's intake
 
@@ -122,7 +122,7 @@ Open this template repository in an Agent supporting project-local skills and in
 Use multica-setup to configure <PRODUCT_REPO> (GitHub repo: <REPO_URL>) following QUICK-START. Analyze the repo, fill evidenced settings, ask only for decisions I must make, and complete setup.
 ```
 
-It reads project/test configuration, investigates context gaps and invokes unified setup below, preserving declarations and caches. Unknown facts remain `PENDING`, Tokens use local masked input and G0/G4 remain human decisions. This host onboarding skill stays outside product Squad bindings; real onboarding validation is pending in [ROADMAP](./ROADMAP.md).
+It reads project/test configuration, investigates context gaps and invokes unified setup below, preserving declarations and caches. Unknown facts remain `PENDING`, Tokens use local masked input, and setup never signs G0/G4 (runtime auto-passes when objectively confirmed and escalates to humans on real high risk or uncertainty). This host onboarding skill stays outside product Squad bindings; real onboarding validation is pending in [ROADMAP](./ROADMAP.md).
 
 With the skill, terminal input is limited to a missing Token: run `python multica-setup.py --mode auth` (or `uv run multica-setup.py --mode auth`) from the template-library root. It validates/saves credentials and exits. The Agent guides workspace, runtime, project facts and bridging choices in chat, queries candidates with `--mode discover`, then passes selectors with `--mode run --non-interactive`. `discover --workspace '<WORKSPACE_SELECTOR>'` verifies the execution workspace and returns its runtime candidates as JSON without writes or old selection caches. Retain matching `--api-url` / `--cli-path` for custom services/CLIs; never pass Tokens as arguments.
 
@@ -218,6 +218,8 @@ The entry point fills missing local settings and preserves existing values in th
 | `.cache/squad-bootstrap.json` | Optional machine-local bootstrap overrides; source example remains the fallback |
 | `.cache/issue-intake/` | Request-scoped intake recovery and idempotency state |
 | `.cache/bridge.local.runtime/` | Bridge mappings, locks, stop signals and logs |
+| `.cache/project-bindings.local.json` | Uncertain-write recovery journal for product Project and repository bindings (retained by `cleancache`) |
+| `.cache/project-bindings.runtime/` | Process-lock directory for Project binding recovery |
 
 All default local config, caches, ownership and recovery data live in repository-root `.cache/`, independent of caller cwd; source examples stay under `scripts/`. Legacy locations remain readable without writes and migrate during explicit configuration. Move bridge config with its mappings/logs, retaining task identities and intake progress. Active legacy bridge/intake operations block migration until stopped/finished; conflicting configurations or state directories preserve both sides and stop. Preview never creates directories or moves files; explicit --config/output paths still follow caller choices.
 
@@ -250,7 +252,8 @@ Run from the template-library root (cached repos and workspaces are reused autom
 python multica-setup.py --output-lang en --provider codex                  # or antigravity / claude / grok / omp
 python multica-setup.py --output-lang en --mode run --provider codex
 
-# 2. In-place switch with single-task bridging enabled (preserves Agent IDs and mappings)
+# 2. In-place switch with single-task bridging enabled (preserves Agent IDs and mappings; flush before stop if draining first)
+python multica-setup.py --output-lang en --mode flush
 python multica-setup.py --output-lang en --mode stop
 python multica-setup.py --output-lang en --mode run --bridge --provider codex
 python multica-setup.py --output-lang en --mode start --start-bridge
@@ -288,7 +291,7 @@ At the end, read “Initialization and host preflight results” and “Installa
 
 To avoid filling templates manually, invoke the experimental `multica-create-issue` in this template repository and describe the requirement. It selects a template, creates the task and assigns the Squad, recording ownership without starting a model by default. See [requirement intake](./GET-STARTED.en.md#4-describe-a-requirement-and-create-the-task).
 
-Create a Multica task using the [development Issue template](./templates/en_US/squad/software-development/issue.md), specify the product repository, goal, scope and testable acceptance criteria, then assign it to the appropriate development or fix Squad. After the Leader summarizes scope and unresolved items, confirm **G0** before implementation is dispatched. Following independent verification and review, accept delivery at **G4**. Initialization approves neither gate.
+Create a Multica task using the [development Issue template](./templates/en_US/squad/software-development/issue.md), specify the product repository, goal, scope and testable acceptance criteria, then assign it to the appropriate development or fix Squad. **G0** auto-passes to dispatch implementation when scope is clear with no real high risk (pausing for your confirmation only on real high risk, scope conflicts, or missing essential input); **G4** auto-passes after independent verification PASS when all ACs are objectively met with no real high risk (code tasks still push a non-protected branch and open a PR), pausing for your confirmation only on real high risk or acceptance uncertainty. Initialization approves neither gate.
 
 Context completion never executes product commands; verify model authentication, platform connectivity and actual-task evidence through the project process. Credential fields contain variable names only; keep secret values in local or platform secret settings.
 
@@ -326,7 +329,7 @@ In the diagrams replace API_URL with the setup API endpoint and APP-123 with the
 | Optional CLI enrollment | `python multica-setup.py --mode opt-in --issue APP-123 --output-lang en` | Replace APP-123 with its real key/UUID; set membership and `hand-off` without resetting status |
 | Pause intake | `python multica-setup.py --mode stop --output-lang en` | Stop local bridging without stopping runtimes or cancelling dispatched tasks |
 
-Create tasks in the **team workspace**. Background bridging creates/recovers one private execution Issue and directly assigns its fixed Squad. Reply and approve G0/G4 on the shared source or same private Issue without duplicate intake, interface-Agent relays or parent/child completion rounds.
+Create tasks in the **team workspace**. Background bridging creates/recovers one private mirror Issue, routes it first to `PrivateIntake` to format the template in place via `multica-create-issue`, and then assigns that same Issue to its fixed Squad. When human confirmation is needed, reply and approve G0/G4 on the shared source or same private Issue without duplicate intake, interface-Agent relays or parent/child completion rounds.
 
 ### Only for a separately managed native CLI daemon
 

@@ -263,11 +263,11 @@ def execute(cli, plan, state, save, mode, enroll=None):
         return report
     owner = (current.get('assignee_type'), current.get('assignee_id'))
     if owner != ('squad', plan['squad_id']):
-        if (owner != (None, None) or state.get('phase') == 'assigned' or current['status'] != 'todo'):
+        if (owner not in ((None, None), ('', None)) or state.get('phase') == 'assigned' or current['status'] != 'todo'):
             raise IntakeError('Existing Issue ownership/status changed; no reassignment was attempted.')
         validate_target(cli, plan)
         latest = issue(cli, plan, current['id'])
-        if ((latest.get('assignee_type'), latest.get('assignee_id')) != (None, None)
+        if ((latest.get('assignee_type'), latest.get('assignee_id')) not in ((None, None), ('', None))
                 or latest['status'] != current['status']):
             raise IntakeError('Issue ownership/status changed before assignment; no task was stolen.')
         current = latest
@@ -308,7 +308,7 @@ def main(argv=None):
         env = wizard.env
         cli = NativeCLI(args.cli_path or cached.get('cli_path'), env)
         if args.mode == 'discover':
-            found = available(cli, args.workspace or cached.get('workspace_id'))
+            found = available(cli, args.workspace)
             report = {key: [{'id': item['id'], 'name': item.get('name'), 'slug': item.get('slug')}
                             for item in found[key]] for key in ('workspaces', 'squads')}
             if 'workspace' in found:

@@ -11,11 +11,21 @@ function resolveApifoxBin() {
   if (process.env.APIFOX_CLI) return process.env.APIFOX_CLI;
   const whichCmd = process.platform === 'win32' ? 'where apifox' : 'which apifox';
   try {
-    const hit = execFileSync(process.platform === 'win32' ? 'cmd' : 'sh', [
+    const hits = execFileSync(process.platform === 'win32' ? 'cmd' : 'sh', [
       process.platform === 'win32' ? '/c' : '-c',
       whichCmd,
-    ], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
-    if (hit) return hit;
+    ], { encoding: 'utf8' })
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (process.platform === 'win32') {
+      for (const hit of hits) {
+        const siblingJs = path.join(path.dirname(hit), 'node_modules', 'apifox-cli', 'bin', 'cli.js');
+        if (fs.existsSync(siblingJs)) return siblingJs;
+      }
+    }
+    if (hits[0]) return hits[0];
   } catch (_) { /* fall through */ }
   const fallback = path.join(
     process.env.APPDATA || process.env.HOME || '',
@@ -61,10 +71,16 @@ function extractFirstJson(text) {
 
 function apifoxJson(args) {
   ensureTls();
-  const bin = resolveApifoxBin();
-  const execArgs = bin.endsWith('.js')
-    ? [process.execPath, bin, ...args]
-    : [bin, ...args];
+  let bin = resolveApifoxBin();
+  if (/\.(cmd|bat)$/i.test(bin)) {
+    const entry = path.join(path.dirname(bin), 'node_modules', 'apifox-cli', 'bin', 'cli.js');
+    if (!fs.existsSync(entry) || !fs.statSync(entry).isFile()) {
+      throw new Error('Cannot resolve Apifox JavaScript entry; set APIFOX_CLI to apifox-cli/bin/cli.js.');
+    }
+    bin = entry;
+  }
+  const isJs = /\.js$/i.test(bin);
+  const execArgs = isJs ? [process.execPath, bin, ...args] : [bin, ...args];
   const cmd = execArgs[0];
   const cmdArgs = execArgs.slice(1);
   let out;
@@ -73,6 +89,7 @@ function apifoxJson(args) {
       encoding: 'utf8',
       env: process.env,
       maxBuffer: 20 * 1024 * 1024,
+      shell: false,
     });
   } catch (e) {
     out = (e.stdout || '') + (e.stderr || '');

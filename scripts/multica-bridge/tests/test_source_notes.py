@@ -1,5 +1,6 @@
 """Public machine feedback must not wake the shared receipt Agent."""
 import copy
+import http.client
 import json
 import unittest
 import os
@@ -139,6 +140,35 @@ class PublicCommentTransportTests(unittest.TestCase):
                 with self.assertRaises(bridge.BridgeError) as error:
                     cli.public_comment(TEAM, SOURCE, '已接单', 'stable-key', [])
                 self.assertNotIn('FIXTURE_SECRET', str(error.exception))
+            with patch.object(bridge.MulticaClient, '_request',
+                              side_effect=http.client.RemoteDisconnected('Remote end closed')):
+                with self.assertRaisesRegex(bridge.BridgeError, 'Silent public comment failed'):
+                    cli.public_comment(TEAM, SOURCE, '已接单', 'stable-key', [])
+
+    def test_api_client_strips_whitespace_and_isolates_token_across_hosts(self):
+        cli = object.__new__(bridge.CLI)
+        cli.timeout = 2
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'config.json').write_text(json.dumps({
+                'server_url': '  https://fixture.invalid  ', 'token': '  FIXTURE_SECRET  '}))
+            # Whitespace-only env vars fall back cleanly and strip file values.
+            with patch.dict(os.environ, {
+                    'MULTICA_TASK_CONFIG_ROOT': folder,
+                    'MULTICA_API_URL': '   ', 'MULTICA_API_TOKEN': '   '}, clear=True):
+                client = cli.api_client()
+                self.assertEqual(client.token, 'FIXTURE_SECRET')
+            # Overriding MULTICA_API_URL to a different host must NOT reuse config.json token.
+            with patch.dict(os.environ, {
+                    'MULTICA_TASK_CONFIG_ROOT': folder,
+                    'MULTICA_API_URL': 'https://other.invalid'}, clear=True):
+                with self.assertRaisesRegex(bridge.BridgeError, 'Bridge API access requires'):
+                    cli.api_client()
+            # Same origin override may still reuse config.json token.
+            with patch.dict(os.environ, {
+                    'MULTICA_TASK_CONFIG_ROOT': folder,
+                    'MULTICA_API_URL': 'https://fixture.invalid/'}, clear=True):
+                client = cli.api_client()
+                self.assertEqual(client.token, 'FIXTURE_SECRET')
 
 
 if __name__ == '__main__':

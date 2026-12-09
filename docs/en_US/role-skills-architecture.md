@@ -59,14 +59,14 @@ Layering follows one principle: **things that change at different rates do not b
 └────────────────────────┬───────────────────────────────────────────────┘
                          │ called by skill name
 ┌─ orchestration ────────┴── land the artifact, return a stable link ────┐
-│  multica-pm-artifact-publish / -design-sync / -api-sync                  │
-│  multica-design-ui-impl / -frontend / -cicd-sync                     │
+│  multica-pm-artifact-publish / multica-design-ui-impl                  │
+│  multica-artifact-architect / -backend / -frontend / -cicd-sync        │
 │  multica-test-orchestration (routing across T1/T2/T3)                  │
 └────────────────────────┬───────────────────────────────────────────────┘
                          │ called by skill name
 ┌─ platform ─────────────┴── the only layer that touches external systems ┐
 │  multica-platform-confluence / -jira / -jenkins                        │
-│  multica-platform-apifox / -figma                                      │
+│  multica-platform-apifox / -figma / -knowledge-base                    │
 │  URLs, credentials and REST details live here and nowhere else         │
 └────────────────────────────────────────────────────────────────────────┘
 
@@ -137,7 +137,6 @@ Layering follows one principle: **things that change at different rates do not b
 | `multica-review-frontend` | FrontendReviewer | edge states, blast radius, 8 dimensions |
 | `multica-review-backend` | BackendReviewer | contract, error handling, compatibility |
 | `multica-review-test` | TestReviewer | case executability and coverage honesty |
-
 | `multica-verification` | Leader | Independent generic gate: complete evidence and AC alignment |
 
 ### Tooling

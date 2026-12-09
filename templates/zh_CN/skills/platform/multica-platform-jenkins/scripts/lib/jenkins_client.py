@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 
 class JenkinsError(RuntimeError):
@@ -27,7 +27,7 @@ class JenkinsClient:
     ) -> None:
         if not user or not password:
             raise JenkinsError(
-                "Missing credentials. Set ATLASSIAN_* or JENKINS_USER/JENKINS_PASSWORD."
+                "Missing credentials. Set ATLASSIAN_*, JIRA_USERNAME/JIRA_PASSWORD, or JENKINS_USER/JENKINS_PASSWORD."
             )
         self.base_url = base_url.rstrip("/")
         self.user = user
@@ -43,12 +43,18 @@ class JenkinsClient:
 
     @staticmethod
     def _parse_resolve(curl_resolve: str, base_url: str) -> tuple[str, int, str | None]:
+        """Parse optional host:port:ip override (HTTP-only; HTTPS SNI/cert checks require real DNS)."""
         parsed = urlparse(base_url)
         host = parsed.hostname or "localhost"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         if not curl_resolve:
             return host, port, None
-        # <JENKINS_URL>:<JENKINS_INTERNAL_IP>
+        if parsed.scheme == "https":
+            raise JenkinsError(
+                "curl_resolve is HTTP-only (overriding host with IP breaks HTTPS TLS SNI / certificate verification). "
+                "Use DNS or /etc/hosts for HTTPS Jenkins instances."
+            )
+        # <JENKINS_HOST>:<PORT>:<JENKINS_INTERNAL_IP>
         parts = curl_resolve.split(":")
         if len(parts) >= 3:
             resolve_host, resolve_port, ip = parts[0], int(parts[1]), parts[2]
@@ -197,6 +203,8 @@ class JenkinsClient:
         while elapsed < self.timeout:
             _, _, body = self._request("GET", f"{queue_url.rstrip('/')}/api/json")
             data = json.loads(body.decode("utf-8"))
+            if data.get("cancelled"):
+                raise JenkinsError(f"Queue item cancelled: {queue_url}")
             exe = data.get("executable") or {}
             build_url = exe.get("url")
             if build_url:
@@ -241,9 +249,9 @@ class JenkinsClient:
                 return None
             raise
 
-    def get_last_successful_build_params(self, job_path: str) -> dict[str, str]:
-        """Parameter name → value from the most recent SUCCESS build."""
-        build = self.get_last_successful_build(job_path)
+    @staticmethod
+    def extract_build_params(build: dict[str, Any] | None) -> dict[str, str]:
+        """Extract parameter name -> value from a Jenkins build payload."""
         if not build:
             return {}
         params: dict[str, str] = {}
@@ -260,6 +268,10 @@ class JenkinsClient:
                 if val is not None:
                     params[str(name)] = str(val)
         return params
+
+    def get_last_successful_build_params(self, job_path: str) -> dict[str, str]:
+        """Parameter name → value from the most recent SUCCESS build."""
+        return self.extract_build_params(self.get_last_successful_build(job_path))
 
     def last_success(self, job_path: str, project: str = "") -> dict[str, Any]:
         url = f"{self.job_url(job_path)}/api/json?tree=builds[number,result,url,displayName]{{0,30}}"

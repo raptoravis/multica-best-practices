@@ -5,7 +5,7 @@ description: UI 设计专属评审框架。由 DesignReviewer 调用，对 Desig
 
 # UI 设计专业评审（DesignReviewer）
 
-本 skill 提供对 **UI / 交互设计产物**的结构化专业评审框架。调用方为 `DesignReviewer`，评审对象为 `Designer` 经 `团队设计实现 skill（可选，本仓库未随附）` 回传的 Figma/设计平台链接。
+本 skill 提供对 **UI / 交互设计产物**的结构化专业评审框架。调用方为 `DesignReviewer`，评审对象为 `Designer` 经 `multica-design-ui-impl` 回传的 Figma/设计平台链接。
 
 ## 什么时候用
 

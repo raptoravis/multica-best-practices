@@ -1,0 +1,36 @@
+# ============================================
+# multica-pm-artifact-publish — PRD 编排默认配置（平台无关）
+# Confluence / JIRA 平台地址、项目 ID、自定义字段与选项映射统一维护在平台壳：
+#   multica-platform-confluence/config.yaml
+#   multica-platform-jira/config.yaml
+# 凭据在 .env 或 JIRA_USERNAME / JIRA_PASSWORD 环境变量
+# ============================================
+
+version: "1.0"
+
+# ── 编排默认值（创建 Story 时的中性缺省参数，按团队实际情况覆盖）
+defaults:
+  project: "PROJ"
+  center_source: "<ORG_UNIT>"
+  region_source: "<REGION>"
+  req_type: "业务需求"
+  compliance: "不涉及"
+  need_user: "<requester-username>"
+  background: "无"
+
+# ── 可选通知配置（Webhook Token 仅放在 .env 中）
+dingtalk:
+  enabled: false
+  project_webhook_map:
+    PROJ: "DINGTALK_PROJ_WEBHOOK"
+
+# ── PRD 文档模板分区
+prd_template:
+  sections:
+    - "需求背景"
+    - "需求目标"
+    - "需求范围"
+    - "功能详情"
+    - "验收标准"
+    - "上线时间"
+    - "相关链接"

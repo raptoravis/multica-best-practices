@@ -3,7 +3,6 @@
 Reuse the existing native lock and child-only network/CLI/write guard, without
 inheriting its test suite or importing implementation serialization helpers.
 """
-import hashlib
 import json
 import unittest
 

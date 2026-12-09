@@ -1,38 +1,38 @@
-# AC ↔ 设计追溯（T1 Step 1）
+# AC ↔ design traceability (T1 Step 1)
 
-> 整合自 `ac-design-trace-squad`（原独立 skill）。写用例**之前**完成；追溯表写入 T1 生成报告的「设计追溯」节。
+Consolidated from the former `ac-design-trace-squad`. Complete this **before** writing cases and include it in the T1 report's Design traceability section.
 
-## 输入
+## Inputs
 
-- Issue / Jira 验收标准（优先带编号 AC-）
-- Architect 设计：`docs/design/{KEY}/design.md` 或 Confluence 链接（经 `multica-platform-jira` + `multica-platform-confluence` 拉取）
+- Current Issue/Jira acceptance criteria, preferably AC- identifiers
+- Architect design at `docs/design/{KEY}/design.md` or Confluence, retrieved through `multica-platform-jira` + `multica-platform-confluence`
 
-缺设计：在报告标明「无设计，仅按 AC 生成」，不编造设计点。  
-缺 AC 原文：BLOCKED 追溯口径，列出 Issue 仅有的一句话范围，仍可把设计 §验证方式列为「关注点（非 AC）」。
+No design: state “No design; generated from AC only”; never invent design points.
+No AC text: BLOCKED for acceptance traceability; list the Issue's available one-line scope. Design verification suggestions may remain **focus points, not AC**.
 
-## 规则
+## Rules
 
-- 验收分母只认当前 Issue/PRD AC；设计有、AC 无 → **只进关注点，不进验收**
-- 冲突：Jira AC > 关联 PRD > 设计 > 知识库
-- 操作信息（入口、权限名）可提供给用例步骤；规则不得扩写成新 AC
+- Only current Issue/PRD AC defines the acceptance denominator. Design-only items are **focus points, not acceptance criteria**.
+- Conflict precedence: Jira AC > linked PRD > design > KB.
+- Entry points/permission names may enrich steps; historical rules must not create new AC.
 
-## 输出模板
+## Output
 
 ```markdown
-# 设计研读摘要 — {JIRA_KEY}
+# Design reading summary — {JIRA_KEY}
 
-## 追溯表
-| AC- | 设计章节 | 测试关注点 | 是否进入 T1 验收 |
-|-----|----------|------------|------------------|
-| AC-xx | §n | … | 是/否（否=仅关注） |
+## Traceability
+| AC- | Design section | Test focus | Included in T1 acceptance? |
+| --- | --- | --- | --- |
+| AC-xx | §n | … | Yes/No (No = focus only) |
 
-## 设计有但 AC 无（禁止写成验收点）
+## Design-only points (never turn into acceptance criteria)
 - …
 
-## 风险/边界（供 T1/T2，非自动扩用例）
+## Risks/boundaries (T1/T2 reference, not automatic case expansion)
 - …
 ```
 
-## 为什么单独成节
+## Why this is separate
 
-用例生成前先锁定 AC 分母，避免把设计文档或知识库历史扩成额外验收点。
+Lock the AC denominator before generation so design documents and KB history do not silently expand acceptance scope.

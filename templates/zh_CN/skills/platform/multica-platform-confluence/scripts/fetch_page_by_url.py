@@ -4,7 +4,7 @@ Confluence page reader by URL (platform) — Markdown + rich JSON + optional ima
 
 用法:
   python scripts/fetch_page_by_url.py --url https://your-domain.atlassian.net/wiki/spaces/SPACE/pages/123456
-  python scripts/fetch_page_by_url.py --url http://your-domain.atlassian.net/wiki:8090/pages/viewpage.action?pageId=123
+  python scripts/fetch_page_by_url.py --url http://confluence.example.com:8090/pages/viewpage.action?pageId=123
 
 环境变量:
   JIRA_EMAIL         - Atlassian Cloud 账号邮箱（配合 JIRA_API_TOKEN 使用）
@@ -17,6 +17,8 @@ Confluence page reader by URL (platform) — Markdown + rich JSON + optional ima
   - JSON 格式的页面结构信息（含标题、层级、表格、html_content、image_references 等）
   - 默认下载页面图片附件到 --image-dir（可用 --no-images 跳过）
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -32,7 +34,7 @@ if sys.platform == 'win32' and hasattr(sys.stdout, 'buffer'):
 from base64 import b64encode
 from html import unescape
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, unquote, urljoin
 
 try:
     import local_env  # noqa: F401  — 加载 config.local.env
@@ -61,14 +63,6 @@ def build_auth_headers() -> dict:
         headers["Authorization"] = f"Basic {b}"
         return headers
 
-    # 域账户认证（与 JIRA_USERNAME/PASSWORD 同等优先级）
-    domain_user = os.environ.get("JIRA_USERNAME")
-    domain_pass = os.environ.get("JIRA_PASSWORD")
-    if domain_user and domain_pass:
-        b = b64encode(f"{domain_user}:{domain_pass}".encode()).decode()
-        headers["Authorization"] = f"Basic {b}"
-        return headers
-
     email = os.environ.get("JIRA_EMAIL")
     api_token = os.environ.get("JIRA_API_TOKEN")
     if email and api_token:
@@ -82,9 +76,9 @@ def build_auth_headers() -> dict:
         return headers
 
     print(
-        "请配置认证（优先 Windows 系统环境变量 JIRA_USERNAME/PASSWORD 或 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
-        "  自部署: JIRA_USERNAME+PASSWORD 或 JIRA_USERNAME+PASSWORD\n"
-        "  或 CONFLUENCE_COOKIE；Cloud: JIRA_EMAIL + JIRA_API_TOKEN",
+        "请配置认证（优先环境变量 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
+        "  自部署: JIRA_USERNAME + JIRA_PASSWORD 或 CONFLUENCE_COOKIE\n"
+        "  Cloud: JIRA_EMAIL + JIRA_API_TOKEN",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -95,7 +89,7 @@ def parse_confluence_url(url: str) -> tuple[str, int | None, str | None]:
     从 Confluence URL 解析 base_url, page_id, space_key。
     URL 格式:
       - Cloud: https://xx.atlassian.net/wiki/spaces/SPACE/pages/123456?...
-      - 自部署: http://your-domain.atlassian.net/wiki:8090/pages/viewpage.action?pageId=123456
+      - 自部署: http://confluence.example.com:8090/pages/viewpage.action?pageId=123456
       - https://xx.atlassian.net/wiki/spaces/SPACE/overview
     """
     parsed = urlparse(url)
@@ -156,17 +150,24 @@ def fetch_page_by_id(base_url: str, page_id: int, auth_headers: dict) -> dict:
 
 
 def fetch_page_children(base_url: str, page_id: int, auth_headers: dict) -> list[dict]:
-    """获取页面的子页面列表"""
-    url = f"{base_url}/wiki/api/v2/pages/{page_id}/children"
-    resp = requests.get(
-        url,
-        headers={**auth_headers, "Accept": "application/json"},
-        params={"limit": 100},
-        timeout=30,
-    )
-    if resp.status_code == 200:
-        data = resp.json()
-        return data.get("results", [])
+    """获取页面的子页面列表（优先 Cloud v2，失败时降级自部署 REST API）"""
+    urls_to_try = [
+        f"{base_url}/wiki/api/v2/pages/{page_id}/children",
+        f"{base_url}/rest/api/content/{page_id}/child/page",
+    ]
+    for url in urls_to_try:
+        try:
+            resp = requests.get(
+                url,
+                headers={**auth_headers, "Accept": "application/json"},
+                params={"limit": 100},
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return data.get("results", [])
+        except requests.RequestException:
+            continue
     return []
 
 
@@ -228,6 +229,34 @@ def extract_image_references(html_content: str) -> list[dict]:
     return refs
 
 
+def _origin(url: str) -> tuple[str, str]:
+    parsed = urlparse(url)
+    return parsed.scheme.lower(), parsed.netloc.lower()
+
+
+def _get_with_same_origin_auth(
+    url: str,
+    base_origin: tuple[str, str],
+    auth_headers: dict,
+    max_redirects: int = 5,
+) -> requests.Response:
+    """Only send Confluence auth headers to same-origin http(s) URLs, including across redirects."""
+    current = url
+    for _ in range(max_redirects + 1):
+        parsed = urlparse(current)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise ValueError(f"Unsupported URL scheme: {scheme or '<empty>'}")
+        same_origin = (scheme, parsed.netloc.lower()) == base_origin
+        req_headers = dict(auth_headers) if same_origin else {}
+        resp = requests.get(current, headers=req_headers, timeout=60, allow_redirects=False)
+        if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
+            current = urljoin(current, resp.headers["Location"])
+            continue
+        return resp
+    raise requests.TooManyRedirects(f"Exceeded {max_redirects} redirects for {url}")
+
+
 def download_images(
     base_url: str,
     page_id: int,
@@ -252,7 +281,7 @@ def download_images(
             if title not in names_from_refs:
                 image_refs.append({"type": "attachment", "filename": title})
 
-    session_headers = dict(auth_headers)
+    base_origin = _origin(base_url)
     for idx, ref in enumerate(image_refs, 1):
         try:
             if ref.get("type") == "attachment":
@@ -270,9 +299,14 @@ def download_images(
                     url = base_url.rstrip("/") + url
                 filename = unquote(Path(urlparse(url).path).name) or f"image_{idx}.png"
 
+            parsed = urlparse(url)
+            if parsed.scheme.lower() not in ("http", "https"):
+                downloaded.append({**ref, "status": f"blocked_scheme:{parsed.scheme}", "path": None})
+                continue
+
             safe_name = re.sub(r'[<>:"/\\|?*]', "_", filename)
             out_path = os.path.join(image_dir, safe_name)
-            resp = requests.get(url, headers=session_headers, timeout=60)
+            resp = _get_with_same_origin_auth(url, base_origin, auth_headers)
             if resp.status_code != 200:
                 downloaded.append({**ref, "status": f"http_{resp.status_code}", "path": None})
                 continue
@@ -330,8 +364,8 @@ def storage_to_markdown(html_content: str) -> str:
     # 处理表格
     text = re.sub(r'<table[^>]*>', '\n\n| ', text)
     text = text.replace('</tr>', ' |\n')
-    text = re.sub(r'<t[hd][^>]*>', '| ', text)
-    text = text.replace('</t[hd]>', ' ')
+    text = re.sub(r'<t[hd][^>]*>', '| ', text, flags=re.IGNORECASE)
+    text = re.sub(r'</t[hd]>', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'</?tbody[^>]*>', '', text)
     text = text.replace('</table>', '\n')
 
@@ -478,12 +512,9 @@ def main():
     api_token = os.environ.get("JIRA_API_TOKEN")
     username = os.environ.get("JIRA_USERNAME")
     password = os.environ.get("JIRA_PASSWORD")
-    domain_user = os.environ.get("JIRA_USERNAME")
-    domain_pass = os.environ.get("JIRA_PASSWORD")
-    if not cookie and not (email and api_token) and not (username and password) \
-            and not (domain_user and domain_pass):
+    if not cookie and not (email and api_token) and not (username and password):
         print(
-            "请配置认证（优先 Windows 系统环境变量 JIRA_USERNAME/PASSWORD 或 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
+            "请配置认证（优先环境变量 JIRA_USERNAME / JIRA_PASSWORD；可选 config.local.env 兜底）:\n"
             "  复制 config.local.env.example → config.local.env 并填写",
             file=sys.stderr,
         )

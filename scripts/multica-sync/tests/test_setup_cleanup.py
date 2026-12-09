@@ -85,11 +85,11 @@ class CleanupTests(unittest.TestCase):
                 return result
         self.cli = ScopedCLI()
         self.cli.values = parent.values
-        self.cli.values['agent'][shared_agent] = dict(id=shared_agent, workspace_id=OTHER, name='raptoravis接单Agent')
+        self.cli.values['agent'][shared_agent] = dict(id=shared_agent, workspace_id=OTHER, name='alice接单Agent')
         self.cli.values['agent'][unrelated] = dict(id=unrelated, workspace_id=OTHER, name='Unrelated shared Agent')
         self.journal.data['resources'].append(dict(receipt=str(uuid.uuid4()), api_url=URL,
             workspace_id=OTHER, execution_workspace_id=WORKSPACE, kind='agent', id=shared_agent,
-            name='raptoravis接单Agent', status='created'))
+            name='alice接单Agent', status='created'))
         self.journal.save()
         code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
         self.assertEqual(code, 0, output)
@@ -676,6 +676,44 @@ class CleanupTests(unittest.TestCase):
             resolved = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-create-issue']
             self.assertEqual([(x['kind'], x['id'], x['status']) for x in resolved],
                              [('skill', recovered_skill, 'created')])
+
+    def test_legacy_shared_intake_not_found_or_archived_does_not_abort_cleanup(self):
+        shared_agent = str(uuid.UUID(int=93))
+        shared_runtime = str(uuid.UUID(int=94))
+        member_id = str(uuid.UUID(int=95))
+        private_intake_id = str(uuid.UUID(int=96))
+        (self.cache / 'bridge.local.json').write_text(json.dumps(dict(
+            team_workspace_id=OTHER, private_workspace_id=WORKSPACE, member_id=member_id,
+            runtime_id=RUNTIME, private_intake_agent_id=private_intake_id,
+            intake_agent_id=shared_agent, intake_runtime_id=shared_runtime,
+            label='hand-off', poll_seconds=5,
+            routes=dict(development=dict(squad_id=SQUAD, leader_id=AGENT),
+                        bug_fix=dict(squad_id=SQUAD, leader_id=AGENT)),
+        )), encoding='utf-8')
+        parent = self.cli
+        for mode in ('not-found', 'archived'):
+            with self.subTest(mode=mode):
+                class IntakeCLI(FakeCLI):
+                    def call(inner, workspace, args, raw=False):
+                        if args == ['workspace', 'list']:
+                            return [dict(id=WORKSPACE, name='Execution'), dict(id=OTHER, name='Shared')]
+                        if args[:2] == ['workspace', 'get']:
+                            return dict(id=workspace)
+                        if workspace == OTHER and args == ['agent', 'get', shared_agent]:
+                            if mode == 'not-found':
+                                raise wizard.ChildError('agent lookup', 'not-found', 4)
+                            return dict(id=shared_agent, workspace_id=OTHER, name='alice[host]接单',
+                                        archived_at='2026-01-01T00:00:00Z')
+                        result = super().call(workspace, args, raw)
+                        if len(args) == 2 and args[1] == 'list' and isinstance(result, list):
+                            return [x for x in result if x.get('workspace_id') == workspace]
+                        return result
+                self.cli = IntakeCLI()
+                self.cli.values = copy.deepcopy(parent.values)
+                real_loader = wizard.load_bridge_module
+                with patch.object(wizard, 'load_bridge_module', side_effect=lambda _root: real_loader(ROOT)):
+                    code, output = self.invoke('--cleanup', '--mode', 'dry-run')
+                self.assertEqual(code, 0, output)
 
 
 if __name__ == '__main__':

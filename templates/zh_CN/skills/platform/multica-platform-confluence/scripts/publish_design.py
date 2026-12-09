@@ -8,7 +8,6 @@ import json
 import os
 import sys
 from pathlib import Path
-from urllib.parse import urljoin
 
 import requests
 import yaml
@@ -24,12 +23,27 @@ from md_to_confluence import MarkdownToConfluenceConverter  # noqa: E402
 def jira_lib_dir() -> Path:
     root = os.environ.get("MULTICA_SKILLS_ROOT")
     if root:
-        candidate = Path(root) / "multica-platform-jira" / "scripts" / "lib"
-        if candidate.is_dir():
-            return candidate
+        root_path = Path(root)
+        direct = root_path / "multica-platform-jira" / "scripts" / "lib"
+        if direct.is_dir():
+            return direct
+        grouped = sorted(p for p in root_path.glob("*/multica-platform-jira/scripts/lib") if p.is_dir())
+        if len(grouped) == 1:
+            return grouped[0]
+        if len(grouped) > 1:
+            print(
+                f"ERROR: ambiguous multica-platform-jira/scripts/lib under MULTICA_SKILLS_ROOT: {grouped}",
+                file=sys.stderr,
+            )
+            sys.exit(2)
     sibling = SKILL_DIR.parent / "multica-platform-jira" / "scripts" / "lib"
     if sibling.is_dir():
         return sibling
+    grouped_sibling = sorted(
+        p for p in SKILL_DIR.parent.parent.glob("*/multica-platform-jira/scripts/lib") if p.is_dir()
+    )
+    if len(grouped_sibling) == 1:
+        return grouped_sibling[0]
     print(
         "ERROR: cannot locate multica-platform-jira/scripts/lib. "
         "Set MULTICA_SKILLS_ROOT or co-locate platform skills.",
@@ -69,21 +83,19 @@ def load_config() -> dict:
 def resolve_credentials() -> tuple[str, str]:
     user = (
         os.environ.get("JIRA_USERNAME")
-        or os.environ.get("JIRA_USERNAME")
         or os.environ.get("CONFLUENCE_USER")
         or os.environ.get("JIRA_USER")
         or ""
     )
     password = (
         os.environ.get("JIRA_PASSWORD")
-        or os.environ.get("JIRA_PASSWORD")
         or os.environ.get("CONFLUENCE_PASS")
         or os.environ.get("JIRA_PASS")
         or ""
     )
     if not user or not password:
         print(
-            "ERROR: missing credentials. Set JIRA_USERNAME/PASSWORD "
+            "ERROR: missing credentials. Set JIRA_USERNAME/JIRA_PASSWORD "
             "or CONFLUENCE_USER/CONFLUENCE_PASS",
             file=sys.stderr,
         )
@@ -104,13 +116,20 @@ def resolve_project(cfg: dict, issue_key: str) -> dict:
 
 
 def api_prefix(base_url: str) -> str:
-    return "/wiki/rest/api" if "atlassian.net" in base_url else "/rest/api"
+    cleaned = base_url.rstrip("/")
+    if "atlassian.net" in cleaned and not cleaned.endswith("/wiki"):
+        return "/wiki/rest/api"
+    return "/rest/api"
+
+
+def _escape_cql_string(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def find_page(session: requests.Session, base_url: str, space: str, title: str) -> dict | None:
     prefix = api_prefix(base_url)
-    cql = f'space = "{space}" AND title = "{title}" AND type = page'
-    url = urljoin(base_url.rstrip("/") + "/", f"{prefix.lstrip('/')}/content/search")
+    cql = f'space = "{_escape_cql_string(space)}" AND title = "{_escape_cql_string(title)}" AND type = page'
+    url = f"{base_url.rstrip('/')}{prefix}/content/search"
     resp = session.get(url, params={"cql": cql, "limit": "1", "expand": "version"}, timeout=30)
     resp.raise_for_status()
     results = resp.json().get("results") or []
@@ -137,13 +156,13 @@ def upsert_page(
         version = existing.get("version", {}).get("number", 1)
         payload["id"] = page_id
         payload["version"] = {"number": version + 1}
-        url = urljoin(base_url.rstrip("/") + "/", f"{prefix.lstrip('/')}/content/{page_id}")
+        url = f"{base_url.rstrip('/')}{prefix}/content/{page_id}"
         resp = session.put(url, json=payload, timeout=30)
     else:
         payload["space"] = {"key": space}
         if parent_id:
             payload["ancestors"] = [{"id": str(parent_id)}]
-        url = urljoin(base_url.rstrip("/") + "/", f"{prefix.lstrip('/')}/content")
+        url = f"{base_url.rstrip('/')}{prefix}/content"
         resp = session.post(url, json=payload, timeout=30)
     resp.raise_for_status()
     return resp.json()
