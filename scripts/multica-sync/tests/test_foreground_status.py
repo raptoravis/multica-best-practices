@@ -99,6 +99,18 @@ class ForegroundAndHealthStatusTests(unittest.TestCase):
             with self.assertRaises(setup_wizard.SetupError, msg=f'should reject {argv}'):
                 setup_wizard.validate_args(args)
 
+    def test_degraded_status_explains_held_tasks_in_both_languages(self):
+        for lang, label in [('en', 'Held tasks: 1'), ('chs', '受阻任务: 1')]:
+            wizard = object.__new__(setup_wizard.Wizard)
+            wizard.console = setup_wizard.Console(lang)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                wizard.show_bridge_status({'running': True, 'pending': 1, 'synced': 4},
+                                          {'status': 'degraded', 'task_warnings': 1, 'consecutive_failures': 0})
+            self.assertIn(label, buf.getvalue())
+            self.assertIn('flush', buf.getvalue())
+            self.assertNotIn('CLI failed', buf.getvalue())
+
     def test_show_bridge_status_prints_health_details(self):
         wizard = object.__new__(setup_wizard.Wizard)
         wizard.console = setup_wizard.Console('en')

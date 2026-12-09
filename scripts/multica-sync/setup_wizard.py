@@ -661,8 +661,9 @@ class Wizard:
         if running is None:
             ui.say('桥接: 状态未知（无法确认进程是否运行）', 'Bridge: unknown (process state unavailable)')
         elif running:
-            ui.say('桥接: 运行中' + ('（异常）' if abnormal else ''),
-                   'Bridge: running' + (' (unhealthy)' if abnormal else ''))
+            degraded = health and health.get('status') == 'degraded'
+            ui.say('桥接: 运行中' + ('（异常）' if abnormal else '（部分任务受阻）' if degraded else ''),
+                   'Bridge: running' + (' (unhealthy)' if abnormal else ' (some tasks held)' if degraded else ''))
         else:
             crashed = health and health.get('status') == 'crashed'
             ui.say('桥接: 已停止' + ('（异常退出）' if crashed else '（异常）' if abnormal else ''),
@@ -675,6 +676,10 @@ class Wizard:
         state_name = health.get('status')
         if isinstance(state_name, str) and state_name:
             ui.say('健康状态: ' + state_name, 'Health: ' + state_name)
+        held = health.get('task_warnings')
+        if type(held) is int and held > 0:
+            ui.say('受阻任务: %d；原映射保留，其他任务继续。请核对任务是否存在及访问权限；每 5 分钟复查，flush 可立即复查。' % held,
+                   'Held tasks: %d; journals retained, other tasks continue. Check existence/access; retry every five minutes or flush now.' % held)
         heartbeat = health.get('last_heartbeat_at')
         if isinstance(heartbeat, str) and heartbeat:
             try:

@@ -253,6 +253,97 @@ class SingleTaskTests(unittest.TestCase):
         self.assertEqual(self.make().state['mappings'][SOURCE]['phase'], 'assigned')
         self.assertEqual(self.cli.create_count, 1)
 
+    def test_unavailable_mirror_is_held_without_retirement_or_acceptance_and_recovers(self):
+        self.cycle()
+        self.intake_dispatch()
+        self.cycle()
+        b = self.make()
+        before = copy.deepcopy(b.state['mappings'][SOURCE])
+        call = self.cli.call
+        def missing(workspace, args, *a, **kw):
+            if workspace == PRIVATE and args == ['issue', 'get', MIRROR]:
+                raise bridge.IssueUnavailable(PRIVATE, MIRROR)
+            return call(workspace, args, *a, **kw)
+        with patch.object(self.cli, 'call', side_effect=missing):
+            b.cycle()
+            self.assertEqual(b.task_warnings['count'], 1)
+            entry = copy.deepcopy(b.state['mappings'][SOURCE])
+            self.assertEqual(entry.pop('read_hold'), {'side': 'mirror', 'reason': 'not_found_or_inaccessible'})
+            self.assertEqual(entry, before)
+            self.assertEqual(self.make().state, b.state)  # Durable diagnostic, same mapping/phase.
+            with patch.object(b, 'unchanged', side_effect=AssertionError('backoff ignored')):
+                b.cycle()
+            self.assertEqual(b.task_warnings['count'], 1)
+            b.invalidate_change_probe()  # flush forces a new read.
+            with patch.object(b, 'unchanged', wraps=b.unchanged) as probe:
+                b.cycle()
+            probe.assert_called_once()
+        with patch('single_task.time.monotonic', return_value=b._unavailable_retry[SOURCE] + 1):
+            b.cycle()  # Timer expiry retries without needing a flush.
+        self.assertEqual(b.task_warnings['count'], 0)
+        self.assertNotIn('read_hold', b.state['mappings'][SOURCE])
+        self.assertEqual(self.cli.create_count, 1)
+        self.assertNotEqual(self.cli.records[TEAM][0]['status'], 'done')
+
+    def test_unavailable_source_is_rechecked_after_restart_without_recreation(self):
+        self.cycle()
+        call = self.cli.call
+        def missing(workspace, args, *a, **kw):
+            if workspace == TEAM and args == ['issue', 'get', SOURCE]:
+                raise bridge.IssueUnavailable(TEAM, SOURCE)
+            return call(workspace, args, *a, **kw)
+        with patch.object(self.cli, 'call', side_effect=missing):
+            b = self.make()
+            b.cycle()
+            self.assertEqual(b.state['mappings'][SOURCE]['read_hold']['side'], 'source')
+            restarted = self.make()
+            with patch.object(restarted, 'unchanged', wraps=restarted.unchanged) as process:
+                restarted.cycle()
+            process.assert_called_once()
+        self.assertEqual(restarted.task_warnings['count'], 1)
+        self.assertEqual(self.cli.create_count, 1)
+
+    def test_terminal_source_with_missing_mirror_is_not_marked_delivered(self):
+        self.cycle()
+        self.cli.records[TEAM][0]['status'] = 'done'
+        before = self.make().state
+        call = self.cli.call
+        def missing(workspace, args, *a, **kw):
+            if workspace == PRIVATE and args == ['issue', 'get', MIRROR]:
+                raise bridge.IssueUnavailable(PRIVATE, MIRROR)
+            return call(workspace, args, *a, **kw)
+        b = self.make()
+        with patch.object(self.cli, 'call', side_effect=missing):
+            b.cycle(dry_run=True)
+            self.assertEqual(self.make().state, before)
+            b.cycle()
+        self.assertEqual(b.task_warnings['count'], 1)
+        self.assertEqual(b.state['mappings'][SOURCE]['phase'], before['mappings'][SOURCE]['phase'])
+        self.assertEqual(self.cli.create_count, 1)
+
+    def test_unavailable_task_does_not_block_another_task_and_unknown_errors_still_fail(self):
+        self.cycle()
+        b = self.make()
+        other = str(bridge.uuid.UUID(int=9001))
+        other_source = copy.deepcopy(self.cli.records[TEAM][0])
+        other_source['id'] = other
+        self.cli.records[TEAM].append(other_source)
+        processed = []
+        def process(source, entry, tasks, dry_run):
+            processed.append(source)
+            if source == SOURCE:
+                raise bridge.IssueUnavailable(PRIVATE, MIRROR)
+            return tasks
+        with patch.object(b, 'unchanged', return_value=False), patch.object(b, 'validate'), \
+                patch.object(b, '_process_task', side_effect=process):
+            b.cycle()
+        self.assertIn(other, processed)
+        self.assertEqual(b.task_warnings['count'], 1)
+        b.invalidate_change_probe()
+        with patch.object(b, 'unchanged', side_effect=bridge.BridgeError('Authentication or network failure')):
+            with self.assertRaisesRegex(bridge.BridgeError, 'Authentication or network'):
+                b.cycle()
+
     def test_attachment_read_failure_before_create_retries_without_uncertain_intent(self):
         from test_source_attachments import source_fixture
         source, asset = source_fixture()

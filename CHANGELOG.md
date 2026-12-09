@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.144 - 2026-12-09 · 隔离无法读取的桥接任务 / Isolate unavailable bridge Issues
+
+### Changed / 变更
+
+- 源任务或已记录镜像的只读查询明确返回 not-found 时，保留映射、阶段及原始幂等事件，记录受阻原因，以 `degraded` 提示而不累计整轮失败；其他任务继续，每五分钟或显式 `flush` 复查，可见性恢复后自动解除。未知、认证、权限与网络失败仍阻断；不推断删除、不重建镜像、不冒充验收。补充双语说明及异常隔离、退避、恢复和提示回归。/ Hold explicit not-found reads of journaled source/mirror Issues without deleting mappings, advancing phases or changing idempotent events. Report `degraded` without cycle-failure accumulation, continue other tasks and retry every five minutes or on explicit `flush`; recover automatically when readable. Unknown, authentication, permission and network failures retain blocking behavior. Never infer deletion, recreate mirrors or fabricate acceptance. Add bilingual guidance and regressions for isolation, backoff, recovery and status reporting.
+
 ## v0.0.143 - 2026-12-08 · 修复命令注入与失效验收重试 / Fix command injection and stale acceptance retries
 
 ### Changed / 变更

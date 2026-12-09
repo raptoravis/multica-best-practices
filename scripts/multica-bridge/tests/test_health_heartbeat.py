@@ -29,6 +29,7 @@ class FakeBridge:
             self.stop_file.touch()
         if isinstance(action, Exception):
             raise action
+        self.task_warnings = {'count': 1 if action == 'held' else 0}
 
 
 class HealthAndHeartbeatTests(unittest.TestCase):
@@ -74,6 +75,23 @@ class HealthAndHeartbeatTests(unittest.TestCase):
         self.assertEqual(health["consecutive_failures"], 0)
         self.assertIsNotNone(health["last_ok_at"])
         self.assertIsNotNone(health["stopped_at"])
+
+    def test_held_tasks_are_degraded_without_failure_storm_and_notify_once(self):
+        out, errors, notices, health = self._run_worker('run', ['held', 'held'], background=True)
+        self.assertIn('DEGRADED', out)
+        self.assertEqual(errors, '')
+        self.assertEqual(health['consecutive_failures'], 0)
+        self.assertEqual(health['task_warnings'], 1)
+        self.assertIsNone(health['last_error'])
+        self.assertEqual(len(notices), 1)
+        self.assertIn('Attention', notices[0][0])
+
+    def test_unavailable_task_recovery_clears_warning_and_notifies_once(self):
+        _, _, notices, health = self._run_worker('run', ['held', 'held', 'ok', 'ok'], background=True)
+        self.assertEqual(len(notices), 2)
+        self.assertIn('recovered', notices[-1][1])
+        self.assertEqual(health['task_warnings'], 0)
+        self.assertIsNone(health['warning'])
 
     def test_start_delegates_remote_work_to_worker_and_waits_for_matching_ready(self):
         args = SimpleNamespace(cli_path="fake-cli")

@@ -224,6 +224,10 @@ class SingleBridge:
         seen = set()
         for source, e in self.state['mappings'].items():
             api.uid(source)
+            if isinstance(e, dict) and 'read_hold' in e and e['read_hold'] not in (
+                    {'side': 'source', 'reason': 'not_found_or_inaccessible'},
+                    {'side': 'mirror', 'reason': 'not_found_or_inaccessible'}):
+                raise api.BridgeError('Invalid unavailable-Issue diagnostic; existing data retained.')
             if (not isinstance(e, dict) or e.get('phase') not in ('created', 'assigned', 'result_pending', 'commented', 'synced')
                     or e.get('route') not in config['routes'] or not isinstance(e.get('scope_digest'), str)):
                 raise api.BridgeError('Invalid single-task mapping; existing data retained.')
@@ -280,9 +284,28 @@ class SingleBridge:
         self.names = []
         self.pool = {}
         self._change_probe = {}
+        self._unavailable_retry = {}
+        self.task_warnings = {'count': 0}
 
     def invalidate_change_probe(self):
         self._change_probe.clear()
+        self._unavailable_retry.clear()
+
+    def hold_unavailable(self, source, entry, error, dry_run):
+        c = self.config
+        side = ('source' if error.workspace == c['team_workspace_id'] and error.issue_id == source else
+                'mirror' if error.workspace == c['private_workspace_id'] and entry
+                and error.issue_id == entry.get('mirror_id') else None)
+        if side is None or not entry:
+            raise error
+        # Keep phase, identities, evidence and exact retry intents unchanged.
+        # Store only controlled diagnostics, never raw CLI output.
+        hold = {'side': side, 'reason': 'not_found_or_inaccessible'}
+        if not dry_run and entry.get('read_hold') != hold:
+            entry['read_hold'] = hold
+            self.save()
+        if not dry_run:
+            self._unavailable_retry[source] = time.monotonic() + FULL_RECHECK_SECONDS
 
     def save(self):
         self.api.atomic_json(self.state_path, self.state)
@@ -844,6 +867,7 @@ class SingleBridge:
             raise first_error
 
     def _cycle(self, dry_run=False):
+        self.task_warnings = {'count': 0}
         c = self.config
         team = c['team_workspace_id']
         sources = self.cli.issues(team, ['--assignee-id', c.get('intake_agent_id') or c['member_id']])
@@ -854,12 +878,16 @@ class SingleBridge:
             return None
         validated = False
         first_error = None
+        held = set()
         for source_id in ids:
             e = self.state['mappings'].get(source_id)
             # Retired external journals remain historical: never dispatch, replay or auto-complete them.
             if e and (e.get('external') or e.get('mode_change')):
                 continue
             if e and e['phase'] == 'synced':
+                continue
+            if not dry_run and self._unavailable_retry.get(source_id, 0) > time.monotonic():
+                held.add(source_id)
                 continue
             if not dry_run:
                 try:
@@ -868,7 +896,10 @@ class SingleBridge:
                 except self.api.BridgeError as exc:
                     self._change_probe.pop(source_id, None)
                     self._pending_probes.pop(source_id, None)
-                    if first_error is None:
+                    if isinstance(exc, self.api.IssueUnavailable) and e:
+                        self.hold_unavailable(source_id, e, exc, dry_run)
+                        held.add(source_id)
+                    elif first_error is None:
                         first_error = exc
                     continue
             if not validated:
@@ -877,11 +908,18 @@ class SingleBridge:
                 validated = True
             try:
                 tasks = self._process_task(source_id, e, tasks, dry_run)
+                if not dry_run and e and e.pop('read_hold', None) is not None:
+                    self._unavailable_retry.pop(source_id, None)
+                    self.save()
             except self.api.BridgeError as exc:
                 self._change_probe.pop(source_id, None)
                 self._pending_probes.pop(source_id, None)
-                if first_error is None:
+                if isinstance(exc, self.api.IssueUnavailable) and e:
+                    self.hold_unavailable(source_id, e, exc, dry_run)
+                    held.add(source_id)
+                elif first_error is None:
                     first_error = exc
+        self.task_warnings = {'count': len(held)}
         return first_error
 
     def _process_task(self, source_id, e, tasks, dry_run):

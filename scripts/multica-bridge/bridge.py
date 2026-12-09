@@ -34,6 +34,13 @@ class BridgeError(Exception):
     """An error safe to show without CLI output or task contents."""
 
 
+class IssueUnavailable(BridgeError):
+    """A read reported not-found; this does not prove deletion or acceptance."""
+    def __init__(self, workspace, issue_id):
+        super().__init__('Issue read returned not-found; check existence and access. Raw output suppressed.')
+        self.workspace, self.issue_id = workspace, issue_id
+
+
 def intake_model(agent, runtime_id, provider, role):
     current = model_settings(agent)
     previous_defaults = {default_model(previous, role) for previous in ROLE_MODELS}
@@ -145,6 +152,13 @@ class CLI:
         except (OSError, subprocess.TimeoutExpired, UnicodeError):
             raise BridgeError("CLI execution failed or timed out; write outcome may be uncertain. Retry a later cycle.") from None
         if result.returncode:
+            # Recognize only the read-specific not-found response. Never infer this
+            # from an exit code alone, a list result, or an uncertain mutation.
+            diagnostic = result.stderr.decode('utf-8', errors='replace')
+            if (result.returncode == 4 and len(args) == 3 and args[:2] == ['issue', 'get']
+                    and body is None and re.search(r'\bnot found\b', diagnostic, re.I)
+                    and not re.search(r'\b(?:unauthorized|forbidden|authentication|permission|timeout|token|credential|login)\b', diagnostic, re.I)):
+                raise IssueUnavailable(workspace, uid(args[2]))
             raise BridgeError("CLI failed (exit %d); raw output suppressed." % result.returncode)
         try:
             stdout = result.stdout.decode("utf-8-sig", errors="strict")
@@ -567,6 +581,7 @@ def worker(args, path, config, runtime, background=False, clear_stop=False):
         "stopped_at": None,
     }
     notified_error = None
+    notified_warning = False
     with contextlib.ExitStack() as stack:
         if clear_stop:
             with Lock(runtime / "start.lock"):
@@ -611,20 +626,30 @@ def worker(args, path, config, runtime, background=False, clear_stop=False):
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     bridge.cycle()
+                    warnings = getattr(bridge, 'task_warnings', None)
+                    warning_count = warnings.get('count', 0) if isinstance(warnings, dict) else 0
                     was_failing = health["consecutive_failures"] > 0
                     health["last_heartbeat_at"] = now_iso
                     health["last_ok_at"] = now_iso
-                    health["status"] = "ok"
+                    health["status"] = "degraded" if warning_count else "ok"
+                    health["task_warnings"] = warning_count
+                    health["warning"] = ('Some task Issues are unavailable; journals retained, other tasks continue. '
+                                         'Check existence/access; automatic read retry in five minutes or flush now.'
+                                         if warning_count else None)
                     health["consecutive_failures"] = 0
                     health["last_error"] = None
                     if persistent:
                         write_health(runtime, health)
                     if foreground:
                         pending, synced = _mapping_counts(bridge)
-                        label = "RECOVERED" if was_failing else "OK"
-                        print(f"[{_heartbeat_stamp()}] {label} | pending={pending} synced={synced}", flush=True)
-                    if background and notified_error is not None:
+                        label = "DEGRADED" if warning_count else "RECOVERED" if was_failing else "OK"
+                        print(f"[{_heartbeat_stamp()}] {label} | pending={pending} synced={synced} held={warning_count}", flush=True)
+                    if background and warning_count and not notified_warning:
+                        notify_user('Multica Bridge Attention', health['warning'])
+                        notified_warning = True
+                    if background and not warning_count and (notified_error is not None or notified_warning):
                         notify_user("Multica Bridge", "Bridge recovered and resumed normal polling.")
+                        notified_warning = False
                         notified_error = None
                 except BridgeError as exc:
                     if args.mode == "once":

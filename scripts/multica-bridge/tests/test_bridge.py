@@ -229,6 +229,24 @@ class CLITests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["input"], body.encode("utf-8"))
         self.assertNotIn("encoding", run.call_args.kwargs)
 
+    def test_only_read_specific_not_found_is_classified_without_raw_output(self):
+        client = self.client()
+        for args, code, text, expected in [
+                (['issue', 'get', SOURCE], 4, b'Error: issue not found secret', bridge.IssueUnavailable),
+                (['issue', 'get', SOURCE], 4, b'Forbidden: issue not found secret', bridge.BridgeError),
+                (['issue', 'get', SOURCE], 4, b'Unknown failure secret', bridge.BridgeError),
+                (['issue', 'get', SOURCE], 5, b'issue not found secret', bridge.BridgeError),
+                (['issue', 'update', SOURCE], 4, b'issue not found secret', bridge.BridgeError),
+                (['issue', 'list'], 4, b'issue not found secret', bridge.BridgeError)]:
+            with self.subTest(args=args, code=code, text=text), patch.object(
+                    bridge.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, b'', text)):
+                with self.assertRaises(expected) as caught:
+                    client.call(TEAM, args)
+                self.assertIs(type(caught.exception), expected)
+                self.assertNotIn('secret', str(caught.exception))
+                if expected is bridge.IssueUnavailable:
+                    self.assertEqual((caught.exception.workspace, caught.exception.issue_id), (TEAM, SOURCE))
+
     def test_version_minimum_is_numeric_and_excludes_floor_prereleases(self):
         client = self.client()
         for version in ('0.14.0', '0.14.1', '0.15.0', '1.0.0', 'v0.14.0+build.7',
