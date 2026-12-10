@@ -16,27 +16,27 @@ PROVIDER_DEFAULT_ARGS = {
 }
 
 # Ordered by responsibility: independent verification and architecture,
-# implementation and design, routine delivery, shared acknowledgement.
+# implementation and design, routine delivery.
 ROLE_MODELS = {
     'codex': (
         ('gpt-6.2-sol', 'high'), ('gpt-6.2-sol', 'high'),
-        ('gpt-6.2-sol', 'medium'), ('gpt-6-luna', 'low'),
+        ('gpt-6.2-sol', 'medium'),
     ),
     'antigravity': (
         ('gemini-4-neon-high', ''), ('gemini-4-carbon-high', ''),
-        ('gemini-4-carbon-medium', ''), ('gemini-4-hydrogen-low', ''),
+        ('gemini-4-carbon-medium', ''),
     ),
     'claude': (
         ('opus', 'high'), ('sonnet', 'high'),
-        ('sonnet', 'medium'), ('haiku', 'low'),
+        ('sonnet', 'medium'),
     ),
     'grok': (
         ('grok-4.6', 'high'), ('grok-4.6', 'high'),
-        ('grok-4.6', 'medium'), ('grok-4.6', 'low'),
+        ('grok-4.6', 'medium'),
     ),
     'omp': (
         ('openai-codex/gpt-5.5', 'high'), ('openai-codex/gpt-5.4', 'high'),
-        ('openai-codex/gpt-5.4', 'medium'), ('openai-codex/gpt-5-mini', 'low'),
+        ('openai-codex/gpt-5.4', 'medium'),
     ),
 }
 MODEL_FIELDS = ('model', 'thinking_level')
@@ -50,11 +50,9 @@ def default_model(provider, role):
         index = 0
     elif role in ('designer', 'frontenddev', 'frontenddeveloper', 'backenddev', 'backenddeveloper', 'tester'):
         index = 1
-    elif role == 'bridgeintake':
-        index = 3
     else:
         index = 2
-    return ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 4)[index]
+    return ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 3)[index]
 
 
 def model_settings(record):
@@ -68,7 +66,7 @@ def target_model(record, provider, role, *, switching_provider=False, old_provid
     if any('astra' in arg.lower() for arg in custom_args):
         raise MulticaError('Astra model overrides in custom_args must be removed before Agent setup.')
     migrate_astra = 'astra' in current[0].lower() and provider in ROLE_MODELS
-    legacy_tester = normalized_role == 'tester' and current == ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 4)[2]
+    legacy_tester = normalized_role == 'tester' and current == ROLE_MODELS.get(provider, (EMPTY_MODEL,) * 3)[2]
     if migrate_astra and provider == 'codex' and normalized_role != 'tester':
         target = (target[0], current[1] or target[1])
     if current != EMPTY_MODEL and switching_provider:

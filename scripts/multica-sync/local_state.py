@@ -13,6 +13,47 @@ class LocalStateError(ValueError):
     """Fixed diagnostics only; never include local configuration values."""
 
 
+class Lock:
+    """OS-owned lock, released even after a crash; the inode is never removed."""
+    def __init__(self, path):
+        self.path, self.stream = Path(path), None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open("a+b")
+        try:
+            if os.fstat(self.stream.fileno()).st_size == 0:
+                self.stream.write(b"0")
+                self.stream.flush()
+            self.stream.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(self.stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.stream.close()
+            self.stream = None
+            raise LocalStateError("Another process holds this local state lock.") from None
+        return self
+
+    def __exit__(self, *args):
+        stream = self.stream
+        if stream:
+            self.stream = None
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream, fcntl.LOCK_UN)
+            finally:
+                stream.close()
+
+
 def check(path, root):
     """Verify absolute containment and reject linked ancestors, even on Windows."""
     path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
@@ -101,49 +142,13 @@ def migrate_directory(current, legacy, root=ROOT):
     return current
 
 
-def migrate_bridge(current, legacy, root=ROOT):
-    """Retire a stopped legacy bridge config together with its state and logs."""
-    read_path(current, legacy, root)
-    old_runtime, new_runtime = legacy.with_suffix('.runtime'), current.with_suffix('.runtime')
-    if old_runtime.exists() and new_runtime.exists():
-        raise LocalStateError('Both current and legacy state directories exist; reconcile them first.')
-    if legacy.exists():
-        import setup_wizard as setup
-        setup.read_object(legacy)  # Refuse corrupt config before relocating its mappings.
-        setup.safe_target(current, root)
-        setup.safe_target(legacy, root)
-    moved = False
-    if old_runtime.exists():
-        import setup_wizard as setup
-        bridge = setup.load_bridge_module(root)
-        for name in ('start.lock', 'process.lock'):
-            setup.safe_target(old_runtime / name, root)
-        try:
-            with bridge.Lock(old_runtime / 'start.lock'), bridge.Lock(old_runtime / 'process.lock'):
-                # Block an active worker/startup before any migration writes.
-                pass
-        except bridge.BridgeError:
-            raise LocalStateError('Stop the legacy bridge before migrating local configuration.') from None
-        migrate_directory(new_runtime, old_runtime, root)
-        moved = True
-    try:
-        migrate_file(current, legacy, root)
-    except Exception:
-        if moved and not current.exists() and not old_runtime.exists():
-            migrate_directory(old_runtime, new_runtime, root)
-        raise
-    return current
-
-
 def migrate_intake(current, legacy, root=ROOT):
     if legacy.exists():
-        import setup_wizard as setup
-        bridge = setup.load_bridge_module(root)
         try:
             with ExitStack() as stack:
                 for path in legacy.glob('*.runtime/lock.local.json'):
                     check(path, root)
-                    stack.enter_context(bridge.Lock(path))
-        except bridge.BridgeError:
+                    stack.enter_context(Lock(path))
+        except LocalStateError:
             raise LocalStateError('Wait for active Issue intake before migrating recovery data.') from None
     return migrate_directory(current, legacy, root)

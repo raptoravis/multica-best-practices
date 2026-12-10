@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_state
 from agent_args import SUPPORTED_PROVIDERS
+from starter_names import normalize_name_prefix, user_host_prefix
 
 
 class LaunchError(Exception):
@@ -117,6 +118,18 @@ def launch(args):
         raise LaunchError('No valid selected workspace; run scripts/multica-login.py --workspace <slug> first.') from None
     workspace = selected
     print('Workspace: ' + workspace)
+    if args.name_prefix is not None:
+        try:
+            prefix = normalize_name_prefix(args.name_prefix)
+        except ValueError as error:
+            raise LaunchError(str(error)) from None
+    else:
+        profile = call(['user', 'profile', 'get', '--output', 'json'])
+        try:
+            prefix = user_host_prefix(profile)
+        except ValueError as error:
+            raise LaunchError(str(error)) from None
+    print('Prefix: ' + prefix)
     runtime = args.runtime
     if args.provider:
         runtimes = call(['runtime', 'list', '--output', 'json'])
@@ -141,7 +154,7 @@ def launch(args):
             raise LaunchError('Matched runtime is missing a valid id.')
     command = [args.python_path or sys.executable, '-B', HERE / 'bootstrap_squad.py',
                '--config', HERE / 'squad-bootstrap.example.json', '--workspace', workspace,
-               '--starter', args.starter]
+               '--starter', args.starter, '--name-prefix', prefix]
     if runtime:
         command += ['--runtime', runtime]
     if args.mode == 'dry-run':
@@ -155,7 +168,7 @@ def main(argv=None):
     parser.add_argument('--starter', choices=('software-development', 'software-development-reviewed', 'bug-fix'),
                         default='software-development')
     parser.add_argument('--provider', choices=SUPPORTED_PROVIDERS)
-    for key in ('cli-path', 'python-path', 'runtime'):
+    for key in ('cli-path', 'python-path', 'runtime', 'name-prefix'):
         parser.add_argument('--' + key)
     try:
         launch(parser.parse_args(argv))

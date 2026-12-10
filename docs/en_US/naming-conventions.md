@@ -1,46 +1,40 @@
-# Naming Convention: Role + Project + Member ID
+# Naming Convention: User & Machine Prefix + Role / Squad
 
-> Purpose: one role definition can be instantiated as multiple Agents, distinguished by name instead of edited instructions — so the flow stays reusable. When a project has several members of the same role (e.g. multiple front-end devs), "role + project" alone still collides, so a third member-id segment is needed.
+> Purpose: without splitting shared team workspaces and personal isolated workspaces, multiple members and machines create their own Squads and bots directly in the same workspace. A uniform `<user>[<host>]-` prefix distinguishes every instance without modifying template instructions — keeping the flow reusable with zero name collisions.
 
-## Rules
+## Automatic setup naming rules (default)
 
-1. Agent name = `<role>-<project>-<member-id>`, where the role comes from a fixed vocabulary.
-2. Role vocabulary: `Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer` (plus dedicated `ProductReviewer / ArchReviewer / DesignReviewer / FrontendReviewer / BackendReviewer / TestReviewer` in the reviewed Starter)
-3. `<project>` = service / domain / project name (lowercase hyphenated), e.g. `user-service`, `web`, `order`.
-4. `<member-id>` = the member's unique ID within "this project + this role", using an **employee number or nickname** (e.g. `u1024`, `ajie`). Do NOT use a full real name (avoids PII and cross-project ambiguity for the same person).
-5. The name only distinguishes instances; it carries no responsibility. Responsibilities always come from Agent Instructions / Squad Instructions.
-6. `Architect` is technical architecture design (change plan / files / verification); `Designer` is UI / interaction design (design platform decided by the `multica-design-ui-impl` skill). Different expertise and artifacts — don't merge them.
+1. **Bot (Agent) name** = `<user>[<host>]-<role>`
+   - `<user>`: automatically read from the logged-in Multica user profile (`username`, falling back to `name`).
+   - `<host>`: automatically read from `socket.gethostname()`, allowing the same account to run independent bots on multiple machines.
+   - `<role>`: fixed vocabulary: `Intake` (standalone workspace-visible personal intake entry point, not a Squad member), plus Squad member roles `Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer` (plus dedicated `ProductReviewer / ArchReviewer / DesignReviewer / FrontendReviewer / BackendReviewer / TestReviewer` in the reviewed Starter; all Squad bots are Only for me / `private`).
+2. **Squad name** = `<user>[<host>]-<base-squad-name>`
+   - Default Starter names are `<user>[<host>]-DevSquad`, `<user>[<host>]-DevReviewSquad`, and `<user>[<host>]-BugfixSquad`.
+3. **Explicit override**: `multica-setup.py`, `scripts/multica-sync/launch.py`, and `scripts/multica-sync/bootstrap_squad.py` all accept `--name-prefix <prefix>` to override the default prefix; standalone `bootstrap_squad.py` also accepts `--no-name-prefix` when raw config names are desired.
+4. **The name only distinguishes instances; it carries no responsibility.** Responsibilities always come from Agent Instructions / Squad Instructions.
+5. `Architect` is technical architecture design (change plan / files / verification); `Designer` is UI / interaction design (design platform decided by the `multica-design-ui-impl` skill). Different expertise and artifacts — don't merge them.
 
 ## Examples
 
-| Role | Example name | Meaning |
+| Type / Role | Example name | Meaning |
 | --- | --- | --- |
-| BackendDev | `BackendDev-user-service-u1024` | User-service backend (member u1024) |
-| FrontendDev | `FrontendDev-web-ajie` | Web frontend (member nickname ajie) |
-| Tester | `Tester-order-lina` | Order-domain testing (member nickname lina) |
-| Architect | `Architect-core-u2031` | Core architecture design (member u2031) |
-| Designer | `Designer-web-mei` | Web UI / interaction design (platform decided by skill, nickname mei) |
-| Leader | `Leader-core-u0001` | Core squad Leader (member u0001) |
+| Intake (personal triage) | `alice[pc-work]-Intake` | alice's workspace-visible intake entry on pc-work; normalizes in place and dispatches to alice's Squads |
+| Squad (regular dev) | `alice[pc-work]-DevSquad` | alice's development Squad on pc-work |
+| Squad (bug fix) | `alice[pc-work]-BugfixSquad` | alice's bug-fix Squad on pc-work |
+| Leader | `alice[pc-work]-Leader` | alice's Squad Leader on pc-work |
+| BackendDev | `alice[pc-work]-BackendDev` | alice's backend developer on pc-work |
+| FrontendDev | `alice[pc-work]-FrontendDev` | alice's frontend developer on pc-work |
+| Tester | `bob[mac-studio]-Tester` | bob's tester on mac-studio |
 
-> The three-segment form resolves the "real name vs role name" collision: the role keeps the name readable and routable; the project segment isolates services; the member-id (employee number / nickname) uniquely distinguishes "same project, same role, multiple people". Templates use the placeholder `<member>` instead of a real name, preserving Copy-Paste-Run.
+## Role resolution across coexisting instances
 
-## Squad instance suffix & prefix wildcard
+Squad Instructions refer to members by logical role names (`@Architect` / `@FrontendDev` / …) rather than hardcoding any member's prefix — keeping `squad.md` copy-paste-ready. When a workspace hosts instances for multiple members (e.g. `alice[pc-work]-FrontendDev`, `bob[mac-studio]-FrontendDev`), the Leader pins the one belonging to *this* Squad:
 
-Squad Instructions refer to members by the **role prefix** (`@Architect` / `@FrontendDev` / …), not a hardcoded full Agent name — that's what keeps `squad.md` copy-paste-ready. But a workspace routinely hosts multiple instances of the same role (e.g. `FrontendDev-web-ajie`, `FrontendDev-web-lina`); the orchestrator must be able to pin the one that belongs to *this* squad. Rules:
+1. This Squad and all its roles share the same `<user>[<host>]-` prefix (applied automatically at bootstrap, never written into `squad.md`).
+2. Wherever Squad Instructions write `@role`, the Leader resolves it to this Squad's prefixed member name before dispatching the exact `@mention` (e.g. with prefix `alice[pc-work]`, `@FrontendDev` → `alice[pc-work]-FrontendDev`).
+3. If a role is out of the Squad's scope (the Issue [Scope] section doesn't include that layer), skip its artifact per the existing rule — don't resolve, don't dispatch.
 
-1. Each squad declares its **instance suffix** `suffix` (e.g. `payment`, `order`) at startup, bound to all its roles; it maps to the `<project>` segment above.
-2. Wherever the Squad Instructions write `@role`, the orchestrator resolves it to `@role-<squad suffix>-<squad member>` before dispatching the precise @mention.
-   - Example: with `suffix = payment` and `member = u1024`, `@FrontendDev` → actually dispatched to `FrontendDev-payment-u1024`, `@Architect` → `Architect-payment-u1024`.
-3. If a role is out of the squad's scope (the Issue [Scope] section doesn't include that layer), skip its artifact per the existing rule — don't resolve, don't dispatch.
-4. `suffix` and `member` are set once in the squad configuration, never written into `squad.md`; `squad.md` always shows only the role prefix, staying copy-paste-ready.
-
-> Thus the "role prefix" is the logical name inside the Squad, and `@role-project-member-id` is the physical name inside the workspace; the two are bridged by the squad configuration.
-
-## Display names in automatic squad setup
-
-`scripts/multica-sync/launch.py` defaults to `DevSquad`, `DevReviewSquad`, and `BugfixSquad`. Custom config names are preserved without an automatic Starter suffix; agents continue to be reused by name across squads.
-
-Create or reuse squads by their current full names only, without legacy-name compatibility. See [sync instructions](../../scripts/multica-sync/README.md).
+> For manual multi-service splits, `<role>-<project>-<member-id>` (e.g. `BackendDev-user-service-u1024`) follows the same principle: names distinguish instances while templates stay unchanged. See [sync instructions](../../scripts/multica-sync/README.md).
 
 ## Why
 

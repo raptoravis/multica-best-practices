@@ -1,4 +1,4 @@
-"""Unit tests for clone_squad, squad_mapping, bootstrap_squad, sync_skills, sync_agents, and single_configure."""
+"""Unit tests for clone_squad, squad_mapping, bootstrap_squad, sync_skills, and sync_agents."""
 import contextlib
 import io
 import json
@@ -15,7 +15,6 @@ sys.path.insert(0, str(SYNC_DIR))
 
 import bootstrap_squad
 import clone_squad
-import single_configure
 import squad_mapping
 import sync_agents
 import sync_skills
@@ -226,132 +225,6 @@ class SyncSkillsAndAgentsDryRunTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         client_cls.from_env.assert_not_called()
         self.assertIn('[DRY-RUN] leader -> agent Leader-agent-name', out.getvalue())
-
-
-class SingleConfigureTests(unittest.TestCase):
-    def test_enabling_agent_intake_from_member_label_bridge_omits_none_intake_runtime(self):
-        import setup_wizard as sw
-
-        config = {
-            'team_workspace_id': uid(50),
-            'private_workspace_id': uid(51),
-            'member_id': uid(52),
-            'runtime_id': uid(53),
-            'private_intake_agent_id': uid(54),
-            'routes': {
-                'development': {'squad_id': uid(55), 'leader_id': uid(56)},
-                'bug_fix': {'squad_id': uid(57), 'leader_id': uid(58)},
-            },
-            'label': 'hand-off',
-            'poll_seconds': 5,
-            'cli_path': '/bin/multica',
-        }
-        w = MagicMock()
-        w.args = sw.parser().parse_args(['--mode', 'bridge-config', '--agent-intake'])
-        w.bridge_path = Path('bridge.local.json')
-        w.bridge_script = Path('bridge.py')
-        w.env = {}
-        api = MagicMock()
-        w.bridge_config.return_value = (api, config)
-        w.cache.return_value = {'language': 'zh_CN'}
-        sw.load_bridge_module(SYNC_DIR.parents[1])
-
-        with patch.object(sw, 'native_cli', return_value='/bin/multica'), \
-                patch.object(sw, 'executable', return_value=sys.executable), \
-                patch.object(sw, 'run_child') as run_child:
-            rc = single_configure.run(w)
-        self.assertEqual(rc, 0)
-        called_cmd = run_child.call_args.args[0]
-        self.assertIn('--agent-intake', called_cmd)
-        self.assertNotIn('--intake-runtime', called_cmd)
-        self.assertNotIn('None', [str(x) for x in called_cmd])
-
-    def test_readonly_reuse_rejects_drifted_shared_intake_runtime_or_custom_args(self):
-        import setup_wizard as sw
-
-        bridge_api = sw.load_bridge_module(SYNC_DIR.parents[1])
-        import intake_agent
-        import mirror_intake_skill
-        import private_intake
-
-        team, priv, member = uid(60), uid(61), uid(62)
-        priv_rt, shared_rt, other_rt = uid(63), uid(64), uid(65)
-        priv_agent, shared_agent = uid(66), uid(67)
-        config = {
-            'team_workspace_id': team, 'private_workspace_id': priv, 'member_id': member,
-            'runtime_id': priv_rt, 'private_intake_agent_id': priv_agent,
-            'intake_agent_id': shared_agent, 'intake_runtime_id': shared_rt,
-            'routes': {
-                'development': {'squad_id': uid(68), 'leader_id': uid(69)},
-                'bug_fix': {'squad_id': uid(70), 'leader_id': uid(71)},
-            },
-            'label': 'hand-off', 'poll_seconds': 5, 'cli_path': '/bin/multica',
-        }
-        profile = {'id': member, 'username': 'alice'}
-        shared_name = intake_agent.name_for(profile, member, bridge_api)
-        shared_inst = intake_agent.instructions('zh_CN', config, bridge_api)
-        priv_inst = private_intake.template_instructions('zh_CN', bridge_api)
-
-        for drift_label, actor_patch in (
-            ('runtime_id', {'runtime_id': other_rt}),
-            ('custom_args', {'custom_args': ['--unexpected']}),
-        ):
-            with self.subTest(drift=drift_label), tempfile.TemporaryDirectory() as folder:
-                runtime_dir = Path(folder) / 'rt'
-                runtime_dir.mkdir()
-                w = MagicMock()
-                w.args = sw.parser().parse_args(['--mode', 'bridge-config', '--apply'])
-                w.bridge_path = Path(folder) / 'bridge.local.json'
-                w.bridge_script = Path('bridge.py')
-                w.env = {}
-                api = MagicMock()
-                api.CODEX_ARGS = bridge_api.CODEX_ARGS
-                api.arguments = bridge_api.arguments
-                api.uid = bridge_api.uid
-                api.select_record = bridge_api.select_record
-                api.BridgeError = bridge_api.BridgeError
-                api.identity.return_value = 'id-1'
-                api.runtime_path.return_value = runtime_dir
-                api.status_snapshot.return_value = {'running': False, 'pending': False}
-                api.intake_model.side_effect = lambda actor, rid, prov, role: ('', '')
-                api.config_load.return_value = config
-                w.bridge_config.return_value = (api, config)
-                w.cache.return_value = {'language': 'zh_CN'}
-
-                priv_actor = {'id': priv_agent, 'instructions': priv_inst, 'custom_args': [], 'model': '', 'thinking_level': ''}
-                shared_actor = {
-                    'id': shared_agent, 'name': shared_name, 'instructions': shared_inst,
-                    'runtime_id': shared_rt, 'custom_args': [], 'model': '', 'thinking_level': '',
-                }
-                shared_actor.update(actor_patch)
-
-                class FakeCLI:
-                    path = '/bin/multica'
-                    def call(self, ws, args):
-                        if ws == priv and args == ['agent', 'get', priv_agent]:
-                            return priv_actor
-                        if ws == priv and args == ['runtime', 'list']:
-                            return [{'id': priv_rt, 'name': 'p-rt', 'provider': 'claude', 'workspace_id': priv}]
-                        if ws == team and args == ['agent', 'get', shared_agent]:
-                            return shared_actor
-                        if ws == team and args == ['user', 'profile', 'get']:
-                            return profile
-                        if ws == team and args == ['runtime', 'list']:
-                            return [{'id': shared_rt, 'name': 's-rt', 'provider': 'claude', 'workspace_id': team}]
-                        raise AssertionError((ws, args))
-
-                out = io.StringIO()
-                with patch.object(sw, 'native_cli', return_value='/bin/multica'), \
-                        patch.object(sw, 'executable', return_value=sys.executable), \
-                        patch.object(sw, 'CLI', return_value=FakeCLI()), \
-                        patch.object(mirror_intake_skill, 'matches', return_value=True), \
-                        patch.object(sw, 'run_child') as run_child, \
-                        contextlib.redirect_stdout(out):
-                    rc = single_configure.run(w)
-                self.assertEqual(rc, 0)
-                self.assertNotIn('reused read-only', out.getvalue())
-                ops = [call.kwargs.get('operation') for call in run_child.call_args_list]
-                self.assertIn('single-task configuration apply', ops)
 
 
 if __name__ == '__main__':

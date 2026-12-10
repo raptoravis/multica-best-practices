@@ -184,7 +184,6 @@ def check_mirrors(root):
 
 
 ENGLISH_PROTOCOL_LITERALS = {
-    'templates/en_US/agents/bridge-intake.md': ('接单',),
     'templates/en_US/skills/tester/multica-test-t1-design/references/output-format.md':
         ('全量场景', '边界场景', '页面检查'),
 }

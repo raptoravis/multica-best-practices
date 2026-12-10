@@ -1,27 +1,8 @@
 # Roadmap / 路线图
 
-- [x] 桥接 `flush`：统一与独立入口唤醒既有 worker；离线真实进程验证空闲唤醒、忙时串行追加及停止保护。真实平台联调待验证。/ Bridge `flush`: unified and standalone entry points wake the existing worker; offline real-process tests cover idle wake-up, serialized follow-up and stop guards. Live-platform integration remains pending.
+- [ ] 单工作区直接建队与 `<登录用户>[<机器名>]-` 前缀命名真实验证：在团队工作区中验证多成员同区共建（前缀隔离、互不覆盖）、`multica-create-issue` 直接分配本人前缀小队，以及 `--cleanup` 仅清理本人前缀资源而不触碰其他成员的 bots/Squad。离线与隔离回归不替代真实工作区验收。/ Validate direct single-workspace Squad/bot creation with `<user>[<host>]-` prefixes in a shared workspace (collision-free multi-member coexistence, direct `multica-create-issue` assignment to your prefixed Squad, and `--cleanup` scoped only to your prefix). Offline/isolated regressions do not establish live workspace acceptance.
 
 - [ ] 默认短流程成本对照：记录可比任务的总历时、人工/环境等待、Agent 活跃时长、运行/交接次数、输入/输出 Token 和返工；以耗时及 Token 各降低 50% 为目标，同时核对 AC 与独立验证质量。环境等待单独列出，缺用量数据不估算为已达标；尚未实测。/ Compare default short-flow cost on comparable tasks: elapsed time, human/environment waits, active agent time, runs/handoffs, input/output tokens and rework. Target 50% less time and tokens while preserving ACs and independent verification quality. Separate waiting time; do not claim savings without usage measurements. Not yet live-validated.
-
-- [ ] 静默评论 API 去除公开 `/note` 前缀：离线验证后，补充真实平台防唤醒、回读与重试联调。/ Validate prefix-free silent comment API delivery, wakeup suppression, read-back and retries on the live platform after offline checks.
-
-## 可选共享区 Agent 接单（实验性）/ Optional shared Agent intake (experimental)
-
-- [x] 2026-12-06 原生 CLI/API 真实无代码联调：既有桥接从成员入口切换到共享接单 Agent，保留历史映射与原路线；共享入口创建及回读、运行中相同配置复用、无接入标签的真实指派、一次校验回包转交、Tester 实际检查及 Leader 独立复跑、人类 G4 后源与执行任务均 done、最终摘要一次均已核对。曾因缺少任务作用域宿主预检保持 blocked，补充只读证据并核对适用性后恢复；未绕过门禁。真实身份与原始证据仅保存在 Git 忽略的本地恢复目录。/ Live native-CLI/API no-code integration on 2026-12-06 verified a member-to-Agent transition, preserved history/routes, intake creation/read-back, unchanged running-setup reuse, label-free assignment, one probe relay, actual Tester execution and independent Leader reruns, human G4 followed by done source/execution, and one final summary. Missing task-scoped host preflight correctly blocked execution until read-only evidence was supplied and assessed. Keep real identities/raw evidence only in ignored local recovery data.
-
-本条仅证明上述控制面路径；浏览器 UI、业务交付、真实丢响应恢复、停用/清理矩阵与完整宿主隔离仍按下方待办验证。宿主清单/边界声明不等于所有实际调用均已隔离，通用采集器的 UNOBSERVED/UNVERIFIED 字段未被改写为 PASS。/ This proves only the stated control-plane path. Browser UI, business delivery, real lost-response recovery, disable/cleanup matrices and complete host isolation remain pending below. Inventory/declarations do not prove every invocation is isolated; generic UNOBSERVED/UNVERIFIED fields were not relabeled PASS.
-
-- [ ] 真实 Multica UI 验证 新桥接 Agent 接单默认开启及缓存/旧桥接兼容、用户名[机器名]接单 命名、首次/重复/失败恢复、默认同机 runtime 解析、仅指派 Agent 即接入、接单者不实现/不改状态，以及评论转交、G0/G4、唯一个人区镜像任务（无父子任务）与公开回传；同时验证停用/重新启用及只清理关联共享入口。离线及原生 CLI 隔离回归不替代真实模型行为验收。/ Validate default-on new unified bridges and saved/legacy compatibility, username[hostname] naming and legacy in-place rename, first/repeated/recovered setup, same-machine runtime selection, assignment-only enrollment, passive intake behavior, reply forwarding, human gates, unique private mirror Issue (no parent/child tasks) and public return in the real UI. Validate disable/re-enable and scoped shared-entry cleanup; offline/native-CLI fixtures do not establish live model behavior.
-
-## 接单优化验证 / Intake optimization validation
-
-- [x] 单任务桥接实现与离线核验：后台唯一映射，经个人区接入 Agent 整理后交固定小队，无父镜像/子任务；标题带共享源编号。保留人类 G0/G4、真实非产出者核验与门禁引用，检查旧验收失效、伪/引用/条件式批准、身份/范围/索引变化、创建未决、丢响应重试和公开隐私。/ Implemented single-task background mapping with private mirror intake and fixed-Squad dispatch without parent/child tasks. Source-prefixed titles, human G0/G4, independent verification and real gate references; regress stale/false/quoted/conditional approvals, identity/scope/index changes, uncertain creation, retry deduplication and privacy.
-- [ ] 单任务桥接真实无代码联调：无标签指派、一张个人任务且无父子关联、一次回执、一次零工具静默接单已观察；执行者实际检查、Leader 独立复跑及明确 BRIDGE_VERIFIED: PASS 已完成，当前 in_review。待本次 G4、同一任务/源完成及最终摘要去重后记录完整结果。UI、业务/部署、真实故障注入不冒充通过。/ Live single-task no-code validation observed label-free intake, one parentless execution, one receipt and one zero-tool silent intake run. Actual executor checks, independent Leader reruns and explicit BRIDGE_VERIFIED: PASS are complete, now in_review. Fresh G4/completion/deduplication remain pending. No UI/business/deployment/fault-injection claims.
-
-- [x] 新版原生 CLI/API 联调已完成验收前独立核验并进入 in_review：自动预检随父/子首次正文下发，无需手工补交预检；确定性回执一次，完整观测列表无机器 /note 触发的额外接单运行；普通顶层评论新增一次零工具静默运行，回执未重复。源侧原始计数与投递记录由宿主采集，Tester/Leader 实际复算，不冒充私有任务可访问共享区。初次 Windows helper 启动取消保留为失败，改为无工具共享身份，未扩大角色权限。统一 bridge-config 预览/应用/重复复用保留旧空 Project、配置字节、路线与已完成历史，桥接持续运行。/ Pre-acceptance native CLI/API verification reached in_review: automatic initial parent/child preflight without manual preflight uploads, one deterministic receipt, no extra intake runs linked to machine /note messages in complete observed lists, and one zero-tool silent run on an ordinary root comment without duplicate receipt. Host source records were actually recomputed by Tester/Leader without claiming private source access. Preserve the initial Windows helper cancellation as failure; use a tool-free identity without expanded privileges. Unified bridge-config preview/apply/reuse preserved legacy null Project, config bytes, routes and completed history while bridging stayed running.
-- [x] 本次用户明确 G4 后沿原消息链完成回传，父/子/源均回读为 done、映射 synced、待处理为 0；最终中性摘要一次、回执一次。验收评论正常新增一次静默运行，最终 /note 无额外接单运行；重复观测无重复摘要或回执，历史映射保留且桥接持续运行。缺少逐机器通知即时快照，不声称未来永不新增运行或完整隔离已通过。/ Explicit human G4 completed the original return chain: read-back confirmed done parent/child/source, synced mapping and zero pending. One neutral summary and one receipt; the acceptance comment added one normal silent run, the final /note added none, and repeated observation produced no duplicate summary/receipt. History remained intact and bridging stayed running. No per-notification instantaneous snapshots or guarantees about future runs/full isolation are claimed.
-
 
 ## 当前状态 / Current state
 
@@ -32,10 +13,9 @@
 ```text
 Shared templates
 ├── 29 Skills / language (host skills excluded)
-├── 15 Squad roles + optional bridge-private-intake / bridge-intake / language
+├── 15 Squad roles + 1 personal Intake role / language
 ├── 3 Starters, each with squad.md / issue.md / README.md
 └── 2 experimental host skills: multica-setup / multica-create-issue
-    (create-issue also has a mirror-intake branch for bridge mirrors)
 ```
 
 | Starter | 默认小队名 / Default Squad | 角色数（含 Leader）/ Roles including Leader |
@@ -72,24 +52,22 @@ Shared templates
 
 - [ ] 真实验证默认短流程：普通功能、单端 Bug、跨端接口变化及高风险升级，确认独立验证、G0/G4、reviewed 两层门禁无回退；同类任务记录实际唤起次数、输入 / 输出 token、耗时与返工率，建立基线后再声称节省比例。角色池数量保持不变，不等于每单全员执行。/ Validate the short default flow on ordinary features, single-end bugs, cross-end API changes and high-risk escalation, retaining independent verification, G0/G4 and reviewed two-layer gates. Measure actual dispatches, input/output tokens, elapsed time and rework on comparable tasks before claiming savings; roster sizes remain capability pools.
 
-- [ ] 真实验证简短标题推断与最少澄清：桥接测试、明确异常修复、缺少关键业务决定及只读调查，确认事实 / 推断分离、不重复提问且保留 G0/G4；附件安装与文本断言不替代真实模型行为验收 / validate live short-title inference/minimal clarification, bridge tests, clear failures, essential business decisions and bounded investigation, with explicit evidence and human gates; package/text checks do not establish model behavior
+- [ ] 真实验证简短标题推断与最少澄清：明确异常修复、缺少关键业务决定及只读调查，确认事实 / 推断分离、不重复提问且保留 G0/G4；附件安装与文本断言不替代真实模型行为验收 / validate live short-title inference/minimal clarification, clear failures, essential business decisions and bounded investigation, with explicit evidence and human gates; package/text checks do not establish model behavior
 
-- [ ] 在真实执行工作区验证 Project 创建 / 手工项目复用、GitHub / 本地多仓关联、未知写入恢复、旧桥接空映射升级，以及单任务桥接镜像的 Project 归属；隔离回归不替代实际模型调用与 G0/G4 验收 / validate live Project provisioning/manual reuse, GitHub/local multi-repository resources, uncertain-write recovery, empty-map bridge upgrades and single-task mirror Project identity; offline regressions do not establish model execution or human acceptance
+- [ ] 在真实目标工作区验证 Project 创建 / 手工项目复用、GitHub / 本地多仓关联与未知写入恢复；隔离回归不替代实际模型调用与 G0/G4 验收 / validate live Project provisioning/manual reuse, GitHub/local multi-repository resources and uncertain-write recovery; offline regressions do not establish model execution or human acceptance
 
-- [ ] 真实 coding agent 引导验证认证与设置分离：终端 `--mode auth` 仅隐藏输入 Token 后退出，`--mode discover` 查询候选，工作区 / runtime / 桥接等选择留在对话内，由宿主以 `--non-interactive` 执行；离线回归不替代真实 skill 接入 / validate live coding-agent guidance with auth-only masked terminal input, read-only candidate discovery, in-chat workspace/runtime/bridge choices and host-executed noninteractive setup; offline regressions do not establish live skill onboarding
+- [ ] 真实 coding agent 引导验证认证与设置分离：终端 `--mode auth` 仅隐藏输入 Token 后退出，`--mode discover` 查询候选，工作区 / runtime / 前缀等选择留在对话内，由宿主以 `--non-interactive` 执行；离线回归不替代真实 skill 接入 / validate live coding-agent guidance with auth-only masked terminal input, read-only candidate discovery, in-chat workspace/runtime/prefix choices and host-executed noninteractive setup; offline regressions do not establish live skill onboarding
 
-- [ ] 在真实旧配置上验证全部本地数据迁移到根目录 `.cache/`：连接 / 桥接配置、创建记录、建单进度、映射 / 日志、只读预览、活动操作阻塞、冲突保护与新旧配置重置；离线与隔离终端回归不替代真实环境迁移验收 / validate moving all local connection/bridge configuration, creation receipts, intake progress and mappings/logs into root .cache on real older setups, with read-only preview, active-operation blocking, conflict protection and both-location reset; isolated regressions do not establish live migration acceptance
+- [ ] 在真实旧配置上验证全部本地数据迁移到根目录 `.cache/`：连接配置、创建记录、建单进度、只读预览、活动操作阻塞、冲突保护与新旧配置重置；离线与隔离终端回归不替代真实环境迁移验收 / validate moving all local connection configuration, creation receipts and intake progress into root .cache on real older setups, with read-only preview, active-operation blocking, conflict protection and both-location reset; isolated regressions do not establish live migration acceptance
 
-- [ ] 真实个人执行区验证 `multica-setup` 的 `cleanup` / `cleancache`：新建归属、旧资源候选恢复、无关引用保护、归档 / 删除回读与失败恢复，以及本地凭据 / 配置重置、桥接映射转存与首次配置重入。已提供自动核验、进程锁保护和隔离测试；离线与原生 CLI 隔离 API 证据不替代真实工作区验收 / validate cleanup/cleancache in a real private workspace, including creation/legacy candidate recovery, unrelated-reference protection, archive/delete read-back and failure recovery, local credential/config reset, bridge mapping archival and fresh setup reentry; automatic corroboration, process locks and isolated tests do not establish live acceptance
-
-- [ ] 验证个人区接入 Agent 实际调用 `multica-create-issue` 镜像接入分支（模板整理、原位更新与固定路由）的开发 / 修复两路与 G0/G4；离线安装、绑定、预检和协议检查不替代真实模型调用证据 / validate live development/fix runs invoking the private mirror-intake branch for formatting/in-place fixed-route dispatch with human gates; offline provisioning/binding/preflight/protocol checks do not establish actual model invocation
+- [ ] 真实目标工作区验证 `multica-setup` 的 `cleanup` / `cleancache`：新建归属、本前缀旧资源候选恢复、跨成员隔离、无关引用保护、归档 / 删除回读与失败恢复，以及本地凭据 / 配置重置与首次配置重入。已提供自动核验、进程锁保护和隔离测试；离线与原生 CLI 隔离 API 证据不替代真实工作区验收 / validate cleanup/cleancache in a real workspace, including creation/scoped-legacy candidate recovery, cross-member isolation, unrelated-reference protection, archive/delete read-back and failure recovery, local credential/config reset and fresh setup reentry; automatic corroboration, process locks and isolated tests do not establish live acceptance
 
 
 已勾选条目保留交付当时的范围与测试数量，不表示当前总量；现状以上方状态表及最新检查为准。/ Completed items retain their delivery-time scope and test counts, not current totals; use the state table above and current checks for present behavior.
 
 - [x] 补齐英文技能附件与翻译：2026-12-08 为 10 个技能补入 79 个缺失文件，翻译 27 份既有中文参考文档及新增说明/模板；两种语言 29 个技能包的全部附件路径对应，非 Markdown 文件字节一致。文档校验覆盖缺附件、机器文件漂移和英文正文漏译；精确口令/枚举保留协议原值。仅完成资源与离线验证，不代表真实平台验收。/ Complete English skill assets and translations: add 79 missing files across 10 skills and translate 27 existing Chinese reference documents plus new guides/templates. All 29 packages have matching asset paths and byte-identical non-Markdown files. Checks reject missing assets, machine-file drift and untranslated prose while preserving protocol literals. Resource/offline validation does not establish live platform acceptance.
 
-- [ ] 实验性宿主 skill `multica-create-issue` 的真实建单验证：自然语言功能 / Bug、最少必要提问、普通 / 评审 / 修复队路由、创建结果未知后的恢复、并发接手保护，以及团队桥接接入与真实小队派发的证据区分。已提供中英文指令、配套脚本和隔离测试；真实模型 / 工作区未验证前不纳入默认小队绑定 / validate natural-language feature/Bug intake, minimal questions, regular/reviewed/fix routing, uncertain creation recovery, concurrent-owner protection and bridge enrollment versus actual Squad dispatch; bilingual instructions/helper and isolated tests exist, with default Squad binding deferred until real validation
+- [ ] 实验性宿主 skill `multica-create-issue` 的真实建单验证：自然语言功能 / Bug、最少必要提问、普通 / 评审 / 修复队路由、创建结果未知后的恢复、并发接手保护，以及带前缀小队分配与真实小队派发的证据区分。已提供中英文指令、配套脚本和隔离测试；真实模型 / 工作区未验证前不纳入默认小队绑定 / validate natural-language feature/Bug intake, minimal questions, regular/reviewed/fix routing, uncertain creation recovery, concurrent-owner protection and prefixed Squad assignment versus actual Squad dispatch; bilingual instructions/helper and isolated tests exist, with default Squad binding deferred until real validation
 
 - [x] 提供独立的 [GET-STARTED 中文版](./GET-STARTED.md)与[英文版](./GET-STARTED.en.md)，说明宿主 skills 的调用与必要人类步骤；真实接入验证仍单独跟踪 / provide separate Chinese and English guides to invoking host skills and required human actions; real onboarding validation remains separate
 

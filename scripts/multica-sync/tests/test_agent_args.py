@@ -96,12 +96,67 @@ class ArgumentTests(unittest.TestCase):
                     verify_or_fill(client, PRIVATE, snapshot, CODEX_ARGS)
                 self.assertEqual(fixture.counts()['writes'], writes)
 
-    def run_bootstrap(self, fixture, *flags):
+    def run_bootstrap(self, fixture, *flags, prefix=False):
         env = {key: value for key, value in os.environ.items() if not key.startswith('MULTICA_')}
         env.update(MULTICA_API_URL=fixture.url, MULTICA_API_TOKEN=TOKEN)
-        return subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/multica-sync/bootstrap_squad.py'),
-                               '--workspace', PRIVATE, '--runtime', RUNTIME, '--starter', 'bug-fix', *flags],
-                              env=env, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        command = [sys.executable, '-B', str(ROOT / 'scripts/multica-sync/bootstrap_squad.py'),
+                   '--workspace', PRIVATE, '--runtime', RUNTIME, '--starter', 'bug-fix']
+        if not prefix and '--name-prefix' not in flags and '--no-name-prefix' not in flags:
+            command.append('--no-name-prefix')
+        command.extend(flags)
+        return subprocess.run(command, env=env, capture_output=True, text=True, encoding='utf-8', timeout=60)
+
+    def test_default_user_host_prefix_applies_to_created_agents_and_squad(self):
+        with Fixture() as fixture:
+            result = self.run_bootstrap(fixture, prefix=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            import socket
+            expected_prefix = f'Audit user[{socket.gethostname()}]'
+            squad_names = [item['name'] for item in fixture.data['squads'].values()]
+            agent_names = {item['name'] for item in fixture.data['agents'].values()}
+            self.assertEqual(squad_names, [expected_prefix + '-BugfixSquad'])
+            self.assertEqual(agent_names, {
+                expected_prefix + '-' + role
+                for role in ('Leader', 'FrontendDev', 'BackendDev', 'Tester', 'Reviewer')
+            })
+            # Custom --name-prefix creates a separate isolated set in the same workspace.
+            custom = self.run_bootstrap(fixture, '--name-prefix', 'bob[laptop]')
+            self.assertEqual(custom.returncode, 0, custom.stdout + custom.stderr)
+            self.assertEqual(len(fixture.data['squads']), 2)
+            self.assertEqual(len(fixture.data['agents']), 10)
+            self.assertIn('bob[laptop]-BugfixSquad', [item['name'] for item in fixture.data['squads'].values()])
+            self.assertIn('bob[laptop]-Leader', [item['name'] for item in fixture.data['agents'].values()])
+
+    def test_new_agents_are_private_only_for_me_and_readback_enforces_it(self):
+        with Fixture() as fixture:
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(len(fixture.data['agents']), 5)
+            for agent in fixture.data['agents'].values():
+                self.assertEqual(agent.get('visibility'), 'private')
+                self.assertEqual(agent.get('permission_mode'), 'private')
+            client = MulticaClient(fixture.url, token=TOKEN)
+            source = clone_squad.SourceSquad('clone', '', '', 'Cloned', [
+                clone_squad.SourceAgent('Cloned', 'Leader', '', 'instructions', [])])
+            with contextlib.redirect_stdout(io.StringIO()):
+                identifiers = clone_squad.ensure_target_agents(client, PRIVATE, source, {}, RUNTIME, False, False)
+            cloned = client.get_agent(PRIVATE, identifiers['Cloned'])
+            self.assertEqual(cloned.get('visibility'), 'private')
+            self.assertEqual(cloned.get('permission_mode'), 'private')
+        # A server overriding private creation back to public_to must fail closed before squad creation.
+        with Fixture() as fixture:
+            original = fixture.route
+            def force_public(method, path, body, scope):
+                result = original(method, path, body, scope)
+                if method == 'POST' and path == '/api/agents' and isinstance(result, dict):
+                    result['permission_mode'] = 'public_to'
+                    result['visibility'] = 'workspace'
+                return result
+            fixture.route = force_public
+            result = self.run_bootstrap(fixture)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('private permission_mode read-back verification failed', result.stderr)
+            self.assertEqual(fixture.data['squads'], {})
 
     def test_new_agents_set_custom_args_preserve_existing_and_do_not_sweep_workspace(self):
         with Fixture() as fixture:
@@ -272,8 +327,8 @@ class ArgumentTests(unittest.TestCase):
                                                   switching_provider=old_provider != provider),
                                      default_model(provider, 'Tester'))
 
-    def test_intake_astra_and_custom_overrides_never_silently_survive(self):
-        for role in ('private-intake', 'bridge-intake'):
+    def test_medium_roles_astra_and_custom_overrides_never_silently_survive(self):
+        for role in ('ProductManager', 'DevOps'):
             record = dict(model='gpt-6.2-astra', thinking_level='')
             self.assertEqual(target_model(record, 'codex', role), default_model('codex', role))
         for provider in ('codex', 'antigravity', 'claude'):
@@ -282,8 +337,8 @@ class ArgumentTests(unittest.TestCase):
                 self.assertEqual(target_model(record, provider, 'BackendDev', old_provider='codex',
                                               switching_provider=provider != 'codex'),
                                  default_model(provider, 'BackendDev'))
-                self.assertEqual(target_model(record, provider, 'private-intake', switching_provider=True),
-                                 default_model(provider, 'private-intake') if provider != 'codex' else
+                self.assertEqual(target_model(record, provider, 'ProductManager', switching_provider=True),
+                                 default_model(provider, 'ProductManager') if provider != 'codex' else
                                  ('gpt-6.2-sol', 'high'))
                 with self.assertRaisesRegex(MulticaError, 'Astra model overrides'):
                     target_model({}, provider, 'BackendDev', custom_args=['--model=gpt-6.2-astra'])

@@ -75,7 +75,7 @@ class VersionTests(unittest.TestCase):
                         contextlib.redirect_stdout(io.StringIO()):
                     verify.main()
                 self.assertEqual(json.loads(target.read_text(encoding='utf-8'))['cli_version'], text.strip())
-                self.assertEqual(cases.call_count, 4)
+                self.assertEqual(cases.call_count, 2)
                 if external:
                     download.assert_not_called()
                 else:

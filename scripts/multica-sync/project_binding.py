@@ -176,11 +176,11 @@ def provision(wizard, value):
     """Persist intent before each mutation. A lost response never permits blind creation."""
     lock = wizard.cache_dir / 'project-bindings.runtime' / 'process.lock'
     api().safe_target(lock, wizard.root)
-    bridge = api().load_bridge_module(wizard.root)
+    import local_state
     try:
-        with bridge.Lock(lock):
+        with local_state.Lock(lock):
             return _provision(wizard, value)
-    except bridge.BridgeError:
+    except local_state.LocalStateError:
         raise api().SetupError('Another Project setup holds the provisioning lock; retry after it finishes.') from None
 
 

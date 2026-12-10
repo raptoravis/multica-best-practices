@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import local_state
 import project_binding as binding
 import setup_wizard as setup
 
@@ -66,9 +67,6 @@ class ProjectBindingTests(unittest.TestCase):
         self.cli = self.wizard.cli = CLI()
         self.runtime = dict(id=DAEMON, daemon_id=DAEMON, metadata=dict(launched_by='desktop'),
                             device_info=socket.gethostname() + ' runtime')
-        # The real project lock, without requiring a second template checkout.
-        self.bridge_patch = patch.object(setup, 'load_bridge_module', return_value=setup.load_bridge_module(setup.ROOT))
-        self.bridge_patch.start(); self.addCleanup(self.bridge_patch.stop)
 
     def plan(self, selector=None, cached=None):
         return binding.plan(self.wizard, WS, self.runtime, [str(self.repo)], selector, cached,
@@ -190,7 +188,7 @@ class ProjectBindingTests(unittest.TestCase):
 
     def test_concurrent_provision_is_locked_before_writing(self):
         lock = self.root / '.cache/project-bindings.runtime/process.lock'
-        with setup.load_bridge_module(setup.ROOT).Lock(lock):
+        with local_state.Lock(lock):
             with self.assertRaisesRegex(setup.SetupError, 'provisioning lock'): self.provision()
         self.assertFalse(self.cli.writes)
 

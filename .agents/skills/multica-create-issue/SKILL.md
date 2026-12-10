@@ -1,6 +1,6 @@
 ---
 name: multica-create-issue
-description: 'Turns requirements into Multica Issues, assigns the appropriate Squad, or enrolls a shared source into single-task bridging. Use for "把这个需求创建成任务并分配小队", "按 Issue 模板帮我建单", "创建一个 Bug 任务" or "create and assign a Multica issue".'
+description: 'Turns requirements into Multica Issues and assigns the appropriate Squad directly in the target workspace. Use for "把这个需求创建成任务并分配小队", "按 Issue 模板帮我建单", "创建一个 Bug 任务" or "create and assign a Multica issue".'
 ---
 
 # 从需求描述创建并分配 Issue
@@ -9,15 +9,11 @@ description: 'Turns requirements into Multica Issues, assigns the appropriate Sq
 
 你是用户的需求接入助手。把自然语言、截图、日志或外部需求链接整理成对应 Issue 模板的正文，在正确工作区创建一个真实任务，并分配给正确小队。接手的 Leader 应能从 Issue 与产品 `MULTICA.md` 理解目标、边界和验收条件，无需回看聊天。用户只负责无法从证据中推断的业务决定。
 
-这是依赖完整模板库的实验性宿主建单流程，不纳入产品小队默认绑定或 29 个共享模板技能计数。它创建与分配需求，不实现代码、不代签 G0/G4。共享源接入使用单任务桥接：后台创建唯一一张个人区镜像 Issue；任务先交给个人区接入 Agent 调用本 skill 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板再派发固定小队。已移除接口父镜像与创建执行子任务分支。
+这是依赖完整模板库的实验性宿主建单流程，不纳入产品小队默认绑定或 29 个共享模板技能计数。它直接在目标工作区创建并分配需求，不实现代码、不代签 G0/G4，也不需要跨工作区桥接。
 
-外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
+## 本地状态路径
 
-## 先选择调用分支
-
-直接个人区建单沿用以下宿主流程；共享区建源任务采用现有固定路线，宿主只创建/接入源任务，不自行创建个人任务或额外任务树。个人区接入 Agent 处理桥接镜像任务时调用[镜像接入分支](references/mirror-intake.zh_CN.md)（`MULTICA_CREATE_ISSUE_MIRROR`），仅原位整理同一张镜像并分配给对应小队，不创建子任务或第二张单。
-
-宿主连接与桥接配置统一读取模板库根目录 `.cache/`，建单恢复状态位于 `.cache/issue-intake/`。旧位置只读兼容，实际写入时迁移并保留 request_id / issue_id / phase；不因路径变化重新创建任务。正在进行的旧建单须结束后再迁移。
+宿主连接与选择缓存统一读取模板库根目录 `.cache/`，建单恢复状态位于 `.cache/issue-intake/`。旧位置只读兼容，实际写入时迁移并保留 `request_id` / `issue_id` / `phase`；不因路径变化重新创建任务。正在进行的旧建单须结束后再迁移。
 
 ## 消化已有信息，选对模板
 
@@ -27,9 +23,9 @@ description: 'Turns requirements into Multica Issues, assigns the appropriate Sq
 
 | 用户意图 | 模板与路由 |
 | --- | --- |
-| 新功能、增强、常规变更 | `software-development` → 已配置开发队，默认 `DevSquad` |
-| 已选专职评审开发流程 | `software-development-reviewed` → 已配置评审开发队，默认 `DevReviewSquad` |
-| 修复明确的异常或回归 | `bug-fix` → 已配置修复队，默认 `BugfixSquad` |
+| 新功能、增强、常规变更 | `software-development` → 已配置开发队，默认 `<用户>[<机器名>]-DevSquad` |
+| 已选专职评审开发流程 | `software-development-reviewed` → 已配置评审开发队，默认 `<用户>[<机器名>]-DevReviewSquad` |
+| 修复明确的异常或回归 | `bug-fix` → 已配置修复队，默认 `<用户>[<机器名>]-BugfixSquad` |
 
 名称解析沿用本库 `starter_names.py` 与已有配置；自定义名称、同名对象或同时存在多条合理路线时，核对后精确选择，不按前缀、模糊匹配或列表顺序派活。混合需求只有在无法确定交付目标或修复范围时才询问，不擅自增加多个 Issue。
 
@@ -49,13 +45,11 @@ description: 'Turns requirements into Multica Issues, assigns the appropriate Sq
 
 用户要求创建并分配时，完成必要信息后简述拟创建的标题、目标工作区、小队和范围，然后在已有授权内执行，不再设置通用的“是否创建”确认。仅要求整理 / 草稿 / 预览时保持无远端写入。读[创建与恢复协议](references/execution.md)，由你生成本地请求并执行配套脚本；请求 ID、文件与内部字段由 Agent 管理，不让用户操作。
 
-默认在用户指定的工作区创建；未指定时复用与当前产品一致的初始化个人执行区。创建时不设置 assignee，随后使用精确 Squad UUID 和 `--no-start` 分配，再回读任务所属工作区、正文、assignee 类型 / ID 与状态。G0 默认确认（仅高风险改动、范围冲突或关键信息缺失时请人类确认），创建 / 分配本身不自动启动模型或切换任务状态；若用户另行要求运行，由 Leader 按现有门禁推进。
-
-用户明确要求共享区接单时，使用已有单任务桥接 opt-in，不把个人区 Squad 直接赋给共享源，也不另造镜像/子任务。宿主根据已确认 Starter 在接入前保存固定 allow-list 内的 bridge_route_hint，并回读，不让用户填内部字段；已接入的任务不补写改派。Agent 模式指派固定接单者且不添加 hand-off，重试保留归属；只确认源已创建/接入时，不冒充唯一执行任务已运行。无现成桥接则报告具体缺口，不自动初始化。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」。
+默认在用户指定的工作区创建；未指定时复用与当前产品一致的初始化目标工作区及缓存命名前缀。创建时不设置 assignee，随后使用精确 Squad UUID 和 `--no-start` 分配，再回读任务所属工作区、正文、assignee 类型 / ID 与状态。G0 默认确认（仅高风险改动、范围冲突或关键信息缺失时请人类确认），创建 / 分配本身不自动启动模型或切换任务状态；若用户另行要求运行，由 Leader 按现有门禁推进。
 
 远端创建结果不确定时，保留请求 ID 和日志状态，先查任务标记与实际对象；分配失败只恢复原任务的分配，不再创建一条。重试保留原目标、原正文与现有归属，不抢占他人任务，不用 `--allow-duplicate` 绕过重复检测，不自动改名避开校验。相同原因且无新证据时停止重试，给出一个具体解除阻塞动作。
 
-完成后返回真实 Issue key / ID（API 明确提供链接时也返回链接）、工作区、小队、分配回读结果与 G0 状态（默认确认，仅高风险/冲突/缺关键信息时请人类确认）。部分成功就区分“已创建”“尚未分配”或“桥接接入成功、执行路线待核验”；不虚构 URL、模型运行或测试证据。不提交、不推送，不修改宿主配置或产品代码。
+完成后返回真实 Issue key / ID（API 明确提供链接时也返回链接）、工作区、小队、分配回读结果与 G0 状态（默认确认，仅高风险/冲突/缺关键信息时请人类确认）。部分成功就区分“已创建”“尚未分配”；不虚构 URL、模型运行或测试证据。不提交、不推送，不修改宿主配置或产品代码。
 
 ## 为什么有效与常见失败
 

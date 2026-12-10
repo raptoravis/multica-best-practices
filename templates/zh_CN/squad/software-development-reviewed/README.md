@@ -6,7 +6,7 @@
 
 ## 什么时候用
 
-首次可用[统一入口](../../../../QUICK-START.md#推荐统一入口) `python multica-setup.py --mode run --starter software-development-reviewed`，自动发现工具、复用认证与选择、建立评审开发队及修复队并初始化产品上下文；可选 `--bridge` 配置共享工作区同步接口，成功后按终端提示继续。以下保留独立脚本操作。
+首次可用[统一入口](../../../../QUICK-START.md#推荐统一入口) `python multica-setup.py --mode run --starter software-development-reviewed`，自动发现工具、复用认证与选择、在指定工作区直接创建带 `<用户>[<机器名>]-` 前缀的评审开发队、修复队与 Bots 并初始化产品上下文，成功后按终端提示继续。以下保留独立脚本操作。
 
 需要 Agent 代办首次配置时，在模板库调用实验性 `multica-setup` 宿主 skill，并说明使用本评审 Starter；它不加入本小队绑定。见[使用入门](../../../../GET-STARTED.md)。
 
@@ -14,7 +14,7 @@
 
 自动建队：在仓库根目录运行 `python scripts/multica-sync/launch.py --starter software-development-reviewed`，默认预览 15 人组合；加 `--mode run` 执行。参见[同步说明](../../../../scripts/multica-sync/README.md)。
 
-可选共享区 → 个人区使用单任务桥接：一条共享 Issue 对应一张带源编号前缀的个人区唯一镜像 Issue，先经个人区 `PrivateIntake` 调用便携 `multica-create-issue` 原位整理模板后再分配固定小队，保留独立核验、自动放行（仅高风险或无法确定时人工 G0/G4）与幂等回传，不创建接口父镜像或执行子任务。见[单任务指南](../../../../docs/zh_CN/single-task-bridge.md)。
+小队与 Bots 直接创建在指定工作区中，统一带有 `<用户>[<机器名>]-` 前缀（如 `alice[pc-work]-DevReviewSquad`、`alice[pc-work]-Leader`），避免同一工作区内多人重名冲突，无需跨工作区桥接。详见[命名规范](../../../../docs/zh_CN/naming-conventions.md)。
 
 默认初始化会扫描项目标识与测试配置，自动补齐可靠事实；只有剩余必需项无法确定时才询问。完整仓库重跑不重复提问；明确暂缓的事实保留 PENDING。见[统一入口](../../../../QUICK-START.md#推荐统一入口)。
 

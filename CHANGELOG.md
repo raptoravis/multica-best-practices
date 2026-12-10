@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.147 - 2026-12-10 · 单工作区直建与用户前缀命名 / Direct single-workspace setup & user-prefixed naming
+
+### Added / 新增
+
+- 建队与初始化自动为小队及全部 bots 添加 `<登录用户>[<机器名>]-` 前缀（如 `alice[pc-work]-Intake`、`alice[pc-work]-DevSquad`、`alice[pc-work]-Leader`），来源于已登录 Multica 用户资料（优先 `username`，回退 `name`）与本机 `hostname`；统一入口 `multica-setup.py`、`launch.py` 与 `bootstrap_squad.py` 均支持 `--name-prefix` 覆盖（`bootstrap_squad.py` 另支持 `--no-name-prefix`），并将 `name_prefix` 缓存在 `.cache/setup.local.json`。
+- 权限分层与个人接单入口：统一入口新增轻量个人接单 bot（`<前缀>-Intake`，模板见 `templates/{zh_CN,en_US}/agents/intake.md`），设为工作区可见/可用（`permission_mode: "public_to"` + workspace target，回读核验），负责在同工作区内原位套模板整理并分流给本人带前缀的开发队或修复队，不新建重复单且不加入小队成员；开发队 / 修复队下的全部 bots 默认设为 Only for me（`permission_mode: "private"`、`visibility: "private"`，回读核验），防止被同工作区其他成员看到或调用。/ Automatically prefix created Squads and bots with `<user>[<host>]-` (derived from the logged-in Multica profile and local hostname, e.g. `alice[pc-work]-Intake`, `alice[pc-work]-DevSquad`, `alice[pc-work]-Leader`). `multica-setup.py`, `launch.py` and `bootstrap_squad.py` support `--name-prefix` (`bootstrap_squad.py` also supports `--no-name-prefix`), persisting `name_prefix` in `.cache/setup.local.json`. Unified setup also provisions a lightweight workspace-visible personal Intake bot (`<prefix>-Intake`, `permission_mode: "public_to"` + workspace target, read-back verified, outside Squad membership) for in-place normalization and fixed-Squad dispatch, while all Squad member bots default to Only for me (`permission_mode: "private"`, `visibility: "private"`, read-back verified) so other workspace members cannot see or invoke them.
+
+### Changed / 变更
+
+- 不再区分“共享团队工作区”与“个人独立工作区”：直接把小队和 bots 创建在指定目标工作区内，同工作区内多人通过 `<登录用户>[<机器名>]-` 前缀互不冲突。`--cleanup` 的旧资源候选恢复仅限定当前用户前缀与无前缀旧名称，不触碰其他成员带不同前缀的资源；`multica-create-issue` 直接在同工作区创建任务并分配给带前缀的本人小队。/ Stop distinguishing shared team workspaces from personal isolated workspaces: create Squads and bots directly in the target workspace, using `<user>[<host>]-` prefixes to isolate members. `--cleanup` legacy recovery is scoped to the current prefix (plus legacy unprefixed names) without touching other members' resources; `multica-create-issue` creates Issues and assigns your prefixed Squad directly in the same workspace.
+- 简化统一入口 `multica-setup.py` 模式为 `dry-run` / `run` / `auth` / `discover` / `start`（`--start-daemon`），容忍并清理历史缓存中的旧桥接键；`cleancache` 保留对遗留 `.cache/bridge.local.json` 与 `.cache/bridge.local.runtime/state.json` 的清理与归档能力。同步更新双语模板、宿主 skill、README、快速上手、架构/命名/验证文档及离线回归。/ Simplify `multica-setup.py` modes to `dry-run` / `run` / `auth` / `discover` / `start` (`--start-daemon`), silently dropping legacy bridge keys from cached selections while keeping `cleancache` able to remove/archive leftover `.cache/bridge.local.json` and `.cache/bridge.local.runtime/state.json`. Synchronize bilingual templates, host skills, READMEs, quick starts, architecture/naming/validation docs and offline regressions.
+
+### Removed / 移除
+
+- 彻底移除跨工作区桥接实现、模板、文档与参数：删除 `scripts/multica-bridge/`、`scripts/multica-sync/single_configure.py`、`templates/{zh_CN,en_US}/agents/bridge-*.md`、`docs/{zh_CN,en_US}/{single-task-bridge,workspace-bridge}.md`、`.agents/skills/multica-create-issue/references/mirror-intake.*.md`，以及 `--bridge` / `--no-bridge` / `--team-workspace` / `--agent-intake` / `--no-agent-intake` / `--intake-runtime` / `--start-bridge` / `--foreground` / `--issue` / `--apply` 与 `status` / `stop` / `flush` / `opt-in` / `bridge-config` 模式。/ Remove cross-workspace bridging code, templates, documentation and CLI flags: delete `scripts/multica-bridge/`, `scripts/multica-sync/single_configure.py`, `templates/{zh_CN,en_US}/agents/bridge-*.md`, `docs/{zh_CN,en_US}/{single-task-bridge,workspace-bridge}.md`, `.agents/skills/multica-create-issue/references/mirror-intake.*.md`, and the `--bridge` / `--no-bridge` / `--team-workspace` / `--agent-intake` / `--no-agent-intake` / `--intake-runtime` / `--start-bridge` / `--foreground` / `--issue` / `--apply` flags and `status` / `stop` / `flush` / `opt-in` / `bridge-config` modes.
+
 ## v0.0.146 - 2026-12-09 · 优化后交付复测 / Post-optimization delivery comparison
 
 ### Added / 新增

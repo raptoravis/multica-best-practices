@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bootstrap_squad as bootstrap
-from starter_names import squad_name
+from starter_names import agent_name, apply_name_prefix, prefixed_name, squad_name, user_host_prefix
 
 
 class StarterTests(unittest.TestCase):
@@ -69,6 +69,26 @@ class StarterTests(unittest.TestCase):
         selected = bootstrap.select_starter(config, "bug-fix")
         self.assertEqual(selected["squad"]["name"], "My Project")
 
+    def test_user_host_prefix_and_prefixed_names(self):
+        self.assertEqual(user_host_prefix({'username': 'alice', 'name': 'Alice Smith'}, 'pc-work'), 'alice[pc-work]')
+        self.assertEqual(user_host_prefix({'name': 'Alice Smith'}, 'pc-work'), 'Alice Smith[pc-work]')
+        with self.assertRaises(ValueError):
+            user_host_prefix({'email': 'alice@example.invalid'}, 'pc-work')
+        self.assertEqual(prefixed_name('Leader', 'alice[pc-work]'), 'alice[pc-work]-Leader')
+        self.assertEqual(prefixed_name('alice[pc-work]-Leader', 'alice[pc-work]'), 'alice[pc-work]-Leader')
+        self.assertEqual(agent_name({'name': 'BackendDev', 'stem': 'backend-developer'}, 'alice[pc-work]'),
+                         'alice[pc-work]-BackendDev')
+        self.assertEqual(squad_name(starter='software-development', prefix='alice[pc-work]'), 'alice[pc-work]-DevSquad')
+        self.assertEqual(squad_name(starter='bug-fix', prefix='alice[pc-work]'), 'alice[pc-work]-BugfixSquad')
+        source = bootstrap.select_starter(bootstrap.load_config(bootstrap.EXAMPLE_CONFIG), 'bug-fix')
+        prefixed = apply_name_prefix(source, 'alice[pc-work]')
+        self.assertEqual(prefixed['squad']['name'], 'alice[pc-work]-BugfixSquad')
+        self.assertEqual({a['name'] for a in prefixed['agents']},
+                         {'alice[pc-work]-Leader', 'alice[pc-work]-FrontendDev',
+                          'alice[pc-work]-BackendDev', 'alice[pc-work]-Tester', 'alice[pc-work]-Reviewer'})
+        # Source dict must remain untouched.
+        self.assertEqual(source['squad']['name'], 'BugfixSquad')
+
     def test_partial_sync_failures_return_nonzero(self):
         methods = ("create_skill", "update_skill", "create_agent", "update_agent_instructions",
                    "update_squad", "add_squad_member", "list_agent_skills", "add_agent_skills", "set_agent_skills")
@@ -77,7 +97,8 @@ class StarterTests(unittest.TestCase):
         template = {"test-skill": {"name": "test-skill", "description": "", "content": "test", "files": []}}
         for method in methods:
             argv = ["bootstrap_squad.py", "--config", str(bootstrap.EXAMPLE_CONFIG),
-                    "--workspace", "test-workspace", "--bind-mode", "replace" if method == "set_agent_skills" else "ensure"]
+                    "--workspace", "test-workspace", "--no-name-prefix",
+                    "--bind-mode", "replace" if method == "set_agent_skills" else "ensure"]
             with self.subTest(method=method), patch.object(sys, "argv", argv), patch.object(
                 bootstrap, "load_config", return_value=config
             ), patch.object(bootstrap, "load_template_skills", return_value=template), patch.object(
@@ -114,19 +135,23 @@ class StarterTests(unittest.TestCase):
                 argv += ["--starter", starter]
             with self.subTest(starter=starter), patch.object(sys, "argv", argv), patch.object(
                 bootstrap.MulticaClient, "from_env"
-            ) as factory, redirect_stdout(io.StringIO()) as output:
+            ) as factory, patch(
+                "starter_names.socket.gethostname", return_value="pc-work"
+            ), redirect_stdout(io.StringIO()) as output:
                 client = factory.return_value
+                client.get_current_user.return_value = {"username": "alice"}
                 client.list_skills.return_value = []
                 client.list_agents.return_value = []
                 client.list_squads.return_value = []
                 client.list_runtimes.return_value = [{"id": "test-runtime", "provider": "claude"}]
                 self.assertEqual(bootstrap.main(), 0)
                 self.assertEqual(output.getvalue().count("[DRY-RUN] agent "), count)
+                self.assertIn("[DRY-RUN] agent alice[pc-work]-Leader: create", output.getvalue())
                 if starter:
-                    self.assertIn(f"squad {squad_name(starter=starter)}: create", output.getvalue())
+                    self.assertIn(f"squad {squad_name(starter=starter, prefix='alice[pc-work]')}: create", output.getvalue())
                 else:
                     self.assertNotIn("Starter:", output.getvalue())
-                self.assertTrue(all(call[0].startswith("list_") for call in client.method_calls))
+                self.assertTrue(all(call[0].startswith(("list_", "get_current_user")) for call in client.method_calls))
 
     def test_profiles_match_workflow_members_and_keep_source(self):
         source = bootstrap.load_config(bootstrap.EXAMPLE_CONFIG)

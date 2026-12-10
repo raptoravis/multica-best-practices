@@ -4,7 +4,7 @@ There are **29 shared skills** grouped by role. A skill is a subdirectory contai
 
 **Translation status:** all 29 skill packages include every Chinese-source supporting file, with translated English Markdown. Non-Markdown scripts/configuration are byte-identical across languages; the approval passphrase and serialized coverage enums retain their exact protocol values. Import packages only the selected tree, without merging languages. `scripts/check_docs.py` checks asset parity and English prose. Complete packages do not establish live platform validation; see [ROADMAP](../../../ROADMAP.md).
 
-The experimental host skills `multica-setup` and `multica-create-issue` are outside this inventory and default Squad bindings. `multica-create-issue` also has a portable mirror-intake branch bound only to the private mirror-intake Agent (`PrivateIntake`) during explicit bridge setup. See [getting started](../../../GET-STARTED.en.md).
+The experimental host skills `multica-setup` and `multica-create-issue` are outside this inventory and default Squad bindings. See [getting started](../../../GET-STARTED.en.md).
 
 ## Platform (6)
 

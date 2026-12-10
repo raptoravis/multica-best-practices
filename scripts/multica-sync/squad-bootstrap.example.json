@@ -7,7 +7,8 @@
     "leader": "leader"
   },
   "defaults": {
-    "visibility": "workspace",
+    "visibility": "private",
+    "permission_mode": "private",
     "description": ""
   },
   "agents": [

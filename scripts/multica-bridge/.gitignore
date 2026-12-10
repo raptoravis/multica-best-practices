@@ -1,6 +1,0 @@
-*.local.json
-*.runtime/
-__pycache__/
-tests/__pycache__/
-*.log
-*.tmp-*

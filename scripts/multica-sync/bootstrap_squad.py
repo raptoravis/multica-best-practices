@@ -45,7 +45,7 @@ from multica_client import MulticaClient, MulticaError, load_local_config, utf8_
 from repo_paths import agents_dir, resolve_template_file
 from sync_agents import extract_instructions
 from sync_skills import build_payload, collect_skill_dirs, index_skills_by_name
-from starter_names import STARTER_STEMS, squad_name
+from starter_names import STARTER_STEMS, apply_name_prefix, normalize_name_prefix, squad_name, user_host_prefix
 from agent_args import (
     arguments,
     default_args_for_provider,
@@ -392,15 +392,21 @@ def ensure_agents(
                     except MulticaError as e:
                         raise MulticaError(f"agent {name}: {e}") from e
         else:
+            visibility = spec.get("visibility", defaults.get("visibility", "private"))
+            permission_mode = spec.get("permission_mode", defaults.get("permission_mode"))
+            if permission_mode is None and visibility == "private":
+                permission_mode = "private"
             body = {
                 "name": name,
                 "description": spec.get("description", defaults.get("description", "")),
                 "instructions": instructions,
                 "conversation_starters": spec.get("conversation_starters", []),
                 "runtime_id": target_runtime,
-                "visibility": spec.get("visibility", defaults.get("visibility", "workspace")),
+                "visibility": visibility,
                 "skill_ids": desired,
             }
+            if permission_mode:
+                body["permission_mode"] = permission_mode
             body.update({key: value for key, value in zip(MODEL_FIELDS, settings) if value})
             if desired_args or provider == 'codex':
                 body['custom_args'] = desired_args
@@ -419,6 +425,12 @@ def ensure_agents(
                     if not agent_id:
                         raise MulticaError('Agent creation returned no id; rediscover before retrying.')
                     snapshot = read_agent(client, workspace, agent_id, name, body['runtime_id'])
+                    if body.get('permission_mode') == 'private':
+                        returned_mode = snapshot.get('permission_mode')
+                        returned_vis = snapshot.get('visibility')
+                        if (returned_mode is not None and returned_mode != 'private') or (
+                                returned_mode is None and returned_vis is not None and returned_vis != 'private'):
+                            raise MulticaError('Created Agent private permission_mode read-back verification failed.')
                     if (arguments(snapshot['custom_args']) not in ([], desired_args)
                             or model_settings(snapshot) != settings):
                         raise MulticaError('Created Agent custom_args or model read-back verification failed.')
@@ -628,6 +640,16 @@ def _bootstrap() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print actions without writing")
     parser.add_argument("--only", action="append", help="Only these agent stems (repeatable)")
     parser.add_argument("--write-mapping", help="Write stem -> agent_id JSON for sync_agents.py --mapping")
+    prefix_group = parser.add_mutually_exclusive_group()
+    prefix_group.add_argument(
+        "--name-prefix",
+        help="Prefix for created Squad and Agent names (default: auto <username|name>[<hostname>])",
+    )
+    prefix_group.add_argument(
+        "--no-name-prefix",
+        action="store_true",
+        help="Use unprefixed Squad and Agent names from the config file as-is",
+    )
     args = parser.parse_args()
 
     try:
@@ -636,6 +658,13 @@ def _bootstrap() -> int:
             config = select_starter(config, args.starter)
         workspace = resolve_workspace(args.workspace)
         client = MulticaClient.from_env(args.url, token=args.token)
+        if args.no_name_prefix:
+            prefix = None
+        elif args.name_prefix is not None:
+            prefix = normalize_name_prefix(args.name_prefix)
+        else:
+            prefix = user_host_prefix(client.get_current_user())
+        config = apply_name_prefix(config, prefix)
     except (MulticaError, OSError, ValueError) as e:
         print(str(e), file=sys.stderr)
         return 1
@@ -648,6 +677,8 @@ def _bootstrap() -> int:
             return 1
 
     print(f"Workspace: {workspace}  (dry-run: {args.dry_run})")
+    if prefix:
+        print(f"Prefix: {prefix}")
     if args.starter:
         print(f"Starter: {args.starter}  ({len(config['agents'])} agents)")
 

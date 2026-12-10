@@ -151,7 +151,8 @@ def prepare(folder, known=True):
                                     cwd=ROOT).decode('utf-8').split('\0')
     # Source-only checks must include the new helper before it is committed.
     files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py',
-                  'scripts/multica-sync/setup_cleanup.py', 'scripts/multica-sync/project_binding.py'])
+                  'scripts/multica-sync/setup_cleanup.py', 'scripts/multica-sync/project_binding.py',
+                  'scripts/multica-sync/intake_setup.py'])
     for name in sorted(set(filter(None, files))):
         source = ROOT / name
         if source.is_file():
@@ -171,7 +172,7 @@ def prepare(folder, known=True):
 def hashes(root, product):
     paths = {'product/MULTICA.md': product / 'MULTICA.md'}
     for name in ('.cache/config.local.json', '.cache/setup.local.json',
-                 '.cache/bridge.local.json', '.cache/preflight.local.json', '.cache/project-bindings.local.json'):
+                 '.cache/preflight.local.json', '.cache/project-bindings.local.json'):
         if (root / name).exists():
             paths[name] = root / name
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
@@ -190,7 +191,7 @@ def isolated_env(folder, cli, url):
     return env
 
 
-def verify_case(folder, cli, bridge, known=True):
+def verify_case(folder, cli, known=True):
     root, product, caller = prepare(folder, known)
     def verify_host_report():
         report = json.loads((root / '.cache/preflight.local.json').read_text(encoding='utf-8'))
@@ -212,9 +213,7 @@ def verify_case(folder, cli, bridge, known=True):
             answers += [(b'choice [', '')] * 4
         answers += [(b'Multica API Token', TOKEN),
                    (b'Number (', '1'), (b'Number (', '1')]
-        if bridge:
-            answers.append((b'Number (', '1'))
-        first = terminal(entry + ['--mode', 'run'] + (['--bridge', '--no-agent-intake'] if bridge else []), env, caller, answers)
+        first = terminal(entry + ['--mode', 'run'], env, caller, answers)
         if 'execution_ready=false' not in first or 'PRODUCT_COMMAND_MUST_NOT_RUN' in first:
             raise RuntimeError('Initialization claimed execution readiness or executed a product command.')
         verify_host_report()
@@ -227,7 +226,7 @@ def verify_case(folder, cli, bridge, known=True):
         if not known and (not any(item.startswith('unit_test:') for item in context['issues'])
                           or (product / 'tests').exists()):
             raise RuntimeError('Unknown testing facts were falsely resolved.')
-        if len(before_files) != (6 if bridge else 5):
+        if len(before_files) != 5:
             raise RuntimeError('First run did not save the expected configuration files.')
         env.pop('MULTICA_API_URL')
         env.pop('MULTICA_CLI_PATH')
@@ -240,11 +239,11 @@ def verify_case(folder, cli, bridge, known=True):
         if fixture.counts()['writes'] != writes or before_files != hashes(root, product):
             raise RuntimeError('Preview changed files or wrote to the API.')
         counts = fixture.counts()
-        if counts['agents'] != (10 if bridge else 9) or counts['squads'] != 2:
+        if counts['agents'] != 10 or counts['squads'] != 2:
             raise RuntimeError('Expected cold-run agents and squads were not provisioned.')
         if any(not x['authorized'] or x.get('unsupported') for x in fixture.requests):
             raise RuntimeError('Unexpected native CLI API requests.')
-        return dict(mode='bridge' if bridge else 'regular', project='known' if known else 'pending',
+        return dict(mode='regular', project='known' if known else 'pending',
                     first_run='passed', repeat='passed', repeat_prompts=0 if known else 4, context=context['status'],
                     required_gaps=len(context['issues']), optional_gaps=len(context['optional_pending']),
                     execution_ready=False, file_hashes=before_files,
@@ -341,8 +340,7 @@ def main():
         cli = args.cli_path.resolve(strict=True) if args.cli_path else download_cli(folder, args.cli_version)
         report['cli_version'] = subprocess.check_output([str(cli), '--version'], timeout=20).decode().strip()
         validate_cli_version(report['cli_version'], None if args.cli_path else args.cli_version)
-        report['cases'] = [verify_case(folder / (name + suffix), cli, bridge, known)
-                           for name, bridge in (('regular', False), ('bridge', True))
+        report['cases'] = [verify_case(folder / ('regular' + suffix), cli, known)
                            for suffix, known in (('-known', True), ('-pending', False))]
         report['auth_recovery'] = [verify_auth_recovery(folder / ('auth-' + origin), cli, origin)
                                    for origin in ('terminal', 'saved', 'environment')]

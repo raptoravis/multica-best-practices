@@ -1,46 +1,40 @@
-# 命名规范：角色 + 项目 + 成员标识
+# 命名规范：用户机器前缀 + 角色 / 小队
 
-> 目的：同一角色定义可以实例化多个 Agent，靠名字区分、不靠改指令——流程因此可复用。当同一项目里有多个同角色成员（如多名前端），仅「角色 + 项目」仍会冲突，需要再加一段成员标识。
+> 目的：不再区分共享团队工作区和个人独立工作区后，多名成员与多台机器的小队和 bots 会直接创建在同一个工作区内。统一使用 `<登录用户>[<机器名>]-` 前缀区分实例、不改写模板指令——流程因此保持可复用且零重名冲突。
 
-## 规则
+## 自动建队命名规则（默认）
 
-1. Agent 名 = `<角色>-<项目>-<成员标识>`，角色取固定词表。
-2. 角色词表：`Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer`（启用专职评审版时另含 `ProductReviewer / ArchReviewer / DesignReviewer / FrontendReviewer / BackendReviewer / TestReviewer`）
-3. `<项目>` = 服务 / 领域 / 项目名称（小写连字符），例如 `user-service`、`web`、`order`。
-4. `<成员标识>` = 该成员在「本项目 + 本角色」下的唯一标识，用工号或花名（如 `u1024`、`阿杰`），不要用真实姓名全称（避免 PII，也避免同一人跨项目重名歧义）。
-5. 名字只区分实例，不承载职责；职责永远来自 Agent Instructions / Squad Instructions。
-6. `Architect` 是技术架构设计（改动方案 / 文件 / 验证），`Designer` 是 UI / 交互设计（设计平台由 `multica-design-ui-impl` skill 决定）；二者专业与产物不同，不要合并。
+1. **Bot（Agent）名** = `<用户>[<机器名>]-<角色>`
+   - `<用户>`：自动读取当前登录用户的 Multica 账号 `username`（若无则取 `name`）。
+   - `<机器名>`：自动读取本机 `socket.gethostname()`，适合同一账号在多台机器上各自运行独立 bots。
+   - `<角色>`：固定角色词表：`Intake`（独立个人接单入口，工作区可见/可用，不加入小队成员），以及小队成员角色 `Leader / ProductManager / Architect / Designer / FrontendDev / BackendDev / Tester / DevOps / Reviewer`（启用专职评审版时另含 `ProductReviewer / ArchReviewer / DesignReviewer / FrontendReviewer / BackendReviewer / TestReviewer`，小队 bots 均为 Only for me / `private`）。
+2. **小队（Squad）名** = `<用户>[<机器名>]-<小队基础名>`
+   - 默认三个 Starter 分别为 `<用户>[<机器名>]-DevSquad`、`<用户>[<机器名>]-DevReviewSquad`、`<用户>[<机器名>]-BugfixSquad`。
+3. **显式覆盖**：`multica-setup.py`、`scripts/multica-sync/launch.py`、`scripts/multica-sync/bootstrap_squad.py` 均支持通过 `--name-prefix <前缀>` 覆盖默认前缀；独立调用 `bootstrap_squad.py` 如需使用配置文件原名，可传 `--no-name-prefix`。
+4. **名字只区分实例，不承载职责**；职责永远来自 Agent Instructions / Squad Instructions。
+5. `Architect` 是技术架构设计（改动方案 / 文件 / 验证），`Designer` 是 UI / 交互设计（设计平台由 `multica-design-ui-impl` skill 决定）；二者专业与产物不同，不要合并。
 
 ## 示例
 
-| 角色 | 示例名 | 说明 |
+| 类型 / 角色 | 示例名 | 说明 |
 | --- | --- | --- |
-| BackendDev | `BackendDev-user-service-u1024` | 用户服务后端（成员工号 u1024）|
-| FrontendDev | `FrontendDev-web-阿杰` | Web 前端（成员花名 阿杰）|
-| Tester | `Tester-order-lina` | 订单域测试（成员花名 lina）|
-| Architect | `Architect-core-u2031` | 核心架构设计（成员工号 u2031）|
-| Designer | `Designer-web-mei` | Web UI / 交互设计（设计平台由 skill 决定，花名 mei）|
-| Leader | `Leader-core-u0001` | 核心小队 Leader（成员工号 u0001）|
+| Intake（个人接单） | `alice[pc-work]-Intake` | alice 在 pc-work 上的工作区可见接单入口，原位整理并转派给本人的开发/修复小队 |
+| Squad（常规开发） | `alice[pc-work]-DevSquad` | alice 在 pc-work 上的开发小队 |
+| Squad（Bug 修复） | `alice[pc-work]-BugfixSquad` | alice 在 pc-work 上的修复小队 |
+| Leader | `alice[pc-work]-Leader` | alice 在 pc-work 上的小队 Leader |
+| BackendDev | `alice[pc-work]-BackendDev` | alice 在 pc-work 上的后端实现 |
+| FrontendDev | `alice[pc-work]-FrontendDev` | alice 在 pc-work 上的前端实现 |
+| Tester | `bob[mac-studio]-Tester` | bob 在 mac-studio 上的测试 |
 
-> 三段式解决了「真实姓名 vs 角色名」的冲突：角色名保证可读、可路由；项目段隔离不同服务；成员标识（工号/花名）在「同项目同角色多人」时唯一区分。模板里成员标识用占位符 `<member>`，不写死真名，保持 Copy-Paste-Run。
+## 角色前缀解析（多实例共存）
 
-## 小队实例后缀与前缀通配
+Squad Instructions 里用 `@Architect` / `@FrontendDev` 等逻辑角色名指代成员，而非写死某个人的前缀——这样 `squad.md` 才能原样复制。同一 workspace 内常驻多名成员的同角色实例（如 `alice[pc-work]-FrontendDev`、`bob[mac-studio]-FrontendDev`），指挥必须锁定「本小队」那一个：
 
-Squad Instructions 里用 `@Architect` / `@FrontendDev` 等**角色前缀**指代成员，而非写死完整 Agent 名——这样 `squad.md` 才能原样复制。但一个 workspace 里常驻多个同角色实例（如 `FrontendDev-web-阿杰`、`FrontendDev-web-lina`），指挥必须能锁定「本小队」那一个。规则如下：
-
-1. 每个小队在启动时声明自己的**实例后缀** `suffix`（如 `payment`、`order`），与本小队所有角色绑定；它对应命名里的 `<项目>` 段。
-2. Squad Instructions 中凡是写 `@角色` 的地方，指挥一律按 `@角色-<本小队 suffix>-<本小队 member>` 解析后精确 @mention。
-   - 例：`suffix = payment`、`member = u1024` 时，`@FrontendDev` → 实际派给 `FrontendDev-payment-u1024`，`@Architect` → `Architect-payment-u1024`。
+1. 本小队与所有成员统一使用同一个 `<用户>[<机器名>]-` 前缀（自动建队时写入，不写进 `squad.md`）。
+2. Squad Instructions 中凡写 `@角色` 处，Leader 一律按本小队实际带前缀名称精确 `@mention`（如前缀为 `alice[pc-work]` 时，`@FrontendDev` → `alice[pc-work]-FrontendDev`）。
 3. 若某角色不在本小队范围（Issue【范围】不含该层），按既有规则跳过对应产物，不解析、不派活。
-4. `suffix` 与 `member` 只在小队配置时设定一次，不写进 `squad.md`；`squad.md` 永远只出现角色前缀，保持可复制。
 
-> 这样「角色前缀」是 Squad 内的逻辑名，「`@角色-项目-成员标识`」是 workspace 内的物理名，二者通过小队配置桥接。
-
-## 自动建队的小队显示名
-
-`scripts/multica-sync/launch.py` 默认按 Starter 命名为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`。自定义配置名称保持原样，不再自动追加 Starter 后缀，Agent 继续按名称跨小队复用。
-
-只按当前完整名称创建或复用，不做旧名兼容。完整参数见[同步说明](../../scripts/multica-sync/README.md)。
+> 手工在团队里按项目 / 服务细分多个同角色实例时，也可沿用 `<角色>-<项目>-<成员标识>`（如 `BackendDev-user-service-u1024`），原则相同：名字只区分实例，模板原样复用。完整参数见[同步说明](../../scripts/multica-sync/README.md)。
 
 ## 为什么
 

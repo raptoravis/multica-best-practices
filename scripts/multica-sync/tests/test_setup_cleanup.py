@@ -16,6 +16,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'scripts/multica-sync'))
+import local_state
 import setup_cleanup as cleanup
 import setup_wizard as wizard
 from multica_client import MulticaClient
@@ -70,33 +71,6 @@ class FakeCLI:
 
 
 class CleanupTests(unittest.TestCase):
-    def test_cleanup_includes_only_associated_shared_intake(self):
-        shared_agent, unrelated = str(uuid.UUID(int=21)), str(uuid.UUID(int=22))
-        parent = self.cli
-        class ScopedCLI(FakeCLI):
-            def call(inner, workspace, args, raw=False):
-                if args[:2] == ['workspace', 'list']:
-                    return [dict(id=WORKSPACE, name='private'), dict(id=OTHER, name='team')]
-                if args[:2] == ['workspace', 'get']:
-                    return dict(id=workspace)
-                result = super().call(workspace, args, raw)
-                if len(args) == 2 and args[1] == 'list' and isinstance(result, list):
-                    return [x for x in result if x.get('workspace_id') == workspace]
-                return result
-        self.cli = ScopedCLI()
-        self.cli.values = parent.values
-        self.cli.values['agent'][shared_agent] = dict(id=shared_agent, workspace_id=OTHER, name='alice接单Agent')
-        self.cli.values['agent'][unrelated] = dict(id=unrelated, workspace_id=OTHER, name='Unrelated shared Agent')
-        self.journal.data['resources'].append(dict(receipt=str(uuid.uuid4()), api_url=URL,
-            workspace_id=OTHER, execution_workspace_id=WORKSPACE, kind='agent', id=shared_agent,
-            name='alice接单Agent', status='created'))
-        self.journal.save()
-        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
-        self.assertEqual(code, 0, output)
-        self.assertTrue(self.cli.values['agent'][shared_agent].get('archived_at'))
-        self.assertFalse(self.cli.values['agent'][unrelated].get('archived_at'))
-        self.assertIn((OTHER, ['agent', 'archive', shared_agent]), self.cli.calls)
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='setup-cleanup-')
         self.addCleanup(self.tmp.cleanup)
@@ -117,11 +91,10 @@ class CleanupTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
-    def invoke(self, *args, running=False):
+    def invoke(self, *args):
         output = io.StringIO()
         with patch.object(wizard, 'CLI', return_value=self.cli), \
                 patch.object(wizard, 'native_cli', return_value='fixture-cli'), \
-                patch.object(wizard.Wizard, 'bridge_status', return_value={'running': running}), \
                 patch.object(wizard, 'stdin_terminal', return_value=False), \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             code = wizard.main([*args, '--output-lang', 'en'], self.root)
@@ -211,7 +184,7 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(self.invoke('--cleanup', '--mode', 'run', '--yes')[0], 0)
         self.assertEqual(self.cli.writes(), [['squad', 'delete', SQUAD]])
 
-    def test_wrong_identity_or_active_bridge_blocks_all_deletions(self):
+    def test_wrong_identity_blocks_all_deletions(self):
         for field, value in (('workspace_id', OTHER), ('id', OTHER), ('name', 'renamed')):
             with self.subTest(field=field):
                 record = self.cli.values['skill'][SKILL]
@@ -220,8 +193,6 @@ class CleanupTests(unittest.TestCase):
                 self.assertEqual(self.invoke('--cleanup', '--mode', 'run', '--yes')[0], 1)
                 self.assertFalse(self.cli.writes())
                 record[field] = original
-        self.assertEqual(self.invoke('--cleanup', '--mode', 'run', '--yes', running=True)[0], 1)
-        self.assertFalse(self.cli.writes())
 
     def test_unrelated_squad_or_agent_references_block_cleanup(self):
         self.cli.values['squad'][OTHER] = dict(id=OTHER, name='personal', workspace_id=WORKSPACE)
@@ -308,21 +279,31 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(len([x for x in saved if x['id'] == AGENT]), 1)
         self.assertNotIn('archived_at', self.cli.values['agent'][OTHER])
 
-    def test_legacy_bridge_resources_and_private_workspace_fallback(self):
-        self.seed_legacy()
-        (self.cache / 'setup.local.json').unlink()
-        wizard_path = self.root / '.cache/bridge.local.json'
-        wizard_path.parent.mkdir(parents=True, exist_ok=True)
-        wizard_path.write_text(json.dumps(dict(private_workspace_id=WORKSPACE)), encoding='utf-8')
-        interface, skill = str(uuid.UUID(int=8)), str(uuid.UUID(int=9))
-        self.cli.values['agent'][interface] = dict(id=interface, name='OldCustomPrivateIntake',
-            workspace_id=WORKSPACE, instructions='MULTICA_PRIVATE_INTAKE')
-        self.cli.values['skill'][skill] = dict(id=skill, name='multica-create-issue',
-            workspace_id=WORKSPACE, content='MULTICA_CREATE_ISSUE_MIRROR')
-        self.cli.bindings[interface] = [dict(id=skill, name='multica-create-issue')]
+    def test_legacy_cleanup_isolates_current_prefix_from_other_members(self):
+        backend = self.seed_legacy()
+        # Rename seeded resources to alice[pc-work]-* and add bob[mac]-* with identical templates.
+        self.cli.values['agent'][AGENT]['name'] = 'alice[pc-work]-Leader'
+        self.cli.values['agent'][backend]['name'] = 'alice[pc-work]-BackendDev'
+        self.cli.values['squad'][SQUAD]['name'] = 'alice[pc-work]-DevSquad'
+        bob_leader = str(uuid.UUID(int=21))
+        bob_squad = str(uuid.UUID(int=22))
+        self.cli.values['agent'][bob_leader] = dict(
+            self.cli.values['agent'][AGENT], id=bob_leader, name='bob[mac]-Leader')
+        self.cli.values['squad'][bob_squad] = dict(
+            self.cli.values['squad'][SQUAD], id=bob_squad, name='bob[mac]-DevSquad', leader_id=bob_leader)
+        self.cli.members[bob_squad] = [dict(member_id=bob_leader, member_type='agent')]
+        # Remove skill binding from bob so skill deletion isn't blocked by bob's agent
+        # (bob's own squad/agent must still be completely untouched).
+        state = json.loads((self.cache / 'setup.local.json').read_text(encoding='utf-8'))
+        state['name_prefix'] = 'alice[pc-work]'
+        (self.cache / 'setup.local.json').write_text(json.dumps(state), encoding='utf-8')
         code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
         self.assertEqual(code, 0, output)
-        self.assertEqual(len(self.cli.writes()), 6)
+        self.assertTrue(self.cli.values['agent'][AGENT].get('archived_at'))
+        self.assertTrue(self.cli.values['agent'][backend].get('archived_at'))
+        self.assertTrue(self.cli.values['squad'][SQUAD].get('archived_at'))
+        self.assertNotIn('archived_at', self.cli.values['agent'][bob_leader])
+        self.assertNotIn('archived_at', self.cli.values['squad'][bob_squad])
 
     def test_legacy_shared_references_and_changed_evidence_stop_before_deletion(self):
         self.seed_legacy()
@@ -425,9 +406,6 @@ class CleanupTests(unittest.TestCase):
     def seed_bridge_reset(self):
         bridge_config = self.root / '.cache/bridge.local.json'
         bridge_config.parent.mkdir(parents=True, exist_ok=True)
-        script = self.root / 'scripts/multica-bridge/bridge.py'
-        script.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / 'scripts/multica-bridge/bridge.py', script)
         bridge_config.write_bytes(b'{broken bridge config')
         state = bridge_config.with_suffix('.runtime') / 'state.json'
         state.parent.mkdir()
@@ -456,18 +434,16 @@ class CleanupTests(unittest.TestCase):
             obj.args.default_api_url = None
             self.assertEqual(obj.cache(), {})
             self.assertEqual(obj.connection(), ({}, None, ''))
-            self.assertEqual(obj.bridge_config()[1], None)
         self.assertFalse(self.cli.calls)
 
-    def test_running_bridge_blocks_reset_without_removing_credentials(self):
+    def test_running_legacy_bridge_lock_blocks_reset_without_removing_credentials(self):
         self.seed_cache()
         bridge_config, state = self.seed_bridge_reset()
-        bridge = wizard.load_bridge_module(self.root)
         before = {path: path.read_bytes() for path in (bridge_config, state, self.cache / 'config.local.json')}
-        with bridge.Lock(state.parent / 'process.lock'):
+        with local_state.Lock(state.parent / 'process.lock'):
             code, output = self.invoke('--cleancache', '--mode', 'run', '--yes')
         self.assertEqual(code, 1, output)
-        self.assertIn('Stop the bridge', output)
+        self.assertIn('legacy bridge', output.lower())
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         self.assertFalse(list(bridge_config.parent.glob('config.reset-*.runtime')))
 
@@ -521,7 +497,7 @@ class CleanupTests(unittest.TestCase):
     def test_cleanup_flag_conflicts_fail_before_io(self):
         for args in (['--yes'], ['--cleanup', '--mode', 'start'], ['--cleanup', '--repo', 'product'],
                      ['--cleancache', '--workspace', WORKSPACE], ['--cleanup', '--yes'],
-                     ['--cleanup', '--start-bridge'], ['--cleanup', '--bridge']):
+                     ['--cleanup', '--start-daemon'], ['--cleanup', '--name-prefix', 'alice[pc]']):
             with self.subTest(args=args):
                 self.assertEqual(self.invoke(*args)[0], 1)
         self.assertFalse(self.cli.calls)
@@ -559,21 +535,6 @@ class CleanupTests(unittest.TestCase):
             client.update_skill(WORKSPACE, SKILL, {'content': 'new'})
         self.assertEqual(self.journal.path.read_bytes(), before)
 
-    def test_bridge_create_uses_the_same_journal(self):
-        path = ROOT / 'scripts/multica-bridge/bridge.py'
-        spec = importlib.util.spec_from_file_location('cleanup_bridge_test', path)
-        bridge = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(bridge)
-        self.journal.data['resources'] = []
-        self.journal.save()
-        with patch.dict(os.environ, MULTICA_SETUP_TRACK_CREATES='1'), \
-                patch.object(cleanup, '__file__', str(self.sync / 'setup_cleanup.py')), \
-                patch.object(bridge, 'cli_path', return_value='fixture-cli'), \
-                patch.object(bridge.CLI, '_call', return_value=dict(id=SKILL)):
-            bridge.CLI(None).call(WORKSPACE, ['skill', 'create', '--name', 'interface'])
-        entry = cleanup.Journal(self.root).data['resources'][0]
-        self.assertEqual((entry['kind'], entry['id'], entry['status']), ('skill', SKILL, 'created'))
-
     def test_native_cli_cleanup_against_loopback_api(self):
         try:
             cli_path = wizard.native_cli(os.environ.get('MULTICA_GUIDANCE_CLI'))
@@ -592,8 +553,7 @@ class CleanupTests(unittest.TestCase):
                 'instructions': 'fixture', 'skill_ids': [skill['id']]})
             squad = client.create_squad(PRIVATE, {'name': 'owned-squad', 'leader_id': agent['id']})
             output = io.StringIO()
-            with patch.object(wizard.Wizard, 'bridge_status', return_value={'running': False}), \
-                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 code = wizard.main(['--cleanup', '--workspace', PRIVATE, '--cli-path', cli_path,
                     '--mode', 'run', '--yes', '--output-lang', 'en'], self.root)
             self.assertEqual(code, 0, output.getvalue() + repr(fixture.requests))
@@ -627,8 +587,7 @@ class CleanupTests(unittest.TestCase):
                 client.add_squad_member(PRIVATE, squad['id'], agent['id'])
             self.assertFalse(self.journal.path.exists())
             output = io.StringIO()
-            with patch.object(wizard.Wizard, 'bridge_status', return_value={'running': False}), \
-                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 code = wizard.main(['--cleanup', '--workspace', PRIVATE, '--cli-path', cli_path,
                     '--mode', 'run', '--yes', '--output-lang', 'en'], self.root)
             self.assertEqual(code, 0, output.getvalue() + repr(fixture.requests))
@@ -639,11 +598,10 @@ class CleanupTests(unittest.TestCase):
             self.assertNotIn(skill['id'], fixture.data['skills'])
             self.assertEqual(fixture.external_attempts, 0)
 
-
-    def test_verified_intake_rename_updates_only_exact_ownership_receipt(self):
+    def test_verified_agent_rename_updates_only_exact_ownership_receipt(self):
         fake_script = self.sync / 'setup_cleanup.py'
         fake_script.write_text('', encoding='utf-8')
-        actor = dict(id=AGENT, workspace_id=WORKSPACE, name='user[pc-work]接单')
+        actor = dict(id=AGENT, workspace_id=WORKSPACE, name='user[pc-work]-Leader')
         with patch.object(cleanup, '__file__', str(fake_script)):
             original = (self.cache / cleanup.JOURNAL).read_bytes()
             cleanup.rename_owned_agent_receipt(dict(actor, id=RUNTIME), WORKSPACE, 'agent')
@@ -662,58 +620,20 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(code, 0, output)
             self.assertTrue(self.cli.values['agent'][AGENT].get('archived_at'))
 
-    def test_recover_owned_skill_resolves_pending_mirror_intake_receipt(self):
+    def test_recover_owned_skill_resolves_pending_receipt(self):
         fake_script = self.sync / 'setup_cleanup.py'
         fake_script.write_text('', encoding='utf-8')
         recovered_skill = str(uuid.UUID(int=99))
         with patch.dict(os.environ, MULTICA_SETUP_TRACK_CREATES='1', MULTICA_API_URL=URL), \
                 patch.object(cleanup, '__file__', str(fake_script)):
-            with cleanup.creation('skill', WORKSPACE, URL, 'multica-create-issue'):
+            with cleanup.creation('skill', WORKSPACE, URL, 'multica-verification'):
                 pass
-            pending = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-create-issue']
+            pending = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-verification']
             self.assertEqual([x['status'] for x in pending], ['pending'])
-            cleanup.recover_owned_skill(dict(id=recovered_skill, name='multica-create-issue'), WORKSPACE)
-            resolved = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-create-issue']
+            cleanup.recover_owned_skill(dict(id=recovered_skill, name='multica-verification'), WORKSPACE)
+            resolved = [x for x in cleanup.Journal(self.root).data['resources'] if x['name'] == 'multica-verification']
             self.assertEqual([(x['kind'], x['id'], x['status']) for x in resolved],
                              [('skill', recovered_skill, 'created')])
-
-    def test_legacy_shared_intake_not_found_or_archived_does_not_abort_cleanup(self):
-        shared_agent = str(uuid.UUID(int=93))
-        shared_runtime = str(uuid.UUID(int=94))
-        member_id = str(uuid.UUID(int=95))
-        private_intake_id = str(uuid.UUID(int=96))
-        (self.cache / 'bridge.local.json').write_text(json.dumps(dict(
-            team_workspace_id=OTHER, private_workspace_id=WORKSPACE, member_id=member_id,
-            runtime_id=RUNTIME, private_intake_agent_id=private_intake_id,
-            intake_agent_id=shared_agent, intake_runtime_id=shared_runtime,
-            label='hand-off', poll_seconds=5,
-            routes=dict(development=dict(squad_id=SQUAD, leader_id=AGENT),
-                        bug_fix=dict(squad_id=SQUAD, leader_id=AGENT)),
-        )), encoding='utf-8')
-        parent = self.cli
-        for mode in ('not-found', 'archived'):
-            with self.subTest(mode=mode):
-                class IntakeCLI(FakeCLI):
-                    def call(inner, workspace, args, raw=False):
-                        if args == ['workspace', 'list']:
-                            return [dict(id=WORKSPACE, name='Execution'), dict(id=OTHER, name='Shared')]
-                        if args[:2] == ['workspace', 'get']:
-                            return dict(id=workspace)
-                        if workspace == OTHER and args == ['agent', 'get', shared_agent]:
-                            if mode == 'not-found':
-                                raise wizard.ChildError('agent lookup', 'not-found', 4)
-                            return dict(id=shared_agent, workspace_id=OTHER, name='alice[host]接单',
-                                        archived_at='2026-01-01T00:00:00Z')
-                        result = super().call(workspace, args, raw)
-                        if len(args) == 2 and args[1] == 'list' and isinstance(result, list):
-                            return [x for x in result if x.get('workspace_id') == workspace]
-                        return result
-                self.cli = IntakeCLI()
-                self.cli.values = copy.deepcopy(parent.values)
-                real_loader = wizard.load_bridge_module
-                with patch.object(wizard, 'load_bridge_module', side_effect=lambda _root: real_loader(ROOT)):
-                    code, output = self.invoke('--cleanup', '--mode', 'dry-run')
-                self.assertEqual(code, 0, output)
 
 
 if __name__ == '__main__':

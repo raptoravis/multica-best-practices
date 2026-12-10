@@ -1,10 +1,8 @@
 # 创建与恢复协议 / Creation and recovery protocol
 
-本页仅适用于普通宿主建单（含团队源任务接入）。私有工作区接单 Agent 整理镜像 Issue 时改读[中文镜像整理协议](mirror-intake.zh_CN.md) / [English mirror intake protocol](mirror-intake.en.md)，不运行本页的宿主脚本，不创建第二张 Issue 或子任务，也不复用 PAT / 初始化缓存或 `--no-start`。/ This page is for host intake, including team-source enrollment. Private-workspace mirror intake for mirror Issues uses the linked mirror-intake protocol, without running the host helper, creating a second Issue or child task, or reusing PAT/setup cache or ordinary no-start assignment.
+本 skill 依赖完整模板库、Python 3.9+、Git 和原生 Multica CLI >=0.14.0。复用 `multica-setup` 已验证的 API 来源、凭据、目标工作区与命名前缀；缺认证时仅引导本机秘密输入，不把 Token 发到聊天或参数。脚本不会初始化工作区、安装小队、启动服务或修改产品代码。
 
-本 skill 依赖完整模板库、Python 3.9+、Git 和原生 Multica CLI >=0.14.0。复用 `multica-setup` 已验证的 API 来源、凭据与选择；缺认证时仅引导本机秘密输入，不把 Token 发到聊天或参数。脚本不会初始化工作区、安装小队、启动服务或修改产品代码。
-
-This skill needs the full template repository, Python 3.9+, Git and native Multica CLI >=0.14.0. Reuse setup's verified API endpoint, credentials and selections. Missing authentication requires local secret input, never Tokens in chat/arguments. The helper does not initialize workspaces, install Squads, start services or change product code.
+This skill needs the full template repository, Python 3.9+, Git and native Multica CLI >=0.14.0. Reuse setup's verified API endpoint, credentials, target workspace and name prefix. Missing authentication requires local secret input, never Tokens in chat/arguments. The helper does not initialize workspaces, install Squads, start services or change product code.
 
 ## 发现目标 / Discover targets
 
@@ -39,9 +37,9 @@ The Agent writes the completed template and target to a Git-ignored `*.local.jso
 }
 ```
 
-`starter` 为 `software-development` / `software-development-reviewed` / `bug-fix`，`language` 为 `zh_CN` / `en_US`。`workspace` 可省略以复用初始化个人区；可选 `squad` 为精确小队名或 UUID，否则沿用 Starter / 自定义建队配置。先在对话中用用户能理解的语言简述拟创建内容与目标；用户已要求创建和分配就直接执行，不再添加普遍确认关卡。仅整理或预览请求停留在草稿 / dry-run。
+`starter` 为 `software-development` / `software-development-reviewed` / `bug-fix`，`language` 为 `zh_CN` / `en_US`。`workspace` 可省略以复用初始化目标工作区；可选 `squad` 为精确小队名或 UUID，否则沿用缓存前缀 + Starter / 自定义建队配置。先在对话中用用户能理解的语言简述拟创建内容与目标；用户已要求创建和分配就直接执行，不再添加普遍确认关卡。仅整理或预览请求停留在草稿 / dry-run。
 
-`starter` is one of the three shipped Starters and `language` is `zh_CN` or `en_US`. Omit `workspace` to reuse the initialized private workspace; optional `squad` selects an exact name/UUID, otherwise use Starter/custom bootstrap configuration. Briefly describe the proposed task and target in business language. A creation/assignment request already authorizes execution; do not add a generic confirmation gate. Organization/preview requests stop at a draft or dry run.
+`starter` is one of the three shipped Starters and `language` is `zh_CN` or `en_US`. Omit `workspace` to reuse the initialized target workspace; optional `squad` selects an exact name/UUID, otherwise use the cached prefix + Starter/custom bootstrap configuration. Briefly describe the proposed task and target in business language. A creation/assignment request already authorizes execution; do not add a generic confirmation gate. Organization/preview requests stop at a draft or dry run.
 
 ## 预览与执行 / Preview and execute
 
@@ -73,17 +71,3 @@ State lives at `.cache/issue-intake/<request_id>.runtime/state.local.json`, prot
 - After a lost creation response, paginate for the stable marker and recover only one exact-content match. No match still means uncertainty, so stop duplicate creation.
 - After assignment failure, retain the created Issue and resume assignment only. Verified assignment causes no repeated remote writes.
 - On ambiguous markers, stale identities, corrupt state or persistence failure, report actual progress/available Issue ID and retain files. Do not delete tasks, rename to evade duplicates or use `--allow-duplicate`.
-
-## 用户明确要求团队桥接时 / Explicit team-bridge intake
-
-普通请求默认个人区同区直派。用户明确要求共享源接入时才设 delivery=bridge，使用已有团队来源区与固定路线；bug-fix 对应修复，其余 Starter 对应开发。宿主在接入前自动保存并回读 bridge_route_hint，用户不填内部字段；禁止接入后改派。
-
-Ordinary requests default to same-workspace private assignment. Explicit shared intake uses delivery=bridge with existing source/fixed routes: bug-fix selects fix, other Starters development. The host records/read-backs bridge_route_hint before enrollment without a user form or later retargeting.
-
-脚本校验固定双路线及成员身份，创建共享源并按已有 Agent 或成员/标签模式 opt-in。后台负责唯一个人执行任务；宿主不跨区分配 Squad，不创建父镜像/子任务。桥接缺失或身份/路线冲突时保留草稿并指出缺口，不自动配置、迁移或启动服务。
-
-Validate fixed routes/member identity, create the shared source and use existing Agent or member/label enrollment. Background code owns the single private execution; host intake never cross-assigns a Squad or creates interface parents/children. Missing/non-bridging or identity/route conflicts retain the draft with a concrete gap, without automatic configuration/migration/startup.
-
-返回 enrolled=true、assignment_pending=true 仅表示源已接入，不能当作个人任务已分配/执行。若桥接运行，可只读检查其唯一执行任务、固定小队及实际运行；看不到就报告等待后台接入，不重复建单、伪造完成或强制启动。G0/G4 与独立验证保留。
-
-enrolled=true and assignment_pending=true establish source enrollment, not private assignment/execution. If bridging runs, read back its sole execution, fixed Squad and actual run evidence; otherwise report pending intake without duplicates, fabricated completion or forced starts. Preserve G0/G4 gates (auto-pass when objectively confirmed; human confirmation for high risk or uncertainty) and independent verification.

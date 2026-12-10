@@ -6,7 +6,7 @@ Extends `software-development` by giving **every regular producing role except L
 
 ## When to use
 
-For first setup, use the [unified entry point](../../../../QUICK-START.en.md#recommended-unified-setup): `python multica-setup.py --mode run --starter software-development-reviewed --output-lang en --language en_US`. It discovers tools, reuses auth/selections, installs reviewed development and fix Squads and initializes context; add `--bridge` for the shared workspace sync interface, then follow the terminal's next steps. Standalone operations remain below.
+For first setup, use the [unified entry point](../../../../QUICK-START.en.md#recommended-unified-setup): `python multica-setup.py --mode run --starter software-development-reviewed --output-lang en --language en_US`. It discovers tools, reuses auth/selections, creates `<user>[<host>]-` prefixed reviewed development/fix Squads and Bots directly in the target workspace and initializes context, then follow the terminal's next steps. Standalone operations remain below.
 
 For Agent-assisted initial setup, invoke the experimental `multica-setup` host skill in the template repository and request this reviewed Starter; it stays outside this Squad's bindings. See [getting started](../../../../GET-STARTED.en.md).
 
@@ -14,7 +14,7 @@ See [unified-entry validation](../../../../docs/en_US/onboarding-validation.md) 
 
 Automatic setup: run `python scripts/multica-sync/launch.py --starter software-development-reviewed` from the repository root to preview the 15-agent squad; add `--mode run` to synchronize. See [sync instructions](../../../../scripts/multica-sync/README.md).
 
-Optional shared-to-private bridging creates one source-prefixed private mirror Issue, routes it first to `PrivateIntake` (which invokes portable `multica-create-issue` to format the template in place before assigning the fixed Squad), and preserves independent verification, auto-pass G0/G4 (human only for high risk or uncertainty), and idempotent return without an interface parent or execution child. See the [single-task guide](../../../../docs/en_US/single-task-bridge.md).
+Squads and Bots are created directly in the target workspace with a `<user>[<host>]-` prefix (e.g. `alice[pc-work]-DevReviewSquad`, `alice[pc-work]-Leader`) to avoid name collisions across members without workspace bridging. See [naming conventions](../../../../docs/en_US/naming-conventions.md).
 
 Default setup discovers project manifests and test configuration and fills reliable facts, asking only about unresolved required fields. Complete repos repeat without questions; explicitly deferred facts remain PENDING. See [unified setup](../../../../QUICK-START.en.md#recommended-unified-setup).
 

@@ -4,9 +4,9 @@ English | [中文](../zh_CN/onboarding-validation.md)
 
 See the [quick start](../../QUICK-START.en.md) for normal onboarding. This page explains maintainer verification of first setup and repeated runs; it adds no user installation or configuration steps.
 
-All default local configuration/state lives in root `.cache/`, covered by validation snapshots. Preview preserves legacy files without creating directories. Writes migrate connection settings, creation receipts, bridge mappings/logs and intake progress without changing task identities. Active legacy operations, configuration conflicts, dual state directories, concurrent edits or links stop migration; clearing mappings/recreating Issues is not a migration strategy. Explicit cleancache covers both configuration locations while retaining receipts and recovery backups.
+All default local configuration/state lives in root `.cache/`, covered by validation snapshots. Preview preserves legacy files without creating directories. Writes migrate connection settings, creation receipts and intake progress without changing task identities. Active legacy operations, configuration conflicts, concurrent edits or links stop migration; clearing state/recreating Issues is not a migration strategy. Explicit cleancache covers both configuration locations, archives any leftover legacy bridge state and retains receipts and recovery backups.
 
-## Automatic guidance regression (14 stages per language)
+## Automatic guidance regression (bilingual replay)
 
 [Onboarding guidance regression](../../.github/workflows/onboarding-guidance.yml) runs automatically for PRs / pushes changing the unified entry, `scripts/**`, `templates/**` or that workflow, and also supports manual dispatch. Ubuntu and macOS each download official CLI 0.14.0 with pinned SHA-256 validation, run the formal unittest suite, fault injection and complete replay in both output languages, then upload sanitized `onboarding-guidance-<runner>` JSON. Download, checksum, stage or test failures fail the job; native replay cannot be skipped.
 
@@ -24,23 +24,14 @@ Each output language, `chs/en`, independently follows the same chain; output lan
 | Stage | Check |
 | --- | --- |
 | 01 | Cold preview exits 2, writes nothing and prints an executable run command |
-| 02 | Follow the actual stage-01 hint, interactively install both Squads and record initial prompt order |
+| 02 | Follow the actual stage-01 hint, interactively install both `<user>[<host>]-` prefixed Squads in the target workspace and record initial prompt order |
 | 03 | Cached preview exits 0 without prompts or writes |
-| 04 | Missing shared workspace selection exits 2; recovery retains `--bridge` |
-| 05 | Explicit team preview includes the interface plan without writes |
-| 06 | Follow the actual stage-04 hint, ask only for team selection, reuse config / both Squads and create the interface |
-| 07 | Cached bridge preview has no prompts or writes |
-| 07b | Actual local status returns stopped without writes |
-| 08 | Follow the stage-06 startup hint; intercept daemon / bridge and execute real read-only bridge preflight |
-| 09 | Preview the task from the hint without assignment, label or status changes |
-| 10 | Follow the stage-06 status hint with controlled running feedback and no writes |
-| 11 | Follow the stage-06 opt-in hint; only create a label, assign the member with no-start and associate the label, retaining todo |
-| 12 | Repeat the same opt-in command without prompts or new writes |
-| 13 | Actual bridge dry-run finds the eligible source and plans one private mirror Issue (no child tasks) without writes |
+| 04 | Cached repeat run exits 0 without prompts, preserving config/context bytes, identities and bindings |
+| 05 | Follow the `start --start-daemon` hint; intercept local daemon startup with controlled feedback and zero remote writes |
 
-The replay extracts next commands from actual output instead of constructing substitutes. Fault injection removing hints or losing `--bridge` must fail with a language / stage diagnostic. Full snapshots include copied source files, product files, local config, API identities / bindings, tasks and labels, catching preview or repeat side effects beyond exit-code checks.
+The replay extracts next commands from actual output instead of constructing substitutes. Fault injection removing hints must fail with a language / stage diagnostic. Full snapshots include copied source files, product files, local config, API identities / bindings and tasks, catching preview or repeat side effects beyond exit-code checks.
 
-Replay uses temporary source copies and product directories, isolated HOME / Windows profiles, fixed fictional identities and an ephemeral loopback API. Service guards cover Windows / POSIX paths and reject unknown start / stop paths; real daemon or background bridge services never start. Evidence retains only stages, digests, counts and fixed identifiers, excluding raw output, Tokens and local absolute paths. No model / product command or live workspace is used. Actual task isolation, model authorization, public result delivery and independent G0/G4 acceptance remain separate. The existing real-terminal macOS acceptance below remains separately dispatched.
+Replay uses temporary source copies and product directories, isolated HOME / Windows profiles, fixed fictional identities and an ephemeral loopback API. Service guards cover Windows / POSIX paths and reject unknown start paths; real daemon services never start. Evidence retains only stages, digests, counts and fixed identifiers, excluding raw output, Tokens and local absolute paths. No model / product command or live workspace is used. Actual task isolation, model authorization and independent G0/G4 acceptance remain separate. The existing real-terminal macOS acceptance below remains separately dispatched.
 
 ## Automated macOS acceptance
 
@@ -50,14 +41,14 @@ The [macOS onboarding acceptance](../../.github/workflows/macos-onboarding.yml) 
 gh workflow run macos-onboarding.yml --ref main
 ```
 
-The job requires the actual system to be Darwin, then runs both setup and bridge regression suites on a macOS runner with Python 3.13. It downloads official Multica CLI 0.14.0 for the host architecture, verifies a pinned SHA-256, and runs the [terminal acceptance harness](../../scripts/tests/verify_onboarding.py).
+The job requires the actual system to be Darwin, then runs setup and sync regression suites on a macOS runner with Python 3.13. It downloads official Multica CLI 0.14.0 for the host architecture, verifies a pinned SHA-256, and runs the [terminal acceptance harness](../../scripts/tests/verify_onboarding.py).
 
-The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME / CLI profiles, fictional identities and an ephemeral loopback API. Both regular development and optional bridging are checked:
+The harness uses fresh temporary repos, Unicode paths with spaces, isolated HOME / CLI profiles, fictional identities and an ephemeral loopback API to check direct single-workspace prefixed setup:
 
 1. Cold preview exits `2` without prompts, file writes or API calls.
-2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, only required facts still unresolved after discovery, masked Token and workspace / runtime prompts; bridging adds `--bridge`.
+2. A real POSIX pseudo-terminal executes `python multica-setup.py --mode run`, answering product path, only required facts still unresolved after discovery, masked Token and workspace / runtime prompts, creating both `<user>[<host>]-` prefixed Squads and bots in the target workspace.
 3. Known projects have required metadata STATIC_OK; unknown projects may stay PENDING but must remain context-BLOCKED without invented unit commands or inferred N/A. Both initialize the expected local config and Squads; optional gaps are reported honestly.
-4. Remove the API URL and CLI path environment overrides used for first discovery, then run only `--mode run` with no input and reuse all saved settings.
+4. Remove the API URL and CLI path environment overrides used for first discovery, then run only `--mode run` with no input and reuse all saved settings (including `name_prefix`).
 5. Compare config/context byte digests, remote identities and skill bindings before and after the repeat; verify that a subsequent preview performs zero remote writes.
 
 Host-preflight regressions must cover exact identities, completed/empty/unsupported/timed-out inventories, member boundaries and skill gaps. Daily Codex configuration, skill switches and existing Agent arguments must stay unchanged. Preview creates no inventory request; user-level inventory cannot substitute for actual-task coverage, and initialization/preflight never signs off G0/G4 (runtime G0/G4 auto-passes only under workflow rules when objectively confirmed with no real high risk, escalating to humans on high risk or uncertainty).
@@ -110,4 +101,4 @@ python -B scripts/tests/verify_onboarding.py --require-system Darwin --output '/
 
 Use `--require-system Linux` on Linux. An existing CLI >=0.14.0 can be supplied with `--cli-path '<NATIVE_CLI>'`. The system guard rejects mismatched actual hosts; a Linux result cannot serve as macOS evidence.
 
-Production onboarding and bridge use a numeric >=0.14.0 floor with no version whitelist. Acceptance downloads are checksum-pinned: default `0.14.0` or `--cli-version 0.14.1` selects tested assets, not a production restriction. Use `--output-lang chs/en` for independent per-run output (Chinese by default). Auth cases also cover masked initial-rejection recovery, write-free cancellation, headless failures, validated URL/Token pair persistence and stable repeats; credentials cannot change after identity selection while keeping stale preflight results.
+Production onboarding uses a numeric >=0.14.0 floor with no version whitelist. Acceptance downloads are checksum-pinned: default `0.14.0` or `--cli-version 0.14.1` selects tested assets, not a production restriction. Use `--output-lang chs/en` for independent per-run output (Chinese by default). Auth cases also cover masked initial-rejection recovery, write-free cancellation, headless failures, validated URL/Token pair persistence and stable repeats; credentials cannot change after identity selection while keeping stale preflight results.

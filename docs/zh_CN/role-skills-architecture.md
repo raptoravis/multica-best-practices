@@ -11,15 +11,13 @@
 
 本仓库的 Squad / Agent Instructions 决定阶段、角色分工、任务状态和门禁，**不对非 `multica-*` 技能做隔离或禁止限制**。任务可以按产品仓库与宿主需要正常使用其他技能、CLI、MCP、编译器和测试工具，并遵守产品仓库的安全约束、代码规范与验证命令。
 
-**必需 `multica-*` 技能缺失仍须报告 BLOCKED。** 全部共享角色（含专职 Reviewer、可选个人区接入 Agent）都在可复制代码块中声明：所需 `multica-*` skill 不可用时报告 BLOCKED 及缺失项，不得自行安装技能或绕过门禁。
+**必需 `multica-*` 技能缺失仍须报告 BLOCKED。** 全部共享角色（含专职 Reviewer）都在可复制代码块中声明：所需 `multica-*` skill 不可用时报告 BLOCKED 及缺失项，不得自行安装技能或绕过门禁。
 
 统一初始化中的宿主预检只读，不修改日常 Codex / Antigravity 配置、Agent 参数、技能开关或 daemon 状态，保留所有宿主技能。
 
-可选个人区镜像接入 Agent（`PrivateIntake`）还必须绑定并调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）；显式单任务桥接配置负责安装该专用包和模板，宿主只读预检只核对绑定，不代替安装或真实调用证据。它不加入默认开发 / 修复小队，也不改变下方 29 个共享技能清单。
-
 检查范围与证据：
 
-1. 核对所选 Squad、Leader、成员及受管接入 Agent 的身份与必需 `multica-*` 绑定。默认增量同步不能被当成精确绑定证明；预检不修改无关 Agent。
+1. 核对所选 Squad、Leader 与成员的身份和必需 `multica-*` 绑定。默认增量同步不能被当成精确绑定证明；预检不修改无关 Agent。
 2. 用准确的工作区、runtime 与 daemon 身份核对归属，不按名称或 hostname 推断。本地 daemon 未运行、profile 不匹配或目标位于远程时，明确说明哪些证据尚不可见，不自行启动或切换环境。
 3. 读取 runtime 技能清单，区分完成、空清单、不支持与超时。清单覆盖的用户级技能不等于仓库、插件、内置技能及实际任务的全量证据。Codex 技能规则见[官方说明](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills)，初始化不会替用户调整这些规则。
 4. 将绑定检查与实际任务证据分别报告；产出者自述、模板文本和 online 状态不能替代实际证据。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」，初始化不代签。

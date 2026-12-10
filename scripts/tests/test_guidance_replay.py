@@ -16,67 +16,40 @@ import verify_guidance as guidance
 class ServiceGuardTests(unittest.TestCase):
     def test_daily_commands_distinguish_optional_setup_and_daemon(self):
         output = '\n'.join([
-            'python multica-setup.py --mode run --bridge',
-            'python multica-setup.py --mode start --start-bridge',
-            'python multica-setup.py --mode start --start-daemon --start-bridge',
+            'python multica-setup.py --mode start --start-daemon',
             'python multica-setup.py --mode run',
         ])
-        self.assertEqual(guidance.printed_command(output, 'run', 'chs', bridge=True),
-                         ['--mode','run','--bridge'])
-        self.assertEqual(guidance.printed_command(output, 'start', 'chs'),
-                         ['--mode','start','--start-bridge'])
+        self.assertEqual(guidance.printed_command(output, 'run', 'chs'),
+                         ['--mode', 'run'])
         self.assertIn('--start-daemon', guidance.printed_command(output, 'start', 'chs', daemon=True))
 
     def test_windows_and_posix_services_are_intercepted(self):
-        for cli, script, spelling in (
-                ('C:/fixture/bin/multica.exe', 'C:/fixture/scripts/multica-bridge/bridge.py',
-                 'c:\\fixture\\scripts\\multica-bridge\\bridge.py'),
-                ('/fixture/bin/multica', '/fixture/scripts/multica-bridge/bridge.py',
-                 '/fixture/scripts/multica-bridge/bridge.py')):
+        for cli in ('C:/fixture/bin/multica.exe', '/fixture/bin/multica'):
             with self.subTest(cli=cli):
                 delegate = Mock(return_value='native dry-run passed')
-                guard = guidance.ServiceGuard(cli, script, delegate)
+                guard = guidance.ServiceGuard(cli, delegate)
                 self.assertEqual(guard([cli, 'daemon', 'status', '--output', 'json']), {'status': 'stopped'})
                 guard([cli, 'daemon', 'start'])
                 self.assertEqual(guard([cli, 'daemon', 'status', '--output', 'json']), {'status': 'running'})
-                guard([sys.executable, spelling, 'start', '--config', 'fixture.json'])
-                self.assertTrue(guard.bridge)
-                self.assertEqual(delegate.call_args.args[0],
-                                 [sys.executable, spelling, 'dry-run', '--config', 'fixture.json'])
-                self.assertEqual(guard([sys.executable, spelling, 'status']), {'running': True})
-                delegate.assert_called_once()
+                delegate.assert_not_called()
 
     def test_unknown_launches_and_all_stops_never_reach_delegate(self):
         for command in (
                 ['/unknown/multica', 'daemon', 'start'],
-                ['C:\\unknown\\bridge.py', 'start'],
-                [sys.executable, '/unknown/bridge.py', 'start'],
-                [sys.executable, 'C:\\unknown\\multica-bridge\\bridge.py', 'start'],
-                [sys.executable, '/fixture/bridge.py', 'stop'],
-                [sys.executable, '/fixture/bridge.py', 'run'],
-                [sys.executable, '/fixture/bridge.py', 'once'],
-                [sys.executable, '/fixture/bridge.py', '_worker'],
                 ['/fixture/multica', 'daemon', 'stop'],
                 ['/fixture/multica', 'daemon', 'start', '--unknown'],
-                ['/unknown/python', '/fixture/bridge.py', 'start']):
+                ['/unknown/python', '/fixture/script.py', 'start']):
             with self.subTest(command=command):
                 delegate = Mock()
-                guard = guidance.ServiceGuard('/fixture/multica', '/fixture/bridge.py', delegate)
+                guard = guidance.ServiceGuard('/fixture/multica', delegate)
                 with self.assertRaises(guidance.GuidanceError):
                     guard(command)
                 delegate.assert_not_called()
 
-    def test_failed_real_preflight_does_not_report_bridge_ready(self):
-        delegate = Mock(side_effect=RuntimeError('fixture subprocess failure'))
-        guard = guidance.ServiceGuard('/fixture/multica', '/fixture/bridge.py', delegate)
-        with self.assertRaises(RuntimeError):
-            guard([sys.executable, '/fixture/bridge.py', 'start'])
-        self.assertFalse(guard.bridge)
-
     def test_children_without_explicit_env_receive_the_isolated_profile(self):
         delegate = Mock(return_value='read-only probe')
         env = {'HOME': 'fixture-home', 'USERPROFILE': 'fixture-profile'}
-        guard = guidance.ServiceGuard('/fixture/multica', '/fixture/bridge.py', delegate, env)
+        guard = guidance.ServiceGuard('/fixture/multica', delegate, env)
         guard([sys.executable, '-c', 'pass'])
         self.assertIs(delegate.call_args.kwargs['env'], env)
 
@@ -98,7 +71,7 @@ class ReplayContractTests(unittest.TestCase):
             stream_config = [(getattr(stream, 'encoding', None), getattr(stream, 'errors', None))
                              for stream in streams]
             bytecode = sys.dont_write_bytecode
-            arguments = ['--mode', 'status', '--output-lang', 'en']
+            arguments = ['--mode', 'dry-run', '--output-lang', 'en']
             with patch.object(guidance.wizard, 'main', return_value=23) as main:
                 self.assertEqual(guidance.run_entry(root, arguments), 23)
             main.assert_called_once_with(arguments, root=root, default_api_url='https://api.multica.ai')
@@ -188,10 +161,10 @@ class NativeGuidanceTests(unittest.TestCase):
             self.assertEqual([case['language'] for case in report['cases']], ['chs', 'en'])
             for case in report['cases']:
                 self.assertEqual(tuple(row['name'] for row in case['stages']), guidance.STAGES)
-                self.assertEqual(len(case['stages']), 14)
-                self.assertEqual(case['stages'][11]['api_write_delta'], 3)
+                self.assertEqual(len(case['stages']), len(guidance.STAGES))
                 self.assertTrue(all(row['api_write_delta'] == 0 for row in case['stages']
-                                    if row['name'] not in ('02-first-install', '06-bridge-setup', '11-task-opt-in')))
+                                    if row['name'] not in ('02-first-install', '04-cached-repeat')))
+                self.assertLessEqual(case['stages'][3]['api_write_delta'], 1)
             evidence = json.dumps(report)
             self.assertNotIn(folder, evidence)
             self.assertNotIn(str(self.cli), evidence)
@@ -202,7 +175,7 @@ class NativeGuidanceTests(unittest.TestCase):
         faults = (
             ('import', 'import setup_wizard', 'import fixture_missing_entry_module'),
             ('delegation', 'setup_wizard.main(', 'setup_wizard.missing_main('),
-            ('arguments', 'sys.argv[1:]', "['--mode', 'status']"),
+            ('arguments', 'sys.argv[1:]', "['--mode', 'discover']"),
             ('module-directory', "'scripts/multica-sync'", "'scripts/fixture-missing-sync'"),
             ('missing-module-path',
              "    sys.path.insert(0, str(Path(__file__).resolve().parent / 'scripts/multica-sync'))", ''),
@@ -235,16 +208,6 @@ class NativeGuidanceTests(unittest.TestCase):
                     self.assertRaisesRegex(guidance.GuidanceError,
                                            language + '/01-cold-preview: Missing or ambiguous printed run command'):
                 guidance.verify_case(Path(folder), self.cli, language, output_filter=remove_command)
-
-    def test_losing_bridge_in_actual_recovery_command_fails(self):
-        def lose_bridge(stage, text):
-            return text.replace(' --bridge', '') if stage == '04-missing-team-preview' else text
-
-        for language in ('chs', 'en'):
-            with self.subTest(language=language), tempfile.TemporaryDirectory() as folder, \
-                    self.assertRaisesRegex(guidance.GuidanceError,
-                                           language + '/04-missing-team-preview: Printed recovery lost --bridge'):
-                guidance.verify_case(Path(folder), self.cli, language, output_filter=lose_bridge)
 
 
 if __name__ == '__main__':

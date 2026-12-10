@@ -45,6 +45,8 @@ class FakeCLI:
             return [dict(id=self.workspace, name='fixture-workspace')]
         if args[:2] == ['workspace', 'get']:
             return dict(id=self.workspace)
+        if args == ['user', 'profile', 'get']:
+            return dict(id=uid(), username='alice', name='Alice')
         if args == ['squad', 'list']:
             return copy.deepcopy(list(self.squads.values()))
         if args[:2] == ['squad', 'get']:
@@ -83,52 +85,6 @@ class FakeCLI:
                 raise intake.IntakeError('Simulated lost assignment response.')
             return copy.deepcopy(item)
         raise AssertionError(args)
-
-
-class FakeTeamCLI(FakeCLI):
-    def __init__(self):
-        super().__init__()
-        self.team, self.member, self.interface = uid(), uid(), uid()
-        self.runtime, self.skill = uid(), uid()
-        self.config = dict(team_workspace_id=self.team, private_workspace_id=self.workspace,
-                           member_id=self.member, private_intake_agent_id=self.interface,
-                           runtime_id=self.runtime, label='fixture-opt-in',
-                           routes={key: dict(squad_id=self.squads[name]['id'], leader_id=self.squads[name]['leader_id'])
-                                   for key, name in (('development', 'DevSquad'), ('bug_fix', 'BugfixSquad'))})
-
-    def call(self, workspace, args, body=None, raw=False):
-        if args[:3]==['squad','member','list']:return []
-        if self.config.get('intake_agent_id') and args[:3] == ['agent', 'get', self.config['intake_agent_id']]:
-            import intake_agent
-            return dict(id=self.config['intake_agent_id'], workspace_id=self.team, owner_id=self.member,
-                        runtime_id=self.config['intake_runtime_id'], permission_mode='public_to', custom_args=[],
-                        invocation_targets=[dict(target_type='workspace', target_id=self.team)],
-                        instructions=intake_agent.instructions('zh_CN', self.config, intake.bridge))
-        if args[:3] == ['agent', 'skills', 'list']:
-            return [dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace)]
-        if args[:2] == ['skill', 'get']:
-            import mirror_intake_skill
-            return dict(id=self.skill, name='multica-create-issue', workspace_id=self.workspace,
-                        content=mirror_intake_skill.payload('zh_CN', intake.bridge)[0])
-        if args[:2] == ['agent', 'get']:
-            import private_intake
-            return dict(id=args[2], workspace_id=self.workspace, name='fixture-agent', runtime_id=self.runtime,
-                        custom_args=[], permission_mode='private',
-                        instructions=private_intake.template_instructions('zh_CN', intake.bridge))
-        if args == ['workspace', 'list']:
-            return [dict(id=self.workspace, name='private-fixture'), dict(id=self.team, name='team-fixture')]
-        if args[:2] == ['workspace', 'get']:
-            return dict(id=workspace, name='fixture')
-        if args == ['squad', 'list'] and workspace == self.team:
-            return []
-        if args == ['agent', 'list']:
-            return [dict(id=identifier, workspace_id=self.workspace, name='fixture-agent')
-                    for identifier in {self.interface} | {item['leader_id'] for item in self.squads.values()}]
-        if args == ['user', 'profile', 'get']:
-            return dict(id=self.member)
-        if args[:3] == ['workspace', 'member', 'list']:
-            return [dict(user_id=self.member)]
-        return super().call(workspace, args, body, raw)
 
 
 class CreateIssueTests(unittest.TestCase):
@@ -336,76 +292,23 @@ class CreateIssueTests(unittest.TestCase):
                 cli.call(self.cli.workspace, ['issue', 'get', uid()])
         self.assertNotIn('SECRET', str(error.exception))
 
-    def bridge_plan(self, folder, agent_mode=False):
-        self.cli = FakeTeamCLI()
-        if agent_mode:
-            self.cli.config.update(intake_agent_id=uid(), intake_runtime_id=uid())
-        self.data.update(delivery='bridge', workspace=self.cli.team)
-        path = Path(folder) / 'bridge.local.json'
-        path.write_text(json.dumps(self.cli.config), encoding='utf-8')
-        return intake.target(self.cli, self.data, {}, bridge_path=path)
-
-    def test_bridge_enrolls_team_source_without_cross_workspace_assignment(self):
-        with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:
-            plan = self.bridge_plan(temp)
-            calls = []
-            def enroll(identifier):
-                calls.append(identifier)
-                self.cli.items[identifier].update(assignee_type='member', assignee_id=self.cli.member,
-                                                  labels=[dict(name=self.cli.config['label'])])
-            result = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
-            self.assertTrue(result['enrolled'])
-            self.assertTrue(result['assignment_pending'])
-            self.assertFalse(result['assigned'])
-            self.assertEqual(self.cli.items[result['issue_id']]['workspace_id'], self.cli.team)
-            self.assertEqual(self.cli.writes, ['create','metadata'])
-            intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
-            self.assertEqual(calls, [result['issue_id']])
-
-    def test_bridge_agent_intake_retries_preserve_agent_owner_and_labels(self):
-        with tempfile.TemporaryDirectory(prefix='multica-agent-intake-') as temp:
-            plan = self.bridge_plan(temp, agent_mode=True)
-            calls = []
-            def enroll(identifier):
-                calls.append(identifier)
-                self.cli.items[identifier].update(assignee_type='agent', assignee_id=self.cli.config['intake_agent_id'])
-            first = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
-            second = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
-            self.assertTrue(first['enrolled'])
-            self.assertEqual(first['issue_id'], second['issue_id'])
-            self.assertEqual(calls, [first['issue_id']])
-            self.assertEqual(self.cli.items[first['issue_id']]['labels'], [])
-            self.assertEqual(self.cli.writes, ['create','metadata'])
-
-    def test_bridge_enrollment_failure_reuses_created_source(self):
-        with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:
-            plan = self.bridge_plan(temp)
-            with self.assertRaises(intake.IntakeError):
-                intake.execute(self.cli, plan, self.state, self.save, 'run',
-                               lambda _: (_ for _ in ()).throw(intake.IntakeError('Enrollment failed')))
-            original = self.state['issue_id']
-            def enroll(identifier):
-                self.cli.items[identifier].update(assignee_type='member', assignee_id=self.cli.member,
-                                                  labels=[self.cli.config['label']])
-            result = intake.execute(self.cli, plan, self.state, self.save, 'run', enroll)
-            self.assertEqual(result['issue_id'], original)
-            self.assertEqual(self.cli.writes.count('create'), 1)
-
-    def test_bridge_route_change_stops_before_creation(self):
-        with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:
-            plan = self.bridge_plan(temp)
-            self.cli.config['routes']['development']['leader_id'] = uid()
-            plan['bridge_path'].write_text(json.dumps(self.cli.config), encoding='utf-8')
-            with self.assertRaisesRegex(intake.IntakeError, 'routing changed'):
-                intake.execute(self.cli, plan, self.state, self.save, 'run')
-            self.assertEqual(self.cli.writes, [])
-
-    def test_bridge_rejects_private_workspace_as_team_source(self):
-        with tempfile.TemporaryDirectory(prefix='multica-bridge-intake-') as temp:
-            self.bridge_plan(temp)
-            self.data['workspace'] = self.cli.workspace
-            with self.assertRaisesRegex(intake.IntakeError, 'fixed bridge source'):
-                intake.target(self.cli, self.data, {}, bridge_path=Path(temp) / 'bridge.local.json')
+    def test_prefixed_squad_resolved_from_cached_name_prefix_and_user_host_profile(self):
+        # 1. Cached name_prefix takes precedence.
+        prefixed_id = uid()
+        self.cli.squads['alice[pc-work]-DevSquad'] = dict(
+            id=prefixed_id, workspace_id=self.cli.workspace, name='alice[pc-work]-DevSquad', leader_id=uid())
+        plan = intake.target(self.cli, self.data, {'name_prefix': 'alice[pc-work]'})
+        self.assertEqual(plan['squad_id'], prefixed_id)
+        self.assertEqual(plan['squad_name'], 'alice[pc-work]-DevSquad')
+        # 2. Without cache, auto-detects <user>[<host>]-Squad from user profile if present.
+        import socket
+        host_name = f'alice[{socket.gethostname()}]-DevSquad'
+        host_id = uid()
+        self.cli.squads[host_name] = dict(
+            id=host_id, workspace_id=self.cli.workspace, name=host_name, leader_id=uid())
+        plan2 = intake.target(self.cli, self.data, {})
+        self.assertEqual(plan2['squad_id'], host_id)
+        self.assertEqual(plan2['squad_name'], host_name)
 
     def test_main_readonly_and_durable_journal_with_isolated_git(self):
         with tempfile.TemporaryDirectory(prefix='multica-issue-main-') as temp:
@@ -439,10 +342,11 @@ class CreateIssueTests(unittest.TestCase):
             sync = root / 'scripts/multica-sync'
             sync.mkdir(parents=True)
             (sync / 'setup_wizard.py').write_text(
-                'from types import SimpleNamespace\n'
-                'def load_bridge_module(root): return SimpleNamespace(CLI=object)\n'
                 'def Wizard(*args, **kwargs): raise AssertionError("credentials must stay unread")\n', encoding='utf-8')
-            (sync / 'starter_names.py').write_text('STARTER_NAMES = {}\ndef squad_name(*args): pass\n', encoding='utf-8')
+            (sync / 'starter_names.py').write_text(
+                'STARTER_NAMES = {}\ndef squad_name(*args, **kwargs): pass\n'
+                'def user_host_prefix(*args, **kwargs): return ""\n'
+                'def normalize_name_prefix(v): return v\n', encoding='utf-8')
             (sync / 'local_state.py').write_bytes((ROOT / 'scripts/multica-sync/local_state.py').read_bytes())
             script = root / 'skill/scripts/create_issue.py'
             script.parent.mkdir(parents=True)
@@ -454,33 +358,6 @@ class CreateIssueTests(unittest.TestCase):
                                     timeout=20, env=env)
             self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
             self.assertEqual(list(root.rglob('__pycache__')), [])
-
-    def test_native_bridge_enrollment_error_reports_created_source(self):
-        with tempfile.TemporaryDirectory(prefix='multica-issue-enrollment-') as temp:
-            root = Path(temp)
-            subprocess.run(['git', 'init', '--quiet', str(root)], check=True, capture_output=True, env=os.environ.copy())
-            (root / '.gitignore').write_text('*.local.json\n*.runtime/\n', encoding='utf-8')
-            self.bridge_plan(temp)
-            self.cli.path = 'fixture-cli'
-            bridge_path = root / '.cache/bridge.local.json'
-            bridge_path.parent.mkdir(parents=True)
-            bridge_path.write_text(json.dumps(self.cli.config), encoding='utf-8')
-            source = root / 'request.local.json'
-            source.write_text(json.dumps(self.data), encoding='utf-8')
-            wizard = mock.Mock()
-            wizard.cache.return_value = {}
-            wizard.connection.return_value = ({}, 'fixture-secret', self.cli.server_url)
-            wizard.env = {'MULTICA_API_TOKEN': 'fixture-secret', 'MULTICA_API_URL': self.cli.server_url}
-            wizard.task.side_effect = intake.setup.ChildError('assignment', 'network')
-            output = io.StringIO()
-            with mock.patch.object(intake, 'ROOT', root), mock.patch.object(intake.setup, 'Wizard', return_value=wizard), \
-                    mock.patch.object(intake, 'NativeCLI', return_value=self.cli), contextlib.redirect_stdout(output):
-                self.assertEqual(intake.main(['--request-file', str(source), '--mode', 'run']), 1)
-            result = json.loads(output.getvalue())
-            self.assertIn(result['issue_id'], self.cli.items)
-            self.assertEqual(result['phase'], 'enrolling')
-            self.assertIn('network', result['error'])
-            self.assertNotIn('fixture-secret', output.getvalue())
 
     def test_empty_string_unassigned_assignee_type_is_accepted_for_direct_squad(self):
         original_call = self.cli.call
@@ -499,7 +376,14 @@ class CreateIssueTests(unittest.TestCase):
         self.assertEqual(self.state['phase'], 'assigned')
 
     def test_discover_mode_ignores_stale_cached_workspace_id(self):
-        cli = FakeTeamCLI()
+        cli = FakeCLI()
+        other = uid()
+        original_call = cli.call
+        def two_workspaces(workspace, args, body=None, raw=False):
+            if args == ['workspace', 'list']:
+                return [dict(id=cli.workspace, name='ws-1'), dict(id=other, name='ws-2')]
+            return original_call(workspace, args, body, raw)
+        cli.call = two_workspaces
         wizard = mock.Mock()
         wizard.cache.return_value = {'workspace_id': uid()}
         wizard.connection.return_value = ({}, 'fixture-secret', cli.server_url)

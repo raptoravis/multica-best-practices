@@ -182,6 +182,11 @@ class MulticaClient:
             raise MulticaError(f"Invalid JSON response — {method} {url}: {e}",
                                category='invalid-data') from e
 
+    # --- Current user ---
+    def get_current_user(self):
+        data, _ = self._request("GET", "/api/me")
+        return data
+
     # --- Agents ---
     def list_agents(self, workspace: str):
         data, _ = self._request("GET", "/api/agents", workspace=workspace)

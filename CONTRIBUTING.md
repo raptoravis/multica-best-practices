@@ -37,7 +37,7 @@ python -B -m unittest discover -s scripts/tests -p test_check_docs.py
 python -B -m unittest discover -s scripts/tests -p test_skill_packages.py
 ```
 
-检查使用本地公开文件，覆盖链接 / 章节、双语入口、技能索引、配置绑定、Starter 名册和版本顺序，不读取本地凭据或联网；CI 会执行相同检查。流程与配置变更还应运行对应的同步 / 桥接离线回归。/ Checks cover local links/anchors, bilingual entry points, inventories, bindings, Starter rosters and version ordering without local credentials or network access; CI runs the same checks. Run relevant offline sync/bridge regressions for workflow/config changes.
+检查使用本地公开文件，覆盖链接 / 章节、双语入口、技能索引、配置绑定、Starter 名册和版本顺序，不读取本地凭据或联网；CI 会执行相同检查。流程与配置变更还应运行对应的同步离线回归。/ Checks cover local links/anchors, bilingual entry points, inventories, bindings, Starter rosters and version ordering without local credentials or network access; CI runs the same checks. Run relevant offline sync regressions for workflow/config changes.
 
 检查同时解析 Python 语法，并测试技能依赖在平铺安装、按角色分组、带空格路径和导入包中的解析；不执行真实发布。/ Checks also parse Python syntax and test dependency resolution in flat/grouped layouts, paths containing spaces and import payloads without live publishing.
 

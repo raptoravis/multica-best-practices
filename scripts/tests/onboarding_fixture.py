@@ -95,7 +95,7 @@ class Fixture:
                 entity = dict(body, id=str(uuid.UUID(int=self.counter)), workspace_id=scope)
                 if kind == 'agents':
                     entity.setdefault('custom_args', [])
-                    entity.setdefault('permission_mode', 'private' if body.get('visibility') == 'private' else 'workspace')
+                    entity.setdefault('permission_mode', 'private' if body.get('visibility') == 'private' else 'public_to')
                     self.data['bindings'][entity['id']] = list(body.get('skill_ids', []))
                 if kind == 'skills':
                     entity.setdefault('files', [])

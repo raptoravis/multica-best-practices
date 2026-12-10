@@ -53,27 +53,17 @@ class LocalStateTests(unittest.TestCase):
             with self.assertRaises(local_state.LocalStateError):
                 local_state.migrate_directory(self.root / 'linked/state', self.old.parent, self.root)
 
-    def test_bridge_config_state_and_log_move_together(self):
-        legacy = self.root / 'scripts/multica-bridge/config.local.json'
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text('{"version":2}')
-        runtime = legacy.with_suffix('.runtime')
-        runtime.mkdir()
-        (runtime / 'state.json').write_bytes(b'{"saved":"mapping"}')
-        (runtime / 'bridge.log').write_bytes(b'history')
-        current = self.root / '.cache/bridge.local.json'
-        bridge = setup.load_bridge_module(ROOT)
-        with patch.object(setup, 'load_bridge_module', return_value=bridge):
-            with bridge.Lock(runtime / 'process.lock'):
-                with self.assertRaisesRegex(local_state.LocalStateError, 'Stop the legacy bridge'):
-                    local_state.migrate_bridge(current, legacy, self.root)
-            self.assertFalse(current.exists())
-            self.assertTrue((runtime / 'state.json').exists())
-            local_state.migrate_bridge(current, legacy, self.root)
-        self.assertFalse(legacy.exists())
-        self.assertFalse(runtime.exists())
-        self.assertEqual((current.with_suffix('.runtime') / 'state.json').read_bytes(), b'{"saved":"mapping"}')
-        self.assertEqual((current.with_suffix('.runtime') / 'bridge.log').read_bytes(), b'history')
+    def test_lock_blocks_concurrent_intake_migration(self):
+        old = self.old.parent / 'issue-intake'
+        state = old / 'request.runtime/state.local.json'
+        state.parent.mkdir(parents=True)
+        state.write_bytes(b'{"phase":"assigned","issue_id":"fixture"}')
+        current = self.root / '.cache/issue-intake'
+        with local_state.Lock(old / 'request.runtime/lock.local.json'):
+            with self.assertRaisesRegex(local_state.LocalStateError, 'active'):
+                local_state.migrate_intake(current, old, self.root)
+        self.assertFalse(current.exists())
+        self.assertTrue(state.exists())
 
     def test_issue_recovery_and_ownership_journal_migrate_without_resetting(self):
         old = self.old.parent / 'issue-intake'
@@ -83,8 +73,7 @@ class LocalStateTests(unittest.TestCase):
         original = state.read_bytes()
         current = self.root / '.cache/issue-intake'
         self.assertEqual(local_state.read_path(current, old, self.root), old)
-        with patch.object(setup, 'load_bridge_module', return_value=setup.load_bridge_module(ROOT)):
-            local_state.migrate_intake(current, old, self.root)
+        local_state.migrate_intake(current, old, self.root)
         self.assertFalse(old.exists())
         self.assertEqual((current / 'request.runtime/state.local.json').read_bytes(), original)
         journal = self.old.parent / 'setup-owned.local.json'

@@ -73,17 +73,17 @@ class Journal:
 
 
 @contextmanager
-def creation(kind, workspace, url, name):
+def creation(kind, workspace, url, name, root=None):
     """Journal before a create and persist its returned ID before later steps.
 
 Failed/ambiguous creates retain pending receipts, preventing unsafe cleanup.
-Standalone sync/bridge calls do not enroll resources into setup ownership.
+Standalone sync calls do not enroll resources into setup ownership.
 """
     if os.environ.get('MULTICA_SETUP_TRACK_CREATES') != '1':
         yield lambda record: None
         return
     api = helpers()
-    root = Path(__file__).resolve().parents[2]
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[2]
     journal = Journal(root)
     if kind not in KINDS or not api.printable(name) or not api.printable(url):
         raise api.SetupError('Invalid creation receipt; no resource was created.')
@@ -171,44 +171,45 @@ def cache_plan(wizard):
     result = []
     # Reset only setup's active configuration, never native CLI/host settings.
     # Ownership and Issue recovery remain usable for later resource cleanup.
-    for path in (wizard.settings_path, wizard.cache_path, wizard.preflight_path, wizard.cache_dir / 'config.local.env',
-                 wizard.cache_dir / 'squad-bootstrap.json', wizard.sync / 'squad-bootstrap.json',
-                 wizard.legacy_cache_path, wizard.legacy_preflight_path, wizard.legacy_settings_path,
-                 wizard.sync / 'config.local.env', wizard.bridge_path, wizard.legacy_bridge_path):
+    targets = [
+        wizard.settings_path, wizard.cache_path, wizard.preflight_path, wizard.cache_dir / 'config.local.env',
+        wizard.cache_dir / 'squad-bootstrap.json', wizard.sync / 'squad-bootstrap.json',
+        wizard.legacy_cache_path, wizard.legacy_preflight_path, wizard.legacy_settings_path,
+        wizard.sync / 'config.local.env', wizard.cache_dir / 'bridge.local.json',
+    ]
+    for path in targets:
         api.safe_target(path, wizard.root)
         result.append((path, path.read_bytes() if path.exists() else None))
         if path.exists():
             wizard.console.print('  ' + path.relative_to(wizard.root).as_posix())
-    for config in (wizard.bridge_path, wizard.legacy_bridge_path):
-        state = config.with_suffix('.runtime') / 'state.json'
-        api.safe_target(state, wizard.root)
-        result.append((state, state.read_bytes() if state.exists() else None))
-        if state.exists():
-            wizard.console.say('  转存旧桥接映射: ' + state.relative_to(wizard.root).as_posix(),
-                               '  Archive old bridge mappings: ' + state.relative_to(wizard.root).as_posix())
+    legacy_bridge_state = wizard.cache_dir / 'bridge.local.runtime' / 'state.json'
+    api.safe_target(legacy_bridge_state, wizard.root)
+    result.append((legacy_bridge_state, legacy_bridge_state.read_bytes() if legacy_bridge_state.exists() else None))
+    if legacy_bridge_state.exists():
+        wizard.console.say('  转存旧桥接映射: ' + legacy_bridge_state.relative_to(wizard.root).as_posix(),
+                           '  Archive legacy bridge mappings: ' + legacy_bridge_state.relative_to(wizard.root).as_posix())
     return result
 
 
 @contextmanager
 def reset_guard(wizard):
-    """Serialize with bridge startup/setup/workers, without a CLI or credentials."""
+    """Serialize with any leftover legacy runtime lock, without a CLI or credentials."""
     api = helpers()
-    configs = [p for p in (wizard.bridge_path, wizard.legacy_bridge_path)
-               if p.exists() or p.with_suffix('.runtime').exists()]
-    if not configs:
+    legacy_config = wizard.cache_dir / 'bridge.local.json'
+    runtime = legacy_config.with_suffix('.runtime')
+    if not legacy_config.exists() and not runtime.exists():
         yield
         return
-    locks = [config.with_suffix('.runtime') / name for config in configs for name in ('start.lock', 'process.lock')]
+    locks = [runtime / name for name in ('start.lock', 'process.lock')]
     for path in locks:
         api.safe_target(path, wizard.root)
-    bridge = api.load_bridge_module(wizard.root)
     try:
         with ExitStack() as stack:
             for path in locks:
-                stack.enter_context(bridge.Lock(path))
+                stack.enter_context(local_state.Lock(path))
             yield
-    except bridge.BridgeError:
-        raise api.SetupError('Stop the bridge with --mode stop before resetting local configuration.') from None
+    except local_state.LocalStateError:
+        raise api.SetupError('Another process holds this local state lock.') from None
 
 
 def remove_caches(wizard, plan):
@@ -218,35 +219,34 @@ def remove_caches(wizard, plan):
             api.safe_target(path, wizard.root)
             if (path.read_bytes() if path.exists() else None) != original:
                 raise api.SetupError('Cache changed concurrently; cleanup stopped.')
-        states = {config.with_suffix('.runtime') / 'state.json' for config in (wizard.bridge_path, wizard.legacy_bridge_path)}
-        for config in (wizard.bridge_path, wizard.legacy_bridge_path):
-            state = config.with_suffix('.runtime') / 'state.json'
-            if any(path == state and original is not None for path, original in plan):
-                backup = wizard.cache_dir / ('config.reset-' + uuid.uuid4().hex + '.runtime')
-                # Both absolute file targets are verified inside the repository before
-                # any move. Never recursively move or delete the runtime directory.
-                destination = backup / 'state.json'
-                api.safe_target(destination, wizard.root)
-                saved_config = backup / 'config.local.json'
-                api.safe_target(saved_config, wizard.root)
-                backup.mkdir(parents=True)
-                config_bytes = next((data for path, data in plan if path == config), None)
-                if config_bytes is not None:
-                    descriptor = os.open(str(saved_config), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(descriptor, 'wb') as stream:
-                        stream.write(config_bytes)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                api.safe_target(state, wizard.root)
-                api.safe_target(destination, wizard.root)
-                original = next(data for path, data in plan if path == state)
-                if state.read_bytes() != original:
-                    raise api.SetupError('Cache changed concurrently; cleanup stopped.')
-                state.replace(destination)
-                wizard.console.say('旧桥接恢复数据已转存: ' + backup.relative_to(wizard.root).as_posix(),
-                                   'Old bridge recovery data archived: ' + backup.relative_to(wizard.root).as_posix())
+        legacy_config = wizard.cache_dir / 'bridge.local.json'
+        legacy_state = legacy_config.with_suffix('.runtime') / 'state.json'
+        if any(path == legacy_state and original is not None for path, original in plan):
+            backup = wizard.cache_dir / ('config.reset-' + uuid.uuid4().hex + '.runtime')
+            # Both absolute file targets are verified inside the repository before
+            # any move. Never recursively move or delete the runtime directory.
+            destination = backup / 'state.json'
+            api.safe_target(destination, wizard.root)
+            saved_config = backup / 'config.local.json'
+            api.safe_target(saved_config, wizard.root)
+            backup.mkdir(parents=True)
+            config_bytes = next((data for path, data in plan if path == legacy_config), None)
+            if config_bytes is not None:
+                descriptor = os.open(str(saved_config), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, 'wb') as stream:
+                    stream.write(config_bytes)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            api.safe_target(legacy_state, wizard.root)
+            api.safe_target(destination, wizard.root)
+            original = next(data for path, data in plan if path == legacy_state)
+            if legacy_state.read_bytes() != original:
+                raise api.SetupError('Cache changed concurrently; cleanup stopped.')
+            legacy_state.replace(destination)
+            wizard.console.say('旧桥接恢复数据已转存: ' + backup.relative_to(wizard.root).as_posix(),
+                               'Legacy bridge recovery data archived: ' + backup.relative_to(wizard.root).as_posix())
         for path, original in plan:
-            if path in states:
+            if path == legacy_state:
                 continue
             api.safe_target(path, wizard.root)
             if (path.read_bytes() if path.exists() else None) != original:
@@ -264,8 +264,6 @@ def fingerprint(wizard, kind, record):
     fields = {'agent': ('instructions', 'runtime_id', 'permission_mode', 'custom_args'),
               'squad': ('instructions', 'leader_id'), 'skill': ('content', 'files')}
     value = {key: record.get(key) for key in fields[kind]}
-    if kind == 'agent' and 'MULTICA_BRIDGE_INTAKE' in (record.get('instructions') or ''):
-        value.update(owner_id=record.get('owner_id'), invocation_targets=record.get('invocation_targets'))
     if kind == 'squad':
         members = helpers().records(wizard.cli.call(record['workspace_id'],
             ['squad', 'member', 'list', record['id']]))
@@ -295,18 +293,26 @@ def live_record(wizard, entry):
     return value
 
 
-def legacy_resources(wizard, workspace, url, receipts, bridge):
+def legacy_resources(wizard, workspace, url, receipts, name_prefix=None):
     """Recover older installs without fabricating historical creation certainty.
 
 Names only narrow the search. Instructions, bindings and member relationships
 must corroborate the candidate; confirmation authorizes these displayed IDs.
+Only unprefixed legacy names or the current user's prefix are considered,
+never another team member's prefixed bots or Squads.
 """
     api = helpers()
+    from starter_names import STARTER_NAMES, STARTER_STEMS, agent_name, squad_name
     config_path = wizard.sync / 'squad-bootstrap.example.json'
     if not config_path.is_file():
         return []
     config = api.read_object(config_path)
-    specs = {x.get('name') or x['stem']: x for x in config['agents']}
+    prefixes = [None] + ([name_prefix] if name_prefix else [])
+    specs = {}
+    for spec in config['agents']:
+        for prefix in prefixes:
+            specs[agent_name(spec, prefix)] = spec
+    intake_names = {agent_name({'stem': 'intake', 'name': 'Intake'}, prefix) for prefix in prefixes}
     known = {(x['kind'], x['id']) for x in receipts}
     found, agents, bindings = [], {}, {}
 
@@ -351,18 +357,17 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
 
     for value in listing('agent'):
         spec = specs.get(value.get('name'))
-        # The bridge marker is an explicit ownership declaration, including older
-        # custom interface names. Other names require the configured role template.
+        is_intake = value.get('name') in intake_names
+        if not spec and not is_intake:
+            continue
         record = details('agent', value)
         if record is None:
             continue
         text = record.get('instructions') or ''
-        if 'MULTICA_PRIVATE_INTAKE' in text:
-            agents[record['id']] = record
-            bindings[record['id']] = api.records(wizard.cli.call(workspace, ['agent', 'skills', 'list', record['id']]))
-            add('agent', record)
-            continue
-        if not spec:
+        if is_intake and not spec:
+            if 'MULTICA_PERSONAL_INTAKE' in text and ('【我是谁】' in text or '【WHO I AM】' in text):
+                agents[record['id']], bindings[record['id']] = record, []
+                add('agent', record)
             continue
         current = [template_body(wizard.root / 'templates' / language / 'agents' / (spec['stem'] + '.md'))
                    for language in ('zh_CN', 'en_US')]
@@ -378,18 +383,15 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
             agents[record['id']], bindings[record['id']] = record, assigned
             add('agent', record)
 
-    from starter_names import STARTER_NAMES, STARTER_STEMS, squad_name
     names = {}
     base = config.get('squad', {}).get('name')
     for starter, default in STARTER_NAMES.items():
-        for name in (squad_name(base, starter), default, default + ' [' + starter + ']',
-                     (base or default) + ' [' + starter + ']'):
-            names.setdefault(name, set()).add(starter)
-    routes = bridge.get('routes', {}) if bridge.get('private_workspace_id') == workspace else {}
-    route_ids = {value['squad_id']: ('bug-fix' if key == 'bug_fix' else 'software-development')
-                 for key, value in routes.items() if isinstance(value, dict) and value.get('squad_id')}
+        for prefix in prefixes:
+            for name in (squad_name(base, starter, prefix=prefix), squad_name(default, starter, prefix=prefix),
+                         default + ' [' + starter + ']', (base or default) + ' [' + starter + ']'):
+                names.setdefault(name, set()).add(starter)
     for value in listing('squad'):
-        starters = {route_ids[value['id']]} if value['id'] in route_ids else names.get(value.get('name'), set())
+        starters = names.get(value.get('name'), set())
         if not starters or ('squad', value['id']) in known:
             continue
         record = details('squad', value)
@@ -397,7 +399,8 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
             continue
         members = api.records(wizard.cli.call(workspace, ['squad', 'member', 'list', record['id']]))
         stems = {stem for starter in starters for stem in STARTER_STEMS[starter]}
-        allowed = {spec.get('name') or spec['stem'] for spec in config['agents'] if spec['stem'] in stems}
+        allowed = {agent_name(spec, prefix) for spec in config['agents']
+                   if spec['stem'] in stems for prefix in prefixes}
         members_match = all(x.get('member_type') in (None, 'agent') and x.get('member_id') in agents
                             and agents[x['member_id']]['name'] in allowed for x in members)
         text = record.get('instructions') or ''
@@ -408,7 +411,7 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
         if members_match and matches:
             add('squad', record)
 
-    wanted = {name for spec in specs.values() for name in spec.get('skills', [])}
+    wanted = {name for spec in config['agents'] for name in spec.get('skills', [])}
     attached = {x.get('name') for values in bindings.values() for x in values}
     headings = {}
     for language in ('zh_CN', 'en_US'):
@@ -420,16 +423,15 @@ must corroborate the candidate; confirmation authorizes these displayed IDs.
                 headings.setdefault(name.group(1), set()).add(heading.group(0).strip())
     for value in listing('skill'):
         name = value.get('name')
-        if (name not in wanted and name != 'multica-create-issue') or ('skill', value['id']) in known:
+        if name not in wanted or ('skill', value['id']) in known:
             continue
         record = details('skill', value)
         content = record.get('content') or ''
         declared = re.search(r'^name:\s*[\'\"]?([a-z0-9-]+)', content, re.MULTILINE)
         heading = re.search(r'^# .+', content, re.MULTILINE)
-        managed = name == 'multica-create-issue' and 'MULTICA_CREATE_ISSUE_MIRROR' in content
         matches = (declared and declared.group(1) == name and heading
                    and (name in attached or heading.group(0).strip() in headings.get(name, set())))
-        if managed or matches:
+        if matches:
             add('skill', record)
     return found
 
@@ -467,18 +469,13 @@ def run(wizard):
     if args.cleanup:
         cached = wizard.cache()
         journal = Journal(wizard.root)
-        bridge = {}
-        bridge_source = local_state.read_path(wizard.bridge_path, wizard.legacy_bridge_path, wizard.root)
-        api.safe_target(bridge_source, wizard.root)
-        if bridge_source.exists():
-            bridge = api.read_object(bridge_source)
         _, token, url = wizard.connection()
         if not token or not url:
             raise api.SetupError('Cleanup requires the configured API URL and Token.')
         wizard.cli = api.CLI(api.native_cli(args.cli_path or cached.get('cli_path')), wizard.env)
         wizard.cli.check_version()
         workspaces = api.records(wizard.cli.call(None, ['workspace', 'list']))
-        selector = args.workspace or cached.get('workspace_id') or bridge.get('private_workspace_id')
+        selector = args.workspace or cached.get('workspace_id')
         if not selector:
             candidates = {x.get('execution_workspace_id', x['workspace_id'])
                           for x in journal.data['resources'] if x['api_url'] == url}
@@ -499,30 +496,7 @@ def run(wizard):
             raise api.SetupError('Cleanup API differs from existing receipts; verify the configured API origin.')
         if any(x['status'] == 'pending' for x in receipts):
             raise api.SetupError('Uncertain creation receipts remain; verify remote outcomes before cleanup.')
-        recovered = legacy_resources(wizard, workspace, url, receipts, bridge)
-        if bridge.get('private_workspace_id') == workspace and bridge.get('intake_agent_id'):
-            intake_workspace = api.uid(bridge.get('team_workspace_id'))
-            api.select(workspaces, intake_workspace, 'Shared intake workspace')
-            if not any(x.get('id') == bridge['intake_agent_id'] for x in receipts):
-                bridge_api = api.load_bridge_module(wizard.root)
-                import intake_agent
-                try:
-                    record = wizard.cli.call(intake_workspace, ['agent', 'get', bridge['intake_agent_id']])
-                except api.ChildError as error:
-                    if error.category == 'not-found':
-                        record = None
-                    else:
-                        raise
-                if record is not None and not (
-                        isinstance(record, dict) and record.get('id') == bridge['intake_agent_id']
-                        and record.get('workspace_id') == intake_workspace and record.get('archived_at')):
-                    intake_agent.validate(record, bridge, bridge_api)
-                    expected = {intake_agent.instructions(lang, bridge, bridge_api) for lang in ('zh_CN', 'en_US')}
-                    if record.get('instructions') not in expected:
-                        raise api.SetupError('Shared intake cleanup binding differs; no resource was archived.')
-                    recovered.append(dict(receipt=str(uuid.uuid4()), api_url=url, workspace_id=intake_workspace,
-                        execution_workspace_id=workspace, kind='agent', id=record['id'], name=record['name'], status='created',
-                        legacy_fingerprint=fingerprint(wizard, 'agent', record)))
+        recovered = legacy_resources(wizard, workspace, url, receipts, name_prefix=cached.get('name_prefix'))
         entries = sorted([x for x in receipts if x['status'] == 'created'] + recovered,
                          key=lambda x: KINDS.index(x['kind']))
         if recovered:
@@ -535,12 +509,10 @@ def run(wizard):
         if not entries:
             ui.say('未发现待清理的创建记录或可核验旧资源。', 'No pending receipts or corroborated legacy resources to clean.')
         if entries:
-            if wizard.bridge_status()['running']:
-                raise api.SetupError('Stop the bridge with --mode stop before resource cleanup.')
             for target in {x['workspace_id'] for x in entries}:
                 check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
-        ui.say('Squad / Agent 使用原生归档；Skill 删除。保留任务、凭据、runtime 和桥接恢复数据。',
-               'Squads/Agents use native archival; Skills are deleted. Keep Issues, credentials, runtimes and bridge recovery data.')
+        ui.say('Squad / Agent 使用原生归档；Skill 删除。保留任务、凭据和 runtime。',
+               'Squads/Agents use native archival; Skills are deleted. Keep Issues, credentials and runtimes.')
     if not confirm(wizard):
         return 0
     if recovered:
@@ -553,8 +525,6 @@ def run(wizard):
     for entry in entries:
         # Persist each success. A timeout/failure retains the receipt for read-back
         # on a later run; never guess whether a remote write succeeded.
-        if wizard.bridge_status()['running']:
-            raise api.SetupError('Stop the bridge with --mode stop before resource cleanup.')
         for target in {x['workspace_id'] for x in entries}:
             check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
         if live_record(wizard, entry) is not None:
@@ -572,6 +542,6 @@ def run(wizard):
     if args.cleancache:
         remove_caches(wizard, plan)
     if args.cleanup:
-        ui.say('资源清理完成；保留创建清单和桥接映射供核查。旧桥接配置需人工核对后再启用。',
-               'Resource cleanup complete; creation receipts and bridge maps retained. Review old bridge configuration before reuse.')
+        ui.say('资源清理完成；保留创建清单供核查。',
+               'Resource cleanup complete; creation receipts retained.')
     return 0

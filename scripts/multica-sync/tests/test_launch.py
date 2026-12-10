@@ -39,7 +39,7 @@ class FakeMultica {
   static Dictionary<string,object> Record(string id, string runtime, object args) {
     return new Dictionary<string,object> { {"id",id}, {"name",id == "a" ? "设计师" : "BackendDev"},
       {"workspace_id","11111111-1111-1111-1111-111111111111"}, {"runtime_id",runtime},
-      {"custom_args",args}, {"instructions", ((string)state["mode"] == "interface" || (string)state["mode"] == "interface_only" || ((string)state["mode"] == "interface_race" && state.ContainsKey("reads_a") && Convert.ToInt32(state["reads_a"]) >= 2)) && id == "a" ? "MULTICA_PRIVATE_INTAKE" : "regular"},
+      {"custom_args",args}, {"instructions", "regular"},
       {"mcp_config",new { token = "DO_NOT_LEAK_RECORD" }} };
   }
   static int Main(string[] argv) {
@@ -66,6 +66,10 @@ class FakeMultica {
     if (argv[0] == "runtime") {
       if (mode == "no_antigravity") Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"} });
       else Print(new object[] { new {id="codex-runtime",name="Local Codex",provider="codex"}, new {id="ag-runtime",name="Local Antigravity",provider="antigravity"}, new {id="other-runtime",name="Other",provider="claude"}, new {id="grok-runtime",name="Local Grok",provider="grok"}, new {id="omp-runtime",name="Local OMP",provider="omp"} });
+      return 0;
+    }
+    if (argv[0] == "user" && argv.Length >= 3 && argv[1] == "profile" && argv[2] == "get") {
+      Print(new { id="u1", username="alice", name="Alice" });
       return 0;
     }
     if (!File.Exists(Path.Combine(folder,"bootstrap.json"))) return 11;
@@ -109,7 +113,7 @@ if args[:1]==['--workspace-id']:
     args=args[2:]
 def output(value): print(json.dumps(value,ensure_ascii=False))
 def record(agent_id):
-    return dict(id=agent_id,name='设计师' if agent_id=='a' else 'BackendDev',workspace_id='11111111-1111-1111-1111-111111111111',runtime_id='other-runtime' if mode=='runtime_changed' and state.get('reads_'+agent_id)==2 else 'codex-runtime',custom_args=state[agent_id],instructions='MULTICA_PRIVATE_INTAKE' if (mode in ('interface','interface_only') or mode=='interface_race' and state.get('reads_a',0)>=2) and agent_id=='a' else 'regular',mcp_config=dict(token='DO_NOT_LEAK_RECORD'))
+    return dict(id=agent_id,name='设计师' if agent_id=='a' else 'BackendDev',workspace_id='11111111-1111-1111-1111-111111111111',runtime_id='other-runtime' if mode=='runtime_changed' and state.get('reads_'+agent_id)==2 else 'codex-runtime',custom_args=state[agent_id],instructions='regular',mcp_config=dict(token='DO_NOT_LEAK_RECORD'))
 if args[0] in ('config','login','auth') or args[:2]==['workspace','switch']:
     stage='switch' if args[0]=='workspace' else args[0]
     sys.exit(7 if mode==stage+'_failed' else 0)
@@ -120,6 +124,8 @@ if args[0]=='runtime':
     values=[dict(id='codex-runtime',name='Local Codex',provider='codex')]
     if mode!='no_antigravity': values+=[dict(id='ag-runtime',name='Local Antigravity',provider='antigravity'),dict(id='other-runtime',name='Other',provider='claude'),dict(id='grok-runtime',name='Local Grok',provider='grok'),dict(id='omp-runtime',name='Local OMP',provider='omp')]
     output(values); sys.exit(0)
+if args[:3]==['user','profile','get']:
+    output(dict(id='u1',username='alice',name='Alice')); sys.exit(0)
 if not (folder/'bootstrap.json').exists(): sys.exit(11)
 if args[1]=='list':
     ids=[] if mode=='empty' else ['a'] if mode in ('single','interface_only') else ['a','b','c']
@@ -154,7 +160,7 @@ class LaunchTests(unittest.TestCase):
         self.state_path = self.folder / "state.json"
         self.sync_dir = self.folder / "repo/scripts/multica-sync"
         self.sync_dir.mkdir(parents=True)
-        for name in ("launch.py", "local_state.py", "agent_args.py", "multica_client.py"):
+        for name in ("launch.py", "local_state.py", "agent_args.py", "multica_client.py", "starter_names.py"):
             shutil.copyfile(ROOT / "scripts/multica-sync" / name, self.sync_dir / name)
         (self.sync_dir / "config.local.json").write_text(json.dumps({
             "base_url": "https://fixture.example.com", "api_token": "FIXTURE_TOKEN"
@@ -185,7 +191,7 @@ finally:
 ''',encoding="utf-8")
 
     def run_launch(self, mode="ok", agent="codex", shell=None, reset=True, launch_mode="run", extra_env=None,
-                   python_path=None, runtime=None):
+                   python_path=None, runtime=None, name_prefix=None):
         if reset:
             (self.folder / "bootstrap.json").unlink(missing_ok=True)
             (self.folder / "restored.txt").unlink(missing_ok=True)
@@ -200,6 +206,8 @@ finally:
             command += ['--python-path', python_path]
         if runtime:
             command += ['--runtime', runtime]
+        if name_prefix:
+            command += ['--name-prefix', name_prefix]
         env = {k: v for k, v in os.environ.items() if k not in {
             "MULTICA_API_TOKEN", "MULTICA_API_URL", "MULTICA_WORKSPACE"
         }}
@@ -224,11 +232,15 @@ finally:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [
             ["workspace", "get", "--output", "json"],
+            ["--workspace-id", WORKSPACE, "user", "profile", "get", "--output", "json"],
             ["--workspace-id", WORKSPACE, "runtime", "list", "--output", "json"],
         ])
         bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
         self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
         self.assertEqual(bootstrap_args[bootstrap_args.index("--runtime") + 1], "codex-runtime")
+        import socket
+        self.assertEqual(bootstrap_args[bootstrap_args.index("--name-prefix") + 1],
+                         f"alice[{socket.gethostname()}]")
         self.assertFalse(self.updates())
         self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
 
@@ -236,11 +248,23 @@ finally:
         (self.folder / "calls.jsonl").unlink(missing_ok=True)
         result = self.run_launch(agent=None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
+        self.assertEqual(self.calls(), [
+            ["workspace", "get", "--output", "json"],
+            ["--workspace-id", WORKSPACE, "user", "profile", "get", "--output", "json"],
+        ])
         bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
         self.assertEqual(bootstrap_args[bootstrap_args.index("--workspace") + 1], WORKSPACE)
         self.assertNotIn("--runtime", bootstrap_args)
+        self.assertIn("--name-prefix", bootstrap_args)
         self.assertFalse(list(self.sync_dir.glob("agent-args-backup-*.json")))
+
+        # Explicit --name-prefix skips user profile lookup and forwards exact prefix.
+        (self.folder / "calls.jsonl").unlink(missing_ok=True)
+        result = self.run_launch(agent=None, name_prefix="custom[box]")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [["workspace", "get", "--output", "json"]])
+        bootstrap_args = json.loads((self.folder / "bootstrap.json").read_text())["argv"]
+        self.assertEqual(bootstrap_args[bootstrap_args.index("--name-prefix") + 1], "custom[box]")
 
         (self.folder / "calls.jsonl").unlink(missing_ok=True)
         result = self.run_launch(agent="antigravity")

@@ -10,17 +10,16 @@
 
 **默认短流程**：开发队与修复队均为 G0（客观确认默认放行；真实高风险 / 范围冲突 / 缺关键输入时由人类确认）→ 必要实现者一次完成方案 / 实现 / 自测 → Leader 独立验证 → G4（独立验证 PASS 且全部 AC 客观达标、无真实高风险时自动放行；高风险或无法确定验收时由人类确认）。设计、API 契约、Tester 与 Reviewer 按实际依赖和风险启用；高风险先升级人类，再加必要环节。已有可信同版本独立证据可复用，缺口独立复跑；完整日志只传引用。9 人 / 5 人是能力池，不代表每单全员执行；reviewed 的两层门禁仍为显式可选。
 
-外部处理的任务留在共享团队工作区：手工复制 Issue 到外部 coding agent，完成后在共享区手工更新状态并关闭；不指派接单 Agent，也不通过成员 + `hand-off` 接入。已进入个人区的任务转外部前，须先停止并记录已有内部执行；保留镜像和历史记录。
+**统一单工作区与用户前缀**：不再区分共享团队工作区和个人独立工作区，直接把小队、Bots、Skills 和 Project 创建在指定工作区内，无需跨工作区桥接。自动建队时为每个 Bot 和小队统一加上 `<登录用户>[<机器名>]-` 前缀（如 `alice[pc-work]-Leader`、`alice[pc-work]-DevSquad`），多人与多机可在同一工作区零冲突共存，详见[命名规范](docs/zh_CN/naming-conventions.md)。
 
 **宿主预检与必需技能**：初始化自动做只读宿主预检，核对角色必需的 `multica-*` 技能绑定并保留日常配置与所有已启用技能，不限制任务使用其他技能；缺少必需 `multica-*` 技能时保持 BLOCKED，不把清单或 online 当成实际执行验证通过。详见[宿主预检与必需技能](docs/zh_CN/role-skills-architecture.md#宿主预检与必需技能)。
 
 > **背景**：很多团队在 Multica 上反复重造「需求 → 设计 → 实现 → 测试 → 部署」的轮子，还把 Confluence / Jira / Jenkins / Figma 等平台地址与凭据写死在 Prompt 里——换一家公司或平台就得重写。
-> 桥接 Issue 正文只展示需求与源快照；内部协议和预检保存在同工作区内部文档，由 metadata 引用并校验，详见[单任务桥接](docs/zh_CN/single-task-bridge.md)。
 > 本仓库的核心解法：**平台只出现在 `multica-platform-*` 占位壳，角色提示词只说「用哪个 skill」**；Skill 按名字挂载，团队填壳即复用。已验证模板持续公开为「Copy. Paste. Run.」。
 
 ![Multica Best Practices 介绍](./display.png)
 
-**Project 与仓库关联**：setup 创建或复用产品 Project，同时关联仓库 URL 与本地目录（`--repo-url` / `--repo`），单任务桥接的个人区镜像归入该 Project（不创建父子任务）。已有手工项目可用 `--project` 精确选择；详见[快速上手](./QUICK-START.md#产品-project-与仓库关联)。
+**Project 与仓库关联**：setup 在目标工作区创建或复用产品 Project，同时关联仓库 URL 与本地目录（`--repo-url` / `--repo`）。已有手工项目可用 `--project` 精确选择；详见[快速上手](./QUICK-START.md#产品-project-与仓库关联)。
 
 ## 这是什么
 
@@ -62,13 +61,13 @@ Issue → G0（默认放行 / 高风险人类确认）→ 方案 / 实现 / 自�
 ```text
 AGENTS.md     ⭐ Agent 入口：项目约定与改动规范
 GET-STARTED.md / GET-STARTED.en.md  使用宿主 skills 完成设置与需求建单的中文 / 英文指南
-QUICK-START.md / QUICK-START.en.md  脚本分步配置：登录、建队、可选跨区桥接
-multica-setup.py  统一初始化 / 缓存选择 / 桥接启停 / 任务接入
-.cache/  本地配置、缓存、创建记录与桥接 / 建单恢复数据（Git 忽略）
+QUICK-START.md / QUICK-START.en.md  脚本分步配置：登录、直接建队与日常使用
+multica-setup.py  统一初始化 / 缓存选择 / 清理与 daemon 启动
+.cache/  本地配置、缓存、创建记录与建单恢复数据（Git 忽略）
 .agents/skills/  宿主设置与需求建单（实验性；不属于小队共享技能）
 templates/  ⭐ 从这里开始：可直接复制的全部配置
 ├── zh_CN/              中文模板（默认；复制整个子目录即用）
-│   ├── agents/           共享 Agent Instructions（15 个小队角色 + 可选 bridge-private-intake / bridge-intake 入口角色）
+│   ├── agents/           共享 Agent Instructions（15 个小队角色）
 │   ├── skills/           共享 Skill（29 个，按角色分组：architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester；四层模型详见 skills/README.md）
 │   └── squad/            小队 Starter
 │       ├── software-development/ 默认且推荐：常规开发（squad / issue / README 含工作流）
@@ -81,7 +80,6 @@ docs/          ⭐ 先读这一页：指令放哪 / 门禁证据 / 常见错误 
 scripts/       ⚙️ 可选自动化：一键把模板推送到 Multica（建小队 / 建智能体 / 导入并绑定 skills）
 ├── multica-login.py   独立 CLI 登录辅助
 ├── multica-sync/       Python 建队 / 项目初始化辅助；详见 scripts/multica-sync/README.md
-├── multica-bridge/     Python 单任务桥接、个人区镜像接入与公开回传
 └── tests/              原生 CLI / 真实终端的隔离首次配置与重复运行验收
 ```
 
@@ -109,15 +107,15 @@ flowchart TD
 
 ## 5 分钟快速开始
 
-希望尽量少手动配置？按[脚本快速上手](./QUICK-START.md)逐步完成环境检查、登录、一次性 API 配置、自动建队与可选后台桥接；包含可复制命令、成功检查和常见卡点。
+希望尽量少手动配置？按[脚本快速上手](./QUICK-START.md)逐步完成环境检查、登录、一次性 API 配置与自动建队；包含可复制命令、成功检查和常见卡点。
 
 也可在本模板库调用实验性 `multica-setup` skill，提供产品仓库，让 Agent 代读配置、补齐有依据的上下文并执行统一入口；只询问必需决策。见 [GET-STARTED](./GET-STARTED.md) 的使用方法与可复制提示词。
 
 skill 引导时仅在终端用 `--mode auth` 隐藏输入 API Token；工作区、runtime 等选择在 Agent 对话中完成，由 Agent 查询候选并以 `--non-interactive` 执行配置。
 
-设置后按[日常使用说明](./QUICK-START.md#设置完成后日常怎么用)操作：独立模式通常无需终端命令；关联模式按需启动桥接、逐条接入任务，不用每天重新初始化。
+设置后按[日常使用说明](./QUICK-START.md#设置完成后日常怎么用)操作：日常通常无需终端命令，直接在目标工作区创建 Issue 并分配本人带前缀的小队即可，不用每天重新初始化。
 
-按需用 `multica-setup cleanup` 清理本入口创建的工作区资源（支持无创建记录的旧版本，自动核对并展示候选），或用 `multica-setup cleancache` 重置本地连接凭据、缓存和桥接配置，供下次从头设置；范围、预览和确认命令见[清理说明](./QUICK-START.md#清理设置资源与缓存)。
+按需用 `multica-setup cleanup` 清理本入口创建的工作区资源（支持无创建记录的旧版本，自动核对并展示候选，且仅限本人前缀或旧未加前缀资源），或用 `multica-setup cleancache` 重置本地连接凭据与缓存，供下次从头设置；范围、预览和确认命令见[清理说明](./QUICK-START.md#清理设置资源与缓存)。
 
 ### 前置条件
 
@@ -137,25 +135,19 @@ Step 4–6（建 Issue → 分配 → 运行）两种模式**共用**。
 
 ### 方式 A — 自动（脚本，推荐）
 
-首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择工作区与产品路径，默认安装 DevSquad 和 BugfixSquad 并初始化项目；加 `--bridge` 配置共享工作区同步接口。安装完成后直接提示桥接配置、服务启动与指定任务接入的后续命令。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。日常用统一 `--mode status|start|stop|flush`，或 `--mode opt-in --issue '<TEAM-ISSUE-ID>'` 接入本人任务；运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./QUICK-START.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
+首次推荐运行 `python multica-setup.py --mode run`：自动发现工具、一次输入 Token、选择目标工作区与产品路径，直接在该工作区安装带 `<用户>[<机器名>]-` 前缀的 DevSquad 和 BugfixSquad（以及全部 bots）并初始化项目上下文，不再区分共享区与个人区，也无需桥接。重复运行复用已确认的选择，无需手工编辑 JSON 或查 UUID。默认不带 `--mode run` 只读预览，缺前置条件时退出 2。运行环境、模型授权与验收仍须核验。详见[统一入口使用说明](./QUICK-START.md#推荐统一入口)。以下保留各脚本的可选独立操作；环境变量示例采用 PowerShell，macOS / Linux 可用 `export NAME=VALUE`。
 
-根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`；旧桥接协议不自动导入；历史任务与证据保留，新流程配置。 终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
+根目录只保留 `multica-setup.py`；统一入口与辅助调用链使用 Python，适用于 Windows、macOS 和 Linux，无需 PowerShell。若本机命令名为 `python3`，将示例中的 `python` 替换为 `python3`。独立辅助脚本位于 `scripts/`。终端默认中文，用 `--output-lang en` 显示英文；`--language` 只控制模板内容。
 
 统一入口默认按项目标识与配置发现根目录和子项目，自动补齐可靠事实，只对仍无法确定的必需项提问；已有有效字段与说明保留，完整上下文重跑零提问，无需额外补齐参数。宿主只读预检与初始化集成，保留所有已启用宿主技能和日常配置（支持 `codex` / `antigravity` / `claude` / `grok` / `omp`），分别报告可验证项与证据缺口；初始化不代签 G0/G4，运行时按规则客观达标自动放行、高风险或不确定时升级人类确认。独立[项目初始化辅助](./scripts/multica-sync/project_setup.py)仍只读探测和默认仅创建缺失文件。详见[统一入口](./QUICK-START.md#推荐统一入口)。
 
-接单优化：机器消息使用静默评论 API（正文不含 `/note`），一次幂等回执、自动只读预检，个人区只保留一张执行任务；需要人类确认时，G0/G4 可在共享源或该个人任务确认，后台校验实际人类来源及先后关系。`--mode bridge-config` 仅预览/刷新既有桥接配置，不重复产品初始化、不迁移旧协议。见[单任务说明](./docs/zh_CN/single-task-bridge.md)。
-
-可选 Agent 接单：初始化时加 `--bridge`，新桥接默认开启接单；已有缓存或旧桥接保留原选择，可用 `--agent-intake` 显式切换；共享区创建/复用“用户名[机器名]接单”（如 `alice[pc-work]接单`），直接指派活动 Issue 即接入，不再要求 `hand-off`。外部任务留共享区人工流转，不指派接单 Agent。重复设置复用受管身份；`--no-agent-intake` 显式恢复成员 + 标签入口，切换须先停桥接且无未完成映射。见[快速上手](./QUICK-START.md#可选共享区-agent-接单默认开启)。
-
-可选跨工作区流转使用单任务桥接：每个共享 Issue 只创建一张标题带 `[共享源编号]` 的个人区镜像任务，先交 `PrivateIntake` 原位按模板整理，再将同一张任务派发给固定小队。后台维护映射、预检、回复与幂等回传，不创建父镜像或执行子任务，也不用接口 Agent 转述。保留独立核验、G0/G4（客观达标自动放行；高风险或不确定时人类确认）、固定路由与恢复校验；不提供旧协议兼容迁移。见[单任务指南与流程图](./docs/zh_CN/single-task-bridge.md)。
-
-在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步。指令和成员一起切换，小队名不再自动追加 Starter 后缀；详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
+在仓库根目录也可使用 [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py)：默认并推荐普通开发（`software-development`，9 人）预览；`--starter software-development-reviewed` 选择专职评审开发（15 人），`--starter bug-fix` 选择修复小队（5 人），加 `--mode run` 执行同步，自动为小队与 bots 附加 `<用户>[<机器名>]-` 前缀（可用 `--name-prefix` 覆盖）。详见[启动参数](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap)。
 
 建队的 `--provider` 支持 `codex`、`antigravity`、`claude`、`grok` 和 `omp`。统一入口按角色配置默认模型和推理强度，并回读核对。详见[各角色的模型与推理强度](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort)。
 
 启动脚本自动复用 `scripts/multica-login.py` 选定的 CLI 工作区，统一传给建队与 Agent 参数设置；无需在 `config.local.json` 中重复填写 workspace。
 
-三个 Starter 的默认小队名分别为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`。建队仅按当前名称创建或复用；显式清理支持核验旧名称后缀的资源。
+三个 Starter 的基础小队名分别为 `DevSquad`、`DevReviewSquad`、`BugfixSquad`，自动建队统一加上 `<用户>[<机器名>]-` 前缀（如 `alice[pc-work]-DevSquad`）。建队仅按当前完整名称创建或复用；显式清理支持核验旧名称后缀的资源。
 
 [`scripts/multica-sync`](./scripts/multica-sync) 把本仓库模板一次性推到你的 workspace：
 **导入 skills → 创建/更新 agents → 创建小队 → 加成员 → 绑定 skills**。
@@ -247,8 +239,6 @@ python bootstrap_squad.py --workspace <workspace-slug> --config ../../.cache/squ
 
 创建 Squad，把 `templates/zh_CN/squad/software-development/squad.md` 复制到 Squad Instructions（可选专职评审版使用 `software-development-reviewed/squad.md`）。
 
-单任务桥接中的个人区接入 Agent 处理镜像任务时，会调用 `multica-create-issue` 的镜像接入分支（`MULTICA_CREATE_ISSUE_MIRROR`）原位整理模板并派发固定小队（不创建子任务）。普通宿主建单和镜像接入的权限、启动语义分别处理，见 [QUICK-START](./QUICK-START.md#关联工作区从首次设置到日常使用)。
-
 ### Step 4 — 创建 Issue
 
 把 `templates/zh_CN/squad/software-development/issue.md` 复制到新 Issue：若需求已在 Jira/Tapd，选「外部系统链接」只填链接 + 涉及端即可；否则选「全量自包含」完整填写。
@@ -332,9 +322,7 @@ CI / PR = 什么必须真的通过？
 | [multi-repo-and-issue-links](docs/zh_CN/multi-repo-and-issue-links.md) | 多仓矩阵路由与关联 Issue 上游必读 |
 | [common-mistakes](docs/zh_CN/common-mistakes.md) | Bad → Good 错误示范 |
 | [adapt-and-scale](docs/zh_CN/adapt-and-scale.md) | 裁剪、扩展、试点推广 |
-| [naming-conventions](docs/zh_CN/naming-conventions.md) | Agent 命名规范（角色+项目+成员标识） |
-| [single-task-bridge](docs/zh_CN/single-task-bridge.md) | 单任务桥接协议、唯一镜像流转、`PrivateIntake` 与公开回传门禁 |
-| [workspace-bridge](docs/zh_CN/workspace-bridge.md) | 跨工作区桥接总览、安全边界与内部文档预检约定 |
+| [naming-conventions](docs/zh_CN/naming-conventions.md) | 命名规范（`<用户>[<机器名>]-<角色/小队>`） |
 | [onboarding-validation](docs/zh_CN/onboarding-validation.md) | 原生 CLI 隔离终端回放验收阶段与脱敏证据说明 |
 
 ## 与相关项目的关系

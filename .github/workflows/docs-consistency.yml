@@ -11,7 +11,6 @@ on:
       - 'templates/**'
       - 'scripts/multica-sync/*.py'
       - 'scripts/multica-sync/*.example.json'
-      - 'scripts/multica-bridge/*.py'
       - '.github/workflows/docs-consistency.yml'
   push:
     paths:
@@ -23,7 +22,6 @@ on:
       - 'templates/**'
       - 'scripts/multica-sync/*.py'
       - 'scripts/multica-sync/*.example.json'
-      - 'scripts/multica-bridge/*.py'
       - '.github/workflows/docs-consistency.yml'
   workflow_dispatch:
 

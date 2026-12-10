@@ -87,7 +87,7 @@ def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, 
     return result
 
 
-def roles(client, workspace, runtime, rosters, specs, interface_id=None):
+def roles(client, workspace, runtime, rosters, specs):
     result = dict(status='UNOBSERVED', squad_count=0, role_count=0, missing_roles=0,
                   missing_skills=0, wrong_leaders=0, identity_mismatches=0, details=[])
     try:
@@ -134,24 +134,19 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
                     selected_agents.add(agent_id)
                     roster_ids.add(agent_id)
             squad_rosters.append((squad['id'], leader, roster_ids, expected_stems))
-        if interface_id:
-            selected_agents.add(interface_id)
         for agent_id in sorted(selected_agents):
             agent = client.get_agent(workspace, agent_id)
             if (not isinstance(agent, dict) or agent.get('id') != agent_id or agent.get('workspace_id') != workspace
                     or agent.get('runtime_id') != runtime):
                 result['identity_mismatches'] += 1
                 continue
-            if agent_id == interface_id and 'MULTICA_PRIVATE_INTAKE' not in (agent.get('instructions') or ''):
-                result['identity_mismatches'] += 1
-                continue
             result['role_count'] += 1
             observed_agents[agent_id] = agent
             observed_names.add(agent.get('name'))
             spec = agent_specs.get(agent.get('name'))
-            stem = spec.get('stem') if spec else 'private-intake' if agent_id == interface_id else 'unknown-selected-role'
+            stem = spec.get('stem') if spec else 'unknown-selected-role'
             stem = stem if isinstance(stem, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', stem) else 'selected-role'
-            if spec is None and agent_id != interface_id:
+            if spec is None:
                 result['missing_skills'] += 1  # Unknown selected role cannot claim required bindings.
                 continue
             bindings = client.list_agent_skills(workspace, agent_id)
@@ -160,7 +155,7 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
             if any(item.get('workspace_id', workspace) != workspace for item in bindings):
                 result['identity_mismatches'] += 1
             available = {item.get('name') for item in bindings if item.get('enabled') is not False}
-            required = spec.get('skills', []) if spec else ['multica-create-issue'] if agent_id == interface_id else []
+            required = spec.get('skills', [])
             missing = set(required) - available
             result['missing_skills'] += len(missing)
             if missing:
@@ -196,7 +191,7 @@ def roles(client, workspace, runtime, rosters, specs, interface_id=None):
 
 
 def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_url,
-            preview=False, interface_id=None):
+            preview=False):
     """Collect selected identities and controlled counts, never raw host data."""
     report = dict(version=1, workspace=fingerprint(workspace), runtime=fingerprint(runtime_id),
                   runtime_status='UNOBSERVED', local_ownership='UNOBSERVED', daemon_status='UNOBSERVED',
@@ -239,5 +234,5 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
                                    getattr(error, 'category', None) == 'timeout' else 'UNAVAILABLE')
     report['inventory'] = (inventory(client, workspace, runtime_id, preview=preview) if online or preview
                            else dict(status='NOT_REQUESTED_RUNTIME_UNOBSERVED', actual_task='UNOBSERVED'))
-    report['roles'] = roles(client, workspace, runtime_id, squad_names, specs, interface_id)
+    report['roles'] = roles(client, workspace, runtime_id, squad_names, specs)
     return report

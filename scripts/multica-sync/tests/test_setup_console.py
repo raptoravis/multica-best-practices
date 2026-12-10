@@ -21,11 +21,11 @@ SECRET = 'OPAQUE_FAKE_TEST_CREDENTIAL'
 class ConsoleTests(unittest.TestCase):
     def test_recovery_command_preserves_setup_intent_and_has_no_optional_markup(self):
         for language in ('chs', 'en'):
-            for flags in ([], ['--bridge'], ['--no-bridge']):
+            for flags in ([], ['--name-prefix', 'alice[pc-work]']):
                 with self.subTest(language=language, flags=flags):
                     args = wizard.parser(output_lang=language).parse_args(
                         ['--repo', '../product space', '--api-url', 'https://self.example.invalid',
-                         '--workspace', 'private', '--starter', 'software-development-reviewed'] + flags)
+                         '--workspace', 'team-ws', '--starter', 'software-development-reviewed'] + flags)
                     obj = wizard.Wizard(args)
                     obj.console = Console(language, width=24)
                     output = io.StringIO()
@@ -37,40 +37,27 @@ class ConsoleTests(unittest.TestCase):
                     restored = wizard.parser(output_lang=language).parse_args(shlex.split(lines[0])[2:])
                     wizard.validate_args(restored)
                     self.assertEqual(restored.mode, 'run')
-                    for key in ('repo', 'api_url', 'workspace', 'starter', 'bridge', 'output_lang'):
+                    for key in ('repo', 'api_url', 'workspace', 'starter', 'name_prefix', 'output_lang'):
                         self.assertEqual(getattr(restored, key), getattr(args, key))
 
-    def test_next_steps_follow_bridge_and_service_choices_in_both_languages(self):
+    def test_next_steps_follow_service_choices_in_both_languages(self):
         for language in ('chs', 'en'):
-            for bridge, retained, services in ((False, False, []), (False, True, []),
-                                              (True, False, []), (True, False, ['--start-daemon']),
-                                              (True, False, ['--start-bridge']),
-                                              (True, False, ['--start-daemon', '--start-bridge'])):
-                with self.subTest(language=language, bridge=bridge, services=services):
+            for services in ([], ['--start-daemon']):
+                with self.subTest(language=language, services=services):
                     args = wizard.parser(output_lang=language).parse_args(['--mode', 'run'] + services)
                     obj = wizard.Wizard(args)
                     obj.console = Console(language, width=48)
                     output = io.StringIO()
-                    with patch.object(obj, 'bridge_path') as path, contextlib.redirect_stdout(output):
-                        path.exists.return_value = retained
-                        obj.next_steps({'dev': 'DevSquad', 'fix': 'BugfixSquad'}, bridge)
+                    with contextlib.redirect_stdout(output):
+                        obj.next_steps({'dev': 'alice[pc]-DevSquad', 'fix': 'alice[pc]-BugfixSquad'}, 'alice[pc]')
                     lines = output.getvalue().splitlines()
                     commands = [line for line in lines if line.startswith('python multica-setup.py ')]
-                    self.assertEqual(any('--mode run --bridge' in line for line in commands), not bridge)
                     starts = [line for line in commands if '--mode start ' in line]
-                    self.assertEqual(len(starts), 2 if bridge else 1)
-                    self.assertEqual(any('--mode opt-in --issue APP-123' in line for line in commands), bridge)
-                    self.assertEqual(any('--mode status' in line for line in commands), bridge or retained)
+                    self.assertEqual(len(starts), 1)
+                    self.assertIn('--start-daemon', starts[0])
                     self.assertTrue(any('--mode dry-run' in line for line in commands))
-                    if bridge:
-                        self.assertIn('--start-bridge', starts[0])
-                        self.assertNotIn('--start-daemon', starts[0])
-                        self.assertIn('--start-daemon --start-bridge', starts[1])
-                        if '--start-bridge' in services:
-                            self.assertIn('explicitly started' if language == 'en' else '本次已显式启动', output.getvalue())
-                    else:
-                        self.assertIn('--start-daemon', starts[0])
-                        self.assertNotIn('--start-bridge', starts[0])
+                    if '--start-daemon' in services:
+                        self.assertIn('explicitly started' if language == 'en' else '本次已显式启动', output.getvalue())
                     for command in commands:
                         parsed = wizard.parser(output_lang=language).parse_args(command.split()[2:])
                         wizard.validate_args(parsed)
@@ -80,36 +67,32 @@ class ConsoleTests(unittest.TestCase):
                     else:
                         self.assertIn('安装完成', output.getvalue())
 
-    def test_independent_daily_handoff_uses_actual_squads_without_service_actions(self):
+    def test_daily_handoff_uses_actual_squads_without_service_actions(self):
         args = wizard.parser(output_lang='en').parse_args(['--mode', 'run'])
         obj = wizard.Wizard(args)
         output = io.StringIO()
-        with patch.object(obj, 'bridge_path') as path, patch.object(obj, 'services') as services, \
+        with patch.object(obj, 'services') as services, \
                 patch.object(wizard, 'run_child') as child, contextlib.redirect_stdout(output):
-            path.exists.return_value = False
-            obj.next_steps({'software-development-reviewed':'CustomReview', 'bug-fix':'CustomFix'}, False)
+            obj.next_steps({'software-development-reviewed': 'alice[pc]-DevReviewSquad',
+                            'bug-fix': 'alice[pc]-BugfixSquad'}, 'alice[pc]')
         text = output.getvalue()
-        self.assertIn('CustomReview', text)
-        self.assertIn('CustomFix', text)
-        self.assertIn('independent workspace', text)
+        self.assertIn('alice[pc]-DevReviewSquad', text)
+        self.assertIn('alice[pc]-BugfixSquad', text)
         self.assertIn('does not require --mode run', text)
-        self.assertNotIn(' --start-bridge', text)
         self.assertIn('native CLI daemon (optional)', text)
-        self.assertNotIn(' --mode opt-in ', text)
         services.assert_not_called()
         child.assert_not_called()
 
     def test_optional_login_uses_discovered_cli_and_safe_api_origin_without_token(self):
-        obj = wizard.Wizard(wizard.parser(output_lang='en').parse_args(['--mode','run']))
+        obj = wizard.Wizard(wizard.parser(output_lang='en').parse_args(['--mode', 'run']))
         obj.cli = type('CLI', (), {'path': '/fixture/native tools/multica'})()
         obj.used_tokens = [SECRET]
-        obj.env = {'MULTICA_API_URL':'https://api.example.invalid', 'MULTICA_API_TOKEN':SECRET}
+        obj.env = {'MULTICA_API_URL': 'https://api.example.invalid', 'MULTICA_API_TOKEN': SECRET}
         for url in ('https://api.example.invalid', 'https://api.example.invalid?token=' + SECRET):
             obj.env['MULTICA_API_URL'] = url
             output = io.StringIO()
-            with patch.object(obj, 'bridge_path') as path, contextlib.redirect_stdout(output):
-                path.exists.return_value = False
-                obj.next_steps({'software-development':'DevSquad','bug-fix':'BugfixSquad'}, False)
+            with contextlib.redirect_stdout(output):
+                obj.next_steps({'software-development': 'alice[pc]-DevSquad', 'bug-fix': 'alice[pc]-BugfixSquad'}, 'alice[pc]')
             lines = [line for line in output.getvalue().splitlines()
                      if '/fixture/native tools/multica' in line and '--token' in line]
             self.assertEqual(len(lines), 1)
@@ -169,7 +152,7 @@ class ConsoleTests(unittest.TestCase):
             child.assert_not_called()
             self.assertNotIn(SECRET, output.getvalue())
         for language in ('chs', 'en'):
-            args = wizard.parser(output_lang=language).parse_args(['--mode', 'status', '--output-lang', language])
+            args = wizard.parser(output_lang=language).parse_args(['--mode', 'dry-run', '--output-lang', language])
             wizard.validate_args(args)
             self.assertEqual(args.output_lang, language)
             self.assertIsNone(args.language)
@@ -306,7 +289,7 @@ class DiagnosticTests(unittest.TestCase):
         import setup_console
         sync_dir = ROOT / 'scripts/multica-sync'
         files = ('setup_wizard.py', 'setup_cleanup.py', 'project_binding.py',
-                 'single_configure.py', 'project_setup.py', 'local_state.py')
+                 'intake_setup.py', 'project_setup.py', 'local_state.py')
         missing_errors, missing_ops, missing_stages = [], [], []
         for filename in files:
             tree = ast.parse((sync_dir / filename).read_text(encoding='utf-8'))
@@ -330,9 +313,7 @@ class DiagnosticTests(unittest.TestCase):
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                         if arg.value not in wizard.STAGES:
                             missing_stages.append(f'{filename}:{node.lineno}: {arg.value}')
-        for dynamic_op in ('bridge service stop', 'bridge service flush',
-                           'single-task bridge preview', 'single-task bridge configuration',
-                           'Starter preview', 'Starter bootstrap'):
+        for dynamic_op in ('Starter preview', 'Starter bootstrap'):
             if dynamic_op not in wizard.OPERATION_NAMES:
                 missing_ops.append(dynamic_op)
         self.assertEqual(missing_errors, [])

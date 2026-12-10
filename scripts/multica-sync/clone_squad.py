@@ -238,7 +238,8 @@ def ensure_target_agents(
             "instructions": agent.instructions,
             "conversation_starters": agent.conversation_starters,
             "runtime_id": runtime_id,
-            "visibility": "workspace",
+            "visibility": "private",
+            "permission_mode": "private",
             "skill_ids": desired_skill_ids,
         }
         if dry_run:
@@ -265,6 +266,11 @@ def ensure_target_agents(
             if not agent_id:
                 raise MulticaError('Agent creation returned no id; rediscover before retrying.')
             snapshot = read_agent(client, workspace, agent_id, agent.name, runtime_id)
+            returned_mode = snapshot.get('permission_mode')
+            returned_vis = snapshot.get('visibility')
+            if (returned_mode is not None and returned_mode != 'private') or (
+                    returned_mode is None and returned_vis is not None and returned_vis != 'private'):
+                raise MulticaError('Created Agent private permission_mode read-back verification failed.')
             if (arguments(snapshot['custom_args']) not in ([], desired_args)
                     or model_settings(snapshot) != settings):
                 raise MulticaError('Created Agent custom_args or model read-back verification failed.')

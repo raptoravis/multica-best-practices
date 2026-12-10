@@ -11,15 +11,13 @@ It extends the three artifact-landing layers in [artifact-conventions](./artifac
 
 Squad / Agent Instructions in this repository control stages, role assignments, task states and gates, and **do not restrict or forbid non-`multica-*` skills**. Tasks may freely use repository/host skills, CLI, MCP, compilers and test tools alongside repository safety constraints, coding conventions and verification commands.
 
-**Missing required `multica-*` skills still mean BLOCKED.** Every shared role (including dedicated Reviewers and the optional private mirror-intake Agent) declares inside its copyable block: when a required `multica-*` skill is unavailable, report BLOCKED with the missing skill without installing skills or bypassing gates on its own.
+**Missing required `multica-*` skills still mean BLOCKED.** Every shared role (including dedicated Reviewers) declares inside its copyable block: when a required `multica-*` skill is unavailable, report BLOCKED with the missing skill without installing skills or bypassing gates on its own.
 
 Host preflight in unified setup is read-only: preserve daily Codex / Antigravity configuration, Agent arguments, skill switches and daemon state, keeping all host skills intact.
 
-The optional private mirror-intake Agent (`PrivateIntake`) must also bind and invoke the mirror-intake branch of `multica-create-issue` (`MULTICA_CREATE_ISSUE_MIRROR`). Explicit bridge setup installs that package/templates; read-only host preflight checks its binding without installing or proving real invocation. It stays outside default development/fix Squads and the 29 shared skills below.
-
 Check scope and evidence:
 
-1. Check identities and required `multica-*` bindings for selected Squads, Leaders, members and the owned private-intake Agent. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
+1. Check identities and required `multica-*` bindings for selected Squads, Leaders and members. Additive sync is not proof of an exact binding set; preflight never modifies unrelated Agents.
 2. Match workspace, runtime and daemon identities exactly, never by name or hostname. A stopped local daemon, profile mismatch or remote runtime has explicit evidence gaps; do not start or switch environments automatically.
 3. Read the runtime skill inventory and distinguish completed, empty, unsupported and timed-out responses. Its user-level coverage is not a complete inventory of repository, plugin, bundled or actual task evidence. See the [official Codex skill rules](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills); initialization does not change them.
 4. Report checked bindings and actual task evidence separately. Producer claims, templates and online status do not replace evidence. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or uncertainty; initialization signs neither gate.

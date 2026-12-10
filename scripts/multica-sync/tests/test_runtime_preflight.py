@@ -141,21 +141,15 @@ class InventoryTests(unittest.TestCase):
 
 
 class SelectedHostTests(unittest.TestCase):
-    def test_interface_requires_create_issue_binding_without_changing_other_roles(self):
+    def test_prefixed_squad_and_agent_names_validate_required_skills(self):
         fixture = HostFixture()
-        interface = dict(fixture.agent, id=OTHER, name='PrivateIntake',
-                         instructions=BOUNDARY + '\nMULTICA_PRIVATE_INTAKE')
-        fixture.client.get_agent.side_effect = lambda workspace, ident: copy.deepcopy(
-            interface if ident == OTHER else fixture.agent)
-        for enabled in (False, True):
-            fixture.client.list_agent_skills.side_effect = lambda workspace, ident: (
-                [dict(name='multica-create-issue', enabled=enabled, workspace_id=WORKSPACE)]
-                if ident == OTHER else [dict(name='multica-verification', workspace_id=WORKSPACE)])
-            result = fixture.collect(interface_id=OTHER)
-            self.assertEqual(result['roles']['status'], 'DECLARED' if enabled else 'BLOCKED')
-            self.assertEqual(result['roles']['missing_skills'], 0 if enabled else 1)
-            if not enabled:
-                self.assertEqual(result['roles']['details'], [dict(role='private-intake', missing_skills=['multica-create-issue'])])
+        fixture.squad['name'] = 'alice[pc-work]-DevSquad'
+        fixture.agent['name'] = 'alice[pc-work]-Leader'
+        specs = [dict(name='alice[pc-work]-Leader', stem='leader', skills=['multica-verification'])]
+        result = host.collect(fixture.client, fixture.native, WORKSPACE, RUNTIME,
+                              {'alice[pc-work]-DevSquad': ('leader',)}, specs, 'https://api.example.invalid')
+        self.assertEqual(result['roles']['status'], 'DECLARED')
+        self.assertEqual(result['roles']['missing_skills'], 0)
 
     def test_exact_identity_and_enabled_external_skills_preserve_args_and_never_prove_execution_ready(self):
         fixture = HostFixture()

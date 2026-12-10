@@ -3,7 +3,6 @@
 [中文](./README.md) | English
 
 > A highly reusable super-individual orchestration flow — from PRD to CICD.
-> Bridged Issue descriptions show requirements and source snapshots; internal protocols and preflight live in same-workspace documents referenced and verified through metadata. See [single-task bridging](docs/en_US/single-task-bridge.md).
 > Practical Agent · Squad · Skill · Issue templates for [Multica](https://github.com/multica-ai/multica).
 > **Copy. Paste. Run.** — copy and it works; or build the whole squad with one command.
 
@@ -11,7 +10,7 @@ This repo turns everything a requirement needs to travel from Issue to productio
 
 **Short flow by default**: both development and fix Squads use G0 (auto-pass when objectively confirmed; human confirmation on real high risk / scope conflict / missing essential input) → necessary implementers completing plan / implementation / self-test in one assignment → Leader independent verification → G4 (auto-pass after independent verification PASS when all ACs are objectively met with no real high risk; human confirmation on real high risk or acceptance uncertainty). Add design, API contracts, Tester and Reviewer for actual dependencies and risk; escalate high risk to humans before adding necessary steps. Reuse trustworthy same-revision independent evidence and rerun gaps; reference full logs. Nine / five roles are capability pools, not mandatory per-task participants; reviewed retains its explicitly optional two-layer gates.
 
-Keep externally handled tasks in the shared team workspace: manually copy the Issue to an external coding agent, then update and close the shared Issue manually after completion. Do not assign the intake Agent or enroll with member + `hand-off`. Before moving already-dispatched work outside, stop and record existing internal execution; retain the mirror and history.
+**Single-workspace setup with user prefix**: no shared-vs-private workspace split or bridging is needed. Squads, Bots, Skills and the product Project are created directly in the target workspace. Automatic setup prefixes every Bot and Squad with `<user>[<host>]-` (e.g. `alice[pc-work]-Leader`, `alice[pc-work]-DevSquad`), so multiple members and machines coexist in the same workspace without collisions. See [naming conventions](docs/en_US/naming-conventions.md).
 
 **Host preflight and required skills**: Initialization performs read-only host preflight to check required `multica-*` skill bindings while preserving daily configuration and all enabled skills, without restricting other skills. Missing required `multica-*` skills remain BLOCKED; inventory or online status does not prove actual execution verification. See [host preflight and required skills](docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
 
@@ -20,7 +19,7 @@ Keep externally handled tasks in the shared team workspace: manually copy the Is
 
 ![Multica Best Practices intro](./display.png)
 
-**Project and repository binding**: setup creates/reuses the product Project and attaches both repository URLs and local directories (`--repo-url` / `--repo`); single-task bridge private mirrors belong to it (no parent/child tasks). Select a manual Project with `--project`; see the [quick start](./QUICK-START.en.md#product-project-and-repository-binding).
+**Project and repository binding**: setup creates/reuses the product Project in the target workspace and attaches both repository URLs and local directories (`--repo-url` / `--repo`). Select a manual Project with `--project`; see the [quick start](./QUICK-START.en.md#product-project-and-repository-binding).
 
 ## What this is
 
@@ -62,13 +61,13 @@ More starters (Technical Research, etc.) will be added after being validated on 
 ```text
 AGENTS.md     ⭐ Agent entry: project conventions & change rules
 GET-STARTED.md / GET-STARTED.en.md  Chinese / English guides to host setup and requirement-intake skills
-QUICK-START.md / QUICK-START.en.md  Script setup: login, bootstrap, optional workspace bridge
-multica-setup.py  Unified setup / cached selections / bridge lifecycle / task opt-in
-.cache/  Local config, caches, ownership and bridge/Issue recovery (Git-ignored)
+QUICK-START.md / QUICK-START.en.md  Script setup: login, direct bootstrap and daily use
+multica-setup.py  Unified setup / cached selections / cleanup & daemon start
+.cache/  Local config, caches, ownership and Issue recovery (Git-ignored)
 .agents/skills/  Host setup and Issue intake (experimental; outside shared Squad skills)
 templates/  ⭐ Start here: all copy-ready config
 ├── zh_CN/              Chinese templates (default; copy the whole subdir)
-│   ├── agents/           Shared Agent Instructions (15 squad roles + optional bridge-private-intake / bridge-intake roles)
+│   ├── agents/           Shared Agent Instructions (15 squad roles)
 │   ├── skills/           Shared Skills (29, grouped by role: architect / backend / designer / devops / frontend / leader / platform / product-manager / reviewer / shared / tester; see skills/README.md for the four-layer model)
 │   └── squad/            Squad starters
 │       ├── software-development/  Default and recommended: regular development (squad / issue / README incl. workflow)
@@ -81,7 +80,6 @@ docs/          ⭐ Read this first: where instructions go / gates & evidence / c
 scripts/       ⚙️ Optional automation: push templates to Multica in one shot (squad / agents / skills / bindings)
 ├── multica-login.py   Standalone CLI login helper
 ├── multica-sync/       Python bootstrap / project helpers; see scripts/multica-sync/README.md
-├── multica-bridge/     Python single-task bridge, private mirror intake and public feedback
 └── tests/              Isolated native-CLI / real-terminal cold setup and repeat acceptance
 ```
 
@@ -109,15 +107,15 @@ flowchart TD
 
 ## 5-minute quick start
 
-For minimal manual setup, follow the [script quick start](./QUICK-START.en.md): environment checks, login, one-time API settings, automatic bootstrap, and optional background bridging, with copyable commands, success checks, and troubleshooting.
+For minimal manual setup, follow the [script quick start](./QUICK-START.en.md): environment checks, login, one-time API settings and automatic bootstrap, with copyable commands, success checks, and troubleshooting.
 
 Alternatively, invoke the experimental `multica-setup` skill in this template repository with your product path. The Agent investigates configuration, fills evidenced context and runs unified setup, asking only for required decisions. See [GET-STARTED](./GET-STARTED.en.md) for instructions and copyable prompts.
 
 Skill guidance uses terminal `--mode auth` only for masked API Token input. Workspace/runtime choices stay in Agent chat; the Agent discovers candidates and executes configuration with `--non-interactive`.
 
-After setup, follow [daily use](./QUICK-START.en.md#after-setup-daily-use): independent mode normally needs no terminal commands; linked mode starts bridging as needed and enrolls tasks individually, without daily initialization.
+After setup, follow [daily use](./QUICK-START.en.md#after-setup-daily-use): daily use normally needs no terminal commands — just create Issues in the target workspace and assign your prefixed Squads without daily initialization.
 
-Use `multica-setup cleanup` to clean workspace resources created by this entry, including older installations without receipts through corroborated candidate previews, or `multica-setup cleancache` to reset saved connection credentials, caches and bridge configuration for fresh setup next time. See [scope, previews and confirmation commands](./QUICK-START.en.md#clean-setup-resources-and-caches).
+Use `multica-setup cleanup` to clean workspace resources created by this entry (including older installations without receipts through corroborated candidate previews, scoped to your prefix or legacy unprefixed resources), or `multica-setup cleancache` to reset saved connection credentials and caches for fresh setup next time. See [scope, previews and confirmation commands](./QUICK-START.en.md#clean-setup-resources-and-caches).
 
 ### Prerequisites
 
@@ -137,25 +135,19 @@ Steps 4–6 (create Issue → assign → run) are **shared** by both modes.
 
 ### Mode A — Automatic (scripts, recommended)
 
-Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select workspace and product paths, then install DevSquad and BugfixSquad by default and initialize context. Add `--bridge` to configure the shared workspace sync interface. Successful installation prints the next commands for bridge setup, service startup and task opt-in. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Daily operations use `--mode status|start|stop|flush` or `--mode opt-in --issue '<TEAM-ISSUE-ID>'`; actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./QUICK-START.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
+Start with `python multica-setup.py --mode run --output-lang en --language en_US`: discover tools, supply one Token, select your target workspace and product paths, then directly install `<user>[<host>]-` prefixed DevSquad and BugfixSquad (and all their Bots) and initialize context — no shared-vs-private split or bridging needed. Repeated runs reuse selections without JSON editing or UUID lookup. Without run mode, preview is read-only and exits 2 when prerequisites are missing. Actual execution hosts, model authentication and acceptance still need verification. See [unified setup guide](./QUICK-START.en.md#recommended-unified-setup). Optional standalone operations remain below; environment examples use PowerShell, with `export NAME=VALUE` available in POSIX shells.
 
-Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Old bridge protocols are not imported; retain historical tasks/evidence and configure. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
+Only `multica-setup.py` remains at the repository root. The entry and helper chain use Python on Windows, macOS and Linux without PowerShell; use `python3` if that is your interpreter name. Standalone helpers live under `scripts/`. Terminal output defaults to Chinese; use `--output-lang en` for English. `--language` controls template content only.
 
 Default unified setup discovers root and nested projects by manifests/configuration, fills reliable facts and asks only unresolved required fields. Preserve valid declarations/notes; complete context repeats without questions or an extra completion switch. Integrated host preflight preserves all enabled host skills and daily configuration across supported providers (`codex`, `antigravity`, `claude`, `grok`, `omp`) and distinguishes checked facts from evidence gaps; setup never signs off G0/G4, while execution follows the auto-pass + high-risk/uncertainty human-escalation policy. The standalone [project helper](./scripts/multica-sync/project_setup.py) keeps read-only inspection/create-only defaults. See [unified setup](./QUICK-START.en.md#recommended-unified-setup).
 
-Intake uses silent API machine feedback (without `/note` in the body), one idempotent receipt, automatic read-only preflight and one private execution Issue. When escalated for human confirmation, G0/G4 may be given on the shared source or the same private Issue with actual author/order checks. `--mode bridge-config` only previews/refreshes without product setup or legacy migration. See [single-task guidance](./docs/en_US/single-task-bridge.md).
-
-Optional Agent intake: add `--bridge` during setup; new bridges default to Agent intake. Preserve saved/legacy choices; use `--agent-intake` to explicitly switch existing setups. Create/reuse `<username>[<hostname>]接单` (for example `alice[pc-work]接单`) in the shared workspace and assign active Issues without `hand-off`. External tasks stay shared for manual status updates; do not assign intake. Repeats reuse managed identities; `--no-agent-intake` restores member/label intake after stopping bridging and resolving pending maps. See the [quick start](./QUICK-START.en.md#optional-shared-agent-intake-default-on).
-
-Optional workspace bridging uses single-task execution: one private mirror Issue per shared source, titled with its source identifier, routed first to `PrivateIntake` for in-place template formatting and then assigned on that SAME Issue to a fixed Squad. Background code owns mapping, preflight, replies and idempotent return; no interface parent/child or interface-Agent relays. Keep independent verification, G0/G4 (auto-pass when objectively confirmed; human confirmation on high risk or uncertainty), fixed routing and recovery checks, without old-protocol compatibility migration. See the [single-task guide and flowchart](./docs/en_US/single-task-bridge.md).
-
-From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Instructions and members switch together, and squad names no longer receive an automatic Starter suffix. See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
+From the repository root, [`scripts/multica-sync/launch.py`](./scripts/multica-sync/launch.py) defaults to the recommended regular development preview (`software-development`, 9 agents). Use `--starter software-development-reviewed` for dedicated review (15 agents), or `--starter bug-fix` for fixes (5 agents); add `--mode run` to synchronize. Squads and bots automatically receive the `<user>[<host>]-` prefix (overridable via `--name-prefix`). See [launcher options](./scripts/multica-sync/README.md#一键建队推荐入口-one-shot-bootstrap).
 
 Bootstrap accepts `codex`, `antigravity`, `claude`, `grok`, and `omp` for `--provider`. It assigns role-specific models and reasoning effort with read-back verification. See [role models and effort](./scripts/multica-sync/README.md#各角色的模型与推理强度--role-models-and-effort).
 
 The launcher reuses the CLI workspace selected by the login script and passes its UUID to both bootstrap and Agent argument setup; no duplicate workspace setting is needed in `config.local.json`.
 
-The default names are `DevSquad`, `DevReviewSquad`, and `BugfixSquad`. Bootstrap creates/reuses current names only; explicit cleanup can corroborate resources with historical name suffixes.
+The base Starter names are `DevSquad`, `DevReviewSquad`, and `BugfixSquad`, prefixed automatically with `<user>[<host>]-` (e.g. `alice[pc-work]-DevSquad`). Bootstrap creates/reuses current full names only; explicit cleanup can corroborate resources with historical name suffixes.
 
 [`scripts/multica-sync`](./scripts/multica-sync) pushes this repo's templates to your workspace in one shot:
 **import skills → create/update agents → create squad → add members → bind skills**.
@@ -248,8 +240,6 @@ Bind required skills for selected roles; see the [complete inventory](./template
 
 Create a Squad and copy `templates/en_US/squad/software-development/squad.md` into the Squad Instructions (use `software-development-reviewed/squad.md` for optional dedicated review).
 
-For bridge mirrors, the private intake Agent invokes the dedicated `multica-create-issue` mirror-intake branch (`MULTICA_CREATE_ISSUE_MIRROR`) to format and assign that same Issue to the Squad (without child tasks). Host intake and bridge mirror intake retain separate credentials/startup semantics; see [QUICK-START](./QUICK-START.en.md#linked-workspaces-from-setup-to-daily-use).
-
 ### Step 4 — Create the Issue
 
 Copy `templates/en_US/squad/software-development/issue.md` into a new Issue: if requirements already live in Jira/Tapd, pick "External link" and fill only the link + affected ends; otherwise pick "Fully self-contained" and fill everything.
@@ -335,9 +325,7 @@ Details:
 | [multi-repo-and-issue-links](docs/en_US/multi-repo-and-issue-links.md) | Multi-repo matrix routing and mandatory upstream reads of linked Issues |
 | [common-mistakes](docs/en_US/common-mistakes.md) | Bad → Good examples |
 | [adapt-and-scale](docs/en_US/adapt-and-scale.md) | Cut down, extend, pilot, roll out |
-| [naming-conventions](docs/en_US/naming-conventions.md) | Agent naming rules (role + project + member-id) |
-| [single-task-bridge](docs/en_US/single-task-bridge.md) | Single-task bridge protocol, unique mirror flow, `PrivateIntake`, and public-return gates |
-| [workspace-bridge](docs/en_US/workspace-bridge.md) | Cross-workspace bridge overview, security boundaries, and internal-document preflight |
+| [naming-conventions](docs/en_US/naming-conventions.md) | Naming rules (`<user>[<host>]-<role/squad>`) |
 | [onboarding-validation](docs/en_US/onboarding-validation.md) | Isolated native-CLI terminal replay acceptance stages and sanitized evidence |
 
 ## Relationship to related projects
