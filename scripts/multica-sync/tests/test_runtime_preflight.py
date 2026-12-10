@@ -1,5 +1,6 @@
 """Selected-host observations never mutate daily configuration or task state."""
 import copy
+import socket
 import json
 from pathlib import Path
 import sys
@@ -141,6 +142,52 @@ class InventoryTests(unittest.TestCase):
 
 
 class SelectedHostTests(unittest.TestCase):
+    def test_desktop_same_device_is_recognized_without_native_daemon(self):
+        for state in ('stopped', 'unavailable', 'other-native-daemon'):
+            with self.subTest(state=state):
+                fixture = HostFixture()
+                fixture.runtime.update(metadata=dict(launched_by='desktop'),
+                                       device_info=socket.gethostname().upper() + ' · desktop-version')
+                if state == 'stopped':
+                    fixture.daemon.update(status='stopped')
+                elif state == 'other-native-daemon':
+                    fixture.daemon.update(daemon_id=OTHER)
+                else:
+                    original = fixture.native
+                    def native(workspace, args):
+                        if args == ['daemon', 'status']:
+                            raise RuntimeError('SECRET')
+                        return original(workspace, args)
+                    fixture.native = native
+                result = fixture.collect()
+                self.assertEqual(result['local_ownership'], 'DESKTOP_SAME_DEVICE')
+                self.assertTrue(result['local_evidence']['desktop_device_match'])
+                self.assertEqual(result['actual_task'], 'UNOBSERVED')
+                self.assertFalse(result['execution_ready'])
+                self.assertEqual(result['roles']['status'], 'DECLARED')
+                self.assertNotIn('SECRET', json.dumps(result))
+
+    def test_desktop_metadata_cannot_bypass_workspace_or_device_identity(self):
+        changes = [dict(device_info='different-host runtime'), dict(device_info=None),
+                   dict(metadata=dict(launched_by='cli')), dict(metadata=[]),
+                   dict(daemon_id='invalid'), dict(archived_at='date'), dict(workspace_id=OTHER)]
+        for change in changes:
+            fixture = HostFixture()
+            fixture.daemon.update(status='stopped')
+            fixture.runtime.update(metadata=dict(launched_by='desktop'),
+                                   device_info=socket.gethostname() + ' · desktop-version')
+            fixture.runtime.update(change)
+            result = fixture.collect()
+            self.assertEqual(result['local_ownership'], 'UNOBSERVED')
+            self.assertFalse(result['local_evidence']['desktop_device_match'])
+
+    def test_exact_native_daemon_evidence_keeps_its_stronger_identity_status(self):
+        fixture = HostFixture()
+        fixture.runtime.update(metadata=dict(launched_by='desktop'), device_info=socket.gethostname() + ' runtime')
+        result = fixture.collect()
+        self.assertEqual(result['local_ownership'], 'EXACT_LOCAL')
+        self.assertTrue(result['local_evidence']['desktop_device_match'])
+
     def test_prefixed_squad_and_agent_names_validate_required_skills(self):
         fixture = HostFixture()
         fixture.squad['name'] = 'alice[pc-work]-DevSquad'

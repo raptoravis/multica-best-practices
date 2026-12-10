@@ -982,10 +982,15 @@ class Wizard:
         self.console.print(self.console.text('上下文: ', 'Context: ') + report['context']['status'])
         self.console.print(self.console.text('运行时: ', 'Runtime: ') + report['runtime_status'] +
                            self.console.text('；本机归属: ', '; local ownership: ') + report['local_ownership'])
+        if report['local_ownership'] == 'DESKTOP_SAME_DEVICE':
+            self.console.say('Desktop 元数据表明运行时属于本机；原生 CLI daemon 状态单独报告，无需为此另启服务。',
+                             'Desktop metadata identifies this device; native CLI daemon status is separate and does not require another service.')
         self.console.print(self.console.text('技能清单: ', 'Inventory: ') + report.get('inventory', {}).get('status', 'UNOBSERVED') +
                            self.console.text('；选中角色: ', '; selected roles: ') + report.get('roles', {}).get('status', 'UNOBSERVED'))
         self.console.say('只读预检保留现有技能及配置，核对必需 multica-* 技能绑定。实际任务证据 UNOBSERVED。',
                          'Read-only preflight preserves existing skills/settings and checks required multica-* bindings. Actual task evidence: UNOBSERVED.')
+        self.console.say('setup 不运行真实任务：UNOBSERVED / execution_ready=false 表示执行能力尚未验证，本身不表示设置失败；配置问题见上下文及角色预检结果。',
+                         'Setup does not run actual tasks: UNOBSERVED / execution_ready=false means execution is not yet verified, not a setup failure by itself; see context and role checks for configuration issues.')
         self.console.say('G0: 默认通过（高风险/范围冲突/关键输入缺失时升级人工）；G4: 独立验收通过后自动放行（高风险或验收不确定时人工确认）。execution_ready=false。',
                          'G0: default-approved unless high risk, scope conflict or missing input; G4: auto-pass after independent verification unless high risk or uncertain. execution_ready=false.')
         if mode == 'run':

@@ -5,9 +5,11 @@ task home nor a completed inventory establishes what an actual task invoked.
 """
 import hashlib
 import re
+import socket
 import time
 from urllib.parse import urlsplit
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from multica_client import MulticaError, runtime_skills_request_id
 
 
@@ -33,6 +35,18 @@ def identity(value):
         return bool(parsed.int) and str(parsed) == value.lower()
     except (ValueError, TypeError, AttributeError):
         return False
+
+
+def desktop_same_device(runtime):
+    """Recognize Desktop device metadata, separately from native daemon proof."""
+    if not isinstance(runtime, dict) or runtime.get('archived_at'):
+        return False
+    metadata = runtime.get('metadata')
+    device = runtime.get('device_info')
+    return (isinstance(metadata, dict) and metadata.get('launched_by') == 'desktop'
+            and isinstance(device, str)
+            and device.split(' ', 1)[0].casefold() == socket.gethostname().casefold()
+            and identity(runtime.get('id')) and identity(runtime.get('daemon_id')))
 
 
 def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, sleep=time.sleep):
@@ -134,8 +148,20 @@ def roles(client, workspace, runtime, rosters, specs):
                     selected_agents.add(agent_id)
                     roster_ids.add(agent_id)
             squad_rosters.append((squad['id'], leader, roster_ids, expected_stems))
-        for agent_id in sorted(selected_agents):
+        def read_role(agent_id):
             agent = client.get_agent(workspace, agent_id)
+            valid = (isinstance(agent, dict) and agent.get('id') == agent_id
+                     and agent.get('workspace_id') == workspace and agent.get('runtime_id') == runtime)
+            bindings = (client.list_agent_skills(workspace, agent_id)
+                        if valid and agent.get('name') in agent_specs else None)
+            return agent, bindings
+
+        agent_ids = sorted(selected_agents)
+        # Bound read-only fan-out; each role still needs authoritative identity and
+        # enabled bindings. No model execution or mutation runs in these workers.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            role_records = list(pool.map(read_role, agent_ids))
+        for agent_id, (agent, bindings) in zip(agent_ids, role_records):
             if (not isinstance(agent, dict) or agent.get('id') != agent_id or agent.get('workspace_id') != workspace
                     or agent.get('runtime_id') != runtime):
                 result['identity_mismatches'] += 1
@@ -149,7 +175,6 @@ def roles(client, workspace, runtime, rosters, specs):
             if spec is None:
                 result['missing_skills'] += 1  # Unknown selected role cannot claim required bindings.
                 continue
-            bindings = client.list_agent_skills(workspace, agent_id)
             if not isinstance(bindings, list) or any(not isinstance(item, dict) for item in bindings):
                 return result
             if any(item.get('workspace_id', workspace) != workspace for item in bindings):
@@ -232,6 +257,10 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
         # A stopped/unavailable local daemon says nothing about a remote runtime.
         report['daemon_status'] = ('TIMED_OUT' if isinstance(error, TimeoutError) or
                                    getattr(error, 'category', None) == 'timeout' else 'UNAVAILABLE')
+    desktop_local = desktop_same_device(runtime)
+    report['local_evidence']['desktop_device_match'] = desktop_local
+    if desktop_local and report['local_ownership'] != 'EXACT_LOCAL':
+        report['local_ownership'] = 'DESKTOP_SAME_DEVICE'
     report['inventory'] = (inventory(client, workspace, runtime_id, preview=preview) if online or preview
                            else dict(status='NOT_REQUESTED_RUNTIME_UNOBSERVED', actual_task='UNOBSERVED'))
     report['roles'] = roles(client, workspace, runtime_id, squad_names, specs)

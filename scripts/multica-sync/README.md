@@ -6,6 +6,8 @@
 Python 3.9+，**仅标准库**，全部操作**幂等**。
 Optional automation that pushes this repo's templates to your Multica workspace — Python 3.9+, stdlib only, fully idempotent.
 
+统一 setup 仍会实时读取远端，不能凭选择缓存跳过核验。技能包与角色预检的独立读取最多并发 4 项；写入保持串行，技能内容有变化时写前重读并阻断并发编辑。Agent 参数与模型已相同时复用本次新鲜回读，实际写入后仍再次回读。`run` 已包含预检，宿主不必在证据完整时追加全套 `dry-run`。/ Unified setup still reads live remote state rather than trusting selection caches. Independent skill-package and role-preflight reads use at most four workers. Writes remain sequential, with changed skill packages rechecked before writes to detect concurrent edits. Matching Agent arguments/models reuse the current fresh read; actual writes still require post-write read-back. Run mode includes preflight, so hosts need not append another full dry-run when current evidence is complete.
+
 **语言资源范围 / Language asset scope**：两种语言各有 29 个完整技能包，附件路径全部对应，英文 Markdown 已翻译，脚本/配置保持一致。同步仅打包所选目录，不跨语言合并；平台落点仍需配置并验证。/ Both trees contain 29 complete skill packages, with matching file paths, translated English Markdown and identical scripts/configuration. Import uses only the selected tree. Configure and validate each actual platform separately; see [ROADMAP](../../ROADMAP.md).
 
 维护者验证首次配置、缓存重跑和 macOS 行为时，使用[统一入口验证](../../docs/zh_CN/onboarding-validation.md)中的手动工作流与隔离终端验收程序；普通使用者仍只运行根目录入口。/ Maintainers can use the manual workflow and isolated terminal harness in [unified-entry validation](../../docs/en_US/onboarding-validation.md); normal onboarding still uses only the root entry.

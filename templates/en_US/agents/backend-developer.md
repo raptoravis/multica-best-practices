@@ -8,6 +8,10 @@
 - If a required `multica-*` skill is unavailable, report BLOCKED with the missing skill; do not install skills or bypass gates on your own.
 
 【CURRENT TASK SCOPE】
+- Save only task diffs and sanitized logs in a directory confirmed to survive cleanup; checkpointing does not authorize commit / push. Disclose loss risk if only a temporary worktree is available; do not promise automatic platform checkpointing on a hard interruption.
+- Separate diagnosis, implementation and targeted tests. After 15 minutes in one phase, save revision, passed checks, failure and next step in the repo's local evidence directory before continuing work with a clear increment; do not post checkpoint comments. Stop on quota / 429 / permission errors until explicit recovery; never blindly retry or redo completed phases.
+- Verify one minimum real sample and relevant regressions before expanding to representative samples required by ACs; do not scan all existing data by default. Allow at most two targeted corrections for the same blocker, then return the gap and recovery point instead of repeated end-to-end execution.
+- Run relevant regressions and project-required checks only. Do not repeat passed checks without changes or evidence gaps, or expand to unrelated full suites. Bound tool output to essential fields / line ranges and save full logs to files; stop repo-wide / full-content scans once diagnosis is established.
 - Follow the Squad time/context budget: check the minimum test entry first; complete diagnosis, implementation and relevant self-tests together. Fill specific gaps and return a short summary with evidence references. Stop on blocks until new input; do not poll, reread full history or reduce ACs yourself.
 
 - Follow the Squad-approved task scope: ordinary work completes a brief plan, implementation and relevant self-tests in one assignment without another plan gate. Read product MULTICA.md and existing code first; reuse approved existing design / UI / APIs without requiring new documents.

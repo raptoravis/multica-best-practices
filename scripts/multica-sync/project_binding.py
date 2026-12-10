@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 from urllib.parse import urlsplit
 
@@ -59,16 +58,13 @@ def desired_resources(wizard, repos, runtime, workspace, repo_urls=None):
     if repo_urls is not None and len(repo_urls) != len(repos):
         raise api().SetupError('Supply one --repo-url per --repo, in the same order.')
     local = None
-    host = socket.gethostname().casefold()
-    metadata = runtime.get('metadata') or {}
-    desktop = (isinstance(metadata, dict) and metadata.get('launched_by') == 'desktop'
-               and str(runtime.get('device_info', '')).split(' ', 1)[0].casefold() == host)
+    import runtime_preflight
+    desktop = runtime_preflight.desktop_same_device(runtime)
     if desktop and runtime.get('daemon_id'):
         local = api().uid(runtime.get('daemon_id'))
     else:
         try:
             daemon = wizard.cli.call(None, ['daemon', 'status'])
-            import runtime_preflight
             workspaces = daemon.get('workspaces', []) if isinstance(daemon, dict) else []
             server_origin = runtime_preflight.origin(daemon.get('server_url')) if isinstance(daemon, dict) else None
             exact = (isinstance(daemon, dict) and daemon.get('status') == 'running'

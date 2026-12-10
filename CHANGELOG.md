@@ -3,6 +3,40 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.153 - 2026-12-10 · 消除门禁与接单指令冲突 / Resolve gate and intake instruction conflicts
+
+### Changed / 变更
+
+- 双语 Leader 与默认开发 / 修复 Squad 明确：真实高风险、范围冲突或关键信息缺失仍须升级 G0，普通 Bug 修复不自动构成高风险。/ Clarify in bilingual Leader and default development/fix Squads that real high risk, scope conflicts or missing essential input still require G0 escalation; an ordinary bug fix alone is not high risk.
+- 双语 Intake 对结构完整且无缺口的 Issue 跳过正文更新，直接分配并回读；只补真实缺口，避免重复嵌套原文或为套模板重写。/ Bilingual Intake skips description updates for complete Issues without gaps and proceeds directly to assignment and read-back; fill only genuine gaps without nesting original wording or rewriting to fit a template.
+
+## v0.0.152 - 2026-12-10 · 可控配置止损 / Reduce overhead through available configuration
+
+### Changed / 变更
+
+- 核查现有 CLI、Issue wakeup / 订阅、Autopilot 与本人 runtime 配置；在目标本人自动化中将两支本人小队的纯汇报回执改为 metadata 审计与防重记录，保留业务裁决 / 交付通知和原巡检周期，禁止同一活动重复汇报及配额条件未恢复时主动重派。回填原问题已有回执引用，写后未观察到新增运行。/ Audit CLI, Issue wakeups/subscribers, Autopilot and owned runtime settings. Scope metadata audit/deduplication receipts to the owner's two Squads in an owned automation, preserving business decisions/delivery notifications and the existing patrol schedule. Prevent duplicate reporting and proactive redispatch before quota recovery. Copy existing receipt references on the original Issue; no new run was observed after the write.
+- 目标本人 Antigravity runtime 从未设并发上限调整为 3 并读回；只作为本次环境的消耗爆发限制，不设为通用初始化默认值。双语 FLOW 说明 metadata wakeup 检查、订阅保留、并发与排队的取舍，以及现有配置不能修复服务端 429 重试和历史 usage 的边界。未运行额外模型任务，不声称已证明整体节省比例。/ Set and read back a concurrency cap of three on the targeted owned Antigravity runtime as an environment-specific burst control, not an onboarding default. Bilingual FLOW documents metadata wakeup checks, retained subscriptions, queueing tradeoffs and unavailable server-side retry/historical usage controls. No extra model task was run and no overall savings claim is established.
+
+## v0.0.151 - 2026-12-10 · 长任务止损与恢复 / Bound long tasks and recovery
+
+### Changed / 变更
+
+- 基于真实跨端 Bug 运行记录，双语 Leader / 默认两队增加触发先分类、最小验收矩阵、阶段检查点及配额错误停止重试；前后端角色增加 15 分钟检查点、相同阻塞最多两次针对性修正、浏览器分阶段验证、定向回归与有界输出。接单保留已有完整结构，避免重复诊断和正文扩写；独立验证只补实际缺口，必需 CI 与 reviewed 门禁保留。/ Based on a live cross-end bug audit, bilingual Leader/default Squads classify triggers before reads, require minimum acceptance matrices and phase checkpoints, and stop quota retries. Implementers checkpoint after 15 minutes, allow two targeted corrections per blocker, stage browser verification, target regressions and bound output. Intake preserves complete descriptions without duplicate diagnosis; independent verification fills actual gaps while retaining required CI and reviewed gates.
+- FLOW 区分可由模板约束的执行行为与仍需平台实现的事件过滤、配额退避和检查点保留；标记不同失败运行上报相同 usage 的计量疑点，不将缓存读或平台汇总直接当作费用。真实优化后对照仍列 ROADMAP，未声称已实现减半。/ FLOW separates template controls from platform event filtering, quota backoff and checkpoint retention. Flag identical usage on distinct failed runs rather than pricing cache reads or platform totals as charges. Comparable post-change validation remains on ROADMAP; no measured halving claim.
+
+## v0.0.150 - 2026-12-10 · 识别 Desktop 本机归属 / Recognize Desktop device ownership
+
+### Changed / 变更
+
+- 修复预检仅识别原生 CLI daemon、将本机 Desktop runtime 报为 `UNOBSERVED` 的遗漏：与 Project 目录绑定共用 Desktop 同机元数据校验，报告 `DESKTOP_SAME_DEVICE`，保留原生 `EXACT_LOCAL` 的更强匹配语义。终端与双语说明明确 `execution_ready=false` / 实际任务 `UNOBSERVED` 代表 setup 没有运行真实任务，不是设置失败；不启动服务或任务，不伪造执行证据。补充 Desktop、本机/远端/工作区不匹配与原生 daemon 回归。/ Fix host preflight recognizing only native CLI daemons and reporting local Desktop runtimes as unobserved. Share Desktop device-metadata checks with Project directory binding and report `DESKTOP_SAME_DEVICE`, retaining the stronger native `EXACT_LOCAL` meaning. Terminal and bilingual guidance explain that execution_ready=false and unobserved actual tasks mean setup has not run a real task, not a setup failure. Never start services/tasks or fabricate execution evidence. Add Desktop, device/workspace mismatch and native-daemon regressions.
+
+## v0.0.149 - 2026-12-10 · 重复设置读取提速 / Faster repeated setup reads
+
+### Changed / 变更
+
+- 技能包与角色预检的独立读取最多并发 4 项，写入保持串行；技能包批量读取全部成功后才进入写入阶段，变化包写前重新回读并阻断并发编辑。Agent 参数与模型已匹配时复用本次新鲜回读，真正写入后保留回读验证。补充无变化重跑零写入、并发上限、读取失败、身份异常及并发编辑回归。/ Bound independent skill-package and role-preflight reads to four workers, keeping writes sequential. Validate the full skill-read batch before writes and recheck changed packages to block concurrent edits. Reuse a fresh authoritative read for matching Agent settings while retaining post-write verification. Add regressions for unchanged reruns without writes, concurrency limits, read failures, identity mismatches and concurrent edits.
+- 宿主 setup skill 双语说明改为复用本次 `run` 的回读与预检证据，完整时不再强制追加全量 `dry-run`；历史缓存不能替代核验。快速上手和同步说明区分幂等与耗时，真实端到端性能对照仍列为 ROADMAP 待办。/ Bilingual host setup guidance reuses current-run read-back/preflight evidence instead of requiring another full dry-run when complete; historical caches cannot replace verification. Clarify idempotency versus latency in quick starts and sync documentation, retaining live end-to-end benchmarking on the roadmap.
+
 ## v0.0.148 - 2026-12-10 · G4 远端 CI 硬前置与集成分支自动合入闭环 / Require green PR CI & auto-merge integration PRs before Done
 
 ### Changed / 变更

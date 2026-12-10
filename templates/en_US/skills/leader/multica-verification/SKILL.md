@@ -21,6 +21,10 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## Process
 
+Build a minimum AC → evidence matrix, separating independent coverage from gaps requiring reruns; an author's unrelated full-suite run does not require repeating it. Check browser evidence against revision, actions and outcomes, reuse screenshots by coverage and do not require replaying the whole player route. Add independent verification when required CI does not cover business ACs.
+
+Allow at most two targeted corrections to a verification tool / script for the same gap, then report BLOCKED and a recovery point. End the run while awaiting CI / execution notifications; only when notifications are unavailable use one bounded wait command, reporting pending verification on timeout instead of repeatedly waking the model to check progress. Insufficient budget never means PASS.
+
 1. Read actual Issue ACs and diff / revision; inspect scope. Product-code work must read product MULTICA.md. Pure control-plane read-only tasks follow their explicit scope without inventing product-code or deployment prerequisites.
 2. Map every AC to actual tests, commands or other verifiable evidence.
 3. Independently read trustworthy CI or non-producer Tester execution records. Verify revision, check scope, environment, result and log provenance; reuse only checks covering this change, never author-pasted self-report.

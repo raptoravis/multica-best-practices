@@ -179,6 +179,8 @@ def verify_or_fill(client, workspace, snapshot, desired=None, model=None):
     wanted_model = before_model if model is None else model
     if (current, model_settings(fresh)) not in ((before, before_model), (wanted, wanted_model)):
         raise MulticaError('Concurrent custom_args or model change; preserved current settings and stopped.')
+    if (current, model_settings(fresh)) == (wanted, wanted_model):
+        return fresh  # This fresh authoritative read already verifies a no-op.
     if (current, model_settings(fresh)) != (wanted, wanted_model):
         client.update_agent_runtime_settings(
             workspace, snapshot['id'], wanted if wanted != before else None,

@@ -10,6 +10,10 @@ Provide an API Token and select a target workspace and product repository. Unifi
 
 After initialization, use the [daily-use guide](#after-setup-daily-use): daily use normally needs no terminal commands — just create Issues in the target workspace and assign your prefixed Squads without daily setup.
 
+Repeated setup reuses resources by name and skips matching managed content and bindings, but still verifies remote state; idempotency does not mean offline or instant completion. Independent skill-package reads and role preflight use at most four workers, with sequential writes. `run` already includes read-back and preflight, so complete evidence does not require another full `dry-run`; preview remains available for checks when needed.
+
+Preflight status `DESKTOP_SAME_DEVICE` means Desktop runtime device metadata matches this machine; a stopped separate native CLI daemon does not mean Desktop is unavailable. `actual_task=UNOBSERVED` / `execution_ready=false` means initialization has not executed a real task, not a setup failure by itself. Check context, role bindings, Project resources and runtime status for specific configuration gaps.
+
 ## Product Project and repository binding
 
 Unified setup creates or reuses one Multica Project directly in the target workspace and attaches product repositories. Repeated `--repo` belongs to that product Project. `--project` accepts an exact title or UUID; otherwise reuse cache or the first product directory name without a trailing `.git`. Ambiguous titles, archived or stale IDs block rather than create replacement Projects.

@@ -39,6 +39,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from multica_client import MulticaClient, MulticaError, load_local_config, utf8_stdio
@@ -229,6 +230,23 @@ def ensure_skills(
     missing = set(names) - templates.keys() - remote.keys()
     if missing:
         raise MulticaError('BLOCKED: required skill templates/remote skills are missing: ' + ', '.join(sorted(missing)))
+    def read_existing(name):
+        skill_id = remote[name]['id']
+        current = client.get_skill(workspace, skill_id)
+        if (not isinstance(current, dict) or current.get('id') != skill_id
+                or not same_workspace(current, workspace) or current.get('name') != name
+                or current.get('archived_at') or not isinstance(current.get('content'), str)):
+            raise MulticaError('Skill identity or content read-back failed; later writes stopped.')
+        skill_files(current.get('files'))
+        return current
+
+    # Only independent GETs overlap. Finish/validate the entire batch before writes;
+    # snapshots live for this call only, never as a persistent freshness claim.
+    existing_names = sorted(name for name in set(names) if name in remote and name in templates)
+    snapshots = {}
+    if not dry_run and existing_names:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            snapshots = dict(zip(existing_names, pool.map(read_existing, existing_names)))
     for name in sorted(set(names)):
         payload = templates.get(name)
         if payload is None:
@@ -246,17 +264,17 @@ def ensure_skills(
         try:
             if name in remote:
                 skill_id = remote[name]["id"]
-                current = client.get_skill(workspace, skill_id)
-                if (not isinstance(current, dict) or current.get('id') != skill_id
-                        or not same_workspace(current, workspace) or current.get('name') != name
-                        or current.get('archived_at') or not isinstance(current.get('content'), str)):
-                    raise MulticaError('Skill identity or content read-back failed; later writes stopped.')
+                current = snapshots[name]
                 current_files = skill_files(current.get('files'))
                 if (current.get('description') == payload['description'] and current['content'] == payload['content']
                         and current_files == skill_files(payload['files'])):
                     resolved[name] = skill_id
                     print(f'[REUSE] skill {name}: content and attachments unchanged')
                     continue
+                fresh = read_existing(name)
+                if any(fresh.get(key) != current.get(key) for key in ('description', 'content')) or (
+                        skill_files(fresh.get('files')) != current_files):
+                    raise MulticaError('Concurrent skill content change; preserved current package and stopped.')
                 client.update_skill(
                     workspace,
                     skill_id,

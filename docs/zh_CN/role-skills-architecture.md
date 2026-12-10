@@ -18,9 +18,11 @@
 检查范围与证据：
 
 1. 核对所选 Squad、Leader 与成员的身份和必需 `multica-*` 绑定。默认增量同步不能被当成精确绑定证明；预检不修改无关 Agent。
-2. 用准确的工作区、runtime 与 daemon 身份核对归属，不按名称或 hostname 推断。本地 daemon 未运行、profile 不匹配或目标位于远程时，明确说明哪些证据尚不可见，不自行启动或切换环境。
+2. 原生 CLI daemon 用准确的工作区、runtime、daemon 与 API 来源核对归属（`EXACT_LOCAL`），不只按名称或 hostname 推断。Desktop runtime 则将已校验工作区的 runtime / daemon ID、`launched_by=desktop` 与本机设备元数据单独报告为 `DESKTOP_SAME_DEVICE`，不冒充原生 daemon 精确匹配或执行验证。Desktop 可用时原生 daemon 未启动不等于配置故障；明确证据范围，不自行启动或切换环境。
 3. 读取 runtime 技能清单，区分完成、空清单、不支持与超时。清单覆盖的用户级技能不等于仓库、插件、内置技能及实际任务的全量证据。Codex 技能规则见[官方说明](https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills)，初始化不会替用户调整这些规则。
 4. 将绑定检查与实际任务证据分别报告；产出者自述、模板文本和 online 状态不能替代实际证据。G0 与 G4 均遵循「能客观确认则自动放行，仅高风险或无法确定时请人类确认」，初始化不代签。
+
+`actual_task=UNOBSERVED` / `execution_ready=false` 表示 setup 未运行或验证真实任务，本身不是设置失败。上下文、角色绑定、Project 关联与 runtime 在线状态分别判定；有缺项时报告具体问题，不靠启动任务把状态改成通过。
 
 **为什么有效**：机械收集可核验的宿主证据，同时保留个人日常技能与仓库自有工作流，不制造人为的技能冲突阻塞；证据不完整时也不会凭配置自动放行。
 
