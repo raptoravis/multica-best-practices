@@ -23,7 +23,8 @@ Default squad name: `BugfixSquad`.
 
 ```text
 Bug Issue → G0 default-approved (human only for high risk / conflict / missing input) → implementer (reproduce / root cause / fix / self-test)
-          → Leader independent verification → push branch & open PR → G4 (auto-pass when objectively confirmed; human only for high risk / uncertainty) → Done
+          → Leader independent verification → push branch & open PR → wait for required remote CI green
+          → G4 (auto-pass & auto-merge PR for non-high-risk integration branches; in_review human G4 for high risk / production branches / uncertainty) → Done
 ```
 
 Default to the Leader and necessary implementers. Tester fills verification gaps; Reviewer is enabled for required risks, never merely because roles exist. Reusable independent evidence must match this revision / scope / environment and be checked by the Leader. Author-only self-tests or evidence gaps require independent reruns.
@@ -38,7 +39,7 @@ Escalate security / permissions, money, data migration / loss, breaking compatib
 | Fix | Frontend / BackendDev | Minimal-scope fix + regression test | — |
 | Verify | Leader | Check independent evidence or rerun gaps (PASS / FAIL / BLOCKED) | Leader (multica-verification skill) |
 | Review | Reviewer | Business-risk judgment (when necessary) | Reviewer |
-| Accept | Auto-pass / Human on escalation | Auto-pass when objectively verified with no high risk; human ship / Done decision for high risk or uncertainty | Auto-pass / Human on escalation |
+| Accept | Auto-pass / Human on escalation | Auto-pass & auto-merge non-high-risk integration-branch PRs once required CI is green with no conflicts, then Done; enter `in_review` for human decision on high risk, production branches, blocked auto-merge, or uncertainty | Auto-pass / Human on escalation |
 
 ## Differences from software-development
 

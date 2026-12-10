@@ -97,13 +97,15 @@ flowchart TD
     IMPL --> VERIFY[Leader independent verification: inspect trustworthy evidence / rerun gaps]
     VERIFY -->|FAIL| IMPL
     VERIFY -->|missing required evidence| BLOCKED[BLOCKED: obtain input / access / environment]
-    VERIFY -->|PASS| G4{G4: no high risk and acceptance objectively certain?}
-    G4 -->|Yes · auto-pass| DONE[Done]
-    G4 -->|High risk or uncertain| REVIEW[in_review: human G4 acceptance]
-    REVIEW -->|accepted| DONE
+    VERIFY -->|PASS| PRCI[Push non-protected branch, open PR & wait for required CI green]
+    PRCI -->|CI failed| IMPL
+    PRCI -->|CI green & mergeable| G4{G4: non-high-risk integration branch & objectively certain?}
+    G4 -->|Yes · auto-pass & auto-merge PR| DONE[Verify remote merge SHA then Done]
+    G4 -->|High risk / production branch / blocked merge / uncertain| REVIEW[in_review: human G4 acceptance & merge auth]
+    REVIEW -->|merged| DONE
 ```
 
-> Deployed acceptance still requires real G2.5 URL and revision evidence. Escalate high risk to humans and add necessary independent review. Recheck affected work only; trustworthy evidence must match this revision / scope / environment. G0/G4 auto-pass when objectively confirmed with no real high risk (code tasks still push a non-protected branch and open a PR); escalated human G0/G4 can never be signed by an Agent. Missing required capability means BLOCKED.
+> Deployed acceptance still requires real G2.5 URL and revision evidence. Escalate high risk to humans and add necessary independent review. Recheck affected work only; trustworthy evidence must match this revision / scope / environment. Code tasks must wait for required remote CI to turn green with no merge conflicts after opening a PR; non-high-risk PRs targeting non-production integration branches (e.g. `dev`) auto-pass G4, auto-merge, and mark Done only after verifying the remote merge commit SHA (never mark Done while CI is pending/failed or the PR is unmerged). Production main branches (e.g. `main`), real high risk, blocked auto-merge, or acceptance uncertainty enter `in_review` for human confirmation; escalated human G0/G4 can never be signed by an Agent. Missing required capability means BLOCKED.
 
 ## 5-minute quick start
 

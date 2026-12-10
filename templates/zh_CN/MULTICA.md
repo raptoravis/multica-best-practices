@@ -67,6 +67,8 @@ e2e:       <!-- cd tests/e2e && pytest . -->
 
 | 类型 | 命名 |
 | --- | --- |
+| integration branch | `dev` / `develop`（非生产集成分支；非高风险 PR 在独立验证 PASS + 远端必需 CI 全绿无冲突后可 G4 自动合入） |
+| production branch | `main` / `master`（生产主分支；合入与上线须进 `in_review` 由人类 G4 授权，严禁自动合入） |
 | deploy branch | `release/<ISSUE-KEY>-<slug>`（与 Issue 一致） |
 | feature branch | `feature/<ISSUE-KEY>-<端>-<slug>` |
 

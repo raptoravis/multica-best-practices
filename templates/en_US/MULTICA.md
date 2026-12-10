@@ -67,6 +67,8 @@ When the repo already has CI, the Leader **cites the CI verdict** at G2 instead 
 
 | Type | Naming |
 | --- | --- |
+| integration branch | `dev` / `develop` (non-production; non-high-risk PRs may auto-merge at G4 after independent verification PASS + required remote CI green + no conflicts) |
+| production branch | `main` / `master` (production release main; merging/shipping requires `in_review` human G4 authorization, never auto-merged) |
 | deploy branch | `release/<ISSUE-KEY>-<slug>` (same as the Issue) |
 | feature branch | `feature/<ISSUE-KEY>-<side>-<slug>` |
 

@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.148 - 2026-12-10 · G4 远端 CI 硬前置与集成分支自动合入闭环 / Require green PR CI & auto-merge integration PRs before Done
+
+### Changed / 变更
+
+- 修复“G4 自动放行直接标 `Done` 但 PR 未过 CI 且未合入”的流程断层：代码任务推送非保护分支并建 PR 后，必须等待并核对当前 HEAD 对应 PR 的远端必需 CI 全部绿灯且无合并冲突（严禁在“CI 运行中”或 CI 失败时放行 G4、合入或标为 `Done`；CI 失败退回实现者修复并重验受影响项；无远端 CI 时显式记录）。/ Fix the workflow gap where tasks could auto-pass G4 and be marked `Done` while their PR CI was still running/failing and the PR remained unmerged: after pushing a non-protected branch and opening a PR, Leaders must wait for and verify that all required remote CI checks on the current PR HEAD are green with no merge conflicts (never pass G4, merge, or mark `Done` while CI is pending/running or failed; return CI failures to the implementer and reverify affected checks; explicitly record when no remote CI exists).
+- 明确采用方案 B 合入治理并将代码任务的 `Done` 与 PR 合入强绑定：非高风险改动且目标为非生产集成分支（如 `dev` / `develop` / `staging`，或按产品 `MULTICA.md` 约定）时，在独立验证 PASS、远端必需 CI 全绿无冲突且全部 AC 客观达标后，G4 自动放行并自动合入 PR，核对远端合并状态并回填 PR 链接与 merge commit SHA 后再标为 `Done`；若因分支保护、缺 merge 权限或需人工审批无法自动合入，则切入 `in_review` 请人类审批/合入，禁止静默标为 `Done`。遇真实高风险改动、目标为生产主分支（如 `main` / `master` / `prod`）或存在验收不确定性时，在 CI 绿灯后携 PR 链接进入 `in_review` 等待人类 G4 验收与合入授权，严禁未经授权自动合入生产分支或上线。同步更新双语 Leader / 三套 Squad 模板、`multica-verification`、`MULTICA.md`、Starter/根 README、`FLOW.md`、`gates-and-evidence.md` 及 `AGENTS.md`。/ Adopt Option B merge governance and bind code-task `Done` to a merged PR: for non-high-risk changes targeting non-production integration branches (e.g. `dev` / `develop` / `staging`, or per product `MULTICA.md`), once independent verification PASSes, required remote CI is all green with no conflicts, and all ACs are objectively met, G4 auto-passes and auto-merges the PR, marking `Done` only after verifying remote merge state and recording the PR link plus merge commit SHA (if branch protection, missing permissions or required human review prevents auto-merge, move to `in_review` instead of marking `Done`). Real high-risk changes, PRs targeting production main branches (e.g. `main` / `master` / `prod`), or acceptance uncertainty enter `in_review` after CI turns green for human G4 acceptance and merge authorization; never auto-merge into production branches or ship without authorization. Synchronized bilingual Leader/Squad templates, `multica-verification`, `MULTICA.md`, Starter/root READMEs, `FLOW.md`, `gates-and-evidence.md`, and `AGENTS.md`.
+
 ## v0.0.147 - 2026-12-10 · 单工作区直建与用户前缀命名 / Direct single-workspace setup & user-prefixed naming
 
 ### Added / 新增

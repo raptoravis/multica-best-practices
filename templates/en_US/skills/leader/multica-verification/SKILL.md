@@ -26,7 +26,7 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 3. Independently read trustworthy CI or non-producer Tester execution records. Verify revision, check scope, environment, result and log provenance; reuse only checks covering this change, never author-pasted self-report.
 4. Without trustworthy independent evidence, with author-only self-tests, contradictions or coverage gaps, the Leader independently reruns relevant commands. Do not repeat already-covered checks.
 5. Changes invalidate only affected evidence, which must be rechecked; retain unaffected evidence with revision associations and reasons. Scope changes return to G0 (default-approved; escalate to human G0 only for real high risk, scope conflicts or missing essential input).
-6. Return per-AC PASS / FAIL / BLOCKED, diff scope, key output and full-log references, without repeating full logs or editing the author's work. After independent verification PASS, auto-pass G4 when all ACs are objectively confirmed with no real high risk; escalate to human G4 only for real high risk or acceptance uncertainty.
+6. Return per-AC PASS / FAIL / BLOCKED, diff scope, key output and full-log references, without repeating full logs or editing the author's work. After a code task opens a PR, wait for and verify all required remote CI checks on the current PR HEAD are green with no merge conflicts (never pass G4, merge, or mark Done while CI is pending/running or failed). Once independent verification PASSes and required remote CI is green with all ACs objectively confirmed and no real high risk, auto-pass G4 and auto-merge PRs targeting non-production integration branches before marking Done; escalate to `in_review` human G4 for real high risk, production main branches, blocked auto-merge, or acceptance uncertainty.
 
 ## Result
 
@@ -38,7 +38,7 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## Relationship to CI hard gates
 
-Reuse trustworthy CI or non-producer execution evidence and independently rerun gaps. A green badge alone is insufficient: verify this revision, scope and environment. Required checks, independent gating, and escalated human G0/G4 (when high risk or unable to confirm) remain mandatory. The reviewed variant retains its additional `multica-review-*` professional review.
+Reuse trustworthy CI or non-producer execution evidence and independently rerun gaps. A green badge alone is insufficient: verify this revision, scope and environment. For code tasks with a PR, all required remote CI checks green with no merge conflicts is a hard prerequisite for G4 release and merge — never pass while CI is pending/running or failed. Required checks, independent gating, and escalated human G0/G4 (for high risk, production main branches, or uncertainty) remain mandatory. The reviewed variant retains its additional `multica-review-*` professional review.
 
 ## Why this works
 

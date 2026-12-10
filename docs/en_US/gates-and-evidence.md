@@ -6,7 +6,7 @@ Completion requires evidence and non-producer gating; reduce intermediate handof
 
 ## What is a gate
 
-Default software-development / bug-fix use a short flow: G0 default-approved (human only for high risk / conflict / missing input) → one delivery by minimum implementers → Leader independent verification → G4 (auto-pass when objectively confirmed with no high risk; in_review human G4 only for high risk or uncertainty). A gate label does not require another agent session.
+Default software-development / bug-fix use a short flow: G0 default-approved (human only for high risk / conflict / missing input) → one delivery by minimum implementers → Leader independent verification → push non-protected branch, open PR & wait for required remote CI green → G4 (auto-pass & auto-merge PR for non-high-risk non-production integration branches before Done; `in_review` human G4 for high risk / production main branches / blocked auto-merge / uncertainty). A gate label does not require another agent session.
 
 | Gate | When needed | Decision |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Default software-development / bug-fix use a short flow: G0 default-approved (hu
 | G2 | Implementation delivery | Leader checks diff and implementation evidence |
 | G2.5 | Acceptance needs a real deployed environment | Reachable same-revision URL and deployment evidence; BLOCKED if missing |
 | G3 | Acceptance evidence | Leader checks per-AC evidence, by default together with G2; local regression needs no deployment |
-| G4 | Every delivery | Auto-pass after independent verification when objectively confirmed with no real high risk; human acceptance only for real high risk or acceptance uncertainty; agents cannot sign an escalated human G4 or ship without authorization |
+| G4 | Every delivery | Auto-pass and auto-merge PR into non-production integration branches before Done once independent verification PASSes, required remote CI is all green with no conflicts, and all ACs are objectively met with no real high risk; enter `in_review` for human acceptance on high risk, production main branches, blocked auto-merge, or acceptance uncertainty; never mark Done while CI is pending/failed or the PR is unmerged; agents cannot sign an escalated human G4 or merge/ship production branches without authorization |
 
 Gate only Required work. Do not create artifacts or per-role N/A round trips for unused roles; record omitted steps and reasons once at G0. Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases and major architecture risks escalate to humans first, then add necessary design, independent review and regression. Missing required capability means BLOCKED. Explicitly selected reviewed retains its two-layer gates.
 
@@ -130,7 +130,7 @@ For a CSV export missing-row bug that reuses existing APIs:
 1. G0 is default-approved for scope and ACs; human confirms only for high risk / scope conflict / missing input (cite still-applicable prior approval).
 2. BackendDev completes reproduction, root cause, brief plan, minimal fix and regression self-tests in one assignment, returning diff / revision and evidence without a new unchanged-interface contract.
 3. The Leader independently inspects trustworthy same-revision CI or reruns relevant regression, mapping implementation / acceptance verdicts to ACs without full T1/T2/T3 dispatches.
-4. After independent verification passes and the branch/PR is open, auto-pass G4 and mark Done when all ACs are objectively confirmed with no high risk. If permission / data-leak risks or acceptance uncertainty emerge, escalate to humans, add independent review and targeted checks, and pause in `in_review` for human G4.
+4. After independent verification passes, the non-protected branch/PR is open, and all required remote CI checks on the current PR HEAD are green with no merge conflicts: when all ACs are objectively confirmed with no real high risk and the PR targets a non-production integration branch (e.g. `dev`), auto-pass G4 and auto-merge the PR, verify the remote merge commit SHA, then mark Done (if branch protection, missing permissions or required human review blocks auto-merge, move to `in_review` for human approval/merge). If permission / data-leak risks, a production main branch target (e.g. `main`), or acceptance uncertainty emerge, escalate to humans, add independent review and targeted checks, and pause in `in_review` after CI is green for human G4 acceptance and merge authorization.
 
 Recheck affected work only after changes; retain revision-based reasons for unaffected evidence. Scope / AC changes require G0 reconfirmation. Deployed acceptance still requires G2.5, never local-mock substitution.
 

@@ -30,7 +30,8 @@ Add by risk: PM / Architect / Designer / Tester / Reviewer / DevOps
 
 ```text
 Issue → G0 default-approved (human only for high risk / conflict / missing input) → minimum implementers (brief plan + implementation + self-test)
-      → Leader independent verification → push branch & open PR → G4 (auto-pass when objectively confirmed; human only for high risk / uncertainty) → Done
+      → Leader independent verification → push branch & open PR → wait for required remote CI green
+      → G4 (auto-pass & auto-merge PR for non-high-risk integration branches; in_review human G4 for high risk / production branches / uncertainty) → Done
 ```
 
 Dispatch only implementers needed for this change. A created role need not appear on every task. Complete plan, implementation and tests in one assignment without gating every intermediate note. G2 implementation and G3 acceptance evidence may converge in the same independent verification pass.
@@ -42,7 +43,7 @@ Dispatch only implementers needed for this change. A created role need not appea
 | G0 | Goal, scope, non-goals, ACs, Owner, verification and risk; cite applicable prior approval | Default-approved, Leader records; human confirms only for high risk / scope conflict / missing input |
 | Implementation delivery | Code and relevant tests, changed files, brief plan, per-AC results, revision and log references | Responsible implementers |
 | Independent verification | Inspect diff; check trustworthy same-revision / scope / environment CI or non-producer evidence; independently rerun gaps | Leader (`multica-verification`) |
-| G4 | Auto-pass after independent verification PASS when all ACs are objectively confirmed with no real high risk; pause in `in_review` for human confirmation only for high risk or acceptance uncertainty (never auto-merge protected branches or ship without authorization) | Auto-pass / Human on escalation |
+| G4 | Auto-pass and auto-merge PRs targeting non-production integration branches (e.g. `dev`) before marking Done once independent verification PASSes, required remote CI is all green with no conflicts, and all ACs are objectively met with no real high risk; enter `in_review` for human confirmation on high risk, production main branches (e.g. `main`), blocked auto-merge, or acceptance uncertainty (never mark Done while CI is pending/failed or the PR is unmerged; never auto-merge into production branches or ship without authorization) | Auto-pass / Human on escalation |
 
 Keep short notes in the current Issue and full logs in attachments or agreed repo locations; handoffs carry key output and stable references. Recheck only affected work with reasons; scope / AC changes return to G0.
 
@@ -55,7 +56,7 @@ Keep short notes in the current Issue and full logs in attachments or agreed rep
 | Security / permissions, money, data migration / loss, breaking compatibility, production incidents / releases, major architecture | Escalate to humans first; add independent Reviewer and necessary design / regression |
 | Acceptance requires real deployment | G2.5 URL / revision evidence before deployed T3; reuse valid environments, BLOCKED if missing |
 
-New deployments / merge / push / releases require authorization. Record N/A once at G0 if deployment is unnecessary and run real local regression. Optional roles cannot bypass high-risk controls; missing capability means BLOCKED. Explicitly choose [`software-development-reviewed`](../software-development-reviewed) for professional review of each formal artifact; its two-layer gates remain.
+New deployments, production-branch merges and releases require authorization (non-high-risk integration-branch PRs may auto-merge once independent verification PASSes and required remote CI is green with no conflicts). Record N/A once at G0 if deployment is unnecessary and run real local regression. Optional roles cannot bypass high-risk controls; missing capability means BLOCKED. Explicitly choose [`software-development-reviewed`](../software-development-reviewed) for professional review of each formal artifact; its two-layer gates remain.
 
 ## When to use
 

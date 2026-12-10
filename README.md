@@ -97,13 +97,15 @@ flowchart TD
     IMPL --> VERIFY[Leader 独立验证：核验可信证据 / 复跑缺口]
     VERIFY -->|FAIL| IMPL
     VERIFY -->|缺必需证据| BLOCKED[BLOCKED：补输入 / 权限 / 环境]
-    VERIFY -->|PASS| G4{G4：无高风险且验收客观确定？}
-    G4 -->|是 · 自动放行| DONE[Done]
-    G4 -->|高风险或不确定| REVIEW[in_review：人类 G4 验收]
-    REVIEW -->|接受| DONE
+    VERIFY -->|PASS| PRCI[推非保护分支建 PR & 等远端必需 CI 绿灯]
+    PRCI -->|CI 失败| IMPL
+    PRCI -->|CI 全绿无冲突| G4{G4：非高风险集成分支且验收客观确定？}
+    G4 -->|是 · 自动放行并合入 PR| DONE[核对远端合并 SHA 后 Done]
+    G4 -->|高风险 / 生产主分支 / 无法自动合入 / 不确定| REVIEW[in_review：人类 G4 验收与合入授权]
+    REVIEW -->|合入确认| DONE
 ```
 
-> 部署验收仍需 G2.5 真实 URL 与版本证据；高风险先升级人类，增加必要独立评审。修改只重验受影响部分，可信证据必须匹配本次版本 / 范围 / 环境；客观达标且无真实高风险时 G0/G4 自动放行（代码任务仍推非保护分支建 PR），升级为人类确认的 G0/G4 不可由 Agent 代签。缺必需能力时 BLOCKED。
+> 部署验收仍需 G2.5 真实 URL 与版本证据；高风险先升级人类，增加必要独立评审。修改只重验受影响部分，可信证据必须匹配本次版本 / 范围 / 环境；代码任务提 PR 后须等待远端必需 CI 全绿无冲突，非高风险集成分支（如 `dev`）PR 在 G4 自动放行并合入、核对远端 merge commit SHA 后才标为 Done（严禁在 CI 运行中/失败或 PR 未合入时标 Done）；生产主分支（如 `main`）、真实高风险、无法自动合入或验收不确定时进入 `in_review` 由人类确认，升级后的人类 G0/G4 不可由 Agent 代签。缺必需能力时 BLOCKED。
 
 ## 5 分钟快速开始
 

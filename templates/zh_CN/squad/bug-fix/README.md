@@ -23,7 +23,8 @@
 
 ```text
 Bug Issue → G0 默认确认（高风险/冲突/缺关键信息时人类确认）→ 实现者（复现 / 根因 / 修复 / 自测）
-          → Leader 独立验证 → 推送分支 & 建 PR → G4（客观达标自动放行；高风险/不确定时人类验收）→ Done
+          → Leader 独立验证 → 推送分支 & 建 PR → 等待远端必需 CI 绿灯
+          → G4（非高风险集成分支自动放行并合入 PR；高风险/生产分支/不确定时 in_review 人类验收）→ Done
 ```
 
 默认只启用 Leader + 必要实现者。Tester 只补验证缺口，Reviewer 只在风险要求时启用，不因名单中已有角色就增加交接。可信独立证据须匹配本次版本 / 范围 / 环境，Leader 核验后可复用；作者自测或证据缺口必须独立复跑。
@@ -38,7 +39,7 @@ Bug Issue → G0 默认确认（高风险/冲突/缺关键信息时人类确认�
 | 修复 | Frontend / BackendDev | 最小范围修复 + 回归测试 | — |
 | 验证 | Leader | 核验独立证据或复跑缺口（PASS / FAIL / BLOCKED） | Leader（multica-verification skill） |
 | 评审 | Reviewer | 业务风险判断（必要时） | Reviewer |
-| 验收 | 自动放行 / 升级时 Human | 客观达标且无高风险自动放行；高风险或不确定时由人类确认上线 / Done | 自动放行 / 升级时 Human |
+| 验收 | 自动放行 / 升级时 Human | 必需 CI 全绿无冲突且非高风险集成分支 PR 自动合入并 Done；高风险、生产主分支、无法自动合入或不确定时进 `in_review` 由人类确认 | 自动放行 / 升级时 Human |
 
 ## 与 software-development 的区别
 

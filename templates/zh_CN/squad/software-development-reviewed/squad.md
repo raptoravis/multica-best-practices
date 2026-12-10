@@ -65,7 +65,7 @@ S0 需求产出 @ProductManager（PRD，用 `multica-pm-artifact-publish`）→ 
 → 并行：S2a API 契约 @BackendDev（用 `multica-artifact-backend`）/ S2b 功能用例 @Tester（用 `multica-test-orchestration`）→ G2 汇合门禁（两者均 PASS）
 → 并行：S3a 前端 @FrontendDev（依赖 UI 链接 + API 契约链接）/ S3b 后端 @BackendDev / S3c 接口用例 @Tester（用 `multica-test-orchestration`）→ G3 汇合门禁（三者均 PASS）
 → G2.5 CI/CD @DevOps（范围含 CI/CD；G2 PASS 且代码已 push 到 deploy branch，用 `multica-artifact-cicd-sync` 部署到测试环境并回传 URL）→ G2.5 部署门禁
-→ S4 测试报告 @Tester（T3；G2.5 PASS 后用 `multica-test-t3-ui-automation` + `multica-test-orchestration`）→ G3 测试门禁 → G4（达标自动放行；高风险/不确定时人类验收）Done
+→ S4 测试报告 @Tester（T3；G2.5 PASS 后用 `multica-test-t3-ui-automation` + `multica-test-orchestration`）→ G3 测试门禁 → 推送分支建 PR & 等待远端必需 CI 绿灯 → G4（非高风险集成分支自动放行并合入 PR；高风险/生产分支/不确定时人类验收）Done
 （无 @ProductManager=Issue 直接已是就绪范围，跳过 S0，G0 以 Issue 为准；无技术设计=跳过 S1a/G1 技术部分；无 UI=跳过 S1b，前端改用设计文档或 mock；无前端=跳过 S3a；无后端=跳过 S2a/S3b；无 @Tester=跳过 S2b/S3c/S4；G0 明确无部署=G2.5 / 部署型 T3 标明有理由的 N/A，独立报告本地回归；范围要求部署但缺 DevOps / CI / 真实环境时 BLOCKED，不能本地替代）
 注：@Architect 是技术架构设计，@Designer 是 UI 设计，二者专业不同、产物不同；前端同时依赖这两者的产出（经 skill 回传的链接）。
 
@@ -108,7 +108,7 @@ S0 需求产出 @ProductManager（PRD，用 `multica-pm-artifact-publish`）→ 
 5. 接口测试用例（@Tester 在场，API 契约就绪即派）→ @Tester 用 `multica-test-t1-design` + `multica-test-orchestration` 出用例并回传链接 → 你通用门禁 → 派 @TestReviewer 用 `multica-review-test` skill 评审
 6. **G2 后、各端 merge 到 deploy branch 并 push** → 范围含 CI/CD 时派 @DevOps：用 `multica-artifact-cicd-sync` 触发构建部署到测试环境、回传环境 URL → G2.5：你核对 CI 证据判 PASS（@DevOps 产出是部署 URL，已由 CI 硬门禁覆盖，不配置专属 Reviewer）
 7. 测试报告（@Tester 在场）→ **G2.5 PASS 后** @Tester 用 `multica-test-t3-ui-automation` + `multica-test-orchestration` 在部署环境执行并出报告回传链接 → 你通用门禁（逐条覆盖验收标准）→ 派 @TestReviewer 用 `multica-review-test` skill 评审覆盖率文档与结论合理性
-8. 验收（G4）与交付落地 → 有代码变更的任务须先将已验证提交 push 到非保护分支并提 PR / MR（禁止直接 push 保护分支或未经授权自动 merge，严禁仅本地提交即 Done）；全部 AC 客观达标且无真实高风险时 G4 自动放行直接 Done；仅高风险或无法确定验收时携 PR 链接交人类 G4 验收（获得合入授权后先完成 PR 合入并核对远端结果再 Done）
+8. 验收（G4）与交付落地 → 有代码变更的任务须先将已验证提交 push 到非保护分支并提 PR / MR（严禁直接 push 保护分支），并等待核对当前 HEAD 对应 PR 的远端必需 CI 全部绿灯且无合并冲突（CI 运行中或失败严禁放行 G4、合入或标为 Done；CI 失败退回作者修复并重验受影响项；无远端 CI 时显式记录）；全部 AC 客观达标、无真实高风险与验收不确定性且目标为非生产集成分支（如 `dev` / `develop` / `staging` 或按产品 `MULTICA.md` 约定）时，G4 自动放行并自动合入 PR，核对远端 merge commit SHA 后再 Done（若受分支保护/权限/审批限制无法自动合入，切入 `in_review` 请人类审批/合入，不静默标 Done）；遇高风险、目标为生产主分支（如 `main` / `master` / `prod`）或无法确定验收时，先确保 CI 绿灯再携 PR 链接进入 `in_review` 交人类 G4 验收与合入授权（严禁未经授权自动合入生产分支或上线；获得合入授权后先完成 PR 合入并核对远端 merge commit SHA 再 Done）
 
 【专业评审子循环】
 专属 Reviewer 不代替作者修改，只输出结论与修改清单，并**汇报给 Leader**。Leader 据评审结论指派对应产出角色修问题，修完后再派同一专属 Reviewer 复审：
@@ -168,7 +168,7 @@ S0 需求产出 @ProductManager（PRD，用 `multica-pm-artifact-publish`）→ 
 - 不要让专属 Reviewer 代替作者修改产物，或让 Leader 用评审结论替代通用门禁。
 
 【完成】
-Agent 完成本地代码 ≠ Issue 完成。只有按产物流水线走完（含独立验证、远端 PR 交付落地及 G4 结论——达标自动放行，高风险或无法确定验收时经人类确认）才能 Done。
+Agent 完成本地代码或仅提未合入 PR ≠ Issue 完成。只有按产物流水线走完（含独立验证、PR 远端必需 CI 全绿、已合入目标分支及 G4 结论——非高风险集成分支自动放行并合入，高风险 / 生产主分支 / 无法确定验收时经人类确认）才能 Done。
 ```
 
 ---
