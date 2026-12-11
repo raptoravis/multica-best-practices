@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.154 - 2026-12-11 · 清理已创建的自动化 / Clean owned automations
+
+### Added / 新增
+
+- `multica-setup cleanup` / `--cleanup` 支持 Autopilot 创建记录及由待清理 bot 创建、指派给同范围 bot / Squad 的旧自动化候选；先删除自动化，再归档 bots / groups（Agent / Squad）并删除 Skills。自动化读取、触发器指纹、无关引用 / 共享保护及逐项恢复沿用预览和明确确认流程。同步双语 skill、帮助与使用说明；增加离线和原生 CLI 隔离 API 回归。/ Extend cleanup with Autopilot receipts and corroborated legacy automations created by cleanup bots and assigned within the same scope. Delete automations before archiving bots/groups (Agents/Squads) and deleting Skills; retain previews, explicit confirmation, trigger fingerprints, unrelated-reference/shared-access protection and per-item recovery. Synchronize bilingual skills, help and guides, with offline and native-CLI loopback regressions.
+
 ## v0.0.153 - 2026-12-10 · 消除门禁与接单指令冲突 / Resolve gate and intake instruction conflicts
 
 ### Changed / 变更

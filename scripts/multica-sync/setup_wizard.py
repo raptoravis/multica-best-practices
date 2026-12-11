@@ -83,6 +83,8 @@ NATIVE_OPERATIONS = {
     ('squad', 'list'): 'squad discovery', ('squad', 'get'): 'squad lookup',
     ('skill', 'get'): 'cleanup resource lookup', ('skill', 'delete'): 'cleanup deletion',
     ('skill', 'list'): 'cleanup resource lookup',
+    ('autopilot', 'list'): 'cleanup reference lookup',
+    ('autopilot', 'get'): 'cleanup resource lookup', ('autopilot', 'delete'): 'cleanup deletion',
     ('agent', 'archive'): 'cleanup deletion', ('squad', 'delete'): 'cleanup deletion',
     ('squad', 'member', 'list'): 'cleanup reference lookup',
     ('agent', 'skills', 'list'): 'cleanup reference lookup',
@@ -1036,7 +1038,7 @@ def parser(default_api_url=None, output_lang='chs'):
                         help=t('默认 dry-run：只读预览；run：在指定工作区创建带用户前缀的双队、Bots 与 Project 并缓存；auth：仅隐藏输入、验证并保存 API Token；discover：只读 JSON 工作区 / runtime 候选；start：启动原生 CLI daemon。',
                                'Mode, default dry-run: read-only preview; run: create prefixed Squads, Bots and Project directly in the selected workspace and cache choices; auth: masked API Token input, validation and local saving only; discover: read-only workspace/runtime JSON candidates; start: start the native CLI daemon.'))
     result.add_argument('--non-interactive', action='store_true', help=t('仅 dry-run/run：禁止所有终端提问。供 coding agent 在对话中收集选择后传入参数；缺少选择时退出。', 'Dry-run/run only: disable all terminal prompts. Coding agents collect choices in chat and pass selectors; missing selections stop execution.'))
-    result.add_argument('--cleanup', action='store_true', help=t('预览已配置工作区中的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系（仅限当前前缀或旧未加前缀资源）。--mode run 确认后清理 Squad / Agent / Skill。', 'Preview creation receipts and corroborated legacy candidates in the configured workspace (scoped to your prefix or legacy unprefixed resources). --mode run cleans confirmed Squads/Agents/Skills.'))
+    result.add_argument('--cleanup', action='store_true', help=t('预览已配置工作区中的创建记录与旧资源候选；无记录时核对模板、绑定与成员关系（仅限当前前缀或旧未加前缀资源）。--mode run 确认后先删归属已核验的 Autopilot 自动化，再清理 Squad（groups）/ Agent（bots）/ Skill；无关自动化引用时停止。', 'Preview creation receipts and corroborated legacy candidates in the configured workspace (scoped to your prefix or legacy unprefixed resources). --mode run deletes verified owned Autopilot automations before Squads (groups), Agents (bots) and Skills; unrelated automation references block cleanup.'))
     result.add_argument('--cleancache', action='store_true', help=t('预览本地重置；--mode run 清除连接凭据、.cache 中的选择 / 预检和旧缓存，让下次从头配置。保留创建记录；可与 --cleanup 同用。', 'Preview local reset; --mode run clears saved connection credentials, .cache selections/preflight and legacy caches for fresh setup. Keep creation receipts; may combine with --cleanup.'))
     result.add_argument('--yes', action='store_true', help=t('仅清理且 --mode run 时使用；确认已展示的清理范围，非交互执行必需。', 'Cleanup with --mode run only: confirm the displayed scope; required for unattended execution.'))
     result.add_argument('--repo', action='append', metavar='DIRECTORY', help=t('已有产品仓库，可重复指定。默认缓存仓库；首次 run 终端询问。相对路径以调用目录为准。', 'Existing product repo directory, repeatable. Default: cached repos, otherwise terminal run prompt. Relative to the caller directory.'))

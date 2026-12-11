@@ -13,7 +13,9 @@ description: 'Adapts product repositories for guided Multica onboarding and hand
 
 ## cleanup / cleancache 清理分支
 
-用户传入 `cleanup` / `--cleanup` 时，清理已配置目标工作区中本入口创建的 Squad、Agent、Skill（含旧版本资源，且仅限本人前缀或旧未加前缀资源，绝不误删他人的 bots / Squad）；传入 `cleancache` / `--cleancache` 时，重置本地连接、选择、预检与旧残留配置，供下次从头设置。两个参数可组合。此分支只需定位模板库并读取入口 `--help`，不调查产品仓、不重新初始化。
+用户传入 `cleanup` / `--cleanup`（如 `$multica-setup cleanup`）时，清理已配置目标工作区中本入口创建的 bots（Agent）、groups（Squad）、Skills 和归属已核验的 automations（Autopilot）。包含旧版本资源，但仅限本人前缀或旧未加前缀资源，绝不误删他人的资源。传入 `cleancache` / `--cleancache` 时，重置本地连接、选择、预检与旧残留配置，供下次从头设置。两个参数可组合。此分支只需定位模板库并读取入口 `--help`，不调查产品仓、不重新初始化。
+
+自动化按创建清单中的精确 Autopilot ID 清理；没有清单时，仅把“创建者为本次待清理 bot、执行对象也为待清理 bot / Squad”的自动化列为 `[legacy]` 候选。先删除自动化，再归档 Squad / Agent、删除 Skill，逐项读回并保存恢复进度。仅同名、仅执行对象相同或仅本人有写权限都不算创建依据；无关自动化引用待清理资源、自动化指向无关对象或已共享给其他成员时，列出阻塞 ID 并停止。自动化列表不完整或确认后任务 / 触发器配置改变也停止，不扩大范围。当前初始化不主动创建 Autopilot，没有可核验归属时不能声称已清理自动化；Issue 内的 wakeup、既有任务、Project / 仓库资源和其他宿主的定时任务保留。
 
 ```sh
 python multica-setup.py --cleanup

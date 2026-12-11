@@ -119,6 +119,8 @@ After setup, follow [daily use](./QUICK-START.en.md#after-setup-daily-use): dail
 
 Use `multica-setup cleanup` to clean workspace resources created by this entry (including older installations without receipts through corroborated candidate previews, scoped to your prefix or legacy unprefixed resources), or `multica-setup cleancache` to reset saved connection credentials and caches for fresh setup next time. See [scope, previews and confirmation commands](./QUICK-START.en.md#clean-setup-resources-and-caches).
 
+`cleanup` covers bots (Agents), groups (Squads), Skills and automations (Autopilots) with creation receipts or corroborated bot-creation evidence. Delete automations before archiving Squads/bots; unrelated references or shared access block deletion. Preserve existing Issues, Projects, repositories and schedules belonging to other hosts.
+
 ### Prerequisites
 
 A **Multica environment** where you can create Agents / Squads / Skills / Issues.

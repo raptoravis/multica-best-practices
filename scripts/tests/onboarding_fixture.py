@@ -22,7 +22,7 @@ class Fixture:
     def __init__(self):
         self.counter = 1000
         self.lock = threading.RLock()
-        self.data = {key: {} for key in ('skills', 'agents', 'squads', 'members', 'bindings', 'projects', 'project_resources')}
+        self.data = {key: {} for key in ('skills', 'agents', 'squads', 'autopilots', 'members', 'bindings', 'projects', 'project_resources')}
         self.requests = []
         self.external_attempts = 0
         self.inventory_requests = 0
@@ -58,6 +58,17 @@ class Fixture:
             return dict(id=USER, name='Audit user', email='audit@example.invalid')
         if method == 'GET' and path == '/api/runtimes':
             return RUNTIMES
+        if scope == PRIVATE and pieces[:2] == ['api', 'autopilots']:
+            store = self.data['autopilots']
+            if method == 'GET' and len(pieces) == 2:
+                return dict(autopilots=list(store.values()), total=len(store))
+            record = store[pieces[2]]
+            if method == 'GET':
+                return dict(autopilot=record, triggers=[], collaborators=[])
+            if method == 'DELETE':
+                del store[pieces[2]]
+                return {}
+            raise KeyError(path)
         if (len(pieces) in (4, 5) and pieces[:2] == ['api', 'runtimes']
                 and pieces[2] == RUNTIME and pieces[3] == 'local-skills' and scope == PRIVATE):
             if method == 'POST' and len(pieces) == 4:

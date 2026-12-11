@@ -13,7 +13,7 @@ import uuid
 import local_state
 
 
-KINDS = ('squad', 'agent', 'skill')
+KINDS = ('autopilot', 'squad', 'agent', 'skill')
 JOURNAL = 'setup-owned.local.json'
 
 
@@ -98,8 +98,9 @@ Standalone sync calls do not enroll resources into setup ownership.
 
     def finish(record):
         identifier = api.uid(record.get('id') if isinstance(record, dict) else None)
+        name_key = 'title' if kind == 'autopilot' else 'name'
         if (isinstance(record, dict) and (record.get('workspace_id') not in (None, workspace)
-                                         or record.get('name') not in (None, name))):
+                                         or record.get(name_key) not in (None, name))):
             raise api.SetupError('Creation identity mismatch; pending receipt retained.')
         current = Journal(root)
         entry = next(x for x in current.data['resources'] if x['receipt'] == receipt)
@@ -116,7 +117,7 @@ def recover_owned_resource(kind, record, workspace):
     journal = Journal(Path(__file__).resolve().parents[2])
     matches = [x for x in journal.data['resources'] if x['status'] == 'pending' and x['kind'] == kind
                and x['workspace_id'] == workspace and x['api_url'] == os.environ.get('MULTICA_API_URL', '').rstrip('/')
-               and x['name'] == record.get('name')]
+               and x['name'] == record.get('title' if kind == 'autopilot' else 'name')]
     if len(matches) > 1:
         raise helpers().SetupError(f'Ambiguous pending {kind.capitalize()} creation receipts; no recovery was guessed.')
     if matches:
@@ -262,7 +263,10 @@ def remove_caches(wizard, plan):
 
 def fingerprint(wizard, kind, record):
     fields = {'agent': ('instructions', 'runtime_id', 'permission_mode', 'custom_args'),
-              'squad': ('instructions', 'leader_id'), 'skill': ('content', 'files')}
+              'squad': ('instructions', 'leader_id'), 'skill': ('content', 'files'),
+              'autopilot': ('title', 'description', 'project_id', 'assignee_type', 'assignee_id',
+                            'created_by_type', 'created_by_id', 'status', 'execution_mode',
+                            'issue_title_template', 'subscribers', 'collaborators', 'cleanup_triggers')}
     value = {key: record.get(key) for key in fields[kind]}
     if kind == 'squad':
         members = helpers().records(wizard.cli.call(record['workspace_id'],
@@ -272,6 +276,57 @@ def fingerprint(wizard, kind, record):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
+def autopilots(wizard, workspace):
+    """The CLI returns an envelope; never treat an incomplete listing as empty."""
+    api = helpers()
+    result = wizard.cli.call(workspace, ['autopilot', 'list'])
+    if (not isinstance(result, dict) or result.get('has_more')
+            or type(result.get('total')) is not int):
+        raise api.SetupError('Incomplete automation discovery; cleanup stopped.')
+    values = api.records(result.get('autopilots'))
+    if result['total'] != len(values):
+        raise api.SetupError('Incomplete automation discovery; cleanup stopped.')
+    seen = set()
+    for value in values:
+        identifier = api.uid(value.get('id'))
+        if value.get('workspace_id') != workspace or identifier in seen:
+            raise api.SetupError('Cleanup automation identity mismatch.')
+        if value.get('assignee_type') not in ('agent', 'squad') or not api.printable(value.get('title')):
+            raise api.SetupError('Cleanup automation identity mismatch.')
+        api.uid(value.get('assignee_id'))
+        seen.add(identifier)
+    return values
+
+
+def related_autopilots(wizard, workspace, url, entries, receipts):
+    """Recover bot-created automations only with both creator and target evidence."""
+    owned = {kind: {x['id'] for x in entries if x['kind'] == kind} for kind in KINDS}
+    known = {x['id'] for x in receipts if x['kind'] == 'autopilot'}
+    found = []
+    for value in autopilots(wizard, workspace):
+        if (value['id'] in known or value.get('created_by_type') != 'agent'
+                or value.get('created_by_id') not in owned['agent']
+                or value.get('assignee_type') not in ('agent', 'squad')
+                or value.get('assignee_id') not in owned[value['assignee_type']]):
+            continue
+        entry = dict(receipt=str(uuid.uuid4()), api_url=url, workspace_id=workspace,
+                     kind='autopilot', id=value['id'], name=value.get('title'), status='created')
+        if not helpers().printable(entry['name']):
+            raise helpers().SetupError('Cleanup automation identity mismatch.')
+        record = live_record(wizard, entry)
+        if record is None:
+            continue
+        # Recheck detail, not the potentially stale list used to find the candidate.
+        if (record.get('created_by_type') != 'agent'
+                or record.get('created_by_id') not in owned['agent']
+                or record.get('assignee_type') not in ('agent', 'squad')
+                or record.get('assignee_id') not in owned[record['assignee_type']]):
+            raise helpers().SetupError('Cleanup automation identity changed; cleanup stopped.')
+        entry['legacy_fingerprint'] = fingerprint(wizard, 'autopilot', record)
+        found.append(entry)
+    return found
+
+
 def live_record(wizard, entry):
     api = helpers()
     try:
@@ -279,12 +334,23 @@ def live_record(wizard, entry):
         if entry['kind'] == 'skill' and 'legacy_fingerprint' in entry:
             command.append('--with-content')
         value = wizard.cli.call(entry['workspace_id'], command)
+        if entry['kind'] == 'autopilot':
+            envelope = value
+            value = envelope.get('autopilot') if isinstance(envelope, dict) else None
+            if isinstance(value, dict):
+                triggers = api.records(envelope.get('triggers'))
+                trigger_keys = ('id', 'kind', 'enabled', 'cron_expression', 'timezone', 'event_filters', 'label', 'provider')
+                value = dict(value, collaborators=envelope.get('collaborators'),
+                             cleanup_triggers=sorted(
+                                 (json.dumps({key: trigger.get(key) for key in trigger_keys}, sort_keys=True)
+                                  for trigger in triggers)))
     except api.ChildError as error:
         if error.category == 'not-found':
             return None
         raise
     if (not isinstance(value, dict) or value.get('id') != entry['id']
-            or value.get('workspace_id') != entry['workspace_id'] or value.get('name') != entry['name']):
+            or value.get('workspace_id') != entry['workspace_id']
+            or value.get('title' if entry['kind'] == 'autopilot' else 'name') != entry['name']):
         raise api.SetupError('Cleanup resource identity changed; no further deletion was attempted.')
     if value.get('archived_at'):
         return None
@@ -440,6 +506,23 @@ def check_references(wizard, workspace, entries):
     """Preserve owned resources that have since been shared with other objects."""
     api = helpers()
     owned = {kind: {x['id'] for x in entries if x['kind'] == kind} for kind in KINDS}
+    for automation in autopilots(wizard, workspace):
+        if automation['id'] in owned['autopilot']:
+            entry = next(x for x in entries if x['kind'] == 'autopilot' and x['id'] == automation['id'])
+            record = live_record(wizard, entry)
+            if record is None:
+                continue
+            if (record.get('assignee_type') not in ('agent', 'squad')
+                    or record.get('assignee_id') not in owned[record['assignee_type']]
+                    or record.get('collaborators') or record.get('subscribers')):
+                raise api.SetupError('Owned automation has unrelated targets or shared access; cleanup stopped: '
+                                     + automation['id'])
+        elif (automation.get('assignee_type') in ('agent', 'squad')
+              and automation.get('assignee_id') in owned[automation['assignee_type']]
+              or automation.get('created_by_type') == 'agent'
+              and automation.get('created_by_id') in owned['agent']):
+            raise api.SetupError('Unowned automation references cleanup resources; preserve or reassign it first: '
+                                 + automation['id'])
     for squad in api.records(wizard.cli.call(workspace, ['squad', 'list'])):
         if squad.get('workspace_id') != workspace:
             raise api.SetupError('Cleanup discovery workspace mismatch.')
@@ -466,6 +549,15 @@ def run(wizard):
         ui.section('本地配置与缓存重置范围', 'Local configuration and cache reset scope')
         plan = cache_plan(wizard)
     journal, entries, workspace, recovered = None, [], None, []
+    automation_fingerprints = {}
+
+    def checked_record(entry):
+        record = live_record(wizard, entry)
+        expected = automation_fingerprints.get((entry['workspace_id'], entry['id']))
+        if (record is not None and entry['kind'] == 'autopilot' and expected is not None
+                and fingerprint(wizard, 'autopilot', record) != expected):
+            raise api.SetupError('Automation cleanup evidence changed; inspect a fresh preview before retrying.')
+        return record
     if args.cleanup:
         cached = wizard.cache()
         journal = Journal(wizard.root)
@@ -497,6 +589,8 @@ def run(wizard):
         if any(x['status'] == 'pending' for x in receipts):
             raise api.SetupError('Uncertain creation receipts remain; verify remote outcomes before cleanup.')
         recovered = legacy_resources(wizard, workspace, url, receipts, name_prefix=cached.get('name_prefix'))
+        recovered += related_autopilots(wizard, workspace, url,
+            [x for x in receipts if x['status'] == 'created'] + recovered, receipts)
         entries = sorted([x for x in receipts if x['status'] == 'created'] + recovered,
                          key=lambda x: KINDS.index(x['kind']))
         if recovered:
@@ -505,14 +599,16 @@ def run(wizard):
         for entry in entries:
             ui.print('  ' + ('[legacy] ' if 'legacy_fingerprint' in entry else '')
                      + entry['kind'] + ' ' + entry['id'] + ' ' + entry['name'])
-            live_record(wizard, entry)
+            record = live_record(wizard, entry)
+            if record is not None and entry['kind'] == 'autopilot':
+                automation_fingerprints[(entry['workspace_id'], entry['id'])] = fingerprint(wizard, 'autopilot', record)
         if not entries:
             ui.say('未发现待清理的创建记录或可核验旧资源。', 'No pending receipts or corroborated legacy resources to clean.')
         if entries:
             for target in {x['workspace_id'] for x in entries}:
                 check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
-        ui.say('Squad / Agent 使用原生归档；Skill 删除。保留任务、凭据和 runtime。',
-               'Squads/Agents use native archival; Skills are deleted. Keep Issues, credentials and runtimes.')
+        ui.say('先删除归属已核验的 Autopilot，再归档 Squad / Agent 并删除 Skill。保留任务、凭据和 runtime。',
+               'Delete verified owned Autopilots first, archive Squads/Agents, then delete Skills. Keep Issues, credentials and runtimes.')
     if not confirm(wizard):
         return 0
     if recovered:
@@ -521,13 +617,13 @@ def run(wizard):
         journal.data['resources'].extend(recovered)
         journal.save()
     for entry in entries:
-        live_record(wizard, entry)  # Revalidate all evidence after interactive confirmation.
+        checked_record(entry)  # Revalidate all evidence after interactive confirmation.
     for entry in entries:
         # Persist each success. A timeout/failure retains the receipt for read-back
         # on a later run; never guess whether a remote write succeeded.
         for target in {x['workspace_id'] for x in entries}:
             check_references(wizard, target, [x for x in entries if x['workspace_id'] == target])
-        if live_record(wizard, entry) is not None:
+        if checked_record(entry) is not None:
             action = 'archive' if entry['kind'] == 'agent' else 'delete'
             command = [entry['kind'], action, entry['id']]
             if entry['kind'] == 'skill':

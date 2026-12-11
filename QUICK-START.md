@@ -272,6 +272,8 @@ python multica-setup.py --cleanup --cleancache --mode run --yes
 
 `--cleanup` 清理已配置目标工作区中本入口创建的 Squad、Agent 和 Skill（仅限本人创建清单、当前前缀或旧未加前缀资源，绝不触碰同工作区其他成员的 bots 与 Squad）；Squad / Agent 使用原生归档，Skill 删除，任务与 runtime 保留。已有创建记录按 ID 清理；缺记录时自动核对配置名称、模板正文、技能绑定和小队成员 / Leader 关系，展示 `[legacy]` 候选，支持旧 Starter 名称后缀，无需手工补清单。仅同名但无佐证的资源不会加入。
 
+Skill 中可直接使用 `$multica-setup cleanup`。其中 bots 对应 Agent、groups 对应 Squad、automations 对应 Autopilot。清理时先删除创建清单中的自动化，或可核实由待清理 bot 创建且执行对象也在同一清理范围内的旧自动化，再清理小队、bots 和 Skills。无关自动化引用待清理对象，或自动化指向无关对象 / 已共享给其他成员时，显示阻塞 ID 并停止；列表不完整或确认后触发器配置变化也不删除。当前 setup 本身不创建自动化，仅同名或绑定相同 bot 不算归属证据。保留 Issue wakeup、任务、Project / 仓库关联和其他宿主定时任务。
+
 旧记录缺失时无法完整还原历史创建 / 复用；正常终端确认或 `--yes` 表示授权清理展示的候选 ID。入口先保存恢复 ID 和校验指纹，再逐项清理、回读并保存进度；混合配置中的旧资源也会识别。身份 / 正文 / 成员关系变化、无关引用或创建结果未知时停止，失败后按已保存 ID 继续。
 
 `--cleancache` 重置本地配置，让下次 `--mode run` 从头设置，支持离线及损坏 JSON。会删除 `.cache/config.local.json`（含已保存 API 地址 / Token）、`.cache/setup.local.json`、`.cache/preflight.local.json` 以及旧缓存路径的残留（若有历史 `.cache/bridge.local.json` 及其映射文件，也会清理并转存映射到 `.cache/config.reset-<id>.runtime/`）。

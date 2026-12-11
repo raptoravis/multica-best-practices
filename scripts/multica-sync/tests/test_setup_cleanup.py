@@ -21,7 +21,7 @@ import setup_cleanup as cleanup
 import setup_wizard as wizard
 from multica_client import MulticaClient
 
-WORKSPACE, OTHER, SQUAD, AGENT, SKILL, RUNTIME = [str(uuid.UUID(int=n)) for n in range(1, 7)]
+WORKSPACE, OTHER, SQUAD, AGENT, SKILL, RUNTIME, AUTOPILOT = [str(uuid.UUID(int=n)) for n in range(1, 8)]
 URL = 'https://fixture.example.invalid'
 TOKEN = 'SECRET_FIXTURE_NEVER_PRINT'
 
@@ -50,17 +50,21 @@ class FakeCLI:
         if args[:3] == ['agent', 'skills', 'list']:
             return self.bindings.get(args[3], [])
         if action == 'list':
-            return copy.deepcopy(list(self.values[kind].values()))
+            values = copy.deepcopy(list(self.values[kind].values()))
+            return dict(autopilots=values, total=len(values)) if kind == 'autopilot' else values
         identifier = args[2]
         record = self.values[kind].get(identifier)
         if record is None:
             raise wizard.ChildError('cleanup resource lookup', 'not-found', 4)
         if action == 'get':
+            if kind == 'autopilot':
+                return dict(autopilot=copy.deepcopy(record), triggers=record.get('triggers', []),
+                            collaborators=record.get('collaborators', []))
             return copy.deepcopy(record)
         if kind == self.fail:
             raise wizard.ChildError('cleanup deletion', 'timeout')
         if not self.ignore_write:
-            if kind == 'skill':
+            if kind in ('skill', 'autopilot'):
                 del self.values[kind][identifier]
             else:
                 record['archived_at'] = 'fixture'
@@ -177,6 +181,105 @@ class CleanupTests(unittest.TestCase):
         self.cli.calls.clear()
         self.assertEqual(self.invoke('--cleanup', '--mode', 'run', '--yes')[0], 0)
         self.assertNotIn(['squad', 'delete', SQUAD], self.cli.writes())
+
+    def seed_autopilot(self, recorded=False):
+        self.cli.values['autopilot'][AUTOPILOT] = dict(
+            id=AUTOPILOT, title='owned automation', workspace_id=WORKSPACE,
+            assignee_type='squad', assignee_id=SQUAD,
+            created_by_type='agent', created_by_id=AGENT)
+        if recorded:
+            self.journal.data['resources'].append(dict(receipt=str(uuid.uuid4()), api_url=URL,
+                workspace_id=WORKSPACE, kind='autopilot', id=AUTOPILOT,
+                name='owned automation', status='created'))
+            self.journal.save()
+
+    def test_bot_created_automation_preview_cleanup_order_and_recovery(self):
+        self.seed_autopilot()
+        before = self.journal.path.read_bytes()
+        code, output = self.invoke('--cleanup')
+        self.assertEqual(code, 0, output)
+        self.assertIn('[legacy] autopilot ' + AUTOPILOT, output)
+        self.assertEqual(self.journal.path.read_bytes(), before)
+        self.assertFalse(self.cli.writes())
+        self.cli.fail = 'agent'
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.cli.writes()[0], ['autopilot', 'delete', AUTOPILOT])
+        self.assertNotIn(AUTOPILOT, self.cli.values['autopilot'])
+        self.cli.fail = None
+        self.cli.calls.clear()
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(['autopilot', 'delete', AUTOPILOT], self.cli.writes())
+
+    def test_recorded_automation_can_be_member_created(self):
+        self.seed_autopilot(recorded=True)
+        self.cli.values['autopilot'][AUTOPILOT].update(created_by_type='member', created_by_id=OTHER)
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.cli.writes()[0], ['autopilot', 'delete', AUTOPILOT])
+
+    def test_unowned_automation_is_not_claimed_by_target_or_title(self):
+        self.seed_autopilot()
+        self.cli.values['autopilot'][AUTOPILOT].update(created_by_type='member', created_by_id=OTHER)
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 1, output)
+        self.assertIn('Unowned automation', output)
+        self.assertIn(AUTOPILOT, output)
+        self.assertFalse(self.cli.writes())
+
+    def test_automation_with_unrelated_target_or_shared_access_is_preserved(self):
+        for change in (dict(assignee_id=OTHER), dict(collaborators=[dict(user_id=OTHER)]),
+                       dict(subscribers=[dict(user_id=OTHER)])):
+            with self.subTest(change=change):
+                self.seed_autopilot()
+                self.cli.values['autopilot'][AUTOPILOT].update(change)
+                code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+                self.assertEqual(code, 1, output)
+                self.assertFalse(self.cli.writes())
+
+    def test_incomplete_automation_inventory_blocks_before_any_write(self):
+        original = self.cli.call
+        def truncated(workspace, args, raw=False):
+            if args == ['autopilot', 'list']:
+                return dict(autopilots=[], total=1)
+            return original(workspace, args, raw)
+        with patch.object(self.cli, 'call', side_effect=truncated):
+            code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 1, output)
+        self.assertIn('Incomplete automation', output)
+        self.assertFalse(self.cli.writes())
+
+    def test_automation_trigger_change_after_confirmation_blocks_deletion(self):
+        self.seed_autopilot()
+        def confirm(_):
+            self.cli.values['autopilot'][AUTOPILOT]['triggers'] = [dict(id=OTHER, kind='schedule', cron_expression='0 9 * * *')]
+            return True
+        with patch.object(cleanup, 'confirm', side_effect=confirm):
+            code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 1, output)
+        self.assertIn('evidence changed', output)
+        self.assertFalse(self.cli.writes())
+
+    def test_recorded_automation_change_after_confirmation_blocks_deletion(self):
+        self.seed_autopilot(recorded=True)
+        def confirm(_):
+            self.cli.values['autopilot'][AUTOPILOT]['description'] = 'changed task scope'
+            return True
+        with patch.object(cleanup, 'confirm', side_effect=confirm):
+            code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 1, output)
+        self.assertIn('evidence changed', output)
+        self.assertFalse(self.cli.writes())
+
+    def test_unrelated_automation_is_preserved_without_blocking_cleanup(self):
+        self.seed_autopilot()
+        self.cli.values['autopilot'][AUTOPILOT].update(
+            created_by_type='member', created_by_id=OTHER, assignee_id=OTHER)
+        code, output = self.invoke('--cleanup', '--mode', 'run', '--yes')
+        self.assertEqual(code, 0, output)
+        self.assertIn(AUTOPILOT, self.cli.values['autopilot'])
+        self.assertNotIn(['autopilot', 'delete', AUTOPILOT], self.cli.writes())
 
     def test_already_archived_or_missing_is_recovered(self):
         self.cli.values['agent'][AGENT]['archived_at'] = 'fixture'
@@ -552,6 +655,13 @@ class CleanupTests(unittest.TestCase):
             agent = client.create_agent(PRIVATE, {'name': 'owned-agent', 'runtime_id': NATIVE_RUNTIME,
                 'instructions': 'fixture', 'skill_ids': [skill['id']]})
             squad = client.create_squad(PRIVATE, {'name': 'owned-squad', 'leader_id': agent['id']})
+            automation_id = str(uuid.UUID(int=5001))
+            automation = dict(id=automation_id, title='owned automation', workspace_id=PRIVATE,
+                              assignee_type='squad', assignee_id=squad['id'],
+                              created_by_type='agent', created_by_id=agent['id'])
+            fixture.data['autopilots'][automation_id] = automation
+            with cleanup.creation('autopilot', PRIVATE, fixture.url, automation['title'], root=self.root) as created:
+                created(automation)
             output = io.StringIO()
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 code = wizard.main(['--cleanup', '--workspace', PRIVATE, '--cli-path', cli_path,
@@ -561,6 +671,9 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(fixture.data['agents'][agent['id']]['archived_at'])
             self.assertTrue(fixture.data['squads'][squad['id']]['archived_at'])
             self.assertNotIn(skill['id'], fixture.data['skills'])
+            self.assertNotIn(automation_id, fixture.data['autopilots'])
+            deletions = [x['path'] for x in fixture.requests if x['method'] == 'DELETE']
+            self.assertEqual(deletions[0], '/api/autopilots/' + automation_id)
             self.assertEqual(fixture.external_attempts, 0)
 
     def test_native_cli_recovers_and_cleans_a_pre_receipt_install(self):

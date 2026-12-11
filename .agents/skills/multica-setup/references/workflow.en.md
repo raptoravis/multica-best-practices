@@ -8,7 +8,9 @@ This project-local skill depends on this template repository's source and awaits
 
 ## cleanup / cleancache branch
 
-For `cleanup` / `--cleanup`, clean Squads, Agents and Skills created by this entry in the configured target workspace (scoped to your prefix or legacy unprefixed resources; never touching another member's prefixed bots/Squads). For `cleancache` / `--cleancache`, reset local connection, selection, preflight and any legacy cache remnants for fresh setup next time. Both may combine. Locate the template repository and read entry-point `--help`; skip product investigation and initialization.
+For `cleanup` / `--cleanup` (for example, `$multica-setup cleanup`), clean this entry's bots (Agents), groups (Squads), Skills and verified owned automations (Autopilots) in the configured target workspace. Include older installations, scoped to your prefix or legacy unprefixed resources; never touch another member's resources. For `cleancache` / `--cleancache`, reset local connection, selection, preflight and any legacy cache remnants for fresh setup next time. Both may combine. Locate the template repository and read entry-point `--help`; skip product investigation and initialization.
+
+Clean automations by exact Autopilot IDs in creation receipts. Without receipts, recover an automation as a `[legacy]` candidate only when both its creating bot and its target bot/Squad are in the cleanup scope. Delete automations before archiving Squads/Agents and deleting Skills; read back and save per-item recovery progress. Matching titles, targets alone or write permission do not establish creation. Stop and report blocking IDs when unowned automations reference cleanup resources, owned automations target unrelated objects or have shared access/subscribers. Also stop on incomplete inventory or changed task/trigger configuration after confirmation; never widen scope. Setup currently creates no Autopilots itself; do not claim automation cleanup without verified ownership. Preserve Issue wakeups, existing Issues, Projects/repository resources and schedules belonging to other hosts.
 
 ```sh
 python multica-setup.py --cleanup

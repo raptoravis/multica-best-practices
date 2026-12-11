@@ -119,6 +119,8 @@ skill 引导时仅在终端用 `--mode auth` 隐藏输入 API Token；工作区�
 
 按需用 `multica-setup cleanup` 清理本入口创建的工作区资源（支持无创建记录的旧版本，自动核对并展示候选，且仅限本人前缀或旧未加前缀资源），或用 `multica-setup cleancache` 重置本地连接凭据与缓存，供下次从头设置；范围、预览和确认命令见[清理说明](./QUICK-START.md#清理设置资源与缓存)。
 
+`cleanup` 覆盖 bots（Agent）、groups（Squad）、Skills 与有创建记录 / bot 创建依据的 automations（Autopilot），先删自动化再归档小队和 bots；无关引用或共享关系阻止删除。其他任务、Project、仓库与宿主定时任务保留。
+
 ### 前置条件
 
 一个 **Multica 环境**（能创建 Agent / Squad / Skill / Issue）。

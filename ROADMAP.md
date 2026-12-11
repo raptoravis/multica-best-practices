@@ -1,5 +1,7 @@
 # Roadmap / 路线图
 
+- [ ] `cleanup` Autopilot 清理真实验证：创建清单与 bot 创建依据、先删自动化再归档 bots / groups、无关引用 / 共享保护、触发器并发变化和断点续清。当前仅离线与原生 CLI 隔离 API 验证，未执行线上清理。/ Validate Autopilot cleanup in a real workspace: receipts and bot-creation evidence, automation-first deletion, unrelated-reference/shared-access protection, concurrent trigger changes and partial recovery. Current evidence is offline/native-CLI loopback only; no live cleanup performed.
+
 - [ ] 初始化性能实测：在同一工作区、资源、模板版本与网络条件下比较重复 setup 的分阶段耗时，核对有界只读并发、无变化时零资源写入与异常阻断；离线回归不作为真实端到端提速证据。/ Measure repeated setup phase durations with matching workspace, resources, template revision and network conditions; verify bounded read concurrency, zero resource writes for unchanged state and failure handling. Offline regressions do not establish live end-to-end speedups.
 
 - [ ] 单工作区直接建队与 `<登录用户>[<机器名>]-` 前缀命名真实验证：在团队工作区中验证多成员同区共建（前缀隔离、互不覆盖）、`multica-create-issue` 直接分配本人前缀小队，以及 `--cleanup` 仅清理本人前缀资源而不触碰其他成员的 bots/Squad。离线与隔离回归不替代真实工作区验收。/ Validate direct single-workspace Squad/bot creation with `<user>[<host>]-` prefixes in a shared workspace (collision-free multi-member coexistence, direct `multica-create-issue` assignment to your prefixed Squad, and `--cleanup` scoped only to your prefix). Offline/isolated regressions do not establish live workspace acceptance.
