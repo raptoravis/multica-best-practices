@@ -42,6 +42,21 @@ CONTROL_PLANE_READONLY
 3. 正式设计用例、覆盖评估或部署型自动化被明确要求时，才进入下文对应 T1 / T2 / T3 子 skill。只进入必需分支，不自动补齐所有阶段或外部发布 / 导入。已明确要求的正式产物仍遵循其落地、评审与授权规则。
 4. 无部署范围执行真实本地回归，不宣称部署型 T3 PASS；部署型 T3 仍硬依赖同版本 G2.5 环境证据，不以 mock 替代。保留独立验证及高风险或不确定时的 G0/G4 人类升级确认（常规任务客观达标且无高风险时自动放行）；缺必需输入 / 能力 / 环境为 BLOCKED。
 
+## 验收结论与自动推进
+
+验收确认规则：Tester 用实际执行证据逐项确认其验收范围 PASS 后，自动回报 Leader 并推进后续必需步骤，不向人类索要“是否通过 / 是否继续”的重复确认。Leader 核验可复用的独立证据，reviewed 自动继续 Required 专业评审；全部 AC、必需门禁与交付条件齐备即自动 G4 / Done，不因 G4 标签停等人类。明确 FAIL 自动退原作者修复并复验；暂时环境阻塞按有界恢复继续。只有证据不足、结果矛盾、主观验收无法判断或缺少无法自动补齐的关键输入，导致无法确认通过时，才暂停并一次列出具体疑点与待人类裁决项，未获明确回复不视为通过。本条针对验收确认；合入 / 发布权限等独立授权仍须满足，已有适用批准直接复用，不再额外索要验收确认。
+
+## 本地 dev 集成验收（含 reviewed）
+
+LOCAL_DEV_ACCEPTANCE
+
+Leader 派发 `stage: LOCAL_DEV_ACCEPTANCE` 时使用本分支，适用于 software-development / bug-fix / software-development-reviewed 的合入后本地 dev 固定快照验收。本分支优先于下文与附件中的 T3 任务卡、部署 URL / G2.5 及外部平台材料要求；不是部署型 T3，不替代明确要求的线上 AC。CONTROL_PLANE_READONLY 的范围不变。
+
+1. 读取原单 AC、产品 MULTICA.md、merge SHA、线上部署版本信号及固定的本地验收 SHA。按 `multica-verification` 的同步规则，核对实际 HEAD 在同步后、执行前及执行后均等于本地验收 SHA，且验收目录没有非预期改动；仅祖先包含或 merge 命令成功不够。
+2. 在该快照启动真实本地应用 / 依赖，使用隔离测试数据，执行逐项 AC 与相关回归。不得用 mock、自测自述或旧版本结果顶替；缺真实本地输入 / 权限 / 依赖为 BLOCKED。线上 dev 后续合入不改变本次验收目标。
+3. 回传 `stage: LOCAL_DEV_ACCEPTANCE`、三类 SHA、实际 HEAD 核对、本地配置 / 依赖、逐项 AC → 命令 / 动作 / 结果、完整日志稳定引用及限制；PASS 时写明自动下一步、人类待决项为无，无法确认通过时才列具体疑点与需裁决内容。报告可落原 Issue 附件或产品约定位置；不为该本地报告强制新增 Confluence、Apifox ID、G2.5 或 deploy_url。确实使用的平台材料仍须可核验。
+4. reviewed 保留全部已启用 Required 用例 / 覆盖评估与两层评审：Leader 通用门禁先过，再由非报告产出者 TestReviewer 按 `multica-review-test` 的同名分支评审本地报告。报告 PASS 不等于专属评审 PASS，Reviewer 不改报告、不自审；返工与复审按原门禁处理。不得借本分支省略已明确要求的 T1 / T2 或线上 T3。
+
 ## Platform 协作
 
 | Platform skill | 本 skill 用途 |
@@ -57,6 +72,7 @@ T1 采集（JIRA / Confluence / Figma）经 `multica-test-t1-design` → platfor
 | 阶段 | Skill | 产出 |
 | --- | --- | --- |
 | 编排/门禁 | 本文件 | 阶段卡、BLOCKED 原因 |
+| 本地 dev 集成验收 | 本文件的 LOCAL_DEV_ACCEPTANCE 分支 | 固定 SHA 本地报告；reviewed 保留两层门禁 |
 | T1 测试设计 | `multica-test-t1-design` | Confluence 用例全文 + Apifox 场景 + e2e 规划 |
 | T1 质检 | `multica-review-test` | 审 Confluence；👤 口令后 XMind/JIRA |
 | 并行接口场景 | `multica-platform-apifox` | 按 API 契约补场景（AI 分支） |
@@ -71,7 +87,7 @@ Skill 交叉引用见 [`references/skill-inventory.md`](references/skill-invento
 ## 任务卡（缺则停止）
 
 ```text
-stage: T1 | T2 | T3 | parallel-api
+stage: LOCAL_DEV_ACCEPTANCE | T1 | T2 | T3 | parallel-api
 issue:                  # Multica 与/或 Jira Key
 ac_source:              # Issue/PRD 带编号 AC- 原文位置
 ```

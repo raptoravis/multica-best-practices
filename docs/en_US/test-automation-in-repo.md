@@ -69,6 +69,8 @@ See `multica-test-orchestration` → `references/automation-assets-lifecycle.md`
 ## 5. Relationship to gates
 
 - **G2**: Leader runs `multica-verification` against the ACs + unit-test evidence (may cite CI — see `gates-and-evidence.md`)
+Default integrated acceptance: once online dev deploys a revision containing the fix, immediately synchronize local dev and pin its acceptance SHA. Follow repo commands to start actual local application / dependencies for non-producer acceptance. Do not pull during acceptance or wait for shared online dev stability; local evidence is not explicit deployed T3 evidence.
+
 - **G3**: check relevant regression and per-AC evidence, by default together with G2; an unused Tester does not waive acceptance evidence. Run relevant **e2e** / API automation from `MULTICA.md` after G2.5 only when deployed T3 is required. Enabled reviewed work packages retain **TestReviewer** professional review.
 
 ---

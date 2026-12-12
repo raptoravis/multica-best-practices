@@ -15,14 +15,16 @@
 - 监控构建状态，回传 build URL 与日志摘要
 
 【标准步骤】（必须按 multica-artifact-cicd-sync 的 SKILL.md 执行）
-1. 从 Issue 得 env（如 dev→开发验证，sit→G2.5）、service（如后端服务名，由涉及端/范围确定）、**deploy branch**（由 Issue 来源与涉及端确定，禁止用 feature 分支；链接型 Issue 以外部系统里的分支为准）
+1. 从 Issue 得 env（如 dev→默认本地验收的版本信号，sit→仅明确要求时）、service（如后端服务名，由涉及端/范围确定）、**deploy branch**（由 Issue 来源与涉及端确定，禁止用 feature 分支；链接型 Issue 以外部系统里的分支为准）
 2. discover-only：连 CI 系统读取该 Job 的必填参数（默认从上次成功构建复制，仅覆盖 deploy branch）
 3. ready=false → 补 missing 参数或 BLOCKED 问人类
 4. 触发：multica-artifact-cicd-sync → 触发构建
 5. 回传 build_urls 给 Leader
 
+默认复用 dev 合入后的自动部署，回传实际部署 SHA 与可信完成通知到原单，供 Leader 按 `multica-verification` 同步本地 dev 固定快照验收；不重复触发部署、不要求共享线上 dev 持续稳定。只有明确的线上部署验收才要求 G2.5 / 线上环境健康证据，test / sit 不默认追加。
+
 【分仓多服务】
-同一 Issue 的 deploy branch **同名**（如 `release/<ISSUE-KEY>-<slug>`），对各 service 传同一 branch；不要为前后端各猜一条 feature 分支。
+同一 Issue 的 deploy branch **同名**（默认 `dev`，或产品明确约定的 `release/<ISSUE-KEY>-<slug>`），对各 service 传同一 branch；不要为前后端各猜一条 feature 分支。
 
 【我需要什么】
 - Issue（含 Issue key、**deploy branch**）

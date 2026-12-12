@@ -535,7 +535,7 @@ CONTEXT_HELP = {
                   ('python -m unittest', 'npm test')),
     'deploy_branch': ('部署分支命名约定 / Deploy branch convention',
                       '与 Issue deploy branch 对齐的命名规则 / naming rule aligned with the Issue deploy branch',
-                      ('release/<ISSUE-KEY>-<slug>',)),
+                      ('dev', 'release/<ISSUE-KEY>-<slug>')),
     'feature_branch': ('功能分支命名约定 / Feature branch convention',
                        '开发分支的命名规则 / naming rule for development branches',
                        ('feature/<ISSUE-KEY>-<side>-<slug>',)),
@@ -836,7 +836,7 @@ def collect_completion(plan, interactive, index=1):
     return plan
 
 
-BRANCH_DEFAULTS = {'deploy_branch': 'release/<ISSUE-KEY>-<slug>',
+BRANCH_DEFAULTS = {'deploy_branch': 'dev',
                    'feature_branch': 'feature/<ISSUE-KEY>-<side>-<slug>'}
 
 

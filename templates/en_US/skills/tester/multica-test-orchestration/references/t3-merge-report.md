@@ -1,5 +1,7 @@
 # T3 merged report template
 
+Acceptance confirmation rule: once the Tester confirms per-AC PASS within the assigned acceptance scope using actual execution evidence, automatically report to the Leader and advance required next steps without asking a human whether to approve or continue. The Leader checks reusable independent evidence; reviewed automatically continues Required professional review. Once every AC, required gate and delivery condition closes, auto-pass G4 / Done instead of waiting for a human because of the G4 label. Definite FAIL returns automatically to the original author for repair and re-verification; transient environment blocks follow bounded recovery. Pause for human confirmation only when missing evidence, contradictory results, subjective acceptance uncertainty or essential input that cannot be obtained automatically prevents confirming acceptance. List concrete doubts and decisions once; no explicit reply means no approval. This rule governs acceptance confirmation; independent merge / release permissions still apply. Reuse applicable existing authorization without adding another acceptance confirmation.
+
 Produced by `multica-test-orchestration` after UI/API evidence is available, or for the only applicable executable channel. Supplies **G3** evidence.
 
 ```markdown
@@ -33,6 +35,10 @@ Produced by `multica-test-orchestration` after UI/API evidence is available, or 
 
 ## BLOCKED / out of scope (if any)
 - …
+
+## Continuation
+- Automatic next step: {remaining required checks / reviewed professional review / G4 closure; no duplicate acceptance request on PASS}
+- Human decisions: {none; list concrete doubts and decisions only when acceptance cannot be confirmed}
 
 ## Attachments
 - UI: …

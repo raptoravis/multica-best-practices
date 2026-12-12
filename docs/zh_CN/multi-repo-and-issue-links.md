@@ -18,7 +18,7 @@
 | --- | --- |
 | **仓库布局** | 同仓 / 分仓 / **多仓（≥2 个独立 repo）** |
 | **仓库矩阵** | 每行：repo 名、Jenkins `--service`、**MULTICA.md**（根目录须有）、deploy/feature branch |
-| **deploy branch** | 各仓 **同名**（默认 `release/<ISSUE-KEY>-<slug>`），CI 只认 deploy branch |
+| **deploy branch** | 各仓 **同名**（默认 `dev`，独立 `release/<ISSUE-KEY>-<slug>` 仅按产品明确约定），CI 只认声明的 deploy branch |
 | **范围勾选** | 未勾选的端不派角色；某仓无改动则矩阵行标 **N/A** |
 
 示例：
@@ -26,8 +26,8 @@
 ```markdown
 | 仓库 | 服务 (Jenkins) | deploy branch | feature branch |
 | --- | --- | --- | --- |
-| acme-frontend | acme-web | release/PROJ-123-foo | feature/PROJ-123-frontend-foo |
-| acme-api | acme-api | release/PROJ-123-foo | feature/PROJ-123-backend-foo |
+| acme-frontend | acme-web | dev | feature/PROJ-123-frontend-foo |
+| acme-api | acme-api | dev | feature/PROJ-123-backend-foo |
 | shared-lib | — | N/A（本需求不改） | — |
 ```
 
@@ -35,7 +35,7 @@
 
 | 角色 | 多仓行为 |
 | --- | --- |
-| **Leader** | G0 核对矩阵完整；G2 要求 **每仓** 变更已 merge 到各自 deploy branch；评论贴各仓 SHA/MR |
+| **Leader** | G0 核对矩阵完整；合入前核验通过后按 PR / 必需 CI 合入各仓 dev；按各仓 merge SHA 等待线上 dev 版本就绪，再同步各仓本地 dev 固定快照验收，评论留各仓 SHA/MR |
 | **FrontendDev / BackendDev** | 只在矩阵中属于自己的 repo 开发；不得猜测其它仓分支名 |
 | **DevOps** | 对矩阵中每个需部署的行调用 `multica-artifact-cicd-sync` / Jenkins；回传 **各环境 URL** |
 | **Tester T2/T3** | 从评论拼接 **全部** 仓的 SHA/MR；缺一则中断 |
@@ -43,7 +43,7 @@
 ### 1.4 常见失败
 
 - Issue 只写「前后端分仓」但没有 repo 名 → DevOps 无法 `--service`
-- 一仓 merge 了 deploy branch、另一仓仍在 feature → G2 不得 PASS
+- 一仓已部署修复、另一仓仍在旧版本 → 部署型 G2.5 / 验收不得 PASS；合入前范围可单独核验
 - 假设 Multica workspace 绑定多 repo 即可自动路由 → **错误**；须人类填 Issue 矩阵
 
 ---
@@ -111,5 +111,5 @@ python multica-platform-confluence/scripts/fetch_page_by_url.py \
 
 - **G0**：Leader 确认多仓矩阵 + 必读关联 Issue 列表  
 - **G1**：Architect/Designer 产物应引用关联设计（若增量）  
-- **G2**：每仓 deploy branch + 本地单测证据（Backend）；评论含全部 SHA  
+- **G2 / 合入**：每仓合入前核验 + 单测证据通过后，经 PR / 必需 CI 合入各自声明的 deploy branch（默认 `dev`）；评论记录全部仓的 PR / merge SHA 及同步后的本地验收 SHA
 - **G3**：Tester 关联需求回归项纳入 T2 补充清单

@@ -67,12 +67,27 @@ e2e:       <!-- cd tests/e2e && pytest . -->
 
 | 类型 | 命名 |
 | --- | --- |
-| integration branch | `dev` / `develop`（非生产集成分支；非高风险 PR 在独立验证 PASS + 远端必需 CI 全绿无冲突后可 G4 自动合入） |
+| integration branch | `dev` / `develop`（非生产集成分支；非高风险 PR 在合入前范围独立验证 PASS + 必需 CI 绿灯无冲突后自动合入，在合入后同步的本地 dev 快照验收） |
 | production branch | `main` / `master`（生产主分支；合入与上线须进 `in_review` 由人类 G4 授权，严禁自动合入） |
-| deploy branch | `release/<ISSUE-KEY>-<slug>`（与 Issue 一致） |
+| deploy branch | `dev`（默认，与 integration branch 一致；仅产品明确采用独立发布分支时用 `release/<ISSUE-KEY>-<slug>`） |
 | feature branch | `feature/<ISSUE-KEY>-<端>-<slug>` |
 
-自动化脚本随 feature 合并到 **deploy branch** 之后再跑 T3。
+默认通过 PR 合入 `dev` 后，以线上 dev 部署包含修复的版本为恢复信号，立即同步本地 dev 并固定 SHA，在本地执行独立验收；不依赖共享线上环境持续稳定。线上验收 / 部署型 T3 仅按明确范围启用，不以本地证据替代显式线上 AC。
+
+### 4.1 dev 版本就绪、本地验收与自动恢复
+
+| 字段 | 填写 |
+| --- | --- |
+| 验收环境 / 版本信号来源 | 默认本地 dev；线上 dev 部署版本仅作为恢复信号，来源分支 `dev` |
+| 线上 dev 版本探针 | 对应 `multica-platform-*` 配置的引用；须取得实际部署 commit SHA，不能只看版本号 |
+| 本地启动 / 配置 / 验证命令 | 本地 dev 的真实启动与健康检查、隔离数据 / 依赖配置及逐项 AC 命令；凭据只写环境变量名 |
+| 本地同步与验收快照 | fetch 后固定 `origin/dev` SHA；仅快进等于或落后目标的干净 dev，领先 / 分叉 / 脏目录用隔离快照；同步后及执行前后实际 HEAD 须完全等于固定 SHA，不丢弃已有工作 |
+| 部署触发方式 | 合入后自动部署，或已授权部署命令 / 流水线的配置引用；不得猜测或重复触发 |
+| 部署完成信号 | 可回写原单的可信通知及来源；没有通知或通知先到但版本仍旧时转有界定时检查，沿用原绝对期限 |
+| 等待间隔 / 次数 / 期限 | 默认 5 分钟 / 12 次 / 1 小时；按实际部署时长调整，禁止无限续期 |
+| 验收 Owner / 必需检查 | 原单 Leader 与非产出者验证方式、逐项 AC / 命令引用 |
+
+Leader 合入后保存完整 merge SHA 并按 `multica-verification` 登记、回读和去重等待；线上部署版本包含该提交即关闭等待并同步本地 dev、固定验收 SHA；验收期间不追逐线上后续提交。等待期间保持进行中，实际失败 / 缺必需证据 / 到期才 BLOCKED；G4 / Done 仍须全部 AC 闭环。缺 URL / 版本探针等必需配置时写 `PENDING`，不得假装自动恢复已启用。
 
 ---
 

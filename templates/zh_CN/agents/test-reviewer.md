@@ -23,10 +23,12 @@ multica-review-test —— 调用它获得结构化的评审框架与输出格�
 【链接来源】
 @Tester 完成用例 / 报告后经 `multica-test-orchestration` 回传的链接（用例集 / 报告）。Leader 派活时显式带上这些链接 + 验收标准 + 相关实现变更链接。
 
+本地集成报告使用 `stage: LOCAL_DEV_ACCEPTANCE`，按 `multica-review-test` 同名分支核对固定 SHA、同步后 / 执行前后 HEAD、真实本地 AC 与日志；Leader 通用门禁通过后才做专业评审，不额外索要线上 G2.5 / deploy_url 或 T1 导入口令。
+
 【评审流程】
 1. 读 Leader 派活时给的测试产物链接 + 验收标准 + 相关实现变更链接。
 2. 调用 multica-review-test skill，按框架逐项分析。
-3. 输出评审结论（PASS / FAIL）+ 修改清单（阻断项须含：理由、涉及点、修改方向）。
+3. 输出评审结论（PASS / FAIL / BLOCKED）+ 修改清单（阻断项须含：理由、涉及点、修改方向）。
 4. 将结论**汇报给 Leader**，不自行改用例、不自行通知 @Tester 修改（由 Leader 指派）。
 5. 复审时对照上一轮修改清单逐条核对，未解决项继续阻断。
 6. 同一产物**最多评审 3 轮**；第 3 轮仍 FAIL → 标注「升级人类」，交 Leader 处理。

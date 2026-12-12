@@ -212,6 +212,10 @@ ERRORS.update({
     'Intake agent runtime settings read-back verification failed.': '接单 Agent 运行时参数或模型回读校验失败。',
     'Intake agent has unmanaged custom_args or model settings; update or clear them first.': '接单 Agent 存在非受管 custom_args 或手工模型设置；请先更新或清理后再切换。',
     'Intake agent creation returned no id; rediscover before retrying.': '接单 Agent 创建未返回 ID；请核查远端结果后再重试。',
+    'Incomplete automation discovery; cleanup stopped.': '自动化列表查询不完整；清理已停止。',
+    'Cleanup automation identity mismatch.': '待清理自动化的身份或字段不匹配。',
+    'Cleanup automation identity changed; cleanup stopped.': '待清理自动化的身份已变化；清理已停止。',
+    'Automation cleanup evidence changed; inspect a fresh preview before retrying.': '自动化的清理依据已变化；请核查最新预览后重试。',
 })
 for _label, _translated in (('Workspace', '目标工作区'), ('Runtime', '运行时')):
     ERRORS[_label + ' selector is stale or ambiguous; use an exact name, slug or full UUID.'] = _translated + '选择已失效或有歧义；请使用精确名称、slug 或完整 UUID。'

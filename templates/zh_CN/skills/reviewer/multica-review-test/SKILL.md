@@ -21,10 +21,26 @@ CONTROL_PLANE_READONLY
 
 其他业务任务继续遵循下文产品测试、团队平台及导入授权规则；此分支不是通用跳门禁开关。
 
+## 验收结论与自动推进
+
+验收确认规则：Tester 用实际执行证据逐项确认其验收范围 PASS 后，自动回报 Leader 并推进后续必需步骤，不向人类索要“是否通过 / 是否继续”的重复确认。Leader 核验可复用的独立证据，reviewed 自动继续 Required 专业评审；全部 AC、必需门禁与交付条件齐备即自动 G4 / Done，不因 G4 标签停等人类。明确 FAIL 自动退原作者修复并复验；暂时环境阻塞按有界恢复继续。只有证据不足、结果矛盾、主观验收无法判断或缺少无法自动补齐的关键输入，导致无法确认通过时，才暂停并一次列出具体疑点与待人类裁决项，未获明确回复不视为通过。本条针对验收确认；合入 / 发布权限等独立授权仍须满足，已有适用批准直接复用，不再额外索要验收确认。
+
+## 本地 dev 集成报告评审（含 reviewed）
+
+LOCAL_DEV_ACCEPTANCE
+
+收到 `stage: LOCAL_DEV_ACCEPTANCE` 时，按本分支评审同步后固定 SHA 的本地 dev 报告；它优先于下文及附件的 T1 用例材料、T3 的 G2.5 / deploy_url / UI mapping / Apifox 报告要求，不将本地报告误路由为 T1 或线上 T3。
+
+- 必需输入：Leader 已通过的通用门禁、原单 AC、报告与实际执行日志稳定引用、merge / 线上部署 / 本地验收 SHA、同步后及执行前后实际 HEAD、本地应用 / 依赖 / 隔离数据配置与逐项覆盖。材料不足为 BLOCKED，不能要求无关线上发布来解阻。
+- 核对结论确实来自固定 SHA 上真实本地执行、HEAD 始终匹配、每项 AC 有足够证据、边界 / 异常 / 回归覆盖与风险相符。仅包含目标提交或作者宣称通过不够；本地证据不签成线上 T3 PASS。
+- reviewed 两层顺序不变：Leader 通用门禁 PASS 后，非报告产出者 TestReviewer 独立给出专业结论；不能替代 Leader 门禁、跳过已启用 Required T1 / T2 或明确的线上 AC，不修改报告或代作者修复。
+- 输出 `stage: LOCAL_DEV_ACCEPTANCE`、PASS / FAIL / BLOCKED、逐项覆盖与证据引用、阻断项的理由 / 位置 / 修复方向、上一轮清单核对与轮次，汇报 Leader。无缺口才 PASS；返工退原作者，同一产物最多 3 轮。该报告不要求 XMind、JIRA 导入或 T1 人工导入口令。
+
 ## 什么时候用
 
 | 阶段 | 评审对象 | 结论模型 |
 | --- | --- | --- |
+| **LOCAL_DEV_ACCEPTANCE** | 固定 SHA 的真实本地报告、逐项 AC / 日志、实际 HEAD 核对 | **PASS / FAIL / BLOCKED**（Leader 通用门禁后独立评审） |
 | **T1 阶段 A** | Confluence 全文 `t1-cases.md` + `test_cases.json` + 设计追溯（阶段 A 不要求 XMind） | **Block / Revise / Pass** |
 | **T2** | `multica-test-t2-coverage` 输出 | 评估完成 / 评估 BLOCKED |
 | **T3** | 合并报告 + UI mapping + Apifox JSON | **PASS / FAIL / BLOCKED**（Leader 门禁） |

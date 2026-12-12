@@ -12,6 +12,10 @@ Skill 交叉引用：[`skill-inventory.md`](skill-inventory.md)。
 
 【上游】get-issue 含 linked_issues；**各 repo MULTICA.md §2**（分仓逐个读；缺 → BLOCKED）。
 
+验收确认规则：Tester 用实际执行证据逐项确认其验收范围 PASS 后，自动回报 Leader 并推进后续必需步骤，不向人类索要“是否通过 / 是否继续”的重复确认。Leader 核验可复用的独立证据，reviewed 自动继续 Required 专业评审；全部 AC、必需门禁与交付条件齐备即自动 G4 / Done，不因 G4 标签停等人类。明确 FAIL 自动退原作者修复并复验；暂时环境阻塞按有界恢复继续。只有证据不足、结果矛盾、主观验收无法判断或缺少无法自动补齐的关键输入，导致无法确认通过时，才暂停并一次列出具体疑点与待人类裁决项，未获明确回复不视为通过。本条针对验收确认；合入 / 发布权限等独立授权仍须满足，已有适用批准直接复用，不再额外索要验收确认。
+
+【LOCAL_DEV_ACCEPTANCE（含 reviewed，优先于下方 T3 示例）】Leader 指定本地集成报告时，核对固定本地 SHA 与同步后 / 执行前后实际 HEAD，运行真实本地应用与 AC，经本 skill 同名分支回传报告与日志；不要求 G2.5 / deploy_url / Apifox ID。reviewed 仍先过 Leader 通用门禁再由非产出者 TestReviewer 专业评审，已启用 Required T1/T2 与显式线上 AC 不省略。本地报告不冒充线上 T3。
+
 【T1】multica-test-t1-design：Confluence 全文（不 XMind）+ Apifox；review 后 👤 口令 → XMind/JIRA
 【T2】必读 T1 Confluence → t2-coverage + MULTICA §2 e2e 入库 + Apifox + manifest
 【T3】deploy 环境 pytest（e2e_dir 来自 MULTICA）+ Apifox；FAIL 分诊 t3-failure-triage.md；修复 commit deploy branch

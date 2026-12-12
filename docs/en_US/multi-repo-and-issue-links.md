@@ -18,7 +18,7 @@ This page covers two things: how **multi-repo requirements** are identified and 
 | --- | --- |
 | **Repo layout** | single repo / split repos / **multi-repo (≥2 independent repos)** |
 | **Repo matrix** | one row per repo: repo name, CI service id, **`MULTICA.md`** (required at the root), deploy / feature branch |
-| **Deploy branch** | **same name in every repo** (default `release/<ISSUE-KEY>-<slug>`); CI only builds the deploy branch |
+| **Deploy branch** | **same name in every repo** (default `dev`; separate `release/<ISSUE-KEY>-<slug>` only by explicit product convention); CI builds the declared deploy branch |
 | **Scope checkboxes** | a side that is not checked gets no role dispatched; a repo with no change is marked **N/A** in its row |
 
 Example:
@@ -26,8 +26,8 @@ Example:
 ```markdown
 | Repo | Service (CI) | Deploy branch | Feature branch |
 | --- | --- | --- | --- |
-| acme-frontend | acme-web | release/PROJ-123-foo | feature/PROJ-123-frontend-foo |
-| acme-api | acme-api | release/PROJ-123-foo | feature/PROJ-123-backend-foo |
+| acme-frontend | acme-web | dev | feature/PROJ-123-frontend-foo |
+| acme-api | acme-api | dev | feature/PROJ-123-backend-foo |
 | shared-lib | — | N/A (no change in this requirement) | — |
 ```
 
@@ -35,7 +35,7 @@ Example:
 
 | Role | Multi-repo behaviour |
 | --- | --- |
-| **Leader** | verify the matrix is complete at G0; at G2 require that **every repo**'s change is merged to its own deploy branch; paste each repo's SHA/MR into the comment |
+| **Leader** | verify the matrix is complete at G0; after pre-merge verification, merge each repo into dev through PR / required CI; await online dev readiness by each merge SHA, then synchronize pinned local dev snapshots per repo for acceptance, retaining each SHA/MR |
 | **FrontendDev / BackendDev** | work only in the repo that is theirs in the matrix; never guess another repo's branch name |
 | **DevOps** | call `multica-artifact-cicd-sync` / CI for every row that needs deploying; return **each environment's URL** |
 | **Tester T2/T3** | assemble the SHA/MR of **all** repos from the comments; abort if any is missing |
@@ -43,7 +43,7 @@ Example:
 ### 1.4 Common failures
 
 - The Issue says "frontend and backend are split" but names no repo → DevOps has no service id to trigger
-- One repo merged to the deploy branch while another is still on a feature branch → G2 must not PASS
+- One repo has deployed the fix while another still runs an old revision → deployed G2.5 / acceptance must not PASS; pre-merge scope can be verified separately
 - Assuming a Multica workspace bound to multiple repos routes automatically → **wrong**; a human must fill in the Issue matrix
 
 ---
@@ -113,5 +113,5 @@ Details: `multica-platform-jira` → `references/upstream-read.md`.
 
 - **G0**: Leader confirms the multi-repo matrix + the list of mandatory linked Issues
 - **G1**: Architect/Designer deliverables should cite the linked design (if this is an increment)
-- **G2**: every repo's deploy branch + local unit-test evidence (backend); the comment carries all SHAs
+- **G2 / merge**: after pre-merge verification + unit-test evidence pass in each repo, merge into each repo's declared deploy branch (default `dev`) via PR / required CI; comments retain every repo's PR / merge SHA and synchronized local acceptance SHA
 - **G3**: Tester folds the linked requirement's regression items into the T2 supplement list

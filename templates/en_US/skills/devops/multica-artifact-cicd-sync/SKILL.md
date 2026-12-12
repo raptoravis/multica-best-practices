@@ -15,15 +15,17 @@ metadata:
 
 ## Purpose
 
+By default reuse dev automatic deployment from product `MULTICA.md`; the actual deployed SHA containing the merge SHA signals revision readiness. Return it to the original Issue so the Leader follows `multica-verification` to synchronize and pin local dev for acceptance. Online dev is not the default acceptance endpoint and need not remain stable; test / sit, separate release branches, online health and deployed T3 apply only to explicit scope. Trigger only when automatic deployment is absent and authorization exists; avoid duplicate deployment. PR CI does not replace actual deployed revision evidence.
+
 After G2 PASS + push, call the underlying CI/CD platform skill to trigger build/deploy. **Parameters auto-discovered from the CI API**; the orchestration layer never hardcodes parameter names.
 
 ## Agent flow
 
 ```text
 1. discover-only (recommended first, check missing):
-   python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env sit --branch release/<ISSUE-KEY>-<slug> --discover-only --json
+   python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env dev --branch dev --discover-only --json
 2. trigger (**only the Issue deploy branch, never a feature branch**):
-   python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env sit --branch release/<ISSUE-KEY>-<slug> --json
+   python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env dev --branch dev --json
 3. missing params: append --param name=value
 ```
 
@@ -37,13 +39,13 @@ Default (`use_last_success=true`):
 
 ---
 
-## Workflow A: dev deploy
+## Workflow A: dev deploy (revision signal for default local acceptance)
 
 ```bash
-python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env dev --service <service> --branch release/<ISSUE-KEY>-<slug> --json
+python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env dev --service <service> --branch dev --json
 ```
 
-## Workflow B: sit deploy (G2.5 → Tester T3)
+## Workflow B: sit deploy (only when explicitly required, G2.5 → Tester T3)
 
 ```bash
 python scripts/trigger_cicd.py --issue <ISSUE-KEY> --env sit --branch release/<ISSUE-KEY>-<slug> --json

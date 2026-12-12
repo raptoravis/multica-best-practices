@@ -1,6 +1,6 @@
 ---
 name: multica-review-test
-description: Test-artifact dedicated review framework. Called by TestReviewer to professionally analyze Tester's cases/report/coverage doc (coverage depth/acceptance mapping/coverage reasonableness/conclusion truth/contract consistency), output PASS/FAIL + fix list, report to Leader.
+description: Test-artifact dedicated review framework. Called by TestReviewer to professionally analyze Tester's cases/report/coverage doc (coverage depth/acceptance mapping/coverage reasonableness/conclusion truth/contract consistency), output PASS/FAIL/BLOCKED + fix list, report to Leader.
 ---
 
 # Test Artifact Professional Review (TestReviewer)
@@ -22,9 +22,31 @@ Use this branch only for an explicitly bounded bridge/dispatch/task-record check
 
 Other business tasks retain the product-testing, team-platform and import-authorization rules below; this is not a general gate-bypass switch.
 
+## Acceptance verdicts and automatic continuation
+
+Acceptance confirmation rule: once the Tester confirms per-AC PASS within the assigned acceptance scope using actual execution evidence, automatically report to the Leader and advance required next steps without asking a human whether to approve or continue. The Leader checks reusable independent evidence; reviewed automatically continues Required professional review. Once every AC, required gate and delivery condition closes, auto-pass G4 / Done instead of waiting for a human because of the G4 label. Definite FAIL returns automatically to the original author for repair and re-verification; transient environment blocks follow bounded recovery. Pause for human confirmation only when missing evidence, contradictory results, subjective acceptance uncertainty or essential input that cannot be obtained automatically prevents confirming acceptance. List concrete doubts and decisions once; no explicit reply means no approval. This rule governs acceptance confirmation; independent merge / release permissions still apply. Reuse applicable existing authorization without adding another acceptance confirmation.
+
+## Local dev integration report review (including reviewed)
+
+LOCAL_DEV_ACCEPTANCE
+
+For `stage: LOCAL_DEV_ACCEPTANCE`, review the synchronized pinned local dev report through this branch. It takes precedence over T1 case-input rules and T3 G2.5 / deploy_url / UI mapping / Apifox report requirements below and in attachments. Never misroute a local report to T1 or online T3.
+
+- Required inputs: the Leader's passed generic gate, original Issue ACs, stable report and actual execution-log references, merge / online deployed / local acceptance SHAs, actual HEAD after synchronization and before / after execution, local application / dependency / isolated-data configuration and per-AC coverage. Missing materials means BLOCKED, not a request for unrelated online releases.
+- Verify conclusions come from actual local execution at the pinned SHA, HEAD matches throughout, every AC has sufficient evidence, and boundary / exception / regression coverage fits the risk. Mere target-commit inclusion or producer claims are insufficient; never approve local evidence as online T3 PASS.
+- Retain reviewed ordering: after Leader generic gate PASS, TestReviewer independently reviews the report and is not its producer. Never replace the generic gate, waive enabled Required T1 / T2 or explicit online ACs, edit reports or repair the author's work.
+- Return `stage: LOCAL_DEV_ACCEPTANCE`, PASS / FAIL / BLOCKED, per-AC coverage and evidence, each blocking item's rationale / location / fix direction, previous fix-list verification and round count to the Leader. PASS requires no evidence gaps; return rework to the original author, at most 3 rounds per artifact. This report requires no XMind, JIRA import or T1 human import passphrase.
+
 ## When to use
 - TestReviewer receives a "review test artifact" dispatch from Leader (case review / report review both apply).
 - Entering a re-review round after test-artifact changes (check previous round's fix list item by item).
+
+| Phase | Reviewed object | Verdict model |
+| --- | --- | --- |
+| **LOCAL_DEV_ACCEPTANCE** | Pinned-SHA actual local report, per-AC results / logs, actual HEAD checks | **PASS / FAIL / BLOCKED** (independent review after Leader generic gate) |
+| **T1 Phase A** | Full Confluence `t1-cases.md` + `test_cases.json` + design trace (no XMind in Phase A) | **Block / Revise / Pass** |
+| **T2** | `multica-test-t2-coverage` output | Assessment complete / Assessment BLOCKED |
+| **T3** | Merged report + UI mapping + Apifox JSON | **PASS / FAIL / BLOCKED** (Leader gate style) |
 
 ## Review dimensions (conclusion per item)
 1. **Coverage depth**: normal / boundary / exception / permission / compatibility paths covered.
@@ -36,7 +58,7 @@ Other business tasks retain the product-testing, team-platform and import-author
 ## Output format
 ```
 【Test Artifact Review】<test link>
-Conclusion: PASS / FAIL
+Conclusion: PASS / FAIL / BLOCKED
 Blocking items (required on FAIL, each: rationale / involved point / fix direction):
 - ...
 Suggestions (non-blocking):

@@ -23,8 +23,8 @@ Default squad name: `BugfixSquad`.
 
 ```text
 Bug Issue → G0 default-approved (human only for high risk / conflict / missing input) → implementer (reproduce / root cause / fix / self-test)
-          → Leader independent verification → push branch & open PR → wait for required remote CI green
-          → G4 (auto-pass & auto-merge PR for non-high-risk integration branches; in_review human G4 for high risk / production branches / uncertainty) → Done
+          → Leader independent verification → push branch & open PR → verify required remote CI green → auto-merge non-high-risk integration-branch PR (e.g. `dev`) → online deployed revision contains fix → synchronize pinned local dev for acceptance
+          → G4 (auto-pass Done once all ACs close; merge first then continue post-merge re-checks if needed; `in_review` human confirmation only for high risk / production branches / blocked branch protection)
 ```
 
 Default to the Leader and necessary implementers. Tester fills verification gaps; Reviewer is enabled for required risks, never merely because roles exist. Reusable independent evidence must match this revision / scope / environment and be checked by the Leader. Author-only self-tests or evidence gaps require independent reruns.
@@ -39,7 +39,7 @@ Escalate security / permissions, money, data migration / loss, breaking compatib
 | Fix | Frontend / BackendDev | Minimal-scope fix + regression test | — |
 | Verify | Leader | Check independent evidence or rerun gaps (PASS / FAIL / BLOCKED) | Leader (multica-verification skill) |
 | Review | Reviewer | Business-risk judgment (when necessary) | Reviewer |
-| Accept | Auto-pass / Human on escalation | Auto-pass & auto-merge non-high-risk integration-branch PRs once required CI is green with no conflicts, then Done; enter `in_review` for human decision on high risk, production branches, blocked auto-merge, or uncertainty | Auto-pass / Human on escalation |
+| Accept | Auto-pass / Human on escalation | Do not interrupt humans unless necessary: once independent verification PASSes and required CI is green with no conflicts, the Leader directly auto-merges non-high-risk integration-branch PRs (e.g. `dev`) and verifies the merge commit SHA (never blocking on interactive PR guides or post-merge deployment re-checks), marking Done once all ACs close; enter `in_review` only on high risk, production branches, hard branch-protection blocks, or fix uncertainty | Auto-pass / Human on escalation |
 
 ## Differences from software-development
 
@@ -50,6 +50,12 @@ Escalate security / permissions, money, data migration / loss, breaking compatib
 | Gatekeeping | Leader independent verification (one default convergence) | Leader independent verification (one default convergence) |
 | Testing | Implementer self-tests; Tester for gaps | Targeted regression; Tester for gaps |
 | Acceptance | G4 (auto-pass; Human on high risk / uncertainty) | G4 (auto-pass; Human on high risk / uncertainty) |
+
+Pre-merge verification may PASS only for an explicitly listed pre-merge scope: code, relevant regressions and required reviews need independent evidence. Only ACs requiring the post-merge integrated revision (by default the synchronized local dev snapshot) remain pending, each with its dependency reason, Owner, target environment / revision and resumption trigger; never label them PASS or N/A. Other evidence gaps remain FAIL / BLOCKED and cannot be deferred this way. A pre-merge scope PASS is not whole-Issue acceptance PASS; G4 / Done still requires every AC to close.
+
+Acceptance confirmation rule: once the Tester confirms per-AC PASS within the assigned acceptance scope using actual execution evidence, automatically report to the Leader and advance required next steps without asking a human whether to approve or continue. The Leader checks reusable independent evidence; reviewed automatically continues Required professional review. Once every AC, required gate and delivery condition closes, auto-pass G4 / Done instead of waiting for a human because of the G4 label. Definite FAIL returns automatically to the original author for repair and re-verification; transient environment blocks follow bounded recovery. Pause for human confirmation only when missing evidence, contradictory results, subjective acceptance uncertainty or essential input that cannot be obtained automatically prevents confirming acceptance. List concrete doubts and decisions once; no explicit reply means no approval. This rule governs acceptance confirmation; independent merge / release permissions still apply. Reuse applicable existing authorization without adding another acceptance confirmation.
+
+Default acceptance uses a local dev snapshot: local changes and self-tests → independent pre-merge verification → commit / push a non-protected branch and open a PR → required CI green → merge into `dev` → online dev deploys a revision containing the merge SHA → immediately fetch and synchronize local dev, pinning an acceptance SHA → non-producer executes ACs locally → G4 / Done. Online dev supplies revision readiness only, not the default acceptance environment; do not wait for continuous health or for merges to stop, and do not restart local acceptance whenever online dev advances. Synchronize a clean directory by fast-forward; preserve dirty / diverged work and use an isolated snapshot instead of reset / clean / force-push. Record the merge SHA, online deployed SHA and local acceptance SHA, verifying that the local snapshot contains the fix. After merging, the Leader registers and reads back a resumable wait: trusted deployment notifications first, otherwise revision checks every 5 minutes, at most 12 times within 1 hour, plus a deadline guard. Keep normal waiting in progress and silently check in without changes; on readiness close the wait and automatically synchronize for acceptance. Missing essential evidence / permissions, failed deployment or expiry means BLOCKED. Perform online dev / test / sit or deployed T3 acceptance only when explicitly required by the user / product. Local results are not online deployed evidence; reviewed retains Required artifact two-layer gates. Follow `multica-verification` for synchronization, version pinning and recovery.
 
 ## Why there's no Architect
 

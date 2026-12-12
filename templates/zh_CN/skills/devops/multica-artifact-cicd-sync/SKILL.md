@@ -13,6 +13,8 @@ metadata:
 
 ## Purpose
 
+默认复用产品 `MULTICA.md` 的 dev 自动部署，以实际部署 SHA 包含 merge SHA 为版本就绪信号，回写原单交 Leader 按 `multica-verification` 同步本地 dev 固定快照验收。线上 dev 不是默认验收入口，不要求它持续稳定；test / sit、独立 release 分支、线上健康与部署型 T3 仅用于明确范围。没有自动部署且已获授权时才 trigger，避免重复部署；PR CI 不代替实际部署版本证据。
+
 G2 PASS + push 后，调用 `multica-platform-jenkins` 触发 dev/sit Job。**参数由 Jenkins API 自动发现**，编排层不硬编码参数名。
 
 ## Platform 协作
@@ -28,9 +30,9 @@ G2 PASS + push 后，调用 `multica-platform-jenkins` 触发 dev/sit Job。**�
 
 ```text
 1. discover-only（推荐先跑，检查 missing）：
-   python scripts/trigger_cicd.py --issue PROJ-1853 --env sit --branch release/PROJ-1853-聚合页 --discover-only --json
+   python scripts/trigger_cicd.py --issue PROJ-1853 --env dev --branch dev --discover-only --json
 2. 触发（**只用 Issue deploy branch，不用 feature 分支**）：
-   python scripts/trigger_cicd.py --issue PROJ-1853 --env sit --branch release/PROJ-1853-聚合页 --json
+   python scripts/trigger_cicd.py --issue PROJ-1853 --env dev --branch dev --json
 3. missing 参数：追加 --param name=value（trigger_cicd 需扩展传参时走 trigger_env --param）
 ```
 
@@ -44,18 +46,18 @@ G2 PASS + push 后，调用 `multica-platform-jenkins` 触发 dev/sit Job。**�
 
 ---
 
-## Workflow A：dev 部署
+## Workflow A：dev 部署（默认本地验收的版本信号）
 
 ```bash
 python scripts/trigger_cicd.py \
   --issue PROJ-1853 \
   --env dev \
   --service acme \
-  --branch release/PROJ-1853-聚合页 \
+  --branch dev \
   --json
 ```
 
-## Workflow B：sit 部署（G2.5 → Tester T3）
+## Workflow B：sit 部署（仅明确要求时，G2.5 → Tester T3）
 
 ```bash
 python scripts/trigger_cicd.py \

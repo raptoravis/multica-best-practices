@@ -522,6 +522,7 @@ class ContextCompletionTests(ProjectSetupFixture):
                 target=self.root/'MULTICA.md'
                 shutil.copyfile(ROOT/'templates'/language/'MULTICA.md',target)
                 plan=setup.plan_completion(self.root,language)
+                self.assertEqual(plan['values']['deploy_branch'],'dev')
                 self.assertIn('local_draft_path',plan['missing'])
                 self.assertIn('layout',plan['missing'])
                 self.answer(plan,['backend','N/A: library','N/A: no UI','N/A: no API','python -m unittest',''])
@@ -1040,6 +1041,8 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
                     setup.onboard_completion(plan,True)
                 setup.write_completion(plan)
                 saved=setup.plan_completion(self.root,language)
+                self.assertEqual(plan['values']['deploy_branch'], 'dev')
+                self.assertEqual(saved['values']['deploy_branch'], 'dev')
                 for key,value in setup.BRANCH_DEFAULTS.items():
                     self.assertIn(value,output.getvalue())
                     self.assertEqual(plan['values'][key],value)
@@ -1048,6 +1051,22 @@ class RecommendedOnboardingTests(ProjectSetupFixture):
                 self.onboard(saved,['']*4,cached=True)
                 self.assertFalse(setup.write_completion(saved))
                 self.assertEqual(target.read_bytes(),original)
+
+    def test_existing_release_branch_is_preserved_by_recommended_completion(self):
+        for language in ('zh_CN', 'en_US'):
+            with self.subTest(language=language):
+                target = self.root / 'MULTICA.md'
+                target.unlink(missing_ok=True)
+                plan = setup.plan_completion(self.root, language)
+                self.onboard(plan, ['2', '2', '2', '1', 'python -m unittest'])
+                plan['values']['deploy_branch'] = 'release/<ISSUE-KEY>-<slug>'
+                setup.write_completion(plan)
+                original = target.read_bytes()
+                repeat = setup.plan_completion(self.root, language)
+                setup.recommended_completion(repeat)
+                self.assertEqual(repeat['values']['deploy_branch'], 'release/<ISSUE-KEY>-<slug>')
+                self.assertFalse(setup.write_completion(repeat))
+                self.assertEqual(target.read_bytes(), original)
 
     def test_summary_separates_required_gaps_from_deferred_optional_count(self):
         plan=setup.plan_completion(self.root)

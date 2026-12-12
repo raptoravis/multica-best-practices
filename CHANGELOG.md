@@ -3,6 +3,45 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.161 - 2026-12-12 · Tester 确定通过后自动推进 / Continue automatically after confirmed Tester acceptance
+
+### Changed / 变更
+
+- 双语 Tester / Leader、测试编排 / 专业评审与可复制指令、三套 Squad、验收报告及方法论明确：Tester 以逐项实际证据确认 PASS 后自动推进后续必需门禁，全部条件齐备即 G4 / Done，不额外索要人类验收或“继续”确认。明确 FAIL 自动返修复验，暂时阻塞有界恢复；只有无法确认验收通过、需要人类裁决具体疑点时才暂停。保留 reviewed 独立两层门禁与操作授权边界，已有适用批准复用。报告增加自动下一步与必要的人类待决项，更新根 README 与 AGENTS。/ Clarify across bilingual Tester / Leader, test orchestration / professional review and copyable instructions, all three Squads, acceptance reports and methodology: evidence-backed per-AC Tester PASS automatically advances required gates and closes G4 / Done once every condition is met, without duplicate human acceptance or resume requests. Definite FAIL automatically returns for repair and re-verification; transient blocks recover within bounds. Pause only for concrete human decisions when acceptance cannot be confirmed. Retain reviewed independent two-layer gates and operation-authorization boundaries, reusing applicable approvals. Add automatic next steps and necessary human decisions to reports; synchronize root READMEs and AGENTS.
+- 修正双语 `MULTICA.md` 中 `deploy branch` 单元格以 `` `dev` `` 开头供 `project_setup.py` 精确提取默认值，补齐自动化清理错误的中文终端提示，加固部署恢复并发重复 BLOCKED 防护、切分支前 `refs/heads/dev` 祖先核验与临时 worktree / 本地进程清理，同步英文 `multica-review-test` 阶段表与 `reviewed` 流水线第 6–8 步线性顺序。/ Fix bilingual `MULTICA.md` `deploy branch` cells to start with `` `dev` `` for `project_setup.py` extraction, add Chinese terminal localization for automation cleanup errors, harden post-deployment wakeup duplicate-BLOCKED guards, pre-switch `refs/heads/dev` ancestry checks and temporary worktree/process cleanup, and align the English `multica-review-test` stage table and linear steps 6–8 in `software-development-reviewed`.
+
+## v0.0.160 - 2026-12-12 · 贯通本地验收与有界恢复 / Complete local acceptance and bounded recovery
+
+### Changed / 变更
+
+- 初始化推荐 deploy branch 与双语模板统一为 `dev`，保留已有显式 release / 自定义分支；回归覆盖实际展示、保存与已有配置不变。/ Align onboarding's recommended deploy branch with bilingual templates at `dev`, preserving existing explicit release / custom branches; cover displayed and saved values plus existing configuration preservation.
+- 双语 Tester / TestReviewer、测试编排 / 专业评审技能及可复制指令贯通 `LOCAL_DEV_ACCEPTANCE`：reviewed 本地报告仍先过 Leader 通用门禁再独立专业评审，不要求无关 G2.5 / deploy_url / Apifox 或 T1 导入口令，保留已启用 Required T1 / T2 与显式线上 AC。/ Connect bilingual Tester / TestReviewer, orchestration / professional review skills and copyable instructions through `LOCAL_DEV_ACCEPTANCE`: reviewed local reports retain Leader generic gate then independent professional review without unrelated G2.5 / deploy_url / Apifox or T1 import passphrases, preserving enabled Required T1 / T2 and explicit online ACs.
+- 一次性部署通知触发后仍读到旧版本或暂时无法判定时，按原绝对截止时间转入有界定时检查与截止兜底，回读并保存规则，不重置期限或在 event 上调用 checkin。本地同步先检查等于或落后目标，领先 / 分叉 / 脏目录隔离；同步后及执行前后必须核对实际 HEAD 完全等于固定验收 SHA。同步双语恢复说明与 MULTICA 上下文，真实调度验证仍列入 ROADMAP；本次未改线上小队或 Issue。/ When a one-shot deployment notification sees an old or temporarily inconclusive revision, transition to bounded timed checks and a deadline guard with the original absolute deadline, read back and retain rules, and never renew the deadline or checkin on an event. Local synchronization first requires equality or ancestry to the target, isolating ahead / diverged / dirty work; actual HEAD must exactly equal the pinned acceptance SHA after sync and before / after execution. Synchronize bilingual recovery guidance and MULTICA context, with live scheduling validation retained in ROADMAP; no live Squad or Issue changes.
+
+## v0.0.159 - 2026-12-12 · dev 部署后同步本地验收 / Synchronize local acceptance after dev deployment
+
+### Changed / 变更
+
+- 默认工作流改为本地修改与合入前独立核验、PR 必需 CI、合入 dev，待线上 dev 部署包含修复后立即同步本地 dev、固定 SHA 并由非产出者在本地验收。记录 merge / 线上部署 / 本地验收 SHA，不追逐共享线上 dev 的持续合入，不要求线上环境持续稳定；test / sit、线上 AC 与部署型 T3 仅按明确范围启用。同步双语 Leader、Squad / Starter、MULTICA 上下文、DevOps / CI 编排、README 与方法论。/ Default to local changes and independent pre-merge verification, required PR CI and dev merge; once online dev deployment contains the fix, immediately synchronize local dev, pin its SHA and perform non-producer acceptance locally. Record merge / online deployed / local acceptance SHAs without chasing shared online dev merges or requiring continuous online stability. Enable test / sit, online ACs and deployed T3 only for explicit scope. Synchronize bilingual Leader, Squad / Starter, MULTICA context, DevOps / CI orchestration, READMEs and methodology.
+
+### Added / 新增
+
+- 双语 `multica-verification` 恢复说明：实际部署 SHA 包含 merge SHA、可信通知优先、有界定时检查与截止兜底、静默 checkin、登记回读与去重；就绪后 fetch 并仅快进干净本地 dev，脏目录 / 分叉使用隔离快照，不 reset / clean / 强推。固定本地 SHA 上执行真实 AC，保留 reviewed 两层门禁。真实验证列入 ROADMAP，仅修改仓库，未配置线上小队或 Issue。/ Add bilingual `multica-verification` resumption guidance: deployed SHA inclusion, trusted notifications first, bounded timer checks and a deadline guard, silent checkin, read-back and deduplication. On readiness fetch and only fast-forward clean local dev; preserve dirty / diverged work through an isolated snapshot without reset / clean / force-push. Execute real ACs at the pinned local SHA while retaining reviewed two-layer gates. Live validation remains in ROADMAP; repository changes only, with no live Squad or Issue configuration.
+
+## v0.0.158 - 2026-12-12 · 合入前验证范围与 CI 硬超时 / Pre-merge scope and hard CI timeout
+
+### Changed / 变更
+
+- 明确合入前范围 PASS 与全单验收的区别：仅将客观依赖合入后部署的 AC 保留待验并记录恢复信息，其他缺口仍阻断；同步 reviewed 流水线的条件顺序，保留 Required 两层评审与全 AC 闭环后的 G4 / Done。/ Distinguish pre-merge scope PASS from whole-Issue acceptance: defer only ACs that objectively require post-merge deployment, record recovery details, and keep other gaps blocking. Synchronize the reviewed pipeline's conditional ordering while retaining Required two-layer reviews and G4 / Done only after every AC closes.
+- 修正双语 CI 等待示例：watch 必须由执行器施加不超过 60 秒的进程终止硬超时；不支持时单次查询后异步恢复。超时保存 PR / HEAD / 未完成检查与恢复点，无恢复机制则 BLOCKED，不以返回会话 ID 冒充超时。/ Correct bilingual CI wait examples: watch requires an executor-enforced process-terminating timeout of at most 60 seconds; otherwise query once and resume asynchronously. Preserve PR / HEAD / unfinished checks and a recovery point on timeout, report BLOCKED without a recovery mechanism, and never mistake session-ID yielding for a timeout.
+
+## v0.0.157 - 2026-12-12 · 集成分支 PR 自动合入与 CI 等待防空等 / Auto-merge integration PRs and prevent CI wakeup stalls
+
+### Changed / 变更
+
+- 双语 Leader、三个 Starter `squad.md`、`multica-verification`、方法论文档（`FLOW.md`、`gates-and-evidence.md`）、`README.md` / `README.en.md` 与 `AGENTS.md` 明确「非必要不打断人类，一路到底完成修复、独立核验、提 PR、等必需 CI 绿灯并自动合入非生产集成分支（如 `dev`）」：等待 PR CI 优先采用一次短超时有界等待（如 `gh pr checks --watch`），确需异步等待时仅在平台已同步关联 PR 时登记 PR 事件唤醒，未同步 PR 时改用短间隔定时唤醒直查远端 PR，严禁在 PR 未关联时挂长超时事件唤醒空等。/ Clarify across bilingual Leader, all three Starter `squad.md` files, `multica-verification`, methodology docs (`FLOW.md`, `gates-and-evidence.md`), `README.md` / `README.en.md`, and `AGENTS.md` that ordinary non-high-risk work runs straight through fix, independent verification, PR creation, required CI verification, and auto-merge into non-production integration branches (e.g. `dev`) without interrupting humans unless necessary. Prefer one short bounded CI wait (e.g. `gh pr checks --watch`); for asynchronous waiting, register a PR event wakeup only after confirming the platform has synced the PR, otherwise use a short timed wakeup querying the remote PR directly rather than stalling on a long-timeout unlinked PR event wakeup.
+- 解绑「自动合入非生产集成分支（如 `dev`）」与「依赖先合入才能部署的下游环境复验（如 `test` 浏览器复验）」：独立验证 PASS 且当前 HEAD 远端必需 CI 绿灯无冲突后，非高风险集成分支 PR 由 Leader 直接自动合入并核对远端 merge commit SHA，全部 AC 闭环即 G4 自动放行 Done，有合入后下游部署复验则先合入再继续/交接复验；明确不得把面向手动交互的辅助 PR 指南作为阻塞自动合入 `dev` 的理由，仅在远端分支保护/权限硬性阻断、真实高风险、生产主分支（如 `main`）、产品 `MULTICA.md` 明确要求 Multica 自动流程人工审批或改动本身不确定时进入 `in_review` 请人类确认。/ Decouple auto-merging into non-production integration branches (e.g. `dev`) from post-merge downstream deployment re-checks (e.g. `test` browser verification). Once independent verification PASSes and required remote CI on the current PR HEAD is green with no conflicts, the Leader directly auto-merges non-high-risk integration-branch PRs and verifies the remote merge commit SHA, marking Done when all ACs close or continuing post-deployment re-checks if needed. Interactive human PR guides must not block auto-merging into `dev`; enter `in_review` only for hard remote branch-protection/permission blocks, real high risk, production main branches (e.g. `main`), explicit `MULTICA.md` human-approval mandates for automated Multica flows, or uncertainty about the change itself.
+
 ## v0.0.156 - 2026-12-12 · 核验 Intake 启动与兼容交接 / Verify Intake starts and recover handoff
 
 ### Changed / 变更

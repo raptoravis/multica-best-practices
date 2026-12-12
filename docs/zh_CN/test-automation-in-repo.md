@@ -68,6 +68,8 @@
 ## 5. 与门禁
 
 - **G2**：Leader `multica-verification` 对照 AC + 单测证据（可引用 CI，见 gates-and-evidence.md）
+默认集成验收：线上 dev 已部署包含修复的提交后，立即同步本地 dev 并固定验收 SHA，按本仓命令启动真实本地应用 / 依赖并由非产出者验收。验收中不自动 pull、不等待共享线上 dev 稳定；本地证据不冒充显式部署型 T3。
+
 - **G3**：默认核验本次相关回归与逐项 AC，可与 G2 同次收敛；不因未启用 Tester 就缺省跳过验收证据。只有明确需要部署型 T3 时才在 G2.5 后跑 MULTICA 中的相关 **e2e** / 接口自动化；reviewed 已启用工作包保留 **TestReviewer** 专业评审。
 
 ---

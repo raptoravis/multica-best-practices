@@ -42,6 +42,21 @@ Use this route for targeted verification approved at G0 in software-development 
 3. Enter the relevant T1 / T2 / T3 sub-skill below only for explicitly required formal case design, coverage assessment or deployed automation. Run only necessary branches without automatically adding all phases or external publication / import. Explicitly required formal artifacts retain their landing, review and authorization rules.
 4. Non-deployment scope runs real local regression without claiming deployed T3 PASS. Deployed T3 still requires same-revision G2.5 environment evidence, never mock substitution. Retain independent verification and G0/G4 gates (auto-pass when objectively confirmed with no high risk; escalate to human G0/G4 for high risk or uncertainty); missing essential input / capability / environment means BLOCKED.
 
+## Acceptance verdicts and automatic continuation
+
+Acceptance confirmation rule: once the Tester confirms per-AC PASS within the assigned acceptance scope using actual execution evidence, automatically report to the Leader and advance required next steps without asking a human whether to approve or continue. The Leader checks reusable independent evidence; reviewed automatically continues Required professional review. Once every AC, required gate and delivery condition closes, auto-pass G4 / Done instead of waiting for a human because of the G4 label. Definite FAIL returns automatically to the original author for repair and re-verification; transient environment blocks follow bounded recovery. Pause for human confirmation only when missing evidence, contradictory results, subjective acceptance uncertainty or essential input that cannot be obtained automatically prevents confirming acceptance. List concrete doubts and decisions once; no explicit reply means no approval. This rule governs acceptance confirmation; independent merge / release permissions still apply. Reuse applicable existing authorization without adding another acceptance confirmation.
+
+## Local dev integration acceptance (including reviewed)
+
+LOCAL_DEV_ACCEPTANCE
+
+Use this branch when the Leader dispatches `stage: LOCAL_DEV_ACCEPTANCE` for pinned post-merge local dev acceptance in software-development / bug-fix / software-development-reviewed. It takes precedence over T3 task cards, deployment URL / G2.5 and external-platform input requirements below and in attachments. It is not deployed T3 and cannot replace explicitly required online ACs. CONTROL_PLANE_READONLY retains its scope.
+
+1. Read the original Issue ACs, product MULTICA.md, merge SHA, online deployment revision signal and pinned local acceptance SHA. Follow `multica-verification` synchronization rules: actual HEAD must equal the local acceptance SHA after synchronization, before execution and after execution, with no unexpected changes in the acceptance directory. Ancestry alone or a successful merge command is insufficient.
+2. Start the actual local application / dependencies at this snapshot, use isolated test data and execute per-AC checks and relevant regressions. Never substitute mocks, producer claims or old-revision results. Missing actual local inputs / access / dependencies means BLOCKED. Later online dev merges do not change this acceptance target.
+3. Return `stage: LOCAL_DEV_ACCEPTANCE`, all three SHAs, actual HEAD checks, local configuration / dependencies, per-AC command / action / result mappings, stable full-log references and limitations. For PASS, name the automatic next step with no human decisions; list concrete doubts and decisions only when acceptance cannot be confirmed. Deliver the report as an original-Issue attachment or at the product's designated location. Do not require new Confluence pages, Apifox IDs, G2.5 or deploy_url solely for this local report; any platform evidence actually used must remain verifiable.
+4. Reviewed retains every enabled Required case / coverage artifact and both review layers: Leader generic gate first, then TestReviewer, independent of the report producer, reviews the local report through the matching `multica-review-test` branch. Report PASS is not professional review PASS. Reviewers do not edit reports or approve their own output; preserve original rework and re-review gates. This branch never waives explicitly required T1 / T2 or online T3.
+
 ## Platform Collaboration
 
 | Platform skill | Used for |
@@ -57,6 +72,7 @@ T1 collection (JIRA / Confluence / Figma) goes through `multica-test-t1-design` 
 | Phase | Skill | Output |
 | --- | --- | --- |
 | Orchestration / gate | This file | Phase card, BLOCKED reason |
+| Local dev integration acceptance | This file, LOCAL_DEV_ACCEPTANCE branch | Pinned-SHA local report; reviewed retains both gates |
 | T1 test design | `multica-test-t1-design` | Full Confluence cases + Apifox scenarios + e2e plan |
 | T1 QA | `multica-review-test` | Review Confluence; after 👤 passphrase, XMind/JIRA |
 | Parallel API scenarios | `multica-platform-apifox` | Supplement scenarios by API contract (AI branch) |
@@ -71,7 +87,7 @@ Skill cross-reference: [`references/skill-inventory.md`](references/skill-invent
 ## Task Card (stop if missing)
 
 ```text
-stage: T1 | T2 | T3 | parallel-api
+stage: LOCAL_DEV_ACCEPTANCE | T1 | T2 | T3 | parallel-api
 issue:                  # Multica and/or Jira Key
 ac_source:              # Where the numbered AC- original text lives (Issue/PRD)
 ```

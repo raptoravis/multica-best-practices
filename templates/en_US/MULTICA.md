@@ -67,12 +67,27 @@ When the repo already has CI, the Leader **cites the CI verdict** at G2 instead 
 
 | Type | Naming |
 | --- | --- |
-| integration branch | `dev` / `develop` (non-production; non-high-risk PRs may auto-merge at G4 after independent verification PASS + required remote CI green + no conflicts) |
+| integration branch | `dev` / `develop` (non-production; non-high-risk PRs auto-merge after pre-merge scope verification PASS + required CI green + no conflicts, with local dev snapshot acceptance after merge) |
 | production branch | `main` / `master` (production release main; merging/shipping requires `in_review` human G4 authorization, never auto-merged) |
-| deploy branch | `release/<ISSUE-KEY>-<slug>` (same as the Issue) |
+| deploy branch | `dev` (default, same as integration branch; use `release/<ISSUE-KEY>-<slug>` only for an explicit product release-branch model) |
 | feature branch | `feature/<ISSUE-KEY>-<side>-<slug>` |
 
-Automation scripts run in T3 only **after** the feature branch has merged into the **deploy branch**.
+By default merge through a PR into `dev`, use online dev deployment containing the fix as the resumption signal, then immediately synchronize and pin local dev for independent acceptance. Do not depend on continuous stability of the shared online environment. Enable online acceptance / deployed T3 only for explicit scope; local evidence cannot replace explicit online ACs.
+
+### 4.1 dev revision readiness, local acceptance and automatic resumption
+
+| Field | Fill in |
+| --- | --- |
+| Acceptance environment / revision signal source | Default local dev; online dev deployment is only a resumption signal, from branch `dev` |
+| Online dev revision probe | Reference in the corresponding `multica-platform-*` configuration; must expose actual deployed commit SHA, not only a version number |
+| Local startup / configuration / verification commands | Actual local dev startup and health checks, isolated data / dependency configuration and per-AC commands; credentials use environment variable names only |
+| Local synchronization and acceptance snapshot | Pin `origin/dev` SHA after fetch; only fast-forward clean dev that equals or precedes the target, isolate ahead / diverged / dirty work; actual HEAD after sync and before / after execution must exactly match the pinned SHA without losing existing work |
+| Deployment trigger | Automatic after merge, or a reference to an authorized deployment command / pipeline; never guess or trigger twice |
+| Deployment completion signal | Trusted notification and source writing back to the original Issue; otherwise, or when notification precedes revision readiness, use bounded timed checks with the original absolute deadline |
+| Wait interval / checks / deadline | Default 5 minutes / 12 checks / 1 hour; adjust to real deployment duration without indefinite renewal |
+| Acceptance Owner / required checks | Original Leader, non-producer verification method and per-AC / command references |
+
+After merging, the Leader retains the full merge SHA and follows `multica-verification` to register, read back and deduplicate the wait; once the online deployed revision contains the commit, close the wait and synchronize local dev at a pinned acceptance SHA; do not chase subsequent online commits during acceptance. Keep waiting in progress; actual failure / missing essential evidence / expiry means BLOCKED. G4 / Done still requires every AC to close. Mark missing essential configuration such as URLs / revision probes PENDING rather than claiming automatic resumption is enabled.
 
 ---
 
