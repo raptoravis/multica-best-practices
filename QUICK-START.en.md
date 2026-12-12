@@ -33,6 +33,8 @@ There is no shared-vs-private workspace split: select one target workspace and u
 - **Personal Intake Bot (`<user>[<host>]-Intake`)**: set to **workspace-visible and usable** (`permission_mode: "public_to"` + `--public-to-workspace`, read-back verified) so teammates or you can assign raw natural-language Issues directly to it; it writes no code and creates no duplicates — it only normalizes the Issue in place and dispatches it to your prefixed development or fix Squad.
 - **All Squad member Bots**: default to **Only for me (`permission_mode: "private"` / `visibility: "private"`, read-back verified)** so other workspace members cannot see or directly invoke them.
 
+Access to Intake does not grant access to a private Squad: A2A authorization judges the top-of-chain human, so other members still need permission to invoke the Leader. Intake verifies assignment and start outcomes separately, with no comment after normal enqueue. Only an explicit invocation denial with no handoff run permits one precise `@Squad` compatibility handoff carrying the current task's lineage, without widening access or waking twice. Explicitly ask Intake to recover an existing failure. Rerun unified setup to update existing Intake instructions; see the [Intake template](./templates/en_US/agents/intake.md).
+
 `<user>` comes automatically from the logged-in Multica user profile (`username`, falling back to `name`), and `<host>` comes from `socket.gethostname()`, allowing multiple team members and multiple machines to coexist in the same workspace without collisions; override explicitly with `--name-prefix <prefix>`. The reviewed option replaces `DevSquad` with `DevReviewSquad`. See [naming conventions](./docs/en_US/naming-conventions.md).
 
 ```mermaid

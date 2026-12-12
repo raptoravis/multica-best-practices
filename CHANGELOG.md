@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.156 - 2026-12-12 · 核验 Intake 启动与兼容交接 / Verify Intake starts and recover handoff
+
+### Changed / 变更
+
+- 双语 Intake 分别核验分配归属与启动结果；针对 Squad 启动路径按 Issue 创建来源重算发起者造成的拒绝，仅在明确未启动且无交接运行时，使用当前任务来源发送一次幂等精确小队提及并核验评论触发结果。保留正常派发后无评论、私有小队、真实权限拒绝与 G0/G4；明确其他成员可用 Intake 不代表可用其私有 Leader。同步快速上手、初始化说明与恢复边界；服务端修复仍由上游处理。/ Bilingual Intake verifies ownership and start outcomes separately. When Squad enqueue re-resolves Issue creation provenance and denies a confirmed unstarted dispatch with no handoff run, send one idempotent precise Squad mention carrying current-task lineage and verify its trigger outcome. Preserve silent normal dispatch, private Squads, real permission denials and G0/G4. Clarify that Intake access does not grant private Leader access. Synchronize quick-start/setup guidance and recovery boundaries; the server-side fix remains upstream work.
+- 已定向更新现有 Intake 指令并回读，保留 runtime / 模型 / 权限；在原失败单显式重跑后，观察到单条交接评论及 Leader 实际启动，且人类发起者与 Intake 来源链路正确。完整防重及非所有者矩阵保留在 ROADMAP。/ Update and read back the existing Intake instructions while preserving runtime, model and permissions. An explicit rerun on the failed Issue produced one handoff comment and an actually started Leader with correct human and Intake lineage. The complete deduplication/non-owner matrix remains on ROADMAP.
+
 ## v0.0.155 - 2026-12-12 · 设置交付使用自然语言 / Plain-language setup handoff
 
 ### Changed / 变更

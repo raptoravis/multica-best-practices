@@ -33,6 +33,8 @@ python multica-setup.py --mode run --non-interactive --repo '<PRODUCT_REPO>' --r
 - **个人接单 bot（`<用户>[<机器名>]-Intake`）**：设为**工作区可见、工作区成员可用**（`permission_mode: "public_to"` + `--public-to-workspace`，回读核验），团队成员或你本人都可以直接把随手写的需求/缺陷指派给它；它不写代码、不建重复单，只原位整理正文并转派给你的开发队或修复队。
 - **开发队 / 修复队下的全部 bots**：默认设为 **Only for me（`permission_mode: "private"` / `visibility: "private"`，回读核验）**，避免被同工作区其他成员看到或直接调用。
 
+Intake 可用不等于私有小队可用：A2A 按最上游人类发起者判权，其他成员发起时仍须有 Leader 调用权限。Intake 分别核验分配与启动结果；正常入队不追加评论。仅在明确的启动权限拒绝且没有交接运行时，通过当前任务来源发送一次精确 `@Squad` 兼容交接，不公开小队、不重复唤醒。已有失败可显式要求 Intake 恢复。更新已有 Intake 指令可重跑统一入口；详见 [Intake 模板](./templates/zh_CN/agents/intake.md)。
+
 `<用户>` 自动取当前登录用户的 `username`（若无则取 `name`），`<机器名>` 自动取本机 `socket.gethostname()`，适合同一工作区内多人以及同一账号在多台机器上零冲突共存；也支持用 `--name-prefix <前缀>` 显式覆盖。选择评审版时，开发队基础名由 `DevSquad` 换为 `DevReviewSquad`。详见[命名规范](./docs/zh_CN/naming-conventions.md)。
 
 ```mermaid

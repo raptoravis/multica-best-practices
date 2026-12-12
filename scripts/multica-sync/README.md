@@ -1,5 +1,7 @@
 # Multica 模板同步 / Multica template sync
 
+Intake 派发分别核验归属和 `run_outcome`；只有明确启动被拒绝且无交接运行时，使用当前运行来源发送一次幂等 `@Squad` 兼容交接，核验 `trigger_outcomes`，正常入队不追加评论。保留私有小队；其他成员能调用 Intake 不代表能调用其 Leader。统一入口会更新已有 Intake 指令，不需重建。详见 [中文 Intake](../../templates/zh_CN/agents/intake.md) / [English Intake](../../templates/en_US/agents/intake.md)。/ Intake verifies assignment and run outcomes separately. Only an explicit invocation denial with no handoff run permits one idempotent Squad mention carrying current-run lineage, with comment trigger outcome verification. Normal enqueue produces no extra comment. Keep Squads private; Intake access does not grant Leader access. Unified setup updates existing Intake instructions without recreating it.
+
 首次使用推荐先读[脚本快速上手](../../QUICK-START.md)：通过统一入口在目标工作区完成配置，自动以 `<登录用户>[<机器名>]-` 前缀创建本人的小队与 bots。/ Start with the [quick start](../../QUICK-START.en.md) to configure directly in the target workspace with `<user>[<host>]-` prefixed Squads and bots.
 
 可选自动化：把本仓库 `templates/zh_CN` 下的 **skills / agents / squad** 推送到你的 Multica workspace。
