@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.155 - 2026-12-12 · 设置交付使用自然语言 / Plain-language setup handoff
+
+### Changed / 变更
+
+- `multica-setup` 双语技能与日常交付说明要求用自然语言解释已完成事项、具体缺口、开工影响及下一步，不直接展示内部状态码、布尔字段或退出码；保留内部核验区分，并明确配置完整不代表测试或真实任务已通过，查询失败不代表资源缺失。补充有证据支持的交付示例。/ Update the bilingual `multica-setup` skill and daily handoff guidance to explain completed work, specific gaps, their impact on starting work and next actions in plain language, without displaying internal status codes, Boolean fields or exit codes. Preserve internal verification distinctions: complete configuration does not prove tests or real execution passed, and failed queries do not prove resources are missing. Add evidence-dependent handoff examples.
+
 ## v0.0.154 - 2026-12-11 · 清理已创建的自动化 / Clean owned automations
 
 ### Added / 新增

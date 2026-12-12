@@ -10,6 +10,22 @@ Read this when giving post-installation next steps, starting the native CLI daem
 
 After successful setup, do not stop at “installation complete”. State the target workspace, name prefix (`<user>[<host>]`) and installed Squad names, then give minimal daily steps: keep the authenticated runtime online and create/assign Issues directly in that workspace (or invoke `multica-create-issue`), without workspace bridging. Run mode synchronizes changed templates/product facts; it is not a daily startup command.
 
+交付时将内部核验结果转成用户能理解的事实、影响和动作，不直接展示状态码或照抄报告。仅在对应证据齐全时，可用以下表述（替换实际名称）：
+
+> 已在 `<工作区>` 的 `<Project>` 完成仓库关联，开发队 `<前缀>-DevSquad` 和修复队 `<前缀>-BugfixSquad` 已配置并核验必需技能。仓库目录、测试命令和分支规则等必需信息已填写完整，小队可从 `MULTICA.md` 读取，无需你补充信息。此次仅完成设置，尚未运行产品测试或真实任务验证。
+>
+> 日常保持 `<实际 runtime 名称>` 已授权并在线，在该工作区创建 Issue 并分配给对应小队即可，不用每天重新设置。
+
+若有缺口，替换上述相应结论，直接说明具体问题，例如“尚未确定后端测试命令，后端任务开始前需要补齐”，或“角色绑定查询失败，暂时无法确认必需技能是否齐全；需要补查”，不要把未知写成成功或缺失，也不要让用户自行解读状态码。
+
+Translate internal verification into facts, impact and actions the user can understand, without displaying status codes or copying reports. Use the following wording only when supported by complete evidence, replacing the names:
+
+> Repository links are verified in `<Project>` in `<workspace>`. Development Squad `<prefix>-DevSquad` and fix Squad `<prefix>-BugfixSquad` are configured with their required skills verified. Required repository information, including directories, test commands and branch rules, is filled in and available to the Squads through `MULTICA.md`; no further information is needed from you. This completed setup only; product tests and real task execution have not been run.
+>
+> For daily use, keep `<actual runtime name>` authorized and online, then create an Issue in that workspace and assign the appropriate Squad. There is no need to repeat setup every day.
+
+If gaps remain, replace the affected conclusion with the specific issue, such as “The backend test command is still unknown and must be supplied before backend work starts” or “The role-binding query failed, so required skills could not yet be verified; a follow-up check is needed.” Do not turn unknowns into successes or missing resources, or ask users to interpret status codes.
+
 | 场景 / Scenario | 命令 / Command |
 | --- | --- |
 | 仅需另启原生 daemon / Separate native daemon needed | `python multica-setup.py --mode start --start-daemon` |

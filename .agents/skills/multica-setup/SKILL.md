@@ -111,9 +111,11 @@ python multica-setup.py --mode discover --workspace '<WORKSPACE_SELECTOR>'
 
 初始化完成后优先复用本次 `run` 已完成的权威回读、终端结果与 `.cache/preflight.local.json`，核对实际选中的仓库 / 工作区 / runtime、双队（带 `<用户>[<机器名>]-` 前缀）、绑定和本地预检报告；检查每仓 `MULTICA.md` 的必需字段及未决项。本次证据完整且范围未变时，不额外运行整套 `dry-run`；只有缺少证据、目标变化或排查异常时才运行只读入口补查，历史缓存不能替代本次核验。无新证据且上下文已完整时，重复操作应保留文件字节，不重复询问。辅助脚本 `--mode check` 退出 `2` 会保留整体 `BLOCKED`，需读取 `context.status` 与具体缺口，不能把它笼统当作初始化失败；统一入口退出码按 QUICK-START 解释。
 
-对用户只报告：完成了什么、命名前缀与小队名、上下文尚缺什么、是否存在执行阻塞、下一步最少要做什么。分别列出上下文 `STATIC_OK/PENDING`、runtime 身份 / 本机归属、技能清单、角色必需绑定与边界声明、实际任务证据 `UNOBSERVED` 等真实状态；`run=0`、online、技能可用或模板声明都不等于真实任务通过。
+对用户只报告：完成了什么、目标工作区 / Project、实际命名前缀与小队名、尚缺什么、对开工有什么影响、下一步最少要做什么。用自然语言说明核验结果，不直接展示内部状态码、布尔字段或退出码，也不在结论后括注这些值；不要照抄终端或 JSON 报告。只有用户明确要求诊断细节时，才附相关原值并解释含义。示例见[日常交付](references/lifecycle.md#设置完成后的日常交付--post-setup-daily-handoff)。
 
-说明状态的含义：`DESKTOP_SAME_DEVICE` 表示所选工作区内 Desktop runtime 的设备元数据匹配本机，与原生 CLI daemon 的 `EXACT_LOCAL` 精确匹配分开；Desktop 可用时，单独的原生 daemon 为 stopped 不等于设置失败。setup 不运行真实任务，因此 `actual_task=UNOBSERVED` / `execution_ready=false` 本身不是配置故障。根据上下文、角色绑定、Project 关联与 runtime 状态说明具体缺口，不为消除该提示自动启动服务或模型。
+内部核验仍须区分仓库上下文、runtime 身份 / 本机归属、技能清单、角色必需绑定与边界声明、实际任务证据。上下文 `STATIC_OK` 对用户说明为“仓库目录、测试命令和分支规则等必需信息已填写完整”，不能声称命令已执行或测试已通过；`PENDING` 列出具体缺项及影响。查询 `UNAVAILABLE` 说明“暂时未能核验什么”，不能当作已通过或资源缺失。`run=0`、online、技能可用或模板声明都不等于真实任务通过。
+
+`DESKTOP_SAME_DEVICE` 表示所选工作区内 Desktop runtime 的设备元数据匹配本机，与原生 CLI daemon 的 `EXACT_LOCAL` 精确匹配分开；对用户说明已核验的运行方式及是否属于本机。Desktop 可用时，单独的原生 daemon 为 stopped 不等于设置失败。setup 不运行真实任务，因此 `actual_task=UNOBSERVED` / `execution_ready=false` 对用户说明为“此次仅完成设置，尚未运行真实任务验证”，本身不是配置故障。根据上下文、角色绑定、Project 关联与 runtime 状态说明具体缺口，不为消除该提示自动启动服务或模型。
 
 **设置后的日常使用说明必须交付**：读取[生命周期与日常使用](references/lifecycle.md)，给出实际带前缀的小队名称、需要保持在线的 runtime、可复制命令及执行目录。明确不用每天重跑 `--mode run`，直接在目标工作区创建 Issue 并分配对应小队（或使用 `multica-create-issue`），无需桥接。单独标注另启原生 daemon 所需登录前提，以及检查 / 更新只在需要时执行。提供命令不代表已执行；未经明确请求，不自动启动服务。
 
