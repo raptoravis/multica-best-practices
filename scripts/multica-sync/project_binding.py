@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import urlsplit
+import setup_versions
 
 
 def api():
@@ -154,6 +155,7 @@ def plan(wizard, workspace, runtime, repos, selector=None, cached_id=None, repo_
         title = current['title']
         values = resources(wizard.cli, workspace, current['id'])
         validate_resources(values, wanted)
+        already_synced = all(any(matches(x, item) for x in values) for item in wanted)
     else:
         archived = s.records(wizard.cli.call(workspace, ['project', 'list', '--archived']))
         if any(selector in (x.get('id'), x.get('title')) for x in archived):
@@ -162,10 +164,13 @@ def plan(wizard, workspace, runtime, repos, selector=None, cached_id=None, repo_
             raise s.SetupError('Saved/explicit Project was not found; no replacement was created.')
         if not s.printable(selector) or len(selector) > 200:
             raise s.SetupError('Project title must be printable and at most 200 characters.')
-        title, current = selector, None
-    return dict(workspace_id=workspace, title=title, project_id=current['id'] if current else None,
+        title, current, already_synced = selector, None, False
+    project_id = current['id'] if current else None
+    return dict(workspace_id=workspace, title=title, project_id=project_id,
                 resources=wanted, repos=list(repos),
-                repo_urls=resolved_urls, api_url=wizard.env['MULTICA_API_URL'])
+                repo_urls=resolved_urls, api_url=wizard.env['MULTICA_API_URL'],
+                already_synced=already_synced,
+                version=setup_versions.project_version(workspace, project_id, title, wanted))
 
 
 def provision(wizard, value):
@@ -219,6 +224,14 @@ def _provision(wizard, value):
         previous = project(cli, ws, identifier)
         if previous.get('description') != marker:
             raise s.SetupError('Uncertain Project creation has no matching ownership marker; reconcile before retrying.')
+    if (identifier and value.get('already_synced')
+            and not state['creating'] and state['pending_resource'] is None):
+        state.update(project_id=identifier, creating=False)
+        save()
+        value['project_id'] = identifier
+        value['version'] = setup_versions.project_version(ws, identifier, value['title'], value['resources'])
+        value['early_exit'] = True
+        return identifier
     if not identifier:
         if state['creating']:
             raise s.SetupError('Project creation outcome is uncertain; verify server persistence before retrying.')
@@ -266,4 +279,6 @@ def _provision(wizard, value):
         save()
     project(cli, ws, identifier)
     value['project_id'] = identifier
+    value['version'] = setup_versions.project_version(ws, identifier, value['title'], value['resources'])
+    value['early_exit'] = False
     return identifier

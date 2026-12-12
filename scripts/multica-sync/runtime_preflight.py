@@ -101,11 +101,11 @@ def inventory(client, workspace, runtime, preview=False, attempts=6, delay=0.2, 
     return result
 
 
-def roles(client, workspace, runtime, rosters, specs):
+def roles(client, workspace, runtime, rosters, specs, *, live_squads=None, live_agents=None, live_members=None):
     result = dict(status='UNOBSERVED', squad_count=0, role_count=0, missing_roles=0,
                   missing_skills=0, wrong_leaders=0, identity_mismatches=0, details=[])
     try:
-        squads = client.list_squads(workspace)
+        squads = live_squads if isinstance(live_squads, list) else client.list_squads(workspace)
         if not isinstance(squads, list):
             return result
         agent_specs = {spec.get('name') or spec['stem']: spec for spec in specs}
@@ -122,7 +122,11 @@ def roles(client, workspace, runtime, rosters, specs):
             if not identity(matches[0].get('id')) or matches[0].get('workspace_id') != workspace:
                 result['identity_mismatches'] += 1
                 continue
-            squad = client.get_squad(workspace, matches[0]['id'])
+            if (isinstance(live_squads, list)
+                    and (matches[0].get('leader_agent_id') or matches[0].get('leader_id'))):
+                squad = matches[0]
+            else:
+                squad = client.get_squad(workspace, matches[0]['id'])
             if not isinstance(squad, dict) or squad.get('id') != matches[0]['id'] or squad.get('workspace_id') != workspace:
                 result['identity_mismatches'] += 1
                 continue
@@ -132,7 +136,9 @@ def roles(client, workspace, runtime, rosters, specs):
                 result['identity_mismatches'] += 1
             else:
                 selected_agents.add(leader)
-            members = client.list_squad_members(workspace, squad['id'])
+            members = (live_members[squad['id']]
+                       if isinstance(live_members, dict) and squad['id'] in live_members
+                       else client.list_squad_members(workspace, squad['id']))
             if not isinstance(members, list):
                 return result
             roster_ids = set()
@@ -148,7 +154,21 @@ def roles(client, workspace, runtime, rosters, specs):
                     selected_agents.add(agent_id)
                     roster_ids.add(agent_id)
             squad_rosters.append((squad['id'], leader, roster_ids, expected_stems))
+
+        live_by_id = {}
+        if isinstance(live_agents, list):
+            live_by_id = {
+                item['id']: item for item in live_agents
+                if isinstance(item, dict) and item.get('id') and not item.get('archived_at')
+            }
+
         def read_role(agent_id):
+            cached_agent = live_by_id.get(agent_id)
+            if (isinstance(cached_agent, dict) and cached_agent.get('id') == agent_id
+                    and cached_agent.get('workspace_id') == workspace
+                    and cached_agent.get('runtime_id') == runtime
+                    and isinstance(cached_agent.get('skills'), list)):
+                return cached_agent, cached_agent['skills']
             agent = client.get_agent(workspace, agent_id)
             valid = (isinstance(agent, dict) and agent.get('id') == agent_id
                      and agent.get('workspace_id') == workspace and agent.get('runtime_id') == runtime)
@@ -216,8 +236,9 @@ def roles(client, workspace, runtime, rosters, specs):
 
 
 def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_url,
-            preview=False):
+            preview=False, *, live_snapshot=None):
     """Collect selected identities and controlled counts, never raw host data."""
+    snapshot = live_snapshot if isinstance(live_snapshot, dict) else {}
     report = dict(version=1, workspace=fingerprint(workspace), runtime=fingerprint(runtime_id),
                   runtime_status='UNOBSERVED', local_ownership='UNOBSERVED', daemon_status='UNOBSERVED',
                   local_evidence=dict(workspace_runtime_match=False, daemon_match=False, api_origin_match=False),
@@ -225,7 +246,7 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
                   human_gates=dict(G0='DEFAULT_APPROVED_UNLESS_HIGH_RISK', G4='AUTO_PASS_AFTER_VERIFICATION_UNLESS_HIGH_RISK_OR_UNCERTAIN'))
     runtime, online = {}, False
     try:
-        runtimes = native_call(workspace, ['runtime', 'list'])
+        runtimes = snapshot.get('runtimes') if isinstance(snapshot.get('runtimes'), list) else native_call(workspace, ['runtime', 'list'])
         matches = [item for item in runtimes if isinstance(item, dict) and item.get('id') == runtime_id] if isinstance(runtimes, list) else []
         if len(matches) != 1 or matches[0].get('workspace_id') != workspace:
             report['runtime_status'] = 'IDENTITY_MISMATCH'
@@ -263,5 +284,10 @@ def collect(client, native_call, workspace, runtime_id, squad_names, specs, api_
         report['local_ownership'] = 'DESKTOP_SAME_DEVICE'
     report['inventory'] = (inventory(client, workspace, runtime_id, preview=preview) if online or preview
                            else dict(status='NOT_REQUESTED_RUNTIME_UNOBSERVED', actual_task='UNOBSERVED'))
-    report['roles'] = roles(client, workspace, runtime_id, squad_names, specs)
+    report['roles'] = roles(
+        client, workspace, runtime_id, squad_names, specs,
+        live_squads=snapshot.get('squads'),
+        live_agents=snapshot.get('agents'),
+        live_members=snapshot.get('members'),
+    )
     return report

@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.162 - 2026-12-12 · 设置版本号与幂等快速跳过 / Per-setting versions and idempotent early exit
+
+### Added / 新增
+
+- 新增 `scripts/multica-sync/setup_versions.py` 与本地版本台账 `.cache/setup-versions.local.json`：为 Skill、Agent、技能绑定、Squad、小队成员、Intake、Project / 仓库关联、产品上下文与 Starter 计算确定性版本号（`v1-<hash>`），并在远端 Skill 的 `config.multica_setup_version` 写入版本标记（保留既有自定义键）。新增离线单元测试 `scripts/multica-sync/tests/test_setup_versions.py`。/ Add `scripts/multica-sync/setup_versions.py` and local version ledger `.cache/setup-versions.local.json`: compute deterministic `v1-<hash>` version numbers for Skills, Agents, bindings, Squads, members, Intake, Project/repo resources, product context and Starters, stamping `config.multica_setup_version` on remote Skills while preserving unrelated config keys. Add offline unit tests in `scripts/multica-sync/tests/test_setup_versions.py`.
+
+### Changed / 变更
+
+- 统一入口 `setup_wizard.py`、`bootstrap_squad.py`、`sync_skills.py`、`sync_agents.py`、`intake_setup.py`、`project_binding.py` 与 `runtime_preflight.py` 接入实时版本比对与快速跳过（early exit）：Skill 版本一致且 `updated_at` 无漂移时跳过逐包拉取与写入；Agent / 绑定 / Squad / Intake / Project 与整套 Starter 在远端实时列表完全匹配期望版本时直接跳过冗余子进程、逐项 GET 与写操作，并在 `runtime_preflight` 复用本次实时已验快照；外部 UI 修改导致 `updated_at` 或字段变化时自动回退完整核验与更新。`--cleancache` 一并清理 `.cache/setup-versions.local.json`；同步双语 `QUICK-START`、`scripts/multica-sync/README.md` 与 `AGENTS.md`。/ Integrate live version comparison and fast early exit across `setup_wizard.py`, `bootstrap_squad.py`, `sync_skills.py`, `sync_agents.py`, `intake_setup.py`, `project_binding.py`, and `runtime_preflight.py`: unchanged Skills with matching `config.multica_setup_version` and non-drifted `updated_at` skip per-skill GET/PUT; unchanged Agents, bindings, Squads, Intake, Project resources, and whole Starters early-exit from live listings without redundant subprocesses or per-item reads/writes, reusing the verified live snapshot in preflight; out-of-band edits or mismatches automatically fall back to full verification and update. Clear `.cache/setup-versions.local.json` in `--cleancache` and synchronize bilingual `QUICK-START`, `scripts/multica-sync/README.md`, and `AGENTS.md`.
+
 ## v0.0.161 - 2026-12-12 · Tester 确定通过后自动推进 / Continue automatically after confirmed Tester acceptance
 
 ### Changed / 变更

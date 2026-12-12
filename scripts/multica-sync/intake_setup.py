@@ -14,6 +14,7 @@ from agent_args import (
 )
 from multica_client import MulticaError
 from starter_names import prefixed_name
+import setup_versions
 
 MARKER = 'MULTICA_PERSONAL_INTAKE'
 
@@ -69,10 +70,11 @@ def is_workspace_public(record, workspace):
     return False
 
 
-def _resolve_squad(wizard, workspace, name):
+def _resolve_squad(wizard, workspace, name, squads=None):
     from setup_wizard import SetupError, records, uid
+    source = squads if squads is not None else records(wizard.cli.call(workspace, ['squad', 'list']))
     matches = [
-        item for item in records(wizard.cli.call(workspace, ['squad', 'list']))
+        item for item in source
         if item.get('name') == name and not item.get('archived_at')
     ]
     if len(matches) != 1 or matches[0].get('workspace_id') != workspace:
@@ -80,9 +82,9 @@ def _resolve_squad(wizard, workspace, name):
     return uid(matches[0].get('id'))
 
 
-def _provider_map(wizard, workspace):
+def _provider_map(wizard, workspace, runtimes=None):
     from setup_wizard import records
-    items = records(wizard.cli.call(workspace, ['runtime', 'list']))
+    items = runtimes if runtimes is not None else records(wizard.cli.call(workspace, ['runtime', 'list']))
     return {
         item['id']: item.get('provider')
         for item in items
@@ -131,14 +133,16 @@ def _verify_readback(saved, agent_id, name, workspace, runtime_id, desired_args,
         raise SetupError('Intake agent runtime settings read-back verification failed.')
 
 
-def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language, dev_name, fix_name, dry_run=False):
+def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language, dev_name, fix_name,
+                  dry_run=False, *, agents=None, squads=None, runtimes=None, out_meta=None):
     """Preview or create/update the workspace-visible <prefix>-Intake bot."""
     from setup_wizard import SetupError, records, uid
     import setup_cleanup
 
     name = intake_name(name_prefix)
+    agent_list = agents if agents is not None else records(wizard.cli.call(workspace, ['agent', 'list']))
     existing_list = [
-        item for item in records(wizard.cli.call(workspace, ['agent', 'list']))
+        item for item in agent_list
         if item.get('name') == name and not item.get('archived_at')
     ]
     if len(existing_list) > 1:
@@ -149,16 +153,26 @@ def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language
 
     snapshot = None
     old_provider = None
+    list_complete = (
+        existing is not None
+        and bool(existing.get('id'))
+        and existing.get('workspace_id') == workspace
+        and existing.get('name') == name
+        and setup_versions.agent_record_complete(existing)
+    )
     if existing:
         existing_id = uid(existing.get('id'))
-        snapshot = wizard.cli.call(workspace, ['agent', 'get', existing_id])
-        if (not isinstance(snapshot, dict)
-                or snapshot.get('id') != existing_id
-                or snapshot.get('workspace_id') != workspace
-                or snapshot.get('name') != name
-                or snapshot.get('archived_at')):
-            raise SetupError('Intake agent read-back identity mismatch; later stages stopped.')
-        providers = _provider_map(wizard, workspace)
+        if list_complete and not dry_run:
+            snapshot = existing
+        else:
+            snapshot = wizard.cli.call(workspace, ['agent', 'get', existing_id])
+            if (not isinstance(snapshot, dict)
+                    or snapshot.get('id') != existing_id
+                    or snapshot.get('workspace_id') != workspace
+                    or snapshot.get('name') != name
+                    or snapshot.get('archived_at')):
+                raise SetupError('Intake agent read-back identity mismatch; later stages stopped.')
+        providers = _provider_map(wizard, workspace, runtimes=runtimes)
         old_provider = providers.get(snapshot.get('runtime_id'))
 
     try:
@@ -173,12 +187,15 @@ def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language
         wizard.console.print(f'  [DRY-RUN] Intake agent {name}: {action} (workspace-visible / public_to)')
         return existing['id'] if existing else None
 
-    dev_id = _resolve_squad(wizard, workspace, dev_name)
-    fix_id = _resolve_squad(wizard, workspace, fix_name)
+    squad_list = squads if squads is not None else records(wizard.cli.call(workspace, ['squad', 'list']))
+    dev_id = _resolve_squad(wizard, workspace, dev_name, squads=squad_list)
+    fix_id = _resolve_squad(wizard, workspace, fix_name, squads=squad_list)
     try:
         expected = render_instructions(wizard.root, language, dev_name, dev_id, fix_name, fix_id)
     except ValueError:
         raise SetupError('Cannot load Intake agent template instructions.') from None
+
+    desired_ver = setup_versions.intake_version(name, expected, runtime_id, desired_args, settings, workspace)
 
     if not snapshot:
         cmd = [
@@ -199,9 +216,36 @@ def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language
         agent_id = uid(created['id'])
         saved = wizard.cli.call(workspace, ['agent', 'get', agent_id])
         _verify_readback(saved, agent_id, name, workspace, runtime_id, desired_args, settings, expected)
+        if isinstance(out_meta, dict):
+            out_meta.update(id=agent_id, name=name, version=desired_ver, updated_at=saved.get('updated_at'), early_exit=False)
         return agent_id
 
     agent_id = snapshot['id']
+    # Fast-path early exit when the live list/get record already matches every managed field.
+    if (not switching
+            and snapshot.get('instructions') == expected
+            and arguments(snapshot.get('custom_args')) == desired_args
+            and is_workspace_public(snapshot, workspace)
+            and model_settings(snapshot) == settings):
+        if isinstance(out_meta, dict):
+            out_meta.update(id=agent_id, name=name, version=desired_ver, updated_at=snapshot.get('updated_at'), early_exit=True)
+        return agent_id
+
+    if list_complete:
+        # Refresh authoritative single-agent snapshot before writing any update.
+        snapshot = wizard.cli.call(workspace, ['agent', 'get', agent_id])
+        if (not isinstance(snapshot, dict)
+                or snapshot.get('id') != agent_id
+                or snapshot.get('workspace_id') != workspace
+                or snapshot.get('name') != name
+                or snapshot.get('archived_at')):
+            raise SetupError('Intake agent read-back identity mismatch; later stages stopped.')
+        try:
+            desired_args, settings, switching = _compute_plan(snapshot, runtime_id, provider, old_provider)
+        except MulticaError:
+            raise SetupError('Intake agent has unmanaged custom_args or model settings; update or clear them first.') from None
+        desired_ver = setup_versions.intake_version(name, expected, runtime_id, desired_args, settings, workspace)
+
     update_cmd = ['agent', 'update', agent_id]
     if snapshot.get('instructions') != expected:
         update_cmd += ['--instructions', expected]
@@ -216,4 +260,6 @@ def ensure_intake(wizard, workspace, runtime_id, provider, name_prefix, language
         wizard.cli.call(workspace, update_cmd)
     saved = wizard.cli.call(workspace, ['agent', 'get', agent_id])
     _verify_readback(saved, agent_id, name, workspace, runtime_id, desired_args, settings, expected)
+    if isinstance(out_meta, dict):
+        out_meta.update(id=agent_id, name=name, version=desired_ver, updated_at=saved.get('updated_at'), early_exit=False)
     return agent_id

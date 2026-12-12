@@ -10,7 +10,7 @@
 
 设置完成后直接看[日常使用说明](#设置完成后日常怎么用)：日常通常不用终端命令，直接在目标工作区创建 Issue 并分配给自己带前缀的小队即可，不必每天重新设置。
 
-重复设置会按名称复用资源、跳过相同的受管内容与绑定，但仍联网核验；幂等不代表离线或即时完成。独立技能包读取与角色预检最多并发 4 项，写入串行。`run` 已包含回读和预检，证据完整时无需随后再跑整套 `dry-run`；预览用于按需检查。
+重复设置按名称复用资源，并为各项设置计算确定性版本号（`v1-<hash>`）：Skill 在远端 `config.multica_setup_version` 写入版本号并结合 `updated_at` 校验漂移，Agent / 绑定 / Squad / Intake / Project 与整套 Starter 直接基于远端实时列表核对版本，一致时快速跳过（early exit），仍坚持联网校验而不盲信本地缓存。需要完整回读或写入的独立技能包与角色预检最多并发 4 项，写入串行。`run` 已包含回读和预检，证据完整时无需随后再跑整套 `dry-run`；预览用于按需检查。
 
 预检中的 `DESKTOP_SAME_DEVICE` 表示 Desktop runtime 的设备元数据匹配本机；独立的原生 CLI daemon 未启动不等于 Desktop 不可用。`actual_task=UNOBSERVED` / `execution_ready=false` 表示初始化没有执行真实任务，本身不是设置失败；配置缺口分别看上下文、角色绑定、Project 关联与 runtime 状态。
 
@@ -149,7 +149,8 @@ uv run multica-setup.py --mode run
 | --- | --- |
 | `.cache/config.local.json` | API 地址和 Token，凭据仅留本机 |
 | `.cache/setup.local.json` | 已确认的产品路径、目标工作区、runtime、命名前缀和初始化选项 |
-| `.cache/preflight.local.json` | 本次上下文与宿主预检的状态、计数和证据缺口，不含原始配置或凭据 |
+| `.cache/preflight.local.json` | 本次上下文与宿主预检的状态、计数、版本摘要和证据缺口，不含原始配置或凭据 |
+| `.cache/setup-versions.local.json` | 按 API 与工作区记录已核验的各项设置版本号与远端 `updated_at`（配合实时核验快速跳过并检测外部编辑，`cleancache` 清除） |
 | `.cache/setup-owned.local.json` | 资源创建与清理恢复记录 |
 | `.cache/squad-bootstrap.json` | 可选的本机自定义建队配置，缺省仍用源码样例 |
 | `.cache/issue-intake/` | 按请求保存建单恢复与幂等状态 |
@@ -278,7 +279,7 @@ Skill 中可直接使用 `$multica-setup cleanup`。其中 bots 对应 Agent、g
 
 旧记录缺失时无法完整还原历史创建 / 复用；正常终端确认或 `--yes` 表示授权清理展示的候选 ID。入口先保存恢复 ID 和校验指纹，再逐项清理、回读并保存进度；混合配置中的旧资源也会识别。身份 / 正文 / 成员关系变化、无关引用或创建结果未知时停止，失败后按已保存 ID 继续。
 
-`--cleancache` 重置本地配置，让下次 `--mode run` 从头设置，支持离线及损坏 JSON。会删除 `.cache/config.local.json`（含已保存 API 地址 / Token）、`.cache/setup.local.json`、`.cache/preflight.local.json` 以及旧缓存路径的残留（若有历史 `.cache/bridge.local.json` 及其映射文件，也会清理并转存映射到 `.cache/config.reset-<id>.runtime/`）。
+`--cleancache` 重置本地配置，让下次 `--mode run` 从头设置，支持离线及损坏 JSON。会删除 `.cache/config.local.json`（含已保存 API 地址 / Token）、`.cache/setup.local.json`、`.cache/preflight.local.json`、`.cache/setup-versions.local.json` 以及旧缓存路径的残留（若有历史 `.cache/bridge.local.json` 及其映射文件，也会清理并转存映射到 `.cache/config.reset-<id>.runtime/`）。
 
 保留 `setup-owned.local.json` 创建记录、Issue 恢复、宿主配置和产品 `MULTICA.md`，不删除远端资源。原生 CLI 登录、模型授权及调用终端导出的环境变量不受影响；若终端仍导出 `MULTICA_API_*`，下次依然会采用它们。清理远端资源与重置本地配置可组合；重置后单独 `cleanup` 可从创建记录定位目标，或用 `--workspace` 明确选择并重新提供认证。
 

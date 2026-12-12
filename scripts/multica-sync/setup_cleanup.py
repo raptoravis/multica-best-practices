@@ -173,7 +173,8 @@ def cache_plan(wizard):
     # Reset only setup's active configuration, never native CLI/host settings.
     # Ownership and Issue recovery remain usable for later resource cleanup.
     targets = [
-        wizard.settings_path, wizard.cache_path, wizard.preflight_path, wizard.cache_dir / 'config.local.env',
+        wizard.settings_path, wizard.cache_path, wizard.preflight_path, wizard.versions_path,
+        wizard.cache_dir / 'config.local.env',
         wizard.cache_dir / 'squad-bootstrap.json', wizard.sync / 'squad-bootstrap.json',
         wizard.legacy_cache_path, wizard.legacy_preflight_path, wizard.legacy_settings_path,
         wizard.sync / 'config.local.env', wizard.cache_dir / 'bridge.local.json',

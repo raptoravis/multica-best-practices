@@ -18,6 +18,7 @@ if __name__ == '__main__':
             stream.reconfigure(encoding='utf-8', errors='replace')
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import getpass
 import json
 import os
@@ -31,13 +32,20 @@ from urllib.parse import urlsplit
 import uuid
 
 from starter_names import STARTER_STEMS, agent_name, normalize_name_prefix, squad_name, user_host_prefix
-from agent_args import SUPPORTED_PROVIDERS
+from agent_args import (
+    SUPPORTED_PROVIDERS,
+    arguments as agent_arguments,
+    default_args_for_provider,
+    same_workspace,
+    target_model,
+)
 import project_setup as project_context
 import runtime_preflight
-from multica_client import MulticaClient
+from multica_client import MulticaClient, MulticaError
 import local_state
 import intake_setup
 import project_binding
+import setup_versions
 from setup_console import Console, wrap
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -383,21 +391,223 @@ class Wizard:
         self.legacy_settings_path = self.sync / 'config.local.json'
         self.cache_path = self.cache_dir / 'setup.local.json'
         self.preflight_path = self.cache_dir / 'preflight.local.json'
+        self.versions_path = self.cache_dir / setup_versions.VERSIONS_FILE
         self.legacy_cache_path = self.sync / 'setup.local.json'
         self.legacy_preflight_path = self.sync / 'preflight.local.json'
         self.completed = []
         self.env = os.environ.copy()
-        # Only this invocation's explicit setup run may collect creation receipts.
+        # Only this invocation's explicit setup run may collect creation receipts or update version ledger.
         self.env.pop('MULTICA_SETUP_TRACK_CREATES', None)
+        self.env.pop('MULTICA_SETUP_WRITE_VERSIONS', None)
         self.env['PYTHONDONTWRITEBYTECODE'] = '1'
         self.env['PYTHONUTF8'] = '1'
         self.env['PYTHONIOENCODING'] = 'utf-8'
         self.python = sys.executable
 
-    def stage(self, name):
+    def stage(self, name, note_zh=None, note_en=None):
         self.completed.append(name)
         translated = '已预览 ' + name[8:] if name.startswith('preview ') else STAGES.get(name, name)
-        self.console.say('[OK] ' + translated, '[OK] ' + name)
+        zh = translated + (f'（{note_zh}）' if note_zh else '')
+        en = name + (f' ({note_en})' if note_en else '')
+        self.console.say('[OK] ' + zh, '[OK] ' + en)
+
+    def _template_skills(self, language):
+        return setup_versions.collect_template_skills(self.root / 'templates' / language / 'skills')
+
+    @staticmethod
+    def _read_template_instructions(path):
+        return setup_versions.read_template_instructions(path)
+
+    def _evaluate_starters(self, url, workspace, runtime, provider, language, name_prefix,
+                           selected_starters, bootstrap, specs, names, agent_records, squad_records,
+                           runtimes, ledger):
+        """Compare live remote resources against deterministic desired versions for fast early exit."""
+        result = dict(
+            up_to_date={key: False for key in selected_starters},
+            starter_versions={},
+            skill_versions={},
+            agent_versions={},
+            squad_versions={},
+            members={},
+            skills_list=None,
+        )
+        agents_by_name = {
+            item.get('name'): item for item in agent_records
+            if isinstance(item, dict) and item.get('name') and not item.get('archived_at')
+        }
+        squads_by_name = {
+            item.get('name'): item for item in squad_records
+            if isinstance(item, dict) and item.get('name') and not item.get('archived_at')
+        }
+        runtime_providers = {
+            item['id']: item.get('provider') for item in runtimes
+            if isinstance(item, dict) and item.get('id') and not item.get('archived_at')
+        }
+        defaults = bootstrap.get('defaults') or {}
+        agents_root = self.root / 'templates' / language / 'agents'
+
+        # Stage 1 (zero extra HTTP): verify whether all agents and squads in each starter
+        # already exist in the live lists with matching settings versions.
+        candidate_starters = []
+        desired_agents = {}
+        desired_squads = {}
+        for key in selected_starters:
+            stems = STARTER_STEMS[key]
+            squad_title = names[key]
+            squad_rec = squads_by_name.get(squad_title)
+            if (not squad_rec or not squad_rec.get('id') or not same_workspace(squad_rec, workspace)
+                    or not setup_versions.squad_record_complete(squad_rec)):
+                continue
+            squad_path = self.root / 'templates' / language / 'squad' / key / 'squad.md'
+            if not squad_path.is_file():
+                continue
+            try:
+                squad_inst = self._read_template_instructions(squad_path)
+            except OSError:
+                continue
+            all_agents_match = True
+            starter_agent_ids = {}
+            starter_agent_vers = {}
+            for stem in stems:
+                spec = specs[stem]
+                aname = spec['name']
+                arec = agents_by_name.get(aname)
+                tpath = agents_root / f'{stem}.md'
+                if (not arec or not arec.get('id') or not same_workspace(arec, workspace)
+                        or not setup_versions.agent_record_complete(arec) or not tpath.is_file()):
+                    all_agents_match = False
+                    break
+                if arec.get('runtime_id') != runtime:
+                    all_agents_match = False
+                    break
+                try:
+                    inst = self._read_template_instructions(tpath)
+                    current_args = agent_arguments(arec.get('custom_args'))
+                    effective_provider = provider or runtime_providers.get(runtime)
+                    desired_args = current_args or default_args_for_provider(effective_provider)
+                    configured_args = agent_arguments(spec.get('custom_args', defaults.get('custom_args')))
+                    if not current_args and configured_args:
+                        desired_args = configured_args
+                    settings = target_model(
+                        arec, effective_provider, stem,
+                        old_provider=runtime_providers.get(arec.get('runtime_id')),
+                        custom_args=desired_args, switching_provider=False,
+                    )
+                except (OSError, MulticaError):
+                    all_agents_match = False
+                    break
+                desired_ver = setup_versions.agent_settings_version(aname, inst, runtime, desired_args, settings)
+                if setup_versions.live_agent_settings_version(arec) != desired_ver:
+                    all_agents_match = False
+                    break
+                starter_agent_ids[stem] = arec['id']
+                starter_agent_vers[aname] = desired_ver
+            if not all_agents_match:
+                continue
+            leader_id = starter_agent_ids.get('leader', '')
+            desired_sq_ver = setup_versions.squad_version(squad_title, f'Starter: {key}', squad_inst, leader_id)
+            if setup_versions.live_squad_version(squad_rec) != desired_sq_ver:
+                continue
+            candidate_starters.append(key)
+            desired_agents[key] = (starter_agent_ids, starter_agent_vers)
+            desired_squads[key] = (squad_rec['id'], squad_title, desired_sq_ver, squad_rec.get('updated_at'))
+
+        if not candidate_starters:
+            return result
+
+        # Stage 2: only when agents & squads already match, fetch skills + squad members in parallel.
+        templates = self._template_skills(language)
+        client = MulticaClient(url, token=self.env['MULTICA_API_TOKEN'], timeout=15)
+        squad_ids_to_fetch = [(key, desired_squads[key][0]) for key in candidate_starters]
+        try:
+            with ThreadPoolExecutor(max_workers=min(4, 1 + len(squad_ids_to_fetch))) as pool:
+                skills_future = pool.submit(client.list_skills, workspace)
+                member_futures = {
+                    sq_id: pool.submit(client.list_squad_members, workspace, sq_id)
+                    for _, sq_id in squad_ids_to_fetch
+                }
+                remote_skills_raw = skills_future.result()
+                live_members = {sq_id: fut.result() for sq_id, fut in member_futures.items()}
+        except MulticaError:
+            return result
+        if not isinstance(remote_skills_raw, list) or any(not isinstance(m, list) for m in live_members.values()):
+            return result
+
+        remote_skills = {
+            item['name']: item for item in remote_skills_raw
+            if isinstance(item, dict) and item.get('name') and not item.get('archived_at')
+        }
+        result['skills_list'] = remote_skills_raw
+        result['members'] = live_members
+
+        for key in candidate_starters:
+            stems = STARTER_STEMS[key]
+            starter_agent_ids, starter_agent_vers = desired_agents[key]
+            sq_id, sq_title, sq_ver, sq_updated = desired_squads[key]
+            wanted_skills = sorted({s for stem in stems for s in specs[stem].get('skills', [])})
+            skill_ids = {}
+            skill_vers = {}
+            skills_ok = True
+            for sname in wanted_skills:
+                rskill = remote_skills.get(sname)
+                payload = templates.get(sname)
+                if not rskill or not rskill.get('id') or not same_workspace(rskill, workspace):
+                    skills_ok = False
+                    break
+                if payload is not None:
+                    dver = setup_versions.skill_version(payload)
+                    cached_entry = ledger.get_skill(url, workspace, sname) if ledger else None
+                    if not setup_versions.skill_fast_match(rskill, payload, dver, cached_entry):
+                        skills_ok = False
+                        break
+                    skill_vers[sname] = dver
+                skill_ids[sname] = rskill['id']
+            if not skills_ok:
+                continue
+
+            bindings_ok = True
+            binding_vers = {}
+            for stem in stems:
+                spec = specs[stem]
+                aname = spec['name']
+                desired_sids = [skill_ids[s] for s in spec.get('skills', []) if s in skill_ids]
+                if desired_sids:
+                    if setup_versions.agent_record_bindings_match(agents_by_name[aname], desired_sids, 'ensure') is not True:
+                        bindings_ok = False
+                        break
+                    binding_vers[aname] = setup_versions.agent_bindings_version(desired_sids, 'ensure')
+            if not bindings_ok:
+                continue
+
+            members_raw = live_members.get(sq_id, [])
+            members_by_id = {
+                (m.get('member_id') or m.get('agent_id')): m for m in members_raw
+                if isinstance(m, dict) and m.get('member_type') in (None, 'agent')
+            }
+            members_ok = True
+            member_pairs = []
+            for stem in stems:
+                aid = starter_agent_ids[stem]
+                role = specs[stem].get('role', '')
+                if aid not in members_by_id:
+                    members_ok = False
+                    break
+                member_pairs.append((aid, members_by_id[aid].get('role') or role))
+            if not members_ok:
+                continue
+
+            members_ver = setup_versions.squad_members_version(member_pairs)
+            st_ver = setup_versions.starter_version(
+                key, skill_vers, starter_agent_vers, binding_vers, sq_ver, members_ver,
+            )
+            result['up_to_date'][key] = True
+            result['starter_versions'][key] = st_ver
+            result['skill_versions'].update(skill_vers)
+            result['agent_versions'].update(starter_agent_vers)
+            result['squad_versions'][sq_title] = dict(
+                id=sq_id, version=sq_ver, members_version=members_ver, updated_at=sq_updated,
+            )
+        return result
 
     def cache(self):
         safe_target(self.cache_path, self.root)
@@ -870,9 +1080,12 @@ class Wizard:
         if len(target_agents) != len(target_agent_names):
             raise SetupError('Duplicate configured Agent names across selected stems; no setup writes started.')
         target_squads = {names[key] for key in selected_starters}
+        live_lists = {}
         for kind, wanted in (('agent', target_agents), ('squad', target_squads)):
             counts = dict.fromkeys(wanted, 0)
-            for record in records(self.cli.call(workspace, [kind, 'list'])):
+            listed = records(self.cli.call(workspace, [kind, 'list']))
+            live_lists[kind] = listed
+            for record in listed:
                 name = record.get('name')
                 if name in counts:
                     if record.get('workspace_id') != workspace:
@@ -881,6 +1094,8 @@ class Wizard:
                     counts[name] += 1
             if any(count > 1 for count in counts.values()):
                 raise SetupError('Duplicate target ' + kind + ' names; no bootstrap or connection-settings writes started.')
+        agent_records = live_lists['agent']
+        squad_records = live_lists['squad']
         project_plan = project_binding.plan(self, workspace, runtime_record, resolved, args.project,
                                             cached.get('project_id') if resolved == cached.get('repos') else None,
                                             args.repo_url or (cached.get('repo_urls') if resolved == cached.get('repos') else None))
@@ -907,7 +1122,7 @@ class Wizard:
             self.migrate_local()
             from setup_cleanup import Journal
             Journal(self.root)  # Validate recovery data before any setup writes.
-            for target in (self.settings_path, self.cache_path, self.preflight_path, self.legacy_preflight_path):
+            for target in (self.settings_path, self.cache_path, self.preflight_path, self.versions_path, self.legacy_preflight_path):
                 safe_target(target, self.root)
             report_path = self.preflight_path
             report_bytes = report_path.read_bytes() if report_path.exists() else None
@@ -940,12 +1155,34 @@ class Wizard:
             identifier = project_binding.provision(self, project_plan)
             state['project_id'] = identifier
             save_object(self.cache_path, state, self.root, self.cache_bytes)
-            self.stage('Project and product repositories verified')
+            if project_plan.get('early_exit'):
+                pver = project_plan.get('version', '')
+                self.stage('Project and product repositories verified',
+                           f'版本 {pver} 未变更，快速跳过', f'version {pver} unchanged, early exit')
+            else:
+                self.stage('Project and product repositories verified')
         mode = args.mode
         if mode == 'run':
             self.env['MULTICA_SETUP_TRACK_CREATES'] = '1'
+            self.env['MULTICA_SETUP_WRITE_VERSIONS'] = '1'
             self.env['MULTICA_SETUP_EXECUTION_WORKSPACE'] = workspace
-        for key in selected_starters:
+        ledger = setup_versions.VersionLedger(self.root)
+        effective_provider = runtime_record.get('provider') or provider
+        eval_result = self._evaluate_starters(
+            url, workspace, runtime, effective_provider, language, name_prefix,
+            selected_starters, bootstrap, specs, names, agent_records, squad_records,
+            runtimes, ledger,
+        )
+        ran_any_bootstrap = False
+        early_exits = []
+        if project_plan.get('early_exit'):
+            early_exits.append('project')
+        for idx, key in enumerate(selected_starters):
+            if mode == 'run' and eval_result['up_to_date'].get(key):
+                ver = eval_result['starter_versions'].get(key, '')
+                early_exits.append(key)
+                self.stage(key, f'版本 {ver} 未变更，快速跳过', f'version {ver} unchanged, early exit')
+                continue
             command = [self.python, self.sync / 'launch.py', '--mode', mode, '--starter', key,
                        '--cli-path', cli_path, '--python-path', self.python, '--runtime', runtime,
                        '--name-prefix', name_prefix]
@@ -957,26 +1194,112 @@ class Wizard:
             record = self.cli.call(workspace, ['workspace', 'get', workspace])
             if not isinstance(record, dict) or record.get('id') != workspace:
                 raise SetupError('Workspace read-back changed after bootstrap; later stages stopped.')
+            if mode == 'run':
+                ran_any_bootstrap = True
             self.stage(('preview ' if mode == 'dry-run' else '') + key)
+            # Refresh live lists for subsequent starters so shared skills/agents updated by
+            # the first starter allow the second starter to early-exit when unchanged.
+            if mode == 'run' and idx + 1 < len(selected_starters):
+                agent_records = records(self.cli.call(workspace, ['agent', 'list']))
+                squad_records = records(self.cli.call(workspace, ['squad', 'list']))
+                ledger = setup_versions.VersionLedger(self.root)
+                next_eval = self._evaluate_starters(
+                    url, workspace, runtime, effective_provider, language, name_prefix,
+                    selected_starters[idx + 1:], bootstrap, specs, names, agent_records, squad_records,
+                    runtimes, ledger,
+                )
+                eval_result['up_to_date'].update(next_eval['up_to_date'])
+                eval_result['starter_versions'].update(next_eval['starter_versions'])
+                eval_result['skill_versions'].update(next_eval['skill_versions'])
+                eval_result['agent_versions'].update(next_eval['agent_versions'])
+                eval_result['squad_versions'].update(next_eval['squad_versions'])
+                eval_result['members'].update(next_eval['members'])
+        intake_meta = {}
         intake_setup.ensure_intake(
-            self, workspace, runtime, runtime_record.get('provider') or provider,
+            self, workspace, runtime, effective_provider,
             name_prefix, language, names[starter], names['bug-fix'], dry_run=(mode == 'dry-run'),
+            agents=None if ran_any_bootstrap else agent_records,
+            squads=None if ran_any_bootstrap else squad_records,
+            runtimes=runtimes,
+            out_meta=intake_meta,
         )
-        self.stage('preview intake' if mode == 'dry-run' else 'intake agent ready')
+        if mode == 'run' and intake_meta.get('early_exit'):
+            iver = intake_meta.get('version', '')
+            early_exits.append('intake')
+            self.stage('intake agent ready', f'版本 {iver} 未变更，快速跳过', f'version {iver} unchanged, early exit')
+        else:
+            self.stage('preview intake' if mode == 'dry-run' else 'intake agent ready')
         if mode == 'dry-run':
             self.stage('product context preview')
+        live_snapshot = None
+        if not ran_any_bootstrap and all(eval_result['up_to_date'].get(k) for k in selected_starters):
+            live_snapshot = dict(
+                runtimes=runtimes,
+                squads=squad_records,
+                agents=agent_records,
+                members=eval_result['members'],
+            )
         report = runtime_preflight.collect(
             MulticaClient(url, token=self.env['MULTICA_API_TOKEN'], timeout=5), self.cli.call,
             workspace, runtime, {names[key]: STARTER_STEMS[key] for key in selected_starters},
             [specs[stem] for stem in target_stems], url,
-            preview=mode == 'dry-run')
+            preview=mode == 'dry-run',
+            live_snapshot=live_snapshot)
+        context_versions = {}
+        for plan in context_plans:
+            mpath = Path(plan['root']) / 'MULTICA.md'
+            mbytes = mpath.read_bytes() if mpath.is_file() else None
+            context_versions[str(plan['root'])] = setup_versions.context_version(str(plan['root']), mbytes, language)
+        bundle_ver = setup_versions.setup_bundle_version(
+            workspace, runtime, effective_provider, name_prefix, language,
+            eval_result['starter_versions'], intake_meta.get('version'),
+            project_plan.get('version'), context_versions,
+        )
         required_gaps = sum(key in project_context.REQUIRED_CONTEXT for plan in context_plans for key in plan['missing'])
         report['context'] = dict(status='PENDING' if required_gaps else 'STATIC_OK', required_gaps=required_gaps)
         report['project'] = dict(status='PLANNED' if mode == 'dry-run' else 'VERIFIED',
                                  project_id=project_plan['project_id'], repository_count=len(project_plan['repos']),
-                                 resource_count=len(project_plan['resources']))
+                                 resource_count=len(project_plan['resources']),
+                                 version=project_plan.get('version'))
         report['name_prefix'] = name_prefix
+        report['versions'] = dict(
+            schema=setup_versions.VERSION_SCHEMA,
+            bundle=bundle_ver,
+            project=project_plan.get('version'),
+            intake=intake_meta.get('version'),
+            starters=eval_result['starter_versions'],
+            early_exits=early_exits,
+        )
         if mode == 'run':
+            ledger = setup_versions.VersionLedger(self.root)
+            if eval_result['skill_versions'] and isinstance(eval_result.get('skills_list'), list):
+                skills_by_name = {
+                    item['name']: item for item in eval_result['skills_list']
+                    if isinstance(item, dict) and item.get('name') and item.get('id')
+                }
+                for sname, sver in eval_result['skill_versions'].items():
+                    rskill = skills_by_name.get(sname)
+                    if rskill:
+                        ledger.set_skill(url, workspace, sname, rskill['id'], sver, rskill.get('updated_at'))
+            if project_plan.get('version'):
+                ledger.set_section(url, workspace, 'project', dict(
+                    id=project_plan.get('project_id'), title=project_plan.get('title'),
+                    version=project_plan.get('version'),
+                ))
+            if intake_meta.get('version'):
+                ledger.set_section(url, workspace, 'intake', dict(
+                    id=intake_meta.get('id'), name=intake_meta.get('name'),
+                    version=intake_meta.get('version'), updated_at=intake_meta.get('updated_at'),
+                ))
+            if eval_result['starter_versions']:
+                ledger.set_section(url, workspace, 'starters', dict(eval_result['starter_versions']))
+            if eval_result['agent_versions']:
+                ledger.set_section(url, workspace, 'agents', dict(eval_result['agent_versions']))
+            if eval_result['squad_versions']:
+                ledger.set_section(url, workspace, 'squads', dict(eval_result['squad_versions']))
+            ledger.set_section(url, workspace, 'contexts', context_versions)
+            ledger.set_section(url, workspace, 'bundle', dict(version=bundle_ver))
+            ledger.save()
             report_path = self.preflight_path
             save_object(report_path, report, self.root, report_bytes)
             self.retire_cache(self.legacy_preflight_path, legacy_report_bytes)

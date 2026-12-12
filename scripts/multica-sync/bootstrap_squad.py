@@ -62,6 +62,7 @@ from agent_args import (
     verify_or_fill,
 )
 import local_state
+import setup_versions
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = agents_dir()
@@ -223,6 +224,9 @@ def ensure_skills(
     names: list[str],
     templates: dict[str, dict],
     dry_run: bool,
+    *,
+    ledger: setup_versions.VersionLedger | None = None,
+    api_url: str | None = None,
 ) -> dict[str, str]:
     """Create/update the requested skills. Returns name -> skill id."""
     remote = index_skills_by_name(as_list(client.list_skills(workspace)))
@@ -230,6 +234,13 @@ def ensure_skills(
     missing = set(names) - templates.keys() - remote.keys()
     if missing:
         raise MulticaError('BLOCKED: required skill templates/remote skills are missing: ' + ', '.join(sorted(missing)))
+
+    desired_versions = {
+        name: setup_versions.skill_version(templates[name])
+        for name in set(names)
+        if name in templates
+    }
+
     def read_existing(name):
         skill_id = remote[name]['id']
         current = client.get_skill(workspace, skill_id)
@@ -240,13 +251,26 @@ def ensure_skills(
         skill_files(current.get('files'))
         return current
 
+    # Fast-path: skip GET /api/skills/{id} when the list record's managed version
+    # and description already match and updated_at has not drifted since last sync.
+    existing_names = sorted(name for name in set(names) if name in remote and name in templates)
+    fast_reused: set[str] = set()
+    if not dry_run:
+        for name in existing_names:
+            remote_item = remote[name]
+            cached_entry = ledger.get_skill(api_url, workspace, name) if ledger and api_url else None
+            if (remote_item.get('id') and same_workspace(remote_item, workspace)
+                    and setup_versions.skill_fast_match(remote_item, templates[name], desired_versions[name], cached_entry)):
+                fast_reused.add(name)
+
     # Only independent GETs overlap. Finish/validate the entire batch before writes;
     # snapshots live for this call only, never as a persistent freshness claim.
-    existing_names = sorted(name for name in set(names) if name in remote and name in templates)
+    to_inspect = [name for name in existing_names if name not in fast_reused]
     snapshots = {}
-    if not dry_run and existing_names:
+    if not dry_run and to_inspect:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            snapshots = dict(zip(existing_names, pool.map(read_existing, existing_names)))
+            snapshots = dict(zip(to_inspect, pool.map(read_existing, to_inspect)))
+    written_skills: dict[str, str] = {}
     for name in sorted(set(names)):
         payload = templates.get(name)
         if payload is None:
@@ -256,46 +280,84 @@ def ensure_skills(
             print(f"[REUSE] skill {name}: remote package (no local template)")
             continue
         file_count = len(payload["files"])
+        desired_ver = desired_versions[name]
         if dry_run:
             action = "update" if name in remote else "create"
+            if name in remote and same_workspace(remote[name], workspace):
+                cached_entry = ledger.get_skill(api_url, workspace, name) if ledger and api_url else None
+                if setup_versions.skill_fast_match(remote[name], payload, desired_ver, cached_entry):
+                    action = f"unchanged ({desired_ver})"
             print(f"[DRY-RUN] skill {name}: {action} ({file_count} files)")
             resolved[name] = "dry-run"
             continue
         try:
+            if name in fast_reused:
+                skill_id = remote[name]["id"]
+                resolved[name] = skill_id
+                if ledger and api_url:
+                    ledger.set_skill(api_url, workspace, name, skill_id, desired_ver, remote[name].get('updated_at'))
+                print(f'[REUSE] skill {name}: version {desired_ver} unchanged (early exit)')
+                continue
             if name in remote:
                 skill_id = remote[name]["id"]
                 current = snapshots[name]
                 current_files = skill_files(current.get('files'))
-                if (current.get('description') == payload['description'] and current['content'] == payload['content']
-                        and current_files == skill_files(payload['files'])):
+                content_same = (
+                    current.get('description') == payload['description']
+                    and current['content'] == payload['content']
+                    and current_files == skill_files(payload['files'])
+                )
+                has_config_dict = isinstance(current.get('config'), dict)
+                version_stamped = setup_versions.extract_skill_version(current) == desired_ver
+                if content_same and (version_stamped or not has_config_dict):
                     resolved[name] = skill_id
-                    print(f'[REUSE] skill {name}: content and attachments unchanged')
+                    if ledger and api_url and version_stamped:
+                        ledger.set_skill(api_url, workspace, name, skill_id, desired_ver, current.get('updated_at'))
+                    print(f'[REUSE] skill {name}: content and attachments unchanged ({desired_ver})')
                     continue
                 fresh = read_existing(name)
-                if any(fresh.get(key) != current.get(key) for key in ('description', 'content')) or (
+                if any(fresh.get(key) != current.get(key) for key in ('description', 'content', 'config')) or (
                         skill_files(fresh.get('files')) != current_files):
                     raise MulticaError('Concurrent skill content change; preserved current package and stopped.')
-                client.update_skill(
-                    workspace,
-                    skill_id,
-                    {
-                        "description": payload["description"],
-                        "content": payload["content"],
-                        "files": payload["files"],
-                    },
-                )
-                print(f"[UPDATE] skill {name} ({skill_id}, {file_count} files)")
+                update_body = {
+                    "description": payload["description"],
+                    "content": payload["content"],
+                    "files": payload["files"],
+                }
+                if has_config_dict:
+                    update_body["config"] = setup_versions.skill_config_with_version(current.get('config'), desired_ver)
+                updated = client.update_skill(workspace, skill_id, update_body)
+                updated_dict = updated[0] if isinstance(updated, tuple) and updated else updated
+                updated_at = updated_dict.get('updated_at') if isinstance(updated_dict, dict) else None
+                if ledger and api_url and has_config_dict:
+                    ledger.set_skill(api_url, workspace, name, skill_id, desired_ver, updated_at)
+                    written_skills[name] = desired_ver
+                print(f"[UPDATE] skill {name} ({skill_id}, {file_count} files, {desired_ver})")
             else:
-                created = client.create_skill(workspace, payload) or {}
+                create_body = dict(payload)
+                create_body["config"] = setup_versions.skill_config_with_version(payload.get("config"), desired_ver)
+                created = client.create_skill(workspace, create_body) or {}
                 created_dict = created if isinstance(created, dict) else created[0]
                 skill_id = created_dict.get("id") or ""
-                print(f"[CREATE] skill {name} ({skill_id or '?'} , {file_count} files)")
+                if ledger and api_url and skill_id:
+                    ledger.set_skill(api_url, workspace, name, skill_id, desired_ver, created_dict.get('updated_at'))
+                    written_skills[name] = desired_ver
+                print(f"[CREATE] skill {name} ({skill_id or '?'} , {file_count} files, {desired_ver})")
             if skill_id:
                 resolved[name] = skill_id
             else:
                 raise MulticaError(f'BLOCKED: skill {name} creation returned no id.')
         except MulticaError as e:
             raise MulticaError(f"skill {name}: {e}") from e
+    if written_skills and ledger and api_url and not dry_run:
+        try:
+            refreshed = index_skills_by_name(as_list(client.list_skills(workspace)))
+            for sname, sver in written_skills.items():
+                item = refreshed.get(sname)
+                if isinstance(item, dict) and item.get('id') and item.get('updated_at'):
+                    ledger.set_skill(api_url, workspace, sname, item['id'], sver, item['updated_at'])
+        except MulticaError:
+            pass
     return resolved
 
 
@@ -308,6 +370,8 @@ def ensure_agents(
     dry_run: bool,
     only: set[str] | None,
     explicit_runtime: bool = False,
+    *,
+    out_records: dict[str, dict] | None = None,
 ) -> dict[str, str]:
     """Create/update agents. Returns stem -> agent id."""
     defaults = config.get("defaults") or {}
@@ -325,17 +389,36 @@ def ensure_agents(
             raise MulticaError('BLOCKED: unresolved required skills: ' + ', '.join(sorted(missing)))
     runtimes = runtime_index(client, workspace)
     snapshots: dict[str, dict] = {}
+    instructions_by_name: dict[str, str] = {}
+    fast_reused_agents: dict[str, str] = {}
     runtime_plans = {}
     for spec in specs:
         stem = spec["stem"]
         name = spec.get("name") or stem
-        if not (AGENTS_DIR / f"{stem}.md").is_file():
+        template_path = AGENTS_DIR / f"{stem}.md"
+        if not template_path.is_file():
             raise MulticaError(f'BLOCKED: required Agent template missing: {stem}')
+        try:
+            instructions = read_instructions(template_path)
+        except OSError as e:
+            raise MulticaError(f"agent {stem}: {e}") from e
+        instructions_by_name[name] = instructions
         configured_args = arguments(spec.get('custom_args', defaults.get('custom_args')))
         current_runtime = None
         snapshot = {}
+        list_rec = existing.get(name)
+        list_complete = (
+            list_rec is not None
+            and bool(list_rec.get('id'))
+            and same_workspace(list_rec, workspace)
+            and setup_versions.agent_record_complete(list_rec)
+        )
         if name in existing:
-            snapshot = read_agent(client, workspace, existing[name]["id"], name)
+            if list_complete:
+                arguments(list_rec['custom_args'])
+                snapshot = list_rec
+            else:
+                snapshot = read_agent(client, workspace, existing[name]["id"], name)
             snapshots[name] = snapshot
             current_runtime = snapshot.get('runtime_id')
         target_runtime = spec.get('runtime_id') or (
@@ -354,20 +437,24 @@ def ensure_agents(
             snapshot, provider, stem, old_provider=old_provider, custom_args=desired_args,
             switching_provider=bool(snapshot) and current_runtime != target_runtime and old_provider != provider,
         )
-        runtime_plans[name] = target_runtime, provider, old_provider, desired_args, settings
+        desired_ver = setup_versions.agent_settings_version(
+            name, instructions, target_runtime, desired_args, settings,
+        )
+        if (list_complete and target_runtime == current_runtime
+                and setup_versions.live_agent_settings_version(list_rec) == desired_ver):
+            fast_reused_agents[name] = desired_ver
+        elif name in existing and list_complete and not dry_run:
+            # Something differs; fetch authoritative single-agent snapshot before any mutation.
+            snapshot = read_agent(client, workspace, existing[name]["id"], name)
+            snapshots[name] = snapshot
+        runtime_plans[name] = target_runtime, provider, old_provider, desired_args, settings, desired_ver
 
     for spec in specs:
         stem = spec["stem"]
         name = spec.get("name") or stem
-        template_path = AGENTS_DIR / f"{stem}.md"
-
-        try:
-            instructions = read_instructions(template_path)
-        except OSError as e:
-            raise MulticaError(f"agent {stem}: {e}") from e
-
+        instructions = instructions_by_name[name]
         desired = [skill_ids[s] for s in spec.get("skills", []) if s in skill_ids]
-        target_runtime, provider, old_provider, desired_args, settings = runtime_plans[name]
+        target_runtime, provider, old_provider, desired_args, settings, desired_ver = runtime_plans[name]
         if dry_run and settings != model_settings(snapshots.get(name, {})):
             model, effort = settings
             print(f"[DRY-RUN] model {name}: {model or '(runtime default)'}"
@@ -375,6 +462,15 @@ def ensure_agents(
 
         if name in existing:
             agent_id = existing[name]["id"]
+            if out_records is not None:
+                out_records[agent_id] = existing[name]
+            if name in fast_reused_agents:
+                if dry_run:
+                    print(f"[DRY-RUN] agent {name}: version {desired_ver} unchanged (early exit)")
+                else:
+                    print(f"[REUSE] agent {name} ({agent_id}): version {desired_ver} unchanged (early exit)")
+                resolved[stem] = agent_id
+                continue
             snapshot = snapshots[name]
             current_runtime = snapshot.get('runtime_id')
             if target_runtime != current_runtime:
@@ -391,7 +487,7 @@ def ensure_agents(
                             model=settings,
                         )
                         print(f"[VERIFIED] runtime, custom_args and model {name}: switched to {provider}")
-                        print(f"[UPDATE] agent {name} ({agent_id})")
+                        print(f"[UPDATE] agent {name} ({agent_id}, {desired_ver})")
                     except MulticaError as e:
                         raise MulticaError(f"agent {name}: {e}") from e
             else:
@@ -406,7 +502,7 @@ def ensure_agents(
                             client.update_agent_instructions(workspace, agent_id, instructions)
                         verify_or_fill(client, workspace, snapshot, desired_args, model=settings)
                         print(f"[VERIFIED] custom_args and model {name}: read-back verified")
-                        print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id})")
+                        print(f"[{'UPDATE' if changed else 'REUSE'}] agent {name} ({agent_id}, {desired_ver})")
                     except MulticaError as e:
                         raise MulticaError(f"agent {name}: {e}") from e
         else:
@@ -454,7 +550,7 @@ def ensure_agents(
                         raise MulticaError('Created Agent custom_args or model read-back verification failed.')
                     verify_or_fill(client, workspace, snapshot, desired_args, model=settings)
                     print(f"[VERIFIED] custom_args and model {name}: create/fill read-back verified")
-                    print(f"[CREATE] agent {name} ({agent_id or '?'})")
+                    print(f"[CREATE] agent {name} ({agent_id or '?'}, {desired_ver})")
                 except MulticaError as e:
                     raise MulticaError(f"agent {name}: {e}") from e
         if agent_id:
@@ -489,8 +585,17 @@ def ensure_squad(
 
     if name in existing:
         squad_id = existing[name]["id"]
+        desired_ver = setup_versions.squad_version(name, description, instructions, leader_id)
         if dry_run:
-            print(f"[DRY-RUN] squad {name}: update ({squad_id})")
+            if (same_workspace(existing[name], workspace)
+                    and setup_versions.live_squad_version(existing[name]) == desired_ver):
+                print(f"[DRY-RUN] squad {name}: version {desired_ver} unchanged (early exit)")
+            else:
+                print(f"[DRY-RUN] squad {name}: update ({squad_id})")
+            return squad_id
+        if (same_workspace(existing[name], workspace) and not existing[name].get('archived_at')
+                and setup_versions.live_squad_version(existing[name]) == desired_ver):
+            print(f'[REUSE] squad {name}: version {desired_ver} unchanged (early exit)')
             return squad_id
         body = {"description": description}
         if instructions:
@@ -504,10 +609,10 @@ def ensure_squad(
                     or current.get('archived_at')):
                 raise MulticaError('Squad identity read-back failed; later writes stopped.')
             if all(current.get(key) == value for key, value in body.items()):
-                print(f'[REUSE] squad {name}: instructions, description and leader unchanged')
+                print(f'[REUSE] squad {name}: instructions, description and leader unchanged ({desired_ver})')
             else:
                 client.update_squad(workspace, squad_id, body)
-                print(f"[UPDATE] squad {name} ({squad_id})")
+                print(f"[UPDATE] squad {name} ({squad_id}, {desired_ver})")
         except MulticaError as e:
             raise MulticaError(f"squad {name}: {e}") from e
         return squad_id
@@ -583,6 +688,8 @@ def ensure_bindings(
     skill_ids: dict[str, str],
     mode: str,
     dry_run: bool,
+    *,
+    agent_records: dict[str, dict] | None = None,
 ) -> None:
     """Bind the declared skills to each agent. `ensure` adds, `replace` sets exact."""
     for spec in config["agents"]:
@@ -597,6 +704,13 @@ def ensure_bindings(
         if dry_run:
             print(f"[DRY-RUN] bind {stem}: {len(desired)} skills ({mode})")
             continue
+
+        if agent_records and agent_id in agent_records:
+            fast_ok = setup_versions.agent_record_bindings_match(agent_records[agent_id], desired, mode)
+            if fast_ok is True:
+                ver = setup_versions.agent_bindings_version(desired, mode)
+                print(f"[OK] bind {stem}: {len(desired)} skills unchanged ({ver}, early exit)")
+                continue
 
         try:
             current = as_list(client.list_agent_skills(workspace, agent_id))
@@ -703,6 +817,8 @@ def _bootstrap() -> int:
     templates = load_template_skills()
     print(f"Found {len(templates)} skills in templates/skills")
 
+    ledger = setup_versions.VersionLedger(REPO_ROOT)
+
     # 1. Skills
     if args.sync_skills == "none":
         skill_ids: dict[str, str] = {}
@@ -714,7 +830,10 @@ def _bootstrap() -> int:
             wanted.extend(spec.get("skills", []))
         if args.sync_skills == "all":
             wanted = list(templates)
-        skill_ids = ensure_skills(client, workspace, wanted, templates, args.dry_run)
+        skill_ids = ensure_skills(
+            client, workspace, wanted, templates, args.dry_run,
+            ledger=ledger, api_url=client.base_url,
+        )
 
     # Re-index by name so bindings resolve even when skills were skipped:
     # fall back to whatever already exists remotely.
@@ -737,9 +856,10 @@ def _bootstrap() -> int:
         print(f"[WARN] {e}")
 
     # 3. Agents
+    agent_records: dict[str, dict] = {}
     agent_ids = ensure_agents(
         client, workspace, config, skill_ids, runtime_id, args.dry_run, only,
-        explicit_runtime=bool(args.runtime),
+        explicit_runtime=bool(args.runtime), out_records=agent_records,
     )
 
     # 4. Squad
@@ -752,7 +872,12 @@ def _bootstrap() -> int:
     # 5. Members + bindings
     if squad_id and squad_id != "dry-run":
         ensure_members(client, workspace, squad_id, config, agent_ids, args.dry_run)
-    ensure_bindings(client, workspace, config, agent_ids, skill_ids, args.bind_mode, args.dry_run)
+    ensure_bindings(
+        client, workspace, config, agent_ids, skill_ids, args.bind_mode, args.dry_run,
+        agent_records=agent_records,
+    )
+    if not args.dry_run and os.environ.get('MULTICA_SETUP_WRITE_VERSIONS') == '1':
+        ledger.save()
 
     if args.write_mapping and not args.dry_run:
         try:

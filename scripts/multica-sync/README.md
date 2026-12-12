@@ -323,6 +323,7 @@ python clone_squad.py ... --update-skills --update-agents --update-squad
 | `project_setup.py` | **项目初始化**：只读探测、独占创建缺失 `MULTICA.md`、报告平台 / runtime 待核验项 / inspect project, create missing context and report readiness gaps |
 | `intake_setup.py` | **个人接单 bot 配置**：在目标工作区创建/更新工作区可见的 `<前缀>-Intake` 并回读权限、路由与模型参数 / provision workspace-visible `<prefix>-Intake` with read-back checks |
 | `setup_wizard.py` | **统一入口**：工具 / 认证 / 目标复用、串联带前缀建队与项目初始化、本机 daemon 启动与清理；根入口 `multica-setup.py` / discovery, shared auth, prefixed bootstrap orchestration, daemon startup and cleanup |
+| `setup_versions.py` | **设置版本号与快速跳过**：为 Skill、Agent、绑定、Squad、成员、Intake、Project、产品上下文与 Starter 计算确定性版本号（`v1-<hash>`），通过远端 `skill.config.multica_setup_version`、实时列表比对与 `.cache/setup-versions.local.json` 漂移检测实现幂等 early exit / deterministic per-setting versions and live early-exit comparison with drift detection |
 | `clone_squad.py` | **跨 workspace 复制小队**：从源 API 拉取 agents/skills/bindings，在目标 workspace 创建/复用/绑定（幂等，按名称对齐） |
 | `sync_skills.py` | `templates/zh_CN/skills/**/SKILL.md` → workspace 创建 / 覆盖 |
 | `sync_agents.py` | `templates/zh_CN/agents/*.md` → `PUT /api/agents/{id}`；`--squad` 按 role 自动映射 |

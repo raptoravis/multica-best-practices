@@ -10,7 +10,7 @@ Provide an API Token and select a target workspace and product repository. Unifi
 
 After initialization, use the [daily-use guide](#after-setup-daily-use): daily use normally needs no terminal commands — just create Issues in the target workspace and assign your prefixed Squads without daily setup.
 
-Repeated setup reuses resources by name and skips matching managed content and bindings, but still verifies remote state; idempotency does not mean offline or instant completion. Independent skill-package reads and role preflight use at most four workers, with sequential writes. `run` already includes read-back and preflight, so complete evidence does not require another full `dry-run`; preview remains available for checks when needed.
+Repeated setup reuses resources by name and computes deterministic per-setting version numbers (`v1-<hash>`): Skills stamp `config.multica_setup_version` remotely (paired with `updated_at` drift checks), while Agents, skill bindings, Squads, Intake, Project resources, and whole Starters compare live remote listings against desired versions for fast early exit without blindly trusting local cache. Remaining independent skill-package reads and role preflight use at most four workers, with sequential writes. `run` already includes read-back and preflight, so complete evidence does not require another full `dry-run`; preview remains available for checks when needed.
 
 Preflight status `DESKTOP_SAME_DEVICE` means Desktop runtime device metadata matches this machine; a stopped separate native CLI daemon does not mean Desktop is unavailable. `actual_task=UNOBSERVED` / `execution_ready=false` means initialization has not executed a real task, not a setup failure by itself. Check context, role bindings, Project resources and runtime status for specific configuration gaps.
 
@@ -144,7 +144,8 @@ The entry point fills missing local settings and preserves existing values in th
 | --- | --- |
 | `.cache/config.local.json` | API URL and Token; credentials remain local |
 | `.cache/setup.local.json` | Confirmed product paths, target workspace, runtime, name prefix and setup options |
-| `.cache/preflight.local.json` | Context/host preflight statuses, counts and evidence gaps, without raw configuration or credentials |
+| `.cache/preflight.local.json` | Context/host preflight statuses, counts, version summary and evidence gaps, without raw configuration or credentials |
+| `.cache/setup-versions.local.json` | Verified per-setting version numbers and remote `updated_at` timestamps scoped by API and workspace (enables live early exit with UI-edit drift detection; cleared by `cleancache`) |
 | `.cache/setup-owned.local.json` | Resource creation and cleanup recovery receipts |
 | `.cache/squad-bootstrap.json` | Optional machine-local bootstrap overrides; source example remains the fallback |
 | `.cache/issue-intake/` | Request-scoped intake recovery and idempotency state |
@@ -273,7 +274,7 @@ Invoke `$multica-setup cleanup` in the skill. Bots map to Agents, groups to Squa
 
 Missing historical receipts cannot fully reconstruct creation/reuse. Normal terminal confirmation or `--yes` authorizes the displayed candidate IDs. Save recovered IDs and fingerprints before deletion, then read back and persist each result; discover older resources in mixed journals too. Changed identity/content/membership, unrelated references or uncertain creations block cleanup; retry using saved IDs.
 
-`--cleancache` resets local configuration so the next `--mode run` starts setup afresh, including offline/corrupt JSON cases. Delete `.cache/config.local.json` (saved API URL/Token), `.cache/setup.local.json`, `.cache/preflight.local.json`, and residual caches at legacy paths (if a legacy `.cache/bridge.local.json` or its mapping file exists, clean it and archive the mapping to `.cache/config.reset-<id>.runtime/`).
+`--cleancache` resets local configuration so the next `--mode run` starts setup afresh, including offline/corrupt JSON cases. Delete `.cache/config.local.json` (saved API URL/Token), `.cache/setup.local.json`, `.cache/preflight.local.json`, `.cache/setup-versions.local.json`, and residual caches at legacy paths (if a legacy `.cache/bridge.local.json` or its mapping file exists, clean it and archive the mapping to `.cache/config.reset-<id>.runtime/`).
 
 Keep `setup-owned.local.json` creation receipts, Issue recovery, host settings and product `MULTICA.md`, without deleting remote resources. Native CLI login, model authorization and exported parent-terminal variables remain unchanged; exported `MULTICA_API_*` values still apply next time. Resource cleanup and local reset may combine. After reset, standalone cleanup can use journal targets or explicit `--workspace` with fresh authentication.
 

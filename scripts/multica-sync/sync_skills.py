@@ -27,6 +27,7 @@ from pathlib import Path
 
 from multica_client import MulticaClient, MulticaError, utf8_stdio
 from repo_paths import skills_dir
+import setup_versions
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = skills_dir()
@@ -167,24 +168,33 @@ def main() -> int:
             continue
 
         file_count = len(payload["files"])
+        desired_version = setup_versions.skill_version(payload)
         if args.dry_run:
-            print(f"[DRY-RUN] sync {name} ({file_count} files, {len(payload['content'])} chars)")
+            print(f"[DRY-RUN] sync {name} ({file_count} files, {len(payload['content'])} chars, {desired_version})")
             continue
 
         try:
             if name in existing:
-                skill_id = existing[name]["id"]
+                remote_skill = existing[name]
+                skill_id = remote_skill["id"]
+                if setup_versions.skill_fast_match(remote_skill, payload, desired_version):
+                    print(f"[SKIP] {name} ({skill_id}, version {desired_version} unchanged)")
+                    skipped += 1
+                    continue
                 update_body = {
                     "description": payload["description"],
                     "content": payload["content"],
                     "files": payload["files"],
+                    "config": setup_versions.skill_config_with_version(remote_skill.get("config"), desired_version),
                 }
                 client.update_skill(args.workspace, skill_id, update_body)
-                print(f"[UPDATE] {name} ({skill_id}, {file_count} files)")
+                print(f"[UPDATE] {name} ({skill_id}, {file_count} files, {desired_version})")
                 updated += 1
             else:
-                client.create_skill(args.workspace, payload)
-                print(f"[CREATE] {name} ({file_count} files)")
+                create_body = dict(payload)
+                create_body["config"] = setup_versions.skill_config_with_version(payload.get("config"), desired_version)
+                client.create_skill(args.workspace, create_body)
+                print(f"[CREATE] {name} ({file_count} files, {desired_version})")
                 created += 1
                 existing[name] = {"id": "new", "name": name}
         except MulticaError as e:

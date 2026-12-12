@@ -129,7 +129,16 @@ def main() -> int:
             return 1
         mapping = {k: v for k, v in mapping.items() if k in args.only}
 
-    ok, fail = 0, 0
+    ok, skipped, fail = 0, 0, 0
+    existing_by_id: dict[str, dict] = {}
+    if not args.dry_run and client is not None:
+        try:
+            existing_by_id = {
+                a["id"]: a for a in client.list_agents(args.workspace)
+                if isinstance(a, dict) and a.get("id")
+            }
+        except MulticaError:
+            existing_by_id = {}
     for stem, target in sorted(mapping.items()):
         template_path = AGENTS_DIR / f"{stem}.md"
         if not template_path.is_file():
@@ -152,6 +161,12 @@ def main() -> int:
             ok += 1
             continue
 
+        current_agent = existing_by_id.get(agent_id)
+        if isinstance(current_agent, dict) and current_agent.get("instructions") == instructions:
+            print(f"[SKIP] {stem} -> {agent_id} (instructions unchanged)")
+            skipped += 1
+            continue
+
         try:
             client.update_agent_instructions(args.workspace, agent_id, instructions)
             print(f"[OK] {stem} -> {agent_id} ({len(instructions)} chars)")
@@ -160,7 +175,7 @@ def main() -> int:
             print(f"[FAIL] {stem} -> {agent_id}: {e}")
             fail += 1
 
-    print(f"\nDone: {ok} ok, {fail} failed")
+    print(f"\nDone: {ok} ok, {skipped} skipped, {fail} failed")
     return 0 if fail == 0 else 1
 
 

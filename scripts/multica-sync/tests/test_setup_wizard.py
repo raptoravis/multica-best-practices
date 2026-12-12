@@ -447,7 +447,7 @@ class NativeSetupTests(unittest.TestCase):
         (self.root/'.gitignore').write_text('*.local.json\n*.runtime/\n__pycache__/\nagent-args-backup-*.json\n',encoding='utf-8')
         for path in ('multica-setup.py','scripts/multica-sync/launch.py'):
             shutil.copyfile(ROOT/path,self.root/path)
-        for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py','intake_setup.py'):
+        for name in ('setup_wizard.py','local_state.py','setup_cleanup.py','setup_console.py','starter_names.py','squad-bootstrap.example.json','project_setup.py','project_binding.py','runtime_preflight.py','agent_args.py','intake_setup.py','setup_versions.py'):
             shutil.copyfile(ROOT/'scripts/multica-sync'/name,self.sync/name)
         (self.sync/'multica_client.py').write_text('class MulticaError(Exception): pass\ndef runtime_skills_request_id(value): raise AssertionError("Inventory unavailable in offline fixture")\nclass MulticaClient:\n    def __init__(self, *args, **kwargs): pass\n    def list_squads(self, workspace): return []\n', encoding='utf-8')
         for language in ('zh_CN','en_US'):
@@ -558,6 +558,7 @@ class NativeSetupTests(unittest.TestCase):
         (self.cache / 'setup.local.json').replace(legacy_selection)
         (self.cache / 'preflight.local.json').replace(legacy_report)
         (self.cache / 'config.local.json').replace(self.sync / 'config.local.json')
+        (self.cache / 'setup-versions.local.json').unlink(missing_ok=True)
         (self.cache/'project-bindings.local.json').unlink()
         (self.cache/'project-bindings.runtime/process.lock').unlink()
         (self.cache/'project-bindings.runtime').rmdir()
@@ -574,6 +575,7 @@ class NativeSetupTests(unittest.TestCase):
         self.assertFalse(legacy_report.exists())
         self.assertEqual((self.cache / 'setup.local.json').read_bytes(), selection_before)
         self.assertTrue((self.cache / 'preflight.local.json').exists())
+        self.assertTrue((self.cache / 'setup-versions.local.json').exists())
 
     def test_host_preflight_receives_expected_members_per_selected_starter(self):
         with patch.object(os, 'environ', self.env), patch.object(wizard, 'stdin_terminal', return_value=False), \

@@ -152,7 +152,7 @@ def prepare(folder, known=True):
     # Source-only checks must include the new helper before it is committed.
     files.extend(['scripts/multica-sync/setup_console.py', 'scripts/multica-sync/runtime_preflight.py',
                   'scripts/multica-sync/setup_cleanup.py', 'scripts/multica-sync/project_binding.py',
-                  'scripts/multica-sync/intake_setup.py'])
+                  'scripts/multica-sync/intake_setup.py', 'scripts/multica-sync/setup_versions.py'])
     for name in sorted(set(filter(None, files))):
         source = ROOT / name
         if source.is_file():
