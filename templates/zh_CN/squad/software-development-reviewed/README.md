@@ -1,5 +1,7 @@
 # software-development-reviewed
 
+> **自包含监督**：Leader 开工向同小队独立监督者（默认非产出者 Tester）登记原生事件及一次性超时，不安装外部程序。须复制新版 Leader / Tester / Squad 与完整验证技能，并由真实任务读回登记；诊断回合仍消耗模型，reviewed 门禁不变。见[原生监督](../../../../docs/zh_CN/native-supervision.md)。
+
 > **宿主预检与必需技能**：初始化只读核对角色必需 `multica-*` 技能绑定与宿主证据，保留所有已启用技能和日常配置，不限制任务使用其他技能；缺少必需 `multica-*` 技能时报告 BLOCKED。G0 与 G4 均遵循「能客观确认则自动放行，仅遇真实高风险改动或无法确定时请人类确认」。见[预检说明](../../../../docs/zh_CN/role-skills-architecture.md#宿主预检与必需技能)。
 
 在 `software-development` 基础上，为**除 Leader、DevOps 外的每个常规产出角色**配备**专属 Reviewer**，形成「通用门禁 + 专业产出物评审」两层质量保证。

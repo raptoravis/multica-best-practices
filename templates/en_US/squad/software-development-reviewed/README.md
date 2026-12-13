@@ -1,5 +1,7 @@
 # software-development-reviewed
 
+> **Self-contained supervision**: the Leader registers native events and a one-time timeout for an independent same-Squad supervisor (normally a non-producer Tester), with no external program. Copy updated Leader / Tester / Squad Instructions and the complete verification skill; actual tasks must read back registration. Diagnosis still consumes model resources and reviewed gates remain unchanged. See [native supervision](../../../../docs/en_US/native-supervision.md).
+
 > **Host preflight and required skills**: Setup reads host evidence and required `multica-*` skill bindings while preserving all enabled skills and daily configuration, without restricting other skills. Missing required `multica-*` skills mean BLOCKED. Both G0 and G4 auto-pass when objectively confirmed, pausing for human confirmation only for real high risk or acceptance uncertainty. See [preflight checks](../../../../docs/en_US/role-skills-architecture.md#host-preflight-and-required-skills).
 
 Extends `software-development` by giving **every regular producing role except Leader and DevOps** a **dedicated Reviewer**, forming a two-layer quality assurance: "generic gate + professional artifact review".

@@ -1,5 +1,7 @@
 # Multica 模板同步 / Multica template sync
 
+**自包含监督 / Self-contained supervision**：默认使用 Multica 原生事件及一次性超时，由小队内独立角色接管，不依赖外部程序；见[中文](../../docs/zh_CN/native-supervision.md) / [English](../../docs/en_US/native-supervision.md)。仅维护此原生方案，验收证据独立保留。/ Native events and one-time timeouts are the sole supported supervision approach; acceptance evidence is retained separately.
+
 Intake 派发分别核验归属和 `run_outcome`；只有明确启动被拒绝且无交接运行时，使用当前运行来源发送一次幂等 `@Squad` 兼容交接，核验 `trigger_outcomes`，正常入队不追加评论。保留私有小队；其他成员能调用 Intake 不代表能调用其 Leader。统一入口会更新已有 Intake 指令，不需重建。详见 [中文 Intake](../../templates/zh_CN/agents/intake.md) / [English Intake](../../templates/en_US/agents/intake.md)。/ Intake verifies assignment and run outcomes separately. Only an explicit invocation denial with no handoff run permits one idempotent Squad mention carrying current-run lineage, with comment trigger outcome verification. Normal enqueue produces no extra comment. Keep Squads private; Intake access does not grant Leader access. Unified setup updates existing Intake instructions without recreating it.
 
 首次使用推荐先读[脚本快速上手](../../QUICK-START.md)：通过统一入口在目标工作区完成配置，自动以 `<登录用户>[<机器名>]-` 前缀创建本人的小队与 bots。/ Start with the [quick start](../../QUICK-START.en.md) to configure directly in the target workspace with `<user>[<host>]-` prefixed Squads and bots.

@@ -3,6 +3,89 @@
 All notable changes to this project will be documented in this file.
 本文件记录本项目的所有重要变更。新条目采用中英结合写法（Chinese-first, English alongside）。
 
+## v0.0.172 - 2026-12-13 · 监督诊断与恢复截止分离 / Separate diagnosis and recovery deadlines
+
+### Changed / 变更
+
+- 同步中英文原生监督协议：分别保存首次诊断绝对时间与最终恢复截止，事件规则在首次诊断时间到期唤醒，为至少 60 秒二次确认、取消收敛、后继启动及调度迟到预留预算；恢复到期或剩余预算不足时保留检查点并 BLOCKED，不延长截止或跳过确认。本次仅修订模板，未登记线上规则或执行接管演练。/ Synchronize the Chinese and English native-supervision protocol: retain separate absolute times for first diagnosis and final recovery expiry, trigger event timeout at first diagnosis and reserve budget for confirmation after at least 60 seconds, cancellation convergence, successor startup and scheduling delays. Preserve a checkpoint and report BLOCKED on recovery expiry or insufficient remaining budget without extending the deadline or skipping confirmation. This change updates templates only; no live rules or takeover drills were run.
+
+## v0.0.171 - 2026-12-13 · 移除旧外部监控 / Remove legacy external monitoring
+
+### Removed / 移除
+
+- 删除外部宿主监控实现、Windows 注册脚本、专属测试、根入口分支和双语安装说明；移除宿主 skill、AGENTS、同步说明与 ROADMAP 中保留该备选方案的规则，仅维护 Multica 原生自包含监督。清除本机旧注册配置、清单、锁与临时启动 / 同步脚本，确认无旧定时任务或进程。历史变更与被动验收记录保留，原生验收脚本改为直接核查旧 OS 任务不存在，不再依赖已删除入口。/ Remove the external host monitor, Windows registration script, dedicated tests, root dispatcher and bilingual installation guide. Remove alternative-monitor rules from the host skill, AGENTS, sync guide and ROADMAP, retaining only native Multica supervision. Clear old local registration, manifests, lock and temporary launch / sync scripts, verifying no old task or process. Preserve historical changes and passive acceptance evidence; native acceptance now checks OS-task absence directly without the removed entry point.
+
+## v0.0.170 - 2026-12-13 · 小队内自包含监督 / Self-contained Squad supervision
+
+### Added / 新增
+
+- 增加双语原生监督协议：Leader 开工以任务身份登记精确 run 终态事件及一次性超时，复用小队内非产出者 Tester 执行有界二次确认、检查点接管、未知写入对账、退出核实和唯一后继；明确诊断仍消耗模型，不宣称平台无模型检测或登记前 / 全平台离线恢复。/ Add bilingual native supervision: the Leader registers exact-run terminal events and a one-time timeout under its task identity; reuse a same-Squad non-producer Tester for bounded confirmation, checkpointed takeover, uncertain-write reconciliation, exit verification and one successor. Diagnosis still consumes model resources and does not establish model-free detection or recovery before registration / during complete outages.
+
+### Changed / 变更
+
+- Leader、Tester、三套 Squad、验证入口、宿主 skill 与上手说明改用自包含边界。原 Windows 定时任务已停用并按精确归属注销，证据保留；外部 watchdog 仅作为历史实验，不再作为本次交付或复制运行前置。/ Update Leader, Tester, all three Squads, verification entry, host skill and onboarding to the self-contained boundary. Disable and unregister the exact owned Windows task while retaining evidence; the external watchdog remains a historical experiment, not this delivery or a copy-and-run prerequisite.
+
+- 初次原生演练观察到迟到唤醒：Tester 在截止后、故障已自行结束时正确停止，未将其算作接管通过。修正最初零运行观察，保留实际启动与截止证据；补齐调度余量、同线程监督回执和精确复用既有接续，继续独立演练。中途连接故障恢复后已回读首轮规则和运行清理。/ The first native drill observed a late wakeup: Tester correctly stopped after the deadline and after the fault ended, without a takeover PASS. Correct the earlier zero-run observation while retaining actual startup / deadline evidence; add scheduling slack, threaded supervisor receipts and exact pending-continuation reuse before another independent drill. After the transient connection failure recovered, first-drill rule and run cleanup was read back.
+
+- 第二轮真实原生接管通过：Leader 自行登记事件到期兜底，Tester 自然唤醒后留证、登记一次性确认并取消确切旧运行；复用已核验的排队接续，新 Leader 从检查点自动 Done。四个实际执行回合，两条未启动回执队列分别由平台和 Leader 收尾；最终零规则、活动运行和故障进程，无宿主定时任务或手动触发 / 取消 / 重跑。独立 at 探针另通过。补齐结果回执不可反复编辑与终态守卫，完整故障矩阵及零空转 / 10 倍目标仍未证明。/ The second live native takeover passed: the Leader registered event expiry; Tester woke naturally, saved evidence, registered one-time confirmation and cancelled the exact old run. A verified queued continuation was reused and the new Leader reached Done from its checkpoint. Four turns executed; two unstarted receipt queues were closed by the platform and Leader respectively. Final rules, active runs and fault processes were zero, without an OS task or manual trigger / cancel / rerun. A separate native at probe passed. Add immutable result receipts and terminal guards; the full fault matrix, zero wasted runs and 10x targets remain unproven.
+
+## v0.0.169 - 2026-12-13 · 可执行宿主监控 / Executable host watchdog
+
+### Added / 新增
+
+- 增加显式启用的 Windows 宿主监控：根入口提供范围预览、注册、启停和查询，OS 每分钟执行，保护本人同机私有 Leader；持久检查点、精确中断、本地退出确认、唯一后继核对、未知写入防重与有限恢复预算。双语指南和宿主 skill 同步说明登录态及独立生命周期，默认 setup 仍只读预检。/ Add an explicitly enabled Windows host watchdog with root-entry scope preview, registration, lifecycle and status. OS ticks supervise owned private Leaders on one local runtime with persistent checkpoints, exact interruption, local-exit confirmation, successor reconciliation, uncertain-write deduplication and bounded recovery. Bilingual guides and host skills explain login requirements and separate lifecycle; default setup retains read-only preflight.
+
+### Changed / 变更
+
+- 实测发现原生 CLI 将复合 metadata 保存为 JSON 字符串，补齐数据解析及严格回读兼容与回归；线上验证技能同步检查点接续说明。/ Live testing exposed composite metadata stored as a JSON string by the native CLI; add data parsing, strict read-back compatibility and regressions, and synchronize checkpoint continuation guidance to the live verification skill.
+
+- 真实隔离演练由自然 OS 调度完成旧 Leader 取消、一次后继启动、检查点接续和自动 Done，终态后再次检查无重复；保存本地证据并恢复生产阈值。仅验证本人同机私有 Leader 的该恢复路径，完整故障矩阵仍待验证。/ A live isolated drill used natural OS scheduling to cancel the old Leader, start one successor, resume its checkpoint and reach Done, with no duplicate after a terminal-state tick. Preserve local evidence and restore production thresholds. This validates that owned private same-host Leader recovery path only; the full fault matrix remains pending.
+
+## v0.0.168 - 2026-12-13 · 推进契约与 10 倍试点 / Progress contract and 10x pilot
+
+### Added / 新增
+
+- 基于真实工单只读复盘增加双语推进契约：恢复前判断新输入 / 已有 Owner / 下一动作，维护单一恢复点，前置检查可预见阻断，优先复用确定性通知 / 探针，分开测量无效运行与重复上下文。10 倍仅作待实测目标，平台能力与计量缺口在 ROADMAP 明示。/ Add a bilingual progress contract from a read-only real-Issue retrospective: classify new input / existing Owner / next action before resumption, keep one checkpoint, preflight predictable blockers, prefer existing deterministic notifications / probes and separately measure wasted runs and repeated context. Treat 10x as an unvalidated target and track platform / measurement gaps in ROADMAP.
+
+### Changed / 变更
+
+- Leader、三套 Squad、验证入口与 FLOW 接入紧凑接续规则，保留现有中英文改动、授权、绝对截止和独立门禁；未修改线上小队或工单。/ Connect Leader, all three Squads, verification and FLOW to compact continuation rules, preserving existing bilingual changes, authorization, absolute deadlines and independent gates; no live Squad or Issue changes.
+
+## v0.0.167 - 2026-12-13 · 交付阻断接续与完成去重 / Delivery recovery and completion deduplication
+
+### Changed / 变更
+
+- 双语 Leader、三套 Squad、验证技能与部署参考补齐：部署失败的父基线 / 最新分支取证、可修复门禁实际返修与新部署复用；已有权限的监督者核查无进展后保存恢复点并精确接管；受保护 env 先排除再物化、冷启动失败留证后原样复验；最终证据 / 状态 / 等待 / 真实子进程清理回读和完成评论来源去重。同步 Starter README、FLOW、CI / 门禁说明及英文 AGENTS 入口，保留权限、reviewed 门禁和等待上限。/ Extend bilingual Leader, all three Squads, verification and deployment references with parent-baseline / latest-branch failure evidence, actual repair handoffs and reuse of newer deployments, checkpointed exact-run takeover by an authorized supervisor, env exclusions before materialization, unchanged re-verification after cold-start failure, final evidence / state / waits / actual child-process cleanup read-back and completion-comment provenance deduplication. Synchronize Starter READMEs, FLOW, CI / gate guidance and English AGENTS while preserving permissions, reviewed gates and wait limits.
+
+## v0.0.166 - 2026-12-13 · 交付授权作用域 / Delivery authorization scope
+
+### Changed / 变更
+
+- 双语 `multica-verification` 明确按目标仓库、分支、操作和任务核实既有授权，复用已获批准的自动交付流程，不把编排仓库的 Git 限制扩大到其他产品仓库；保留目标内明确禁令与各操作独立授权，缺口必须引用具体适用来源。/ Clarify in bilingual `multica-verification` that existing authorization is checked per target repository, branch, operation and task. Reuse approved automatic delivery flows without exporting orchestration-repository Git restrictions to other product repositories. Preserve explicit applicable prohibitions and separate operation authorization; cite the specific source of any authorization gap.
+
+## v0.0.165 - 2026-12-13 · 验收闭环自动接续 / Automatic acceptance continuation
+
+### Added / 新增
+
+- 双语 `multica-verification` 增加验收接续参考，明确逐项真实证据、隔离数据准备、完整付费预算与未知结果防重、返修交接核验、按影响范围复用证据及普通产品路径验收。/ Add a bilingual acceptance-continuation reference to `multica-verification`, covering per-AC real evidence, isolated test prerequisites, full paid-work budgets and uncertain-outcome deduplication, verified repair handoffs, evidence reuse by impact and ordinary product paths.
+
+### Changed / 变更
+
+- 双语 Leader、三套 Squad、FLOW 与常见错误说明串联验收责任：运行结束不结束工作流，技术性 FAIL 自动派修并核实接续；默认短流程的升级计数针对同一缺口，确认的新根因在范围内继续，禁止改名重置计数。保留 reviewed Required 门禁、真实高风险升级、权限与独立 Git 授权。/ Connect acceptance ownership across bilingual Leader, all three Squads, FLOW and common-mistakes guidance: ending a run does not end the workflow; technical FAILs produce verified repair handoffs. Default short-flow escalation counts the same gap, confirmed new causes within scope continue, and renaming cannot reset counters. Preserve reviewed Required gates, real high-risk escalation, permissions and independent Git authorization.
+
+## v0.0.164 - 2026-12-13 · 默认应用路径的验收证据 / Default-path acceptance evidence
+
+### Changed / 变更
+
+- 双语 Leader、三套 Squad、验证技能与 FLOW 要求记录验证辅助及环境参数：标准临时目录隔离可用，但未纳入交付差异且改变错误或清理语义的 shim / monkeypatch 只能用于诊断，不得据此把默认应用路径判为 PASS；恢复原路径独立复跑或补最小修复后再验证。/ Require bilingual Leader, all three Squads, verification and FLOW to record helpers and runtime settings. Standard temporary-directory isolation is allowed, but a shim / monkeypatch absent from the delivery diff that changes error or cleanup semantics is diagnostic evidence only. Independently rerun the native path or deliver and verify a minimal fix before declaring PASS.
+
+## v0.0.163 - 2026-12-12 · 控制面断连恢复 / Control-plane recovery
+
+### Changed / 变更
+
+- 双语 Leader、三套 Squad、验证技能与 FLOW 补齐控制面连接失败分类、最多两次只读探测、未知写入回读与幂等防重、单一 Owner 的有界恢复等待（5 分钟 / 3 次 / 15 分钟绝对截止）、清理与无等待能力时明确人工恢复交接。保留权限、技能和评审门禁；不把运行结束当作修复完成。/ Update bilingual Leader, all three Squads, verification and FLOW with control-plane failure classification, at most two read-only probes, read-back and idempotency for uncertain writes, one Owner's bounded recovery wait (5 minutes / 3 checks / 15-minute absolute deadline), cleanup and explicit manual recovery when no wait can be registered. Preserve permission, skill and review gates; run completion does not establish fix completion.
+- 实测真实平台定时唤醒对本机可控依赖的 503 → 静默 checkin → 200 自动收口、等待禁用及评论幂等防重；另以两分钟加速演练验证到期 BLOCKED / expired 和清理，观察到一次性唤醒延迟约三分钟。补齐周期过期静默停止时的独立截止兜底、总探测预算与延迟启动仍按原截止判定；真实全断网与完整故障矩阵仍待验证。/ Live-test platform-scheduled recovery against a controlled local dependency: 503 → silent check-in → 200 closure, disabled waits and idempotent comments. A separate two-minute accelerated drill verifies expiry BLOCKED / expired and cleanup, observing roughly three minutes of one-shot scheduling delay. Add a separate deadline guard for silent recurring expiry, a shared probe budget and evaluation against the original deadline after late startup. Full platform outages and the complete failure matrix remain unvalidated.
+
 ## v0.0.162 - 2026-12-12 · 设置版本号与幂等快速跳过 / Per-setting versions and idempotent early exit
 
 ### Added / 新增

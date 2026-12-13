@@ -16,6 +16,8 @@ Preflight status `DESKTOP_SAME_DEVICE` means Desktop runtime device metadata mat
 
 ## Product Project and repository binding
 
+For unattended takeover, use [self-contained Squad supervision](docs/en_US/native-supervision.md): the Leader registers native Multica events and one-time timeouts at startup, with an independent same-Squad member confirming and resuming gaps. Install no OS task or persistent script. Ordinary setup updates Instructions / skills without registering real-task rules; supervision diagnosis still consumes model resources.
+
 Unified setup creates or reuses one Multica Project directly in the target workspace and attaches product repositories. Repeated `--repo` belongs to that product Project. `--project` accepts an exact title or UUID; otherwise reuse cache or the first product directory name without a trailing `.git`. Ambiguous titles, archived or stale IDs block rather than create replacement Projects.
 
 Each repository requires both its URL and actual local directory: `--repo` supplies the directory and `--repo-url` supplies a credential-free GitHub URL, paired in order when repeated. Reuse cached URLs or Git origin by default; missing URLs must be supplied and mismatches with a valid origin block setup. Attach and read back both `github_repo` and `local_directory` resources. Bind directories only to a verified same-device runtime daemon, using `worktree` for Git working trees and `in_place` otherwise; preserve existing resources/modes.

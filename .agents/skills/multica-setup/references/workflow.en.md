@@ -116,6 +116,10 @@ Internal verification must still distinguish repository context, runtime identit
 
 Start the native CLI daemon only when explicitly requested. Both G0 and G4 auto-pass when objectively confirmed (pausing for human confirmation only for real high-risk changes or uncertainty), and verification/review is performed by non-producers. Missing required skills or higher-priority host workflow conflicts remain `BLOCKED`; do not install other frameworks to bypass them. Do not commit, push or publish.
 
+## Self-contained Squad supervision
+
+For self-contained unattended takeover, follow [native supervision](../../../../docs/en_US/native-supervision.md): update Leader, Tester and Squad Instructions plus verification skills. Actual tasks register / read back native events and one-time timeouts at startup, with a same-Squad supervisor and no OS task or persistent script. Test registration, natural platform firing, independent role startup, checkpointing, lawful cancellation, reliable exit, one successor and terminal cleanup. Template updates do not prove activation, and model diagnosis is not model-free detection. This repository maintains only this native approach and provides no separate host-monitor installation or lifecycle entry point.
+
 ## Why it works and common failures
 
 Repository evidence removes questions; unified setup handles identity, caching and idempotent synchronization. Users retain account authorization and business decisions that cannot be inferred.

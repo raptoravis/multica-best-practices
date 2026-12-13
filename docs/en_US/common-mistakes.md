@@ -164,7 +164,7 @@ middleware with no new architecture decision; confirmed and recorded as N/A,
 downstream gates follow the "no design" branch.
 ```
 
-Why: when an in-scope artifact is judged not applicable, it must be marked N/A with the reason and the Leader's confirmation — otherwise it's a silent scope change. An unconfirmed N/A counts as a missing scope and should be written back to the Issue. Same logic in reverse: once an artifact is modified, its downstream gates must be invalidated and re-judged, not carried over as an old PASS; and when the same artifact fails your gate 3 times in a row, escalate to a Human instead of looping on rework forever.
+Why: when an in-scope artifact is judged not applicable, it must be marked N/A with the reason and the Leader's confirmation — otherwise it's a silent scope change. An unconfirmed N/A counts as a missing scope and should be written back to the Issue. Changes invalidate affected downstream evidence only; independently recheck it and preserve revision associations and reasons for unaffected evidence. In the default short flow, escalate no-progress cases such as 3 consecutive FAILs on the same unresolved gap. Continue confirmed new root causes within scope instead of stopping after counting different causes across the whole Issue; renaming never resets an existing gap's counter. Reviewed still follows its Required artifact gates and explicit escalation thresholds.
 
 ---
 

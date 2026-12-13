@@ -16,6 +16,8 @@
 
 ## 产品 Project 与仓库关联
 
+需要无人接管时使用[小队内自包含监督](docs/zh_CN/native-supervision.md)：Leader 开工登记 Multica 原生事件和一次性超时，由同小队独立成员确认并接续，不安装 OS 定时任务或常驻脚本。普通 setup 仅更新 Instructions / 技能，不代替真实任务登记；监督诊断回合仍有模型消耗。
+
 统一 setup 会在目标工作区直接创建或复用一个 Multica Project，并关联产品仓库；多个 `--repo` 归入同一产品 Project。`--project` 接受精确名称或 UUID，省略时优先缓存，否则使用首个产品目录名（去掉末尾 `.git`）。同名歧义、归档或失效 ID 会阻塞，不自动创建替代项目。
 
 每个产品仓库必须同时提供仓库 URL 和实际本地目录：`--repo` 指定目录，`--repo-url` 指定无凭据 GitHub URL，重复参数按顺序逐仓对应。URL 默认复用缓存或读取 Git origin，缺失时需补齐；与有效 origin 不符时停止。setup 同时关联并回读 `github_repo` 与 `local_directory` 两种资源；目录只绑定经同机核验的 runtime daemon，Git 工作区使用 `worktree`，非 Git 目录使用 `in_place`，已有资源和执行模式保留。
