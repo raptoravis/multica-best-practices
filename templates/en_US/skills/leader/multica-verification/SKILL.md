@@ -21,6 +21,10 @@ It doesn't rely on anyone's character — it relies on the evidence itself. Whoe
 
 ## Process
 
+Record technical findings, latest human acceptance / closure, per-operation authority and actual delivery separately. Explicit acceptance of disclosed gaps plus delivery authorization follows the acceptance-continuation reference without repeatedly refusing for the same technical FAIL; preserve FAIL without inventing PASS. Apply and read back explicit Done requests under the terminal guard without a model relay. Before first dispatch, verify actual entry, significant headers / side-effect paths and environment readiness; recovery tests cannot prove success through requests absent from the product.
+
+After the first FAIL, freeze a verification matrix and repair-family budget under the acceptance-continuation reference: automatic rework stops at 2 rounds or 30 minutes, whichever comes first, without resets for new causes or progress. Over-budget Issues may finish only current repair and one consolidated independent check. Remaining failure, missing essential environment or new implementation need means BLOCKED without weaker ACs or further paid work. This budget takes precedence over general continuation rules and also binds supervisory guards.
+
 When establishing or changing continuation, read the [progress contract](references/progress-contract.md): retain stage, Owner, next actions per gap, readiness conditions, original absolute deadline and event cursor in one compact checkpoint. On resumption classify new input, existing execution and actionable work first; read deltas only. The 10x target requires measurement and never weakens acceptance.
 
 Follow [automatic continuation after acceptance failures](references/acceptance-continuation.md): the Leader retains per-AC continuation ownership, obtains available prerequisites, verifies repair handoffs and independently reruns gaps on the full tested revision. Fixtures or diagnostics cannot establish whole-scope PASS while real gaps remain.
@@ -53,6 +57,8 @@ For failed deployment gates, stalled execution or redundant runs caused by compl
 Follow [automatic post-deployment acceptance](references/deployment-acceptance.md): record merge / online deployed / local acceptance SHAs, read back the wait, verify inclusion, synchronize a pinned local dev snapshot, require exact actual HEAD equality after sync and before / after execution, and independently verify it. Merely asking a human to post a deployed commit is not a complete handoff.
 
 ## Self-contained Squad supervision
+
+Close execution supervision and handoff guards separately: verify member-result delivery, successor triggering and actual acknowledgment independently. Read back resumable responsibility for the next stage before closing the preceding guard. Completed runs do not establish Issue completion. For delivered results without continuation, reconcile and resume one Leader under the native-supervision reference without repeating implementation or paid actions.
 
 For unattended takeover, follow [native supervision](references/native-supervision.md): an independent Squad member receives platform events and one-time timeouts. Register / read back at startup, inspect actual incremental evidence, checkpoint, confirm exit and resume one successor. No external host monitor is required. Template copying registers nothing, and supervision model turns still consume resources.
 

@@ -1,5 +1,7 @@
 # Synchronize automatic local acceptance after dev deployment
 
+The following is the ordinary automatic delivery path. Explicit human acceptance of disclosed gaps, authorization to deliver the current revision or a closure instruction takes precedence under [acceptance continuation](acceptance-continuation.md). Record the human decision, original technical finding and per-operation authority separately rather than refusing authorized Git delivery / Done for the same gap or an old repair budget. Read back actual PR, required CI, merge and deployment facts honestly. Human acceptance does not invent online readiness; a missing platform PR association does not negate a remotely verified merge. Record stable links and SHAs while synchronization is pending.
+
 The default path is local implementation and self-tests → independent pre-merge verification → push a non-protected branch, open a PR and verify required CI on its current HEAD → merge into `dev` → wait for dev to run a revision containing the change → immediately synchronize local dev and pin its acceptance SHA → independent local acceptance → G4 / Done. Add `test` / `sit` / production acceptance only when the user or product `MULTICA.md` explicitly requires it; a bug first observed on test does not by itself require waiting for a test release.
 
 ## Establish the acceptance target

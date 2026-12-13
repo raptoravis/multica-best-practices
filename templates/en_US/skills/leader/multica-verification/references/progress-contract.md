@@ -4,8 +4,8 @@ This is an unvalidated 10x optimization experiment within the existing delivery 
 
 ## Three decisions on every resumption
 
-1. **Is there new input?** Read trigger provenance, Issue state and the existing checkpoint first. Exit for terminal receipts, consumed events and repeated approval of the same revision. Still handle new defects, reopening, failures and new evidence. Read comments, diffs and logs by gap rather than fetching all history first.
-2. **Is an Owner already handling it?** Check active runs and result notifications for the same gap. Reuse queued, running or completed handoffs instead of mentioning the same person again. Even an authorized supervisor must verify progress and checkpoint the work under the deployment-continuation rules; elapsed time alone does not justify killing a long command.
+1. **Is there new input?** Read trigger provenance, actual Issue state and the existing checkpoint first. Exit for terminal receipts, consumed events and repeated approval of an already executed action. If the authorized action remains undone, process it rather than treating earlier refusal / recording as execution. Still handle new defects, explicit reopening, failures and new evidence. Read comments, diffs and logs by gap rather than fetching all history first.
+2. **Is an Owner already handling it?** Check active runs and result notifications for the same gap. Reuse queued or running handoffs instead of mentioning the same person again. For a completed member, read and consume the actual delivery, then immediately determine who owns the next action; completed history is not work in flight and does not justify exiting. Even an authorized supervisor must verify progress and checkpoint the work under the deployment-continuation rules; elapsed time alone does not justify killing a long command.
 3. **Can the next action happen now?** If so, advance in the same run. Otherwise record a testable readiness condition, continuation ownership and an absolute deadline; finish independent available work and exit the model run. A human saying "continue" must not become a normal workflow dependency.
 
 ## One checkpoint instead of rewriting the task each run
@@ -17,12 +17,21 @@ Goal / AC reference; current stage; Owner / original thread; tested revision / p
 Passed evidence references; remaining gap ID → next action / executor
 Readiness condition and probe source; last meaningful progress / timestamp
 Original absolute deadline; existing run / wait IDs; last consumed event / comment cursor
+Handoff: member run → delivery comment / revision → successor run / acknowledgment; guard ID / independent supervisor
 Applicable authorization source (repository / branch / operation); uncertain write / paid-request identity
+Latest human decision: source / scope / disclosed risks / acceptance or closure; operation authorization and actual delivery recorded separately
+Frozen matrix / repair family; budget origin / original deadline; used / remaining rework rounds and run allowance; stop state / one-notification marker
 ```
 
 Stages describe facts: actionable, executing, waiting for an external condition, needing human judgment, or complete. Every open gap needs a next action and Owner. A wait also needs a registered, verified continuation mechanism or an explicit human unblock action. A completed run does not change gap state. Never claim registration without platform support or substitute a continuously running model for that support.
 
+Actual terminal status and the latest explicit human decision outrank BLOCKED in an old checkpoint. Separate technical findings, human acceptance, per-operation authorization and PR / merge / Done; consume new decisions under the acceptance-continuation reference instead of extending a stopped repair budget into a ban on newly authorized delivery. Keep current stage, open gaps and stable evidence pointers only; archive historical reports / budgets and verify references first. Check platform size limits with headroom before writing. Use a stable comment / attachment when full, without overwriting unarchived evidence or repeatedly retrying an oversized value. Use `--no-start` for small status updates rather than dispatching another model to relay them.
+
+Accepted dispatch does not prove successor acknowledgment. Before exiting, register and read back a handoff guard under [native supervision](native-supervision.md), covering completed members whose delivered result has no continuation. Establish resumable responsibility for the next stage before closing the preceding guard. An Owner name or old completed run alone does not establish progress. Reconcile unknown comments; consume confirmed delivery without repeating implementation. Keep one effective recovery route per scope and preserve the original deadline and failure counters.
+
 ## Remove predictable blockers before the critical path starts
+
+Before automatic continuation, check the convergence budget in the acceptance-continuation reference and use the earlier business / recovery deadline. Add new causes to the fixed matrix and original repair family before checking remaining rounds; renaming, progress and new runs create no fresh allowance. A stopped budget permits result preservation and cleanup only, without supervisory business restart.
 
 - Include implementation, self-tests, delivery preparation and failure recovery in the first assignment. With existing authorization, have the implementer also prepare the non-protected branch / PR rather than changing roles for Git operations alone. The Leader retains independent gatekeeping.
 - Minimal preflight checks the real entry point, correct isolated data type, full paid-work budget, target-repository authorization and downstream deployment / acceptance commands. Execute one minimal operation before a long route can expose the wrong data type or missing access. Do not automatically extend rules across repositories; preserve explicit prohibitions.

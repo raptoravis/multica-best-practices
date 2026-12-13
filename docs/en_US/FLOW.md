@@ -9,6 +9,12 @@ Pilot the [progress contract](../../templates/en_US/skills/leader/multica-verifi
 
 ## Default development / fix short flow
 
+### Verify the path, then execute the decision
+
+Before first dispatch, map the matrix to actual entry, method / significant headers and persisted state, verifying pinned revision, dependencies, ordinary page, API and real application authentication. Backfill / cleanup after failure must be proven by requests the product actually sends, not an extra mutable request replacing read-only reopening. Record environment repair, fixtures, real acceptance and paid requests separately; reuse evidence and enforce repair-family budgets under [acceptance continuation](../../templates/en_US/skills/leader/multica-verification/references/acceptance-continuation.md).
+
+Separate technical FAIL / pending, human acceptance / closure, per-operation authority and actual delivery. Explicit authorization to commit, push and merge the current revision after disclosed risks permits those operations subject to real remote hard gates while preserving FAIL. Apply and read back explicit Done without requesting the same approval because of an old G2 finding or repair budget. Normal completion has one route; independent supervision prefers failure / one-time timeout fallback and counts control receipts in budgets. Pure receipts or stale BLOCKED state never reopen terminal work.
+
 ### Automatic continuation after acceptance failures
 
 The Leader retains acceptance ownership: within existing scope and authorization, track real evidence, gaps, Owners and next steps per AC. Automatically return a definite FAIL to the author, or route a new cross-layer cause to the minimum appropriate implementer. Verify queued / coalesced or actually running handoff and retain result notifications and continuation ownership; a "needs repair" summary is not a dispatch. Continue technical repair with objective progress. Escalate only for real high risk, scope conflicts, unobtainable essential input, exhausted no-progress limits on the same gap or contradictory evidence. Reviewed retains its Required gates and explicit escalation thresholds. Follow `multica-verification`.
