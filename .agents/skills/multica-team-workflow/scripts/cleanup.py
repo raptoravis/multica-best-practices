@@ -249,7 +249,14 @@ def build_plan(home, config, nodes, ledger):
             try:
                 current = cli("issue", "get", id_)
             except RuntimeError as error:
-                if not re.search(r"\bissue(?:\s+[0-9a-f-]+)? not found\b", str(error), re.I):
+                if not re.search(
+                    r"\bissue(?:\s+[0-9a-f-]+)? not found\b"
+                    r"|\bThe requested resource was not found\.", str(error), re.I
+                ):
+                    raise
+                # Confirm absence in the scoped, fully paginated inventory before
+                # treating a CLI error as successful deletion.
+                if any(issue["id"] == id_ for issue in workspace_issues()):
                     raise
                 current = None
             if current:

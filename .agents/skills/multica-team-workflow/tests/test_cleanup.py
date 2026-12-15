@@ -121,6 +121,60 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(sum(a[:2] == ("agent", "archive") for a in self.calls), 1)
         self.assertFalse(self.home.exists())
 
+    def test_control_issue_deletion_accepts_current_cli_not_found_on_readback(self):
+        self.ledger.record("control_issue", "control", "Native dispatch", description="owned")
+        control = dict(id="control", project_id="p", title="Native dispatch", description="owned")
+        base = self.cli
+        deleted = []
+
+        def backend(*args, **kwargs):
+            if args[:2] == ("issue", "get"):
+                if deleted:
+                    raise RuntimeError("('issue', 'get'): The requested resource was not found. "
+                                       "Check the ID, or run the matching `list` command.")
+                return control
+            if args[:2] == ("issue", "runs"):
+                return []
+            if args[:2] == ("issue", "delete"):
+                deleted.append(args[2])
+                return {}
+            return base(*args, **kwargs)
+
+        self.args.apply = True
+        with patch.object(c, "cli", side_effect=backend):
+            c.cleanup(self.args)
+        self.assertEqual(deleted, ["control"])
+        self.assertFalse(self.home.exists())
+
+    def test_control_issue_read_errors_preserve_cache(self):
+        self.ledger.record("control_issue", "control", "Native dispatch", description="owned")
+        base = self.cli
+        cases = [
+            ("issue deadbeef not found", [], False),
+            ("The requested resource was not found.", [], False),
+            ("The requested resource was not found.", [dict(id="control")], True),
+            ("permission denied", [], True),
+            ("network timeout", [], True),
+            ("model not found", [], True),
+        ]
+        for message, issues, fails in cases:
+            with self.subTest(message=message, issues=issues):
+                self.all_issues = issues
+
+                def backend(*args, **kwargs):
+                    if args[:2] == ("issue", "get"):
+                        raise RuntimeError(message)
+                    return base(*args, **kwargs)
+
+                with patch.object(c, "cli", side_effect=backend):
+                    if fails:
+                        with self.assertRaisesRegex(RuntimeError, message):
+                            c.cleanup(self.args)
+                    else:
+                        c.cleanup(self.args)
+                self.assertTrue(self.home.exists())
+                self.assertEqual(self.mutations(), [])
+
     def test_dirty_worktree_blocks_every_mutation(self):
         Path(self.node["working_directory"], "work.txt").write_text("unsaved")
         self.args.apply = True
