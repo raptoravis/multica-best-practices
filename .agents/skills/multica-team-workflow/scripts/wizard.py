@@ -14,8 +14,10 @@ from pathlib import Path
 
 from multica_api import cli, load, profile, workspace_id
 from model_settings import select_settings
+from engine_switch import parse_switches, switch_workers, validate_switches
+from naming import naming_options
 from resources import Ledger
-from native import pause_native, provision_native
+from native import native_state, pause_native, provision_native
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
 from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
@@ -277,6 +279,45 @@ def select_roles(rows, old, saved, requested, interactive):
     return read_roles(requested or previous, options)
 
 
+def select_postfix(args, previous, member, machine, nodes, interactive=False):
+    """Require a naming choice before the first creation, including Dispatch-only installs."""
+    if args.postfix is not None or previous.get("agents") or previous.get("retired_agents"):
+        return
+    _, overrides, supplied = naming_options(args, previous)
+    if nodes and all(role + "." + engine in supplied for role, engine in nodes):
+        return
+    presets = [
+        ("机器名 + 引擎缩写", "-{machine}-{engine}"),
+        ("仅机器名", "-{machine}"),
+        ("空后缀", ""),
+        ("方括号中的机器名 + 引擎缩写", "[{machine}-{engine}]"),
+    ]
+    print("请选择 bot 名字后缀（--postfix），不会自动采用默认模板：")
+    role, engine = next((r, e) for r, e in nodes if r + "." + e not in supplied)
+    for i, (label, pattern) in enumerate(presets, 1):
+        example = bot_name(role, member, machine, engine, pattern, args.set_id)
+        print(f"  {i}. {label} · {example} · --postfix={pattern}")
+    print("也可指定任意 postfix，例如 --postfix=-night 或 --postfix=-{machine}-team1；--postfix= 表示空后缀。")
+    if not interactive:
+        raise ChoiceRequired
+    while True:
+        answer = input("输入序号，或直接输入自定义 postfix（不自动补横线） > ")
+        if not answer:
+            continue
+        if answer.isdecimal() and 1 <= int(answer) <= len(presets):
+            pattern = presets[int(answer) - 1][1]
+        else:
+            pattern = answer
+        names = [bot_name(r, member, machine, e, overrides.get(r + "." + e, pattern), args.set_id)
+                 for r, e in nodes]
+        if len({name.casefold() for name in names}) != len(names):
+            print("此后缀会导致 bot 重名，请选择含 {engine} 的模板，或用 --node-postfix 分别指定。")
+            continue
+        args.postfix = pattern
+        print("名字预览：" + "、".join(names))
+        return
+
+
 def write_json(path, obj):
     if path.resolve() != path or path.is_symlink():
         raise ValueError("拒绝写入重定向配置路径")
@@ -415,6 +456,9 @@ def preview_team(config, agents, previous, caller):
 
 
 def configure(args):
+    args.engine_switches = parse_switches(args.switch_engine)
+    if args.engine_switches and (not args.reuse or args.new_set or args.roles is not None or args.mode == "cleanup"):
+        raise ValueError("--switch-engine requires --reuse and cannot be combined with --roles, --new-set or cleanup")
     if args.mode == "cleanup":
         from cleanup import cleanup
         if not args.state_dir:
@@ -422,6 +466,8 @@ def configure(args):
         select_set(args,Path(args.repo_dir).resolve(),choose,sys.stdin.isatty() and not args.non_interactive)
         return cleanup(args)
     interactive = sys.stdin.isatty() and not args.non_interactive
+    args.postfix_selector = lambda old, member, machine, nodes: select_postfix(
+        args, old, member, machine, nodes, interactive)
     if args.team_only:
         args.team = True
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
@@ -485,6 +531,8 @@ def configure(args):
     if previous and (previous["workspace"] != space["id"] or previous["project"] != project["id"]):
         raise ValueError("本机调度配置属于另一个项目，停止覆盖。")
     if args.team_only:
+        if args.engine_switches:
+            validate_switches(args.engine_switches, native_state(home).get("agents", []))
         lead = next((m for m in members if m["id"] == previous.get("tech_lead")), None)
         if not lead and project.get("lead_type") == "member":
             lead = next((m for m in members if m["id"] == project.get("lead_id")), None)
@@ -647,10 +695,18 @@ def configure(args):
             old = {"agents": recovered,"_recovered":True}
             machine = machine or next(iter(machines), None)
     machine = machine_name(machine)
+    selected_manifest = old
+    if args.engine_switches:
+        native_nodes = native_state(home).get("agents", []) if args.team else []
+        validate_switches(args.engine_switches, [*old.get("agents", []), *native_nodes])
+        old = switch_workers(old, rows, args.engine_switches)
+        saved = old.get("bindings", saved)
     print(
         f"{space['name']} / {project['title']} · {member} · {machine} · {branch} · 负责人 {lead['name']}"
     )
     roles = select_roles(rows, old, saved, args.roles, interactive)
+    select_postfix(args, old, member, machine,
+                   [(role, engine) for role in ROLES for engine in roles.get(role, {})], interactive)
     options = argparse.Namespace(
         repo_dir=repo,
         state_dir=home,
@@ -670,7 +726,7 @@ def configure(args):
     options.other_directories = {
         Path(n["working_directory"])
         for m in manifests
-        if m is not old
+        if m is not selected_manifest
         for n in [*m["agents"], *m.get("retired_agents", [])]
         if n.get("working_directory")
     }
@@ -800,13 +856,14 @@ def main(argv=None):
     parser.add_argument("--state-dir", help="Configuration cache directory, separate from the code repository")
     parser.add_argument("--set", dest="set_id", help="Select a cached bot set by its local ID")
     parser.add_argument("--new-set", action="store_true", help="Create another independent set, preserving all existing sets")
-    parser.add_argument("--postfix", help="Optional literal postfix; supports {machine}, {engine}, {provider}, {set}; --postfix= means empty")
+    parser.add_argument("--postfix", help="Choose the suffix before first bot creation; supports {machine}, {engine}, {provider}, {set}; --postfix= explicitly selects no suffix")
     parser.add_argument("--node-postfix", action="append", help="Override one node's postfix: role.provider=SUFFIX (repeatable)")
     parser.add_argument("--mode", choices=("member", "admin", "dispatcher", "cleanup"),
                         help="Installation mode; asked on first setup and saved for updates")
     parser.add_argument("--dispatch-engine", help="Local runtime provider or UUID for the native coordinator (default: saved or Codex)")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
     parser.add_argument("--dispatch-effort", help="Native coordinator effort; defaults to high when supported")
+    parser.add_argument("--switch-engine", help="Explicitly change cached bots in place: 'codex=antigravity dev.claude=RUNTIME_UUID'; requires --reuse, preserves IDs and names")
     parser.add_argument("--resume-native", action="store_true", help="Explicitly resume native/QA rules after a saved provider quota block is resolved")
     for name in (
         "workspace",

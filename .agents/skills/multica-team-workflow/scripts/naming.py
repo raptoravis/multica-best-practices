@@ -45,8 +45,7 @@ def chosen_name(role, member, machine, engine, args, old, previous, set_id="defa
     key = role + "." + engine
     pattern = overrides.get(key,pattern)
     machine_changed = bool(getattr(args,"machine",None) and old.get("machine") != machine and "{machine}" in pattern)
-    engine_changed = previous.get("engine",engine) != engine and any(x in pattern for x in ("{engine}","{provider}"))
-    explicit = getattr(args,"postfix",None) is not None or key in supplied or machine_changed or engine_changed or old.get("_recovered")
+    explicit = getattr(args,"postfix",None) is not None or key in supplied or machine_changed or old.get("_recovered")
     if previous.get("agent_name") and not explicit:
         return previous["agent_name"]
     return bot_name(role,member,machine,engine,pattern,set_id)

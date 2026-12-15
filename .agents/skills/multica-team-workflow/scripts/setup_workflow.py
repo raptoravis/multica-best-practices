@@ -276,6 +276,8 @@ def install(args, *, preview=False, write_manifest=True):
             )
             if previous.get("agent_id"):
                 agents[-1]["agent_id"] = previous["agent_id"]
+            if previous.get("engine_switch_source"):
+                agents[-1]["engine_switch_source"] = previous["engine_switch_source"]
             agents[-1].update(getattr(args, "model_settings", {}).get(name, {}))
             if preview:
                 agents[-1]["preview_instructions"] = content

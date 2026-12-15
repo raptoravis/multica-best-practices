@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 
 from model_settings import select_settings
+from engine_switch import switch_target
+from runtime_auth import codex_auth_context, quota_block_message
 from multica_api import cli, load
 from native_contract import POLICY, PROTOCOL, canonical_text, scope_digest
 from naming import chosen_name, local_name, naming_options
@@ -98,11 +100,18 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     if collisions:
         raise ValueError("A native dispatcher already owns this project; reuse or explicitly migrate its recorded identity")
     all_rows = rows if rows is not None else runtime_loader()
+    prior = old.get("agents", [{}])[0]
+    switched = switch_target(prior, getattr(args, "engine_switches", {})) if prior else None
+    if switched and getattr(args, "dispatch_engine", None):
+        raise ValueError("Use either --switch-engine for Dispatch or --dispatch-engine, not both")
     runtime = select_runtime(all_rows, user["id"], old,
-                             getattr(args, "dispatch_engine", None))
+                             switched or getattr(args, "dispatch_engine", None))
     engine = runtime["provider"].lower()
     prior = old.get("agents", [{}])[0]
     naming_cache=old if old.get("agents") else team
+    selector = getattr(args, "postfix_selector", None)
+    if selector:
+        selector(old, member, scope["machine"], [("dispatch", engine)])
     name = chosen_name("dispatch",member,scope["machine"],engine,args,naming_cache,prior,getattr(args,"set_id",team.get("set_id","default")))
     postfix,overrides,_ = naming_options(args,naming_cache)
     scope.update(postfix=postfix,node_postfix=overrides,set_id=getattr(args,"set_id",old.get("set_id","default")))
@@ -117,6 +126,11 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     node = dict(agent_name=name, local_name=local, role="Dispatchbot", engine=engine,
                 working_directory=str(directory), skill="multica-dispatchbot-coordinator",
                 instructions=str(home / "skills" / local_name(name) / "SKILL.md"))
+    if prior and prior.get("engine") != engine:
+        node["thinking_level"] = ""
+        node["engine_switch_source"] = prior["engine"]
+    elif prior.get("engine_switch_source"):
+        node["engine_switch_source"] = prior["engine_switch_source"]
     if prior.get("agent_id"):
         node["agent_id"] = prior["agent_id"]
     elif any(a["name"].casefold() == name.casefold() for a in remote):
@@ -185,7 +199,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         listed_ap = next((a for a in listed if a["id"] == old.get("autopilot_id")), {})
         runtime_status, _ = activation_decision(old, listed_ap.get("status"), getattr(args,"resume_native",False))
         if runtime_status == "quota_blocked":
-            print("Native activation remains quota_blocked; resume only after provider recovery with --resume-native")
+            print(quota_block_message())
         return dict(team, dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"), control_issue=control, runtime_status=runtime_status)
     # Only install-time setup runs locally. All future dispatch state and work run in Multica.
     git(repo, "fetch", "origin", f"refs/heads/{scope['branch']}:refs/remotes/origin/{scope['branch']}")
@@ -196,6 +210,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(instructions, encoding="utf-8")
     state = dict(registration, control_issue=control, dispatch_backend="multica-native")
+    if engine == "codex":
+        state["auth_context"] = codex_auth_context()
     if old.get("activation"):
         state["activation"] = old["activation"]
     node.pop("preview_instructions")

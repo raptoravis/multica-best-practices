@@ -42,3 +42,10 @@ class ModelSettings(unittest.TestCase):
                  [], 0, json.dumps({"models": self.catalog}))) as run:
             self.assertEqual(models.codex_catalog(), self.catalog)
             self.assertEqual(run.call_args.args[0][0], "C:/tools/codex.cmd")
+
+    def test_clear_effort_for_provider_without_reasoning_control(self):
+        nodes = [dict(agent_name="Dev", role="Devbot", engine="antigravity")]
+        settings = models.select_settings(nodes, {}, "antigravity=gemini-test", "dev=none")
+        self.assertEqual(settings["Dev"], dict(model="gemini-test", thinking_level=""))
+        settings = models.select_settings(nodes, {"agents": nodes})
+        self.assertEqual(settings["Dev"]["thinking_level"], "")

@@ -1,4 +1,5 @@
 import json
+import io
 import argparse
 import sys
 import tempfile
@@ -22,10 +23,48 @@ def run_wizard(args):
         args = [*args, "--reuse"]
     if not any(flag in args for flag in ("--mode", "--team", "--team-only")):
         args = [*args, "--mode", "member"]
+    # Existing installation fixtures explicitly opt into the historical template.
+    def option(name, default):
+        return args[args.index(name) + 1] if name in args else default
+    cache = Path(option("--state-dir", str(Path(option("--repo-dir", ".")) / ".multica")))
+    if "--new-set" in args and option("--set", "default") != "default":
+        cache = cache.with_name(cache.name + "--" + option("--set", "default"))
+    if (not any(a == "--postfix" or a.startswith("--postfix=") for a in args)
+            and not list(cache.glob("local-node-*.json*")) and not (cache / "native.json").exists()
+            and "--node-postfix" not in args):
+        args = [*args, "--postfix=-{machine}-{engine}"]
     return w.main(args)
 
 
 class Discovery(unittest.TestCase):
+    def test_postfix_requires_choice_and_does_not_silently_default(self):
+        args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_postfix(args, {}, "alice", "home", [("dev", "codex")])
+        self.assertIsNone(args.postfix)
+        with patch("builtins.input", side_effect=["", "3"]):
+            w.select_postfix(args, {}, "alice", "home", [("dev", "codex")], True)
+        self.assertEqual(args.postfix, "")
+
+    def test_postfix_custom_and_explicit_per_node_choices(self):
+        args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
+        with patch("builtins.input", return_value="-night"):
+            w.select_postfix(args, {}, "alice", "home", [("dev", "codex")], True)
+        self.assertEqual(args.postfix, "-night")
+        args.postfix = None
+        args.node_postfix = ["dev.codex=-A"]
+        w.select_postfix(args, {}, "alice", "home", [("dev", "codex")])
+        self.assertIsNone(args.postfix)
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_postfix(args, {}, "alice", "home", [("dev", "codex"), ("qa", "codex")])
+
+    def test_postfix_update_preserves_cached_names_without_prompt(self):
+        args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
+        with patch("builtins.input") as ask:
+            for field in ("agents", "retired_agents"):
+                w.select_postfix(args, {field: [{"agent_name": "Dev-legacy"}]}, "alice", "home", [("dev", "codex")], True)
+            ask.assert_not_called()
+        self.assertIsNone(args.postfix)
     def test_initial_mode_is_required_and_saved_choice_is_reused(self):
         args = argparse.Namespace(mode=None, team=False, team_only=False)
         with self.assertRaises(w.ChoiceRequired):
@@ -450,7 +489,7 @@ class Installation(unittest.TestCase):
                     provider="codex",
                     id="r",
                 )
-            ]
+            ] + getattr(self, "extra_runtimes", [])
         if a == ("agent", "list"):
             return self.agents
         if a[:2] == ("agent", "create"):
@@ -480,6 +519,8 @@ class Installation(unittest.TestCase):
             agent = next(agent for agent in self.agents if agent["id"] == a[2])
             if "--name" in a:
                 agent["name"] = a[a.index("--name") + 1]
+            if "--runtime-id" in a:
+                agent["runtime_id"] = a[a.index("--runtime-id") + 1]
             agent["instructions"] = a[a.index("--instructions") + 1]
             for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):
                 if flag in a:
@@ -491,6 +532,29 @@ class Installation(unittest.TestCase):
                 ]
             return {}
         raise AssertionError(a)
+
+    def test_first_install_requires_postfix_before_any_creation(self):
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--mode", "member", "--reuse",
+                "--workspace", "ws", "--project", "p", "--roles", "dev=codex", "--apply"]
+        with patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as error:
+            w.main(args)
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("Dev-alex-", output.getvalue())
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.repo / ".multica").exists())
+        w.main(args + ["--postfix="])
+        self.assertEqual(self.agents[0]["name"], "Dev-alex")
+
+    def test_new_set_requires_its_own_postfix_choice(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
+        run_wizard(common + ["--roles", "dev=codex", "--apply"])
+        before = (self.repo / ".multica/local-node-alex.json").read_bytes()
+        with self.assertRaises(SystemExit) as error:
+            w.main(common + ["--mode", "member", "--new-set", "--set", "office", "--roles", "dev=codex", "--apply"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(self.writes, ["create"])
+        self.assertFalse((self.repo / ".multica--office").exists())
+        self.assertEqual((self.repo / ".multica/local-node-alex.json").read_bytes(), before)
 
     def test_install_and_update(self):
         common = ["--repo-dir", str(self.repo), "--non-interactive"]
@@ -646,6 +710,70 @@ class Installation(unittest.TestCase):
         self.assertEqual(manifest["agents"][0]["thinking_level"], "high")
         run_wizard(common + ["--reuse"])
         self.assertEqual(self.writes, ["create", "update"])
+
+    def test_provider_switch_updates_same_bot_and_replays_without_new_resources(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive"]
+        run_wizard(common + ["--apply", "--workspace", "ws", "--project", "p", "--roles", "dev=codex qa=codex"])
+        path = self.repo / ".multica/local-node-alex.json"
+        before = api.load(path)
+        original = next(n for n in before["agents"] if n["role"] == "Devbot")
+        target = dict(self.remote("runtime", "list")[0], id="agy", provider="antigravity", name="Antigravity")
+        self.extra_runtimes = [target]
+        args = common + ["--reuse", "--switch-engine", "dev.codex=antigravity", "--models", "dev.antigravity=gemini-test", "--efforts", "dev.antigravity=none"]
+        run_wizard(args)
+        self.assertEqual(api.load(path), before)
+        self.assertEqual(self.writes, ["create", "create"])
+        run_wizard(args + ["--apply"])
+        after = api.load(path)
+        changed = next(n for n in after["agents"] if n["role"] == "Devbot")
+        for key in ("agent_id", "agent_name", "local_name", "working_directory"):
+            self.assertEqual(changed[key], original[key])
+        self.assertEqual(changed["engine"], "antigravity")
+        self.assertEqual(changed["thinking_level"], "")
+        self.assertEqual(after["retired_agents"], [])
+        remote = next(a for a in self.agents if a["id"] == original["agent_id"])
+        self.assertEqual((remote["runtime_id"], remote["model"], remote["thinking_level"]), ("agy", "gemini-test", ""))
+        run_wizard(args + ["--apply"])
+        self.assertEqual(self.writes, ["create", "create", "update"])
+        run_wizard(common + ["--reuse", "--apply"])
+        self.assertEqual(self.writes, ["create", "create", "update"])
+
+    def test_provider_switch_requires_model_and_rejects_busy_bot_before_writes(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive"]
+        run_wizard(common + ["--apply", "--workspace", "ws", "--project", "p", "--roles", "dev=codex"])
+        self.extra_runtimes = [dict(self.remote("runtime", "list")[0], id="agy", provider="antigravity", name="Antigravity")]
+        args = common + ["--reuse", "--switch-engine", "codex=antigravity"]
+        with self.assertRaises(SystemExit):
+            run_wizard(args + ["--apply"])
+        self.agents[0]["status"] = "busy"
+        with self.assertRaises(SystemExit):
+            run_wizard(args + ["--models", "antigravity=gemini-test", "--apply"])
+        self.assertEqual(self.writes, ["create"])
+
+    def test_provider_switch_preserves_exclusive_legacy_worktree(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--apply"]
+        run_wizard(common + ["--workspace", "ws", "--project", "p", "--roles", "dev=codex"])
+        path = self.repo / ".multica/local-node-alex.json"
+        before = api.load(path)
+        legacy = self.repo.parent / "wt-dev"
+        git(self.repo, "worktree", "move", before["agents"][0]["working_directory"], str(legacy))
+        before["agents"][0]["working_directory"] = str(legacy)
+        path.write_text(json.dumps(before), encoding="utf-8")
+        self.extra_runtimes = [dict(self.remote("runtime", "list")[0], id="agy", provider="antigravity", name="Antigravity")]
+        run_wizard(common + ["--reuse", "--switch-engine", "codex=antigravity", "--models", "antigravity=gemini-test"])
+        self.assertEqual(api.load(path)["agents"][0]["working_directory"], str(legacy))
+
+    def test_provider_switch_uses_selected_owner_manifest_in_multi_member_cache(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
+        run_wizard(common + ["--roles", "dev=codex", "--apply"])
+        path = self.repo / ".multica/local-node-alex.json"
+        foreign = path.with_name("local-node-bob.json")
+        foreign.write_text(json.dumps(dict(api.load(path), member="bob", owner="other", agents=[])), encoding="utf-8")
+        before = foreign.read_bytes()
+        self.extra_runtimes = [dict(self.remote("runtime", "list")[0], id="agy", provider="antigravity", name="Antigravity")]
+        run_wizard(common + ["--reuse", "--member", "alex", "--switch-engine", "dev.codex=agy", "--models", "antigravity=gemini-test", "--apply"])
+        self.assertEqual(api.load(path)["agents"][0]["engine"], "antigravity")
+        self.assertEqual(foreign.read_bytes(), before)
 
     def test_external_cache_keeps_target_repository_clear(self):
         cache = self.repo.parent / "workflow-project" / ".multica" / "cache" / "target"

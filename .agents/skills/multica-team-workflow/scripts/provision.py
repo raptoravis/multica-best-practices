@@ -144,7 +144,7 @@ def register(
                 or current["runtime_id"] != runtime["id"]
                 or previous.strip() != instructions.strip()
                 or current["max_concurrent_tasks"] != 1
-                or any(current.get(k) != node[k] for k in ("model", "thinking_level") if k in node)
+                or any((current.get(k) or "") != (node[k] or "") for k in ("model", "thinking_level") if k in node)
                 or permissions_need_update(current, allowed if allow_members is not None else None)
             ):
                 if not owner or current["status"] != "idle":

@@ -33,15 +33,46 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 
 工作流版本 3 将验收阶段和实际测试的提交写入验收记录。所有节点与团队清单必须使用相同的仓库、目标分支和版本。升级时先完成在途交接，逐台更新节点，再同步团队清单并重启调度器。详见[版本升级步骤](references/automations-checklist.md#升级到工作流版本-3)。
 
+## 修改已有 bot 的 coding agent、model 和 effort
+
+### 先区分当前选择的账户与 Runtime 实际认证来源
+
+coding agent 的 provider、model、effort 和登录账户是不同设置。Orca／Codex 会话选择有额度的账户，不代表独立运行的 Multica Desktop daemon 使用同一账户；它可能在另一个登录状态下启动，或从另一份 CODEX_HOME／默认 ~/.codex 生成任务认证上下文。当前会话的 `codex login status`、实时模型目录、Runtime online 或另一账户的历史 usage limit，都不能单独证明本次 Run 的账户和可用额度。
+
+多账户场景先读取当前安装会话的 CODEX_HOME、桌面 daemon 的 profile／启动来源、所选 Runtime 的绑定和失败 Run 的时间与 ID；按本机已有诊断能力核对该 Run 实际使用的认证来源。只展示路径、账号别名或不可逆指纹，不输出、复制、索取 Token，不自动 logout/login、覆盖默认认证、换账号或重启共享桌面 daemon。无法读取当时的账户标识时明确记为“Runtime 账户未核对”，不把推测写成确定事实。向导会提示安装会话认证目录，并在 Codex 的 native.json 记录本地 auth_context；其中 runtime_account_verified=false 表示没有完成 Runtime 账户核对，不代表认证无效或账户没有额度。
+
+实际 Run 返回 usage limit 时保留原始失败证据，并按配额规则暂停本安装的自动化；quota_blocked 只描述该失败 Run 引起的暂停，不代表当前所选账户没有额度。成员说明当前账户有额度时，应优先诊断是否沿用了旧账户的认证来源，不建议仅因此切换 coding agent。修正运行来源必须使用平台或 CLI 支持的账户选择机制；不得复制 auth.json 或自行将账户凭据注入项目。需要改变共享 daemon／系统默认登录状态时，先说明具体影响并取得成员对此操作的明确授权。确认 Runtime 已绑定成员指定的可用账户、且成员要求恢复后，才用 --resume-native 并等待自然 Run 验证。若来源还未核对，报告“失败 Run 曾报额度错误，Runtime 账户待核对”，不能报告“当前 Codex 账户已无额度”。
+
+成员要求“切换 coding agent”“更换模型”“调整 effort”时，先读取所选套件的本机清单和 native.json，展示当前 bot、coding agent、model、effort 与暂停状态，再读取本人当前设备的在线 Runtime 和目标引擎模型目录。不因配额失败自动换引擎；成员明确要求的切换可按本节执行。不要求成员手写配置或提供 Runtime UUID。只有开发或评审这项功能时，不登录或修改正在使用的部署。
+
+`--roles` 表示完整角色集合；更换已有 bot 的 coding agent 使用 `--reuse --switch-engine`，避免新增 bot、停用旧 bot。全套原 Codex 节点（包含已有 Dispatch）切换到 Antigravity 的预览示例：
+
+```text
+python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代码仓库>" --state-dir "<CACHE_DIR>" --reuse --set default --switch-engine "codex=antigravity" --models "antigravity=MODEL" --efforts "antigravity=none" --dispatch-model MODEL --dispatch-effort none
+```
+
+MODEL 是由技能从目标引擎实时目录发现并与成员选择匹配的实际 model ID，不把示例占位符写入配置。不猜测 Antigravity 的模型名称或其推理控制能力；有 effort 控制时选择该模型支持的级别，无此控制时用 `none` 明确清除旧 provider 的 effort。`default` 同样表示清除非 Codex 引擎的显式 effort；Codex 则按模型目录重新选择受支持的职责默认值。切换 provider 必须选择新 provider 的明确模型，不继承 Codex 的 model/effort。
+
+只切换一个角色可用 `--switch-engine "dev.codex=antigravity"`，目标也接受该设备的 Runtime UUID；多个切换以空格分隔，`role.provider` 优先于 `provider`。角色包括 qa、dev、review、verify、dispatch。保留未指定的节点和角色；同角色多 bot 切到同一 provider 会阻止操作，不能暗中覆盖。此参数必须带 `--reuse`，不能与 `--roles`、`--new-set` 或 cleanup 混用。只更新 Dispatch 也可沿用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`；不要同时为 Dispatch 指定两种切换入口。
+
+切换保留 Agent ID、展示名、local_name、worktree、分支、调用授权和资源账本；名字中的旧引擎缩写不自动改写。需要改名时显式传 postfix。应用前核对节点归属和精确 ID、目标 Runtime 属于当前设备且在线、节点空闲且没有未完成交接。预览与重试使用相同参数，完成后回读 Runtime/model/effort 并再次预览确认 Unchanged。
+
+只调整模型或 effort，无需 `--switch-engine`：使用 `--reuse --models "dev.codex=MODEL" --efforts "dev.codex=high"`，Dispatch 使用对应 `--dispatch-model` / `--dispatch-effort`。未指定的设置沿用，不能把缺少模型目录或依赖当成验证通过。
+
+已因配额暂停的 Dispatch/QA 规则在切换后继续暂停。只有成员确认目标 provider 可用并明确要求恢复时才追加 `--resume-native`，然后等待自然 Run 并回读 heartbeat；不能把 bot 配置更新成功当作恢复上线。
+
 ## 安装和更新行为
 
 新建名字统一为 `角色-成员[postfix]`；[postfix] 表示可选部分，默认不添加字面方括号，也不对成员代号做首字母大写。成员代号沿用缓存或规范化的小写值，已有缓存名字（包括旧格式与大小写）默认原样保留，不能因重新运行技能顺手改名。
 
-postfix 是按原样附加的字符串，不自动补横线。默认模板为 `-{machine}-{engine}`；{machine} 是本机别名，{engine} 是 coding agent 缩写，{provider} 是完整 provider，{set} 是缓存套件 ID。Claude=cc、Codex=cd、Antigravity=agy、Grok=gk，其余使用小写 provider。可使用以下形式：
+首次安装、创建新套件或首次创建 Dispatch 时，必须先让成员选择或指定 postfix；不能因为已有推荐模板就直接生成截图中的 `角色-成员-机器-cd` 名字。先展示以下方案和实际成员、设备、引擎对应的完整名字，支持选择空后缀或输入任意自定义后缀。未提供 `--postfix` 且未为所有新节点显式指定 `--node-postfix` 时，非交互向导退出 2，即使带 `--apply` 也不创建节点或 worktree；交互向导回车不会接受默认值。已有节点更新沿用原名，不重复询问或顺手改名；单独开发此功能不会重命名现有 bot。
+
+postfix 是按原样附加的字符串，不自动补横线。推荐模板为 `-{machine}-{engine}`，只有成员明确选中后才使用；{machine} 是本机别名，{engine} 是 coding agent 缩写，{provider} 是完整 provider，{set} 是缓存套件 ID。Claude=cc、Codex=cd、Antigravity=agy、Grok=gk，其余使用小写 provider。可使用以下形式：
 
 | 选择 | 参数 | 示例 |
 | --- | --- | --- |
 | 机器名 + 引擎缩写 | `--postfix=-{machine}-{engine}` | QA-raptoravis-pc-work-cd |
+| 仅机器名 | `--postfix=-{machine}` | QA-raptoravis-pc-work |
 | 机器名 + 定制后缀 | `--postfix=-{machine}-team1` | QA-raptoravis-pc-work-team1 |
 | 任意后缀 | `--postfix=-night` | QA-raptoravis-night |
 | 实际需要方括号 | `--postfix=[{machine}-{engine}]` | QA-raptoravis[pc-work-cd] |

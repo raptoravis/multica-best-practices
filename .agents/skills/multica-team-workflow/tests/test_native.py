@@ -14,6 +14,7 @@ import model_settings
 import native
 import provision
 import setup_workflow as setup
+import wizard
 from resources import Ledger,save
 from native_contract import POLICY, scope_digest, transition
 
@@ -64,7 +65,7 @@ class NativeInstallation(unittest.TestCase):
             return copy.deepcopy(agent)
         if a[:2]==("agent","update"):
             agent=next(x for x in self.agents if x["id"]==a[2])
-            for flag,key in (("--instructions","instructions"),("--name","name"),("--model","model"),("--thinking-level","thinking_level"),("--permission-mode","permission_mode")):
+            for flag,key in (("--runtime-id","runtime_id"),("--instructions","instructions"),("--name","name"),("--model","model"),("--thinking-level","thinking_level"),("--permission-mode","permission_mode")):
                 if flag in a: agent[key]=a[a.index(flag)+1]
             return copy.deepcopy(agent)
         if a[:2]==("agent","archive"):
@@ -79,6 +80,8 @@ class NativeInstallation(unittest.TestCase):
         if a[:2]==("issue","get"):
             if a[2] not in self.issues: raise RuntimeError("issue not found")
             return copy.deepcopy(self.issues[a[2]])
+        if a[:2]==("issue","list"):
+            return {"issues": copy.deepcopy(list(self.issues.values())), "has_more": False}
         if a[:3]==("issue","label","add"):
             self.issues[a[3]]["labels"]=[dict(id="control-label",name="type:dispatch-control")]
             return {}
@@ -116,6 +119,20 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(planned["dispatch_backend"],"multica-native")
         self.assertEqual(before,list(self.home.iterdir()))
         self.assertFalse(any(a[1] in {"create","update","trigger-add"} for a in self.calls))
+
+    def test_new_dispatch_requires_naming_choice_via_wizard(self):
+        self.args.postfix = None
+        self.args.node_postfix = None
+        self.args.set_id = "default"
+        self.args.postfix_selector = lambda old, member, machine, nodes: wizard.select_postfix(
+            self.args, old, member, machine, nodes)
+        with self.assertRaises(wizard.ChoiceRequired):
+            self.install(False)
+        self.assertEqual(len(self.agents), 4)
+        self.assertFalse(self.issues)
+        self.assertFalse(self.autos)
+        self.args.postfix = ""
+        self.install(False)
 
     def test_full_native_installation_is_idempotent_and_runtime_instructions_are_native(self):
         team=self.install()
@@ -186,6 +203,32 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(team["runtime_status"],"quota_blocked")
         self.assertEqual(self.autos["native-ap"]["status"],"paused")
         self.assertEqual(native.native_state(self.home)["activation"]["status"],"quota_blocked")
+
+    def test_dispatch_provider_switch_keeps_identity_and_quota_pause(self):
+        self.install()
+        before = native.native_state(self.home)
+        before["activation"] = {"status": "quota_blocked"}
+        save(self.home / "native.json", before)
+        self.autos["native-ap"]["status"] = "paused"
+        self.rows.append(dict(self.rows[0], id="agy", provider="antigravity"))
+        self.args.engine_switches = {"codex": "antigravity"}
+        self.args.dispatch_model = "gemini-test"
+        self.args.dispatch_effort = "none"
+        result = self.install()
+        after = native.native_state(self.home)
+        for key in ("agent_id", "agent_name", "local_name", "working_directory"):
+            self.assertEqual(after["agents"][0][key], before["agents"][0][key])
+        self.assertEqual(after["bindings"], {before["agents"][0]["agent_name"]: "agy"})
+        self.assertEqual(result["runtime_status"], "quota_blocked")
+        self.assertEqual(self.autos["native-ap"]["status"], "paused")
+        self.assertEqual(self.agents[-1]["thinking_level"], "")
+        # The API may return null after an empty CLI value clears a field.
+        self.agents[-1]["thinking_level"] = None
+        update_count = sum(a[:2] == ("agent", "update") for a in self.calls)
+        self.install()
+        self.assertEqual(sum(a[:2] == ("agent", "update") for a in self.calls), update_count)
+        self.assertEqual(len(self.agents), 5)
+        self.assertEqual(len(self.autos), 1)
 
     def test_explicit_resume_only_restarts_recorded_quota_paused_rules(self):
         self.install()

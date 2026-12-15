@@ -31,6 +31,7 @@ class Naming(unittest.TestCase):
         previous={"agent_name":"QA-Raptoravis-my-old-name","engine":"codex"}
         args=argparse.Namespace(postfix=None,node_postfix=None,machine=None)
         self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),previous["agent_name"])
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","antigravity",args,old,previous),previous["agent_name"])
         args.postfix=""
         self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),"QA-raptoravis")
 

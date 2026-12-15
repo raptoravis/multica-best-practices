@@ -16,6 +16,8 @@
 
 ## 名字与多套缓存
 
+已有 bot 切换 provider 使用 `--reuse --switch-engine "codex=antigravity"`，按角色切换使用 `dev.codex=antigravity`；同时从目标引擎目录选择新 model/effort。详见 [coding agent 设置](../SKILL.md#修改已有-bot-的-coding-agentmodel-和-effort)。切换保留 ID、展示名、worktree 和其他角色，不使用完整角色集合替换来冒充原节点更新。`none` 清除非 Codex 的显式 effort。配额暂停保持不变，明确恢复才使用 --resume-native。
+
 新名字为角色-成员[postfix]，postfix 原样附加，可为空。默认 -{machine}-{engine}，也可机器名加自定义文本、任意文本或带字面方括号。--node-postfix role.provider=SUFFIX 可区分同角色多个引擎。沿用缓存时保留名字和 ID，显式命名变更才重新计算；本地路径和 Git 分支使用稳定 local_name。
 
 --set 指定已缓存套件，--new-set --set office 创建独立新套。无明确选择时提示沿用或新建，不默认覆盖。原目录是 default，新增使用同级 CACHE_DIR--office；set.json 保存账号、项目和真实主机，新电脑可以沿用项目上下文，但不能悄悄把旧套 Runtime 绑定搬到新机。重名（含大小写差异）不接管，另选 postfix。普通成员新套加入原生队列需要管理员同步，同项目不增加第二个派单入口。
@@ -80,6 +82,8 @@ v3 的验收证据包含阶段与实际测试的提交列表；v2 记录不足�
 - 本地测试：在 Skill 目录执行 `python -B -m unittest discover -s tests`。测试用临时 Git 克隆与模拟 Multica，不提交、不推送。实际 PR 合并须另获授权，不能为端到端测试伪造线上证据。
 
 ## 配额阻塞与恢复
+
+先区分安装会话当前所选账户与独立 daemon 实际使用的账户。特别是 Orca 提供账户专用 CODEX_HOME 时，它不自动改变已运行的 Multica Desktop daemon 环境。记录失败 Run、认证来源与核对范围，保留原始错误；无法取得当时账户标识时明确标注未知。usage limit 只证明那个 Run 的请求被限额拒绝，不能据此断言当前已选账户没有额度。成员说明当前账户可用时优先排查旧认证来源；不擅自复制凭据、切换账户或重启共享 daemon。详情见[账户来源核对](../SKILL.md#先区分当前选择的账户与-runtime-实际认证来源)。
 
 原生协调 Agent 自身被 provider usage limit 拒绝时不能继续调度。读取实际 Autopilot Run 的失败原因，暂停本安装的 Native dispatch 与 QA intake，保存 quota_blocked 和诊断；不能写假 heartbeat、改用其他账号/引擎或让计划反复失败。普通更新保留暂停状态，人工确认额度恢复后显式传 --resume-native，验证原记录的 QA/Dispatch 规则身份再启用，等待自然 Run。用户手动暂停的规则也不应因普通配置更新被默默开启。
 

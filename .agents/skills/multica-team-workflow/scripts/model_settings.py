@@ -4,6 +4,7 @@ import json
 import shlex
 import shutil
 import subprocess
+from runtime_auth import auth_context_message, codex_auth_context
 
 
 def assignments(raw):
@@ -43,8 +44,10 @@ def select_settings(nodes, previous, models=None, efforts=None):
                          if k in overrides), saved.get(field))
         model = pick(model_overrides, "model")
         effort = pick(effort_overrides, "thinking_level")
+        clear_effort = effort in ("none", "default", "")
         if engine == "codex":
             if catalog is None:
+                print(auth_context_message(codex_auth_context()))
                 catalog = codex_catalog()
             available = [m for m in catalog if m.get("visibility") != "hide"]
             if not available:
@@ -55,7 +58,7 @@ def select_settings(nodes, previous, models=None, efforts=None):
                 raise ValueError(f"Codex model not in installed catalog: {model}")
             model = selected["slug"]
             supported = {v["effort"] for v in selected.get("supported_reasoning_levels", [])}
-            if not effort:
+            if not effort or clear_effort:
                 preferred = "xhigh" if role in ("dev", "review") else "high"
                 effort = preferred if preferred in supported else selected.get("default_reasoning_level")
             if effort not in supported:
@@ -64,9 +67,9 @@ def select_settings(nodes, previous, models=None, efforts=None):
             raise ValueError(f"Discover {engine}'s model catalog and pass --models '{engine}=MODEL' "
                              "and --efforts where supported")
         values = {"model": model}
-        if effort:
-            values["thinking_level"] = effort
+        if effort or clear_effort:
+            values["thinking_level"] = "" if clear_effort and engine != "codex" else effort
         node.update(values)
         settings[node["agent_name"]] = values
-        print(f"模型 {node['agent_name']}: {model} · effort {effort or '引擎不适用'}")
+        print(f"模型 {node['agent_name']}: {model} · effort {values.get('thinking_level') or 'Runtime 默认（不传推理级别）'}")
     return settings
