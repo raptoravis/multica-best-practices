@@ -10,6 +10,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
+from native_contract import scope_digest
+from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = {
@@ -18,7 +20,6 @@ ROLES = {
     "review": "reviewbot-reviewer",
     "verify": "verifybot-gatekeeper",
 }
-ALIASES = {"claude": "cc", "codex": "cd", "antigravity": "agy", "grok": "gk"}
 
 
 def machine_name(override=None):
@@ -29,11 +30,6 @@ def machine_name(override=None):
     if not slug or len(slug) > 48:
         slug = (slug[:35] or "host") + "-" + hashlib.sha256(host.encode()).hexdigest()[:8]
     return slug
-
-
-def bot_name(role, member, machine, engine):
-    prefix = "QA" if role == "qa" else role.capitalize()
-    return f"{prefix}-{member.capitalize()}-{machine}-{ALIASES.get(engine, engine)}"
 
 
 def git(repo, *args, timeout=None):
@@ -143,7 +139,7 @@ def common(repo):
 def initialize_home(home):
     if home.is_symlink() or home.resolve() != home:
         raise ValueError("Redirected .multica directory")
-    home.mkdir(exist_ok=True)
+    home.mkdir(parents=True, exist_ok=True)
     ignore = home / ".gitignore"
     if ignore.is_symlink() or ignore.resolve() != ignore:
         raise ValueError("Redirected .multica/.gitignore")
@@ -151,24 +147,30 @@ def initialize_home(home):
         with ignore.open("x", encoding="utf-8") as f:
             f.write(
                 "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
+                "resources.json\nnative.json\nset.json\ncleanup-state.json\ndispatcher-service.json\n*.log\ninstall-dispatcher.ps1\n"
             )
 
 
 def install(args, *, preview=False, write_manifest=True):
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
+    home = Path(getattr(args, "state_dir", None) or repo / ".multica").absolute()
+    if (home / "cleanup-state.json").exists():
+        raise ValueError("Cleanup is incomplete; resume cleanup before reinstalling")
     member = valid(args.member.strip()).lower()
     git(repo, "check-ref-format", "--branch", args.branch)
     if args.branch.startswith("-") or not re.fullmatch(r"[\w./-]+", args.branch):
         raise ValueError("Invalid base branch")
     base = f"refs/remotes/origin/{args.branch}"
+    trusted_checks = None
     if engines(getattr(args, "verify_engines", "")):
-        load_checks(repo / ".multica" / f"local-node-{member}.json")
+        trusted_checks = load_checks(home / f"local-node-{member}.json")
+        if isinstance(trusted_checks, tuple) and trusted_checks[0] is not None:
+            raise ValueError("Native Verify requires direct host checks; configure executor=host")
     if not preview:
         git(repo, "fetch", "origin", f"refs/heads/{args.branch}:{base}")
     key = hashlib.sha256(f"{common(repo)}|{args.workspace}|{args.project}".encode()).hexdigest()[
         :12
     ]
-    home = repo / ".multica"
     if preview and (home.is_symlink() or home.resolve() != home):
         raise ValueError("Redirected .multica directory")
     if not preview:
@@ -177,12 +179,15 @@ def install(args, *, preview=False, write_manifest=True):
     old = getattr(args, "previous", None)
     if old is None:
         old = json.loads(manifest.read_text(encoding="utf-8-sig")) if manifest.exists() else {}
+    if old.get("repo_dir") and Path(old["repo_dir"]).resolve() != repo:
+        raise ValueError("Existing cache belongs to another repository directory")
     if old.get("workspace") and (old["workspace"], old["project"]) != (
         args.workspace,
         args.project,
     ):
         raise ValueError("Existing manifest belongs to another project")
     machine = machine_name(getattr(args, "machine", None) or old.get("machine"))
+    postfix, node_postfix, _ = naming_options(args, old)
     # Keep the original local name (and therefore the worktree and branches)
     # across renames and temporary retirement, without re-enabling old roles.
     history = [*old.get("retired_agents", []), *old.get("agents", [])]
@@ -199,12 +204,12 @@ def install(args, *, preview=False, write_manifest=True):
     for role, suffix in ROLES.items():
         for engine in engines(getattr(args, role + "_engines", "")):
             prefix = "QA" if role == "qa" else role.capitalize()
-            name = bot_name(role, member, machine, engine)
-            if any(n["agent_name"] == name for n in agents):
-                raise ValueError(f"Duplicate engine alias for {name}")
             previous = prior.pop((prefix.lower() + "bot", engine), {})
+            name = chosen_name(role, member, machine, engine, args, old, previous, getattr(args,"set_id","default"))
+            if any(n["agent_name"].casefold() == name.casefold() for n in agents):
+                raise ValueError(f"Duplicate bot name {name}; use {{engine}} or --node-postfix to distinguish engines")
             # Renaming a remote node must not strand local branches or uncommitted work.
-            local = previous.get("local_name", previous.get("agent_name", name))
+            local = previous.get("local_name") or local_name(previous.get("agent_name", name))
             if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
                 raise ValueError("Invalid local worktree name")
             path = repo.parent / f"wt-{key}-{local}"
@@ -223,7 +228,7 @@ def install(args, *, preview=False, write_manifest=True):
             if not preview or path.exists():
                 worktree(repo, path, base)
             skill = "multica-" + suffix
-            target = home / "skills" / name / "SKILL.md"
+            target = home / "skills" / local_name(name) / "SKILL.md"
             if target.resolve() != target:
                 raise ValueError("Redirected skill path")
             if not preview:
@@ -231,17 +236,23 @@ def install(args, *, preview=False, write_manifest=True):
             content = (ROOT / "templates" / "skills" / skill / "SKILL.md").read_text(
                 encoding="utf-8"
             )
+            content += "\n" + (ROOT / "templates" / "native-worker.md").read_text(encoding="utf-8")
             values = {
                 f"__{k}__": str(v)
                 for k, v in dict(
                     TECH_LEAD=args.tech_lead,
                     BRANCH=args.branch,
                     NODE=name,
+                    LOCAL_NODE=local,
                     DIRECTORY=path,
                     PROJECT=args.project,
                     WORKSPACE=args.workspace,
                     SCRIPTS=ROOT / "scripts",
                     MANIFEST=manifest,
+                    REPOSITORY=scope["repository"],
+                    NATIVE_SCOPE=scope_digest(scope),
+                    CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
+                    if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',
                 ).items()
             }
             content = re.sub(
@@ -265,14 +276,20 @@ def install(args, *, preview=False, write_manifest=True):
             )
             if previous.get("agent_id"):
                 agents[-1]["agent_id"] = previous["agent_id"]
+            agents[-1].update(getattr(args, "model_settings", {}).get(name, {}))
             if preview:
                 agents[-1]["preview_instructions"] = content
     if not agents:
         raise ValueError("Specify at least one engine")
     data = dict(
         **scope,
+        repo_dir=str(repo),
+        installation_mode=getattr(args, "mode", None) or old.get("installation_mode", "member"),
         member=member,
         machine=machine,
+        postfix=postfix,
+        node_postfix=node_postfix,
+        set_id=getattr(args,"set_id",old.get("set_id","default")),
         tech_lead=args.tech_lead,
         agents=agents,
         retired_agents=list(prior.values()),
@@ -299,8 +316,11 @@ def main():
     for role in ROLES:
         parser.add_argument(f"--{role}-engines", default="")
     parser.add_argument("--repo-dir", default=".")
+    parser.add_argument("--state-dir", help="Configuration cache directory, separate from the code repository")
     parser.add_argument("--branch", default="main")
     parser.add_argument("--machine", help="Short machine alias, defaults to hostname")
+    parser.add_argument("--postfix", help="Literal optional suffix; supports {machine}, {engine}, {provider}, {set}; empty is allowed")
+    parser.add_argument("--node-postfix", action="append", help="Per-node role.provider=SUFFIX override")
     install(parser.parse_args())
 
 

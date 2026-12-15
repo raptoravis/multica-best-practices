@@ -1,0 +1,321 @@
+import argparse
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import cleanup as c
+import setup_workflow as setup
+import wizard
+from multica_api import profile
+import multica_api
+from resources import Ledger
+
+
+class Cleanup(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(profile.set, None)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / "repo"
+        setup.git(setup.ROOT, "clone", "--no-local", "--depth", "1",
+                  setup.git(setup.ROOT, "rev-parse", "--show-toplevel"), str(self.repo))
+        self.home = self.root / "controller" / ".multica" / "cache" / "test"
+        args = argparse.Namespace(repo_dir=self.repo, state_dir=self.home, workspace="ws", project="p",
+                                  member="alice", tech_lead="lead", branch=setup.git(self.repo, "branch", "--show-current"),
+                                  qa_engines="codex", dev_engines="", review_engines="", verify_engines="")
+        self.config = setup.install(args)
+        self.node = self.config["agents"][0]
+        self.node["agent_id"] = "agent"
+        self.config.update(owner="owner", bindings={self.node["agent_name"]: "runtime"})
+        self.manifest = self.home / "local-node-alice.json"
+        self.manifest.write_text(json.dumps(self.config), encoding="utf-8")
+        self.remote = [dict(id="agent", name=self.node["agent_name"], owner_id="owner", runtime_id="runtime",
+                            instructions=Path(self.node["instructions"]).read_text(encoding="utf-8"),
+                            status="idle", permission_mode="private", archived_at=None)]
+        self.labels = {"label": dict(id="label", name="type:bug")}
+        self.autos = {"auto": dict(id="auto", title="QA intake p", project_id="p", description="owned intake",
+                                  assignee_id="agent", execution_mode="run_only")}
+        self.ledger = Ledger(self.home, self.config)
+        self.ledger.record("label", "label", "type:bug")
+        self.ledger.record("autopilot", "auto", "QA intake p", description="owned intake", assignee_id="agent", execution_mode="run_only")
+        (self.home / "team.json").write_text(json.dumps(self.config), encoding="utf-8")
+        self.calls = []
+        self.all_issues = []
+        self.fail_label = False
+        self.args = argparse.Namespace(state_dir=str(self.home), repo_dir=str(self.repo), profile=None, apply=False)
+        for name, value in (("cli", self.cli), ("check_scope", lambda cfg: None),
+                            ("ensure_released", lambda project, agents: None), ("service_control", lambda *a, **kw: None)):
+            mock = patch.object(c, name, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def cli(self, *args, **kwargs):
+        self.calls.append(args)
+        if args == ("user", "profile", "get"):
+            return {"id": "owner"}
+        if args[:2] == ("agent", "list"):
+            return copy.deepcopy(self.remote)
+        if args[:2] == ("agent", "update"):
+            next(a for a in self.remote if a["id"] == args[2])["permission_mode"] = "private"
+            return {}
+        if args[:2] == ("agent", "archive"):
+            next(a for a in self.remote if a["id"] == args[2]).update(archived_at="now", status="archived")
+            return {}
+        if args[:2] == ("label", "list"):
+            return list(self.labels.values())
+        if args[:2] == ("label", "delete"):
+            if self.fail_label:
+                raise RuntimeError("temporary label deletion failure")
+            self.labels.pop(args[2])
+            return {}
+        if args[:2] == ("autopilot", "list"):
+            return {"autopilots": list(self.autos.values())}
+        if args[:2] == ("autopilot", "get"):
+            return {"autopilot": self.autos[args[2]]}
+        if args[:2] == ("autopilot", "delete"):
+            self.autos.pop(args[2])
+            return {}
+        if args[:2] == ("issue", "list"):
+            return {"issues": self.all_issues, "has_more": False}
+        raise AssertionError(args)
+
+    def mutations(self):
+        return [a for a in self.calls if a[1] in {"delete", "update", "archive", "set"}]
+
+    def test_preview_has_no_mutations_and_removes_nothing(self):
+        before = {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        wizard.main(["--mode", "cleanup", "--state-dir", str(self.home), "--non-interactive"])
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(before, {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
+        self.assertTrue(Path(self.node["working_directory"]).exists())
+
+    def test_apply_removes_owned_resources_worktree_and_cache(self):
+        self.args.apply = True
+        self.autos["other"] = dict(id="other", title="Business reminder")
+        self.labels["other"] = dict(id="other", name="Business label")
+        c.cleanup(self.args)
+        self.assertFalse(self.home.exists())
+        self.assertFalse(Path(self.node["working_directory"]).exists())
+        self.assertEqual(set(self.labels), {"other"})
+        self.assertEqual(set(self.autos), {"other"})
+        self.assertEqual(self.remote[0]["archived_at"], "now")
+        self.assertTrue((self.repo / ".git").is_dir())
+        c.cleanup(self.args)  # A second cleanup is a no-op, without remote calls.
+
+    def test_failed_delete_preserves_cache_and_resume_does_not_repeat_archive(self):
+        self.args.apply = True
+        self.fail_label = True
+        with self.assertRaisesRegex(RuntimeError, "temporary"):
+            c.cleanup(self.args)
+        self.assertTrue((self.home / "cleanup-state.json").is_file())
+        self.assertTrue(self.manifest.is_file())
+        self.assertTrue(Path(self.node["working_directory"]).exists())
+        self.fail_label = False
+        c.cleanup(self.args)
+        self.assertEqual(sum(a[:2] == ("agent", "archive") for a in self.calls), 1)
+        self.assertFalse(self.home.exists())
+
+    def test_dirty_worktree_blocks_every_mutation(self):
+        Path(self.node["working_directory"], "work.txt").write_text("unsaved")
+        self.args.apply = True
+        with self.assertRaisesRegex(ValueError, "Uncommitted"):
+            c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+        self.assertTrue(self.home.exists())
+
+    def test_same_name_different_agent_id_is_never_deleted(self):
+        self.remote[0]["id"] = "replacement"
+        self.args.apply = True
+        with self.assertRaisesRegex(ValueError, "ID changed"):
+            c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+
+    def test_explicit_target_mismatch_is_rejected(self):
+        self.args.repo_dir = str(setup.ROOT)
+        self.args.apply = True
+        with self.assertRaisesRegex(ValueError, "Explicit target repository differs"):
+            c.cleanup(self.args)
+        self.assertTrue(self.home.exists())
+        self.assertEqual(self.mutations(), [])
+
+    def test_busy_run_and_unreleased_assignment_block_cleanup(self):
+        self.remote[0]["status"] = "running"
+        with self.assertRaisesRegex(ValueError, "unfinished run"):
+            c.cleanup(self.args)
+        self.remote[0]["status"] = "idle"
+        with patch.object(c, "ensure_released", side_effect=ValueError("unfinished assignment")):
+            with self.assertRaisesRegex(ValueError, "unfinished assignment"):
+                c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+
+    def test_labels_shared_with_other_projects_are_preserved(self):
+        self.all_issues = [dict(id="foreign", project_id="other", labels=[{"id": "label"}])]
+        with self.assertRaisesRegex(ValueError, "another project"):
+            c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+
+    def test_global_resources_still_used_by_another_bot_set_are_preserved(self):
+        other=copy.deepcopy(self.remote[0]);other.update(id="another-set",name="QA-alice-office")
+        other["instructions"]=setup.scope_marker(self.config,other["name"],"qa")
+        self.remote.append(other)
+        self.args.apply=True
+        with self.assertRaisesRegex(ValueError,"Other bot sets"):
+            c.cleanup(self.args)
+        self.assertEqual(self.mutations(),[])
+        self.assertTrue(self.home.exists())
+
+    def test_member_set_cleanup_does_not_delete_another_sets_nodes_or_resources(self):
+        home=self.home.parent/"test--second"
+        args=argparse.Namespace(repo_dir=self.repo,state_dir=home,workspace="ws",project="p",member="alice",tech_lead="lead",
+                                branch=self.config["branch"],qa_engines="",dev_engines="codex",review_engines="",verify_engines="",postfix="-second")
+        config=setup.install(args);node_=config["agents"][0];node_["agent_id"]="second"
+        config.update(owner="owner",bindings={node_["agent_name"]:"runtime"})
+        (home/"local-node-alice.json").write_text(json.dumps(config),encoding="utf-8")
+        other=dict(id="second",name=node_["agent_name"],owner_id="owner",runtime_id="runtime",status="idle",permission_mode="private",
+                   instructions=Path(node_["instructions"]).read_text(encoding="utf-8"),archived_at=None)
+        self.remote.append(other)
+        c.cleanup(argparse.Namespace(state_dir=str(home),repo_dir=str(self.repo),profile=None,apply=True))
+        self.assertFalse(home.exists())
+        self.assertTrue(self.home.exists())
+        self.assertIsNone(self.remote[0]["archived_at"])
+        self.assertTrue(self.labels)
+        self.assertTrue(self.autos)
+
+    def test_unknown_cache_files_and_legacy_inventory_are_not_silently_lost(self):
+        note = self.home / "notes.md"
+        note.write_text("user notes")
+        with self.assertRaisesRegex(ValueError, "Unrecognized cache"):
+            c.cleanup(self.args)
+        note.unlink()
+        (self.home / "resources.json").unlink()
+        with self.assertRaisesRegex(ValueError, "lacks resources"):
+            c.cleanup(self.args)
+        self.assertTrue(self.home.exists())
+        self.assertEqual(self.mutations(), [])
+
+    def test_unconfirmed_creation_prevents_cache_loss(self):
+        self.ledger.begin("label", "unknown-create-response")
+        self.args.apply = True
+        with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+            c.cleanup(self.args)
+        self.assertTrue(self.home.exists())
+        self.assertEqual(self.mutations(), [])
+
+    def test_repurposed_autopilot_is_not_deleted(self):
+        self.autos["auto"]["description"] = "Now a different business automation"
+        with self.assertRaisesRegex(ValueError, "repurposed"):
+            c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+
+    def test_only_merged_managed_local_branches_are_deleted(self):
+        branch = "mtw/" + self.node["local_name"] + "/fix-test"
+        setup.git(self.repo, "branch", branch, "HEAD")
+        original = c.git
+        def unmerged(repo, *args):
+            if args[:2] == ("merge-base", "--is-ancestor"):
+                raise RuntimeError("not merged")
+            return original(repo, *args)
+        self.args.apply = True
+        with patch.object(c, "git", side_effect=unmerged):
+            with self.assertRaisesRegex(ValueError, "Unmerged"):
+                c.cleanup(self.args)
+        self.assertEqual(self.mutations(), [])
+        c.cleanup(self.args)
+        self.assertEqual(setup.git(self.repo, "branch", "--list", branch), "")
+
+    def test_sibling_cache_is_preserved(self):
+        other = self.home.parent / "other-project"
+        other.mkdir()
+        note = other / "notes.txt"
+        note.write_text("other installation")
+        self.args.apply = True
+        c.cleanup(self.args)
+        self.assertEqual(note.read_text(), "other installation")
+
+    def test_partial_cache_removal_restores_records_for_retry(self):
+        original = c.shutil.rmtree
+        def locked(path):
+            (path / "local-node-alice.json").unlink()
+            (path / "resources.json").unlink()
+            raise OSError("locked log")
+        self.args.apply = True
+        with patch.object(c.shutil, "rmtree", side_effect=locked):
+            with self.assertRaisesRegex(OSError, "locked log"):
+                c.cleanup(self.args)
+        self.assertTrue(self.manifest.is_file())
+        self.assertTrue((self.home / "resources.json").is_file())
+        self.assertTrue((self.home / "cleanup-state.json").is_file())
+        c.cleanup(self.args)
+        self.assertFalse(self.home.exists())
+
+    def test_only_created_workflow_is_unbound_and_deleted(self):
+        self.ledger.record("workflow", "workflow", "QA-Dev-Verify p", restore="default")
+        workflows = {"workflow": dict(id="workflow", name="QA-Dev-Verify p", project_ids=["p"], owner_id="owner")}
+        bound = ["workflow"]
+        base = self.cli
+        changes = []
+        def backend(*args, **kwargs):
+            if args[:2] == ("workflow", "list"):
+                return list(workflows.values())
+            if args[:2] == ("workflow", "get"):
+                return workflows[args[2]]
+            if args[:2] == ("workflow", "delete"):
+                changes.append(args)
+                workflows.pop(args[2])
+                return {}
+            if args[:3] == ("project", "workflow", "get"):
+                return dict(uses_default=bound[0]=="default", workflow={"id":bound[0]})
+            if args[:3] == ("project", "workflow", "set"):
+                if "--dry-run" not in args:
+                    changes.append(args)
+                    bound[0] = args[4]
+                return {}
+            return base(*args, **kwargs)
+        self.args.apply = True
+        with patch.object(c, "cli", side_effect=backend):
+            c.cleanup(self.args)
+        self.assertEqual(bound[0], "default")
+        self.assertEqual(len(changes), 2)
+        self.assertFalse(workflows)
+
+
+class ResourceLedger(unittest.TestCase):
+    def test_creation_intent_survives_lost_response_until_exact_id_is_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = dict(workspace="ws", project="p", repository="origin", repo_dir="repo", owner="owner")
+            ledger = Ledger(Path(tmp), config)
+            ledger.begin("label", "name")
+            with self.assertRaises(ValueError):
+                ledger.record("label", None, "name")
+            with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+                ledger.require_resolved()
+            ledger.record("label", "verified-id", "name")
+            ledger.require_resolved()
+            self.assertEqual(json.loads(ledger.path.read_text(encoding="utf-8"))["pending"], [])
+
+    def test_autopilot_delete_does_not_pass_unsupported_output_flag(self):
+        with patch.object(multica_api.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "Autopilot deleted.\n"
+            result = multica_api.cli("autopilot", "delete", "id", json_output=False)
+            self.assertEqual(result, "Autopilot deleted.")
+            self.assertNotIn("--output", run.call_args.args[0])
+
+    def test_exact_ids_persist_and_scope_cannot_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = dict(workspace="ws", project="p", repository="origin", repo_dir="repo", owner="owner")
+            ledger = Ledger(Path(tmp), config)
+            ledger.record("label", "id", "name")
+            ledger.record("label", "id", "name")
+            data = json.loads(ledger.path.read_text(encoding="utf-8"))
+            self.assertEqual(len(data["created"]), 1)
+            with self.assertRaises(ValueError):
+                Ledger(Path(tmp), dict(config, project="other"))
+            with self.assertRaises(ValueError):
+                ledger.record("label", "id", "renamed")

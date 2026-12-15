@@ -81,6 +81,17 @@ class Isolation(unittest.TestCase):
             )
             self.assertFalse(runner.call_args.args[0].exists())
 
+    def test_empty_suffix_with_multiple_engines_requires_unique_node_overrides(self):
+        self.args.qa_engines=self.args.review_engines=self.args.verify_engines=""
+        self.args.dev_engines="codex,claude"
+        self.args.postfix=""
+        with self.assertRaisesRegex(ValueError,"Duplicate bot name"):
+            setup.install(self.args,preview=True)
+        self.assertFalse((self.repo/".multica").exists())
+        self.args.node_postfix=["dev.claude=-B"]
+        result=setup.install(self.args,preview=True)
+        self.assertEqual([n["agent_name"] for n in result["agents"]],["Dev-demo","Dev-demo-B"])
+
     def test_shared_legacy_directory_is_preserved_but_split(self):
         self.args.verify_engines = ""
         self.args.qa_engines = ""
@@ -94,7 +105,7 @@ class Isolation(unittest.TestCase):
                 dict(
                     role="Devbot",
                     engine=engine,
-                    agent_name="Dev-Demo-" + engine,
+                    agent_name="Dev-demo-" + engine,
                     working_directory=str(legacy),
                 )
                 for engine in ("codex", "claude")
@@ -321,6 +332,19 @@ class Policy(unittest.TestCase):
                 provision.workflow("project", True)
             self.assertEqual(call.call_count, 1)
 
+    def test_compatible_custom_workflow_reused_without_writes(self):
+        workflow = {"uses_default": False, "workflow": {"id": "custom", "name": "Existing"}}
+        steps = [{"status_key": k, "handler": {"type": "none"}}
+                 for k in ("todo", "in_progress", "in_review", "done")]
+        with patch.object(provision, "cli", side_effect=[workflow, {"steps": steps}]) as call:
+            provision.workflow("project", True)
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(call.call_args.args, ("workflow", "get", "custom"))
+        steps[0]["handler"] = {"type": "agent"}
+        with patch.object(provision, "cli", side_effect=[workflow, {"steps": steps}]):
+            with self.assertRaisesRegex(ValueError, "conflicts with dispatcher"):
+                provision.workflow("project", True)
+
 
 class Queue(unittest.TestCase):
     def setUp(self):
@@ -409,6 +433,16 @@ class Queue(unittest.TestCase):
                         "instructions", setup.scope_marker(self.cfg, agent["name"], role)
                     )
         d.Dispatcher(self.cfg, self.path, True).tick()
+
+    def test_legacy_automation_labels_excluded_from_new_claims(self):
+        self.cfg["excluded_labels"] = ["ai-fix"]
+        self.items[0]["labels"].append({"name": "ai-fix"})
+        self.tick()
+        self.assertIsNone(self.items[0]["assignee_id"])
+        self.assertFalse(any(c[:2] == ("issue", "update") for c in self.calls))
+        self.items[0]["labels"].remove({"name": "ai-fix"})
+        self.tick()
+        self.assertEqual(self.items[0]["assignee_id"], "dev")
 
     def report(self, value):
         item = self.items[0]

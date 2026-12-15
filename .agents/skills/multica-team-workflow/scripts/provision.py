@@ -9,6 +9,7 @@ from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
 
 LABELS = {
+    "type:dispatch-control",
     "type:bug",
     "type:qa-session",
     "regression",
@@ -22,7 +23,7 @@ LABELS = {
 
 
 def unique(rows, key, value):
-    matches = [row for row in rows if row[key] == value]
+    matches = [row for row in rows if (row[key].casefold() == value.casefold() if key == "name" else row[key] == value)]
     if len(matches) > 1:
         raise ValueError(f"Ambiguous {key}: {value}")
     return matches[0] if matches else None
@@ -110,6 +111,10 @@ def register(
         instructions = node.get("preview_instructions") or Path(node["instructions"]).read_text(
             encoding="utf-8"
         )
+        model_flags = []
+        for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):
+            if field in node:
+                model_flags.extend([flag, node[field]])
         if "workflow_version" in config and not matches_scope(
             config, {"name": name, "instructions": instructions}, node["role"][:-3].lower()
         ):
@@ -118,11 +123,13 @@ def register(
         original = (renames or {}).get(name)
         if original:
             source = unique(existing, "name", original)
-            if current and source:
+            if current and source and current["id"] != source["id"]:
                 raise ValueError(f"节点名 {name} 已被占用，请使用 --machine 指定其他机器名")
             current = source or current
         check_identity(name, node.get("agent_id"), current)
         if current:
+            if owner and not node.get("agent_id"):
+                raise ValueError(f"Bot name {name} is already in use; choose a different postfix, never adopt another set by name")
             if local_ids is not None and current["runtime_id"] not in local_ids:
                 raise ValueError(f"{name} 已绑定其他设备，请使用 --machine 指定其他机器名")
             previous = current.get("instructions") or ""
@@ -137,6 +144,7 @@ def register(
                 or current["runtime_id"] != runtime["id"]
                 or previous.strip() != instructions.strip()
                 or current["max_concurrent_tasks"] != 1
+                or any(current.get(k) != node[k] for k in ("model", "thinking_level") if k in node)
                 or permissions_need_update(current, allowed if allow_members is not None else None)
             ):
                 if not owner or current["status"] != "idle":
@@ -159,6 +167,7 @@ def register(
                         "1",
                         "--instructions",
                         instructions,
+                        *model_flags,
                         *perm_flags,
                     )
             else:
@@ -181,6 +190,7 @@ def register(
                 "1",
                 "--instructions",
                 instructions,
+                *model_flags,
                 *perm_flags,
             )
             if isinstance(created, dict) and created.get("id"):
@@ -237,11 +247,21 @@ def retire(names, config, owner, apply, *, local_ids=None):
                 )
 
 
-def workflow(project, apply):
+def workflow(project, apply, *, resource_log=None, resource_begin=None):
     name = "QA-Dev-Verify " + project
     current = cli("project", "workflow", "get", project)
     if not current["uses_default"] and current["workflow"]["name"] != name:
-        raise ValueError("Refusing to replace a custom workflow")
+        # Reuse a compatible custom workflow without replacing or renaming it.
+        if not current["workflow"].get("id"):
+            raise ValueError("Cannot validate existing custom workflow")
+        detail = cli("workflow", "get", current["workflow"]["id"])
+        steps = detail["steps"]
+        if not {"todo", "in_progress", "in_review", "done"}.issubset(
+            {s["status_key"] for s in steps}
+        ) or any((s.get("handler") or {}).get("type", "none") != "none" for s in steps):
+            raise ValueError("Custom workflow conflicts with dispatcher; preserve it for manual review")
+        print("Reuse workflow", current["workflow"]["name"])
+        return
     item = unique(cli("workflow", "list"), "name", name)
     if not item:
         print("Create workflow", name)
@@ -266,7 +286,11 @@ def workflow(project, apply):
                 ),
                 encoding="utf-8",
             )
+            if resource_begin:
+                resource_begin("workflow", name, restore="default")
             item = cli("workflow", "create", "--name", name, "--steps-file", str(file))
+            if resource_log:
+                resource_log("workflow", item.get("id"), name, restore="default")
     detail = cli("workflow", "get", item["id"])
     steps = detail["steps"]
     if not {"todo", "in_progress", "in_review", "done"}.issubset(
@@ -281,7 +305,7 @@ def workflow(project, apply):
             cli(*cmd)
 
 
-def autopilot(project, agent, apply):
+def autopilot(project, agent, apply, *, resource_log=None, resource_begin=None):
     title = "QA intake " + project
     item = unique(cli("autopilot", "list")["autopilots"], "title", title)
     prompt = f"MTW_QA_INTAKE {project} 仅执行本节点说明中的 QA 排队命令，禁止直接探索。"
@@ -289,6 +313,8 @@ def autopilot(project, agent, apply):
         print("Create autopilot", title)
         if not apply:
             return
+        if resource_begin:
+            resource_begin("autopilot", title, assignee_id=agent, description=prompt, execution_mode="run_only")
         item = cli(
             "autopilot",
             "create",
@@ -304,15 +330,20 @@ def autopilot(project, agent, apply):
             prompt,
         )
         item = item.get("autopilot", item)
+        if resource_log:
+            resource_log("autopilot", item.get("id"), title, assignee_id=agent,
+                         description=prompt, execution_mode="run_only")
     data = cli("autopilot", "get", item["id"])
     ap = data["autopilot"]
     if (
         ap["project_id"] != project
         or ap["execution_mode"] != "run_only"
         or ap["description"] != prompt
-        or ap["status"] != "active"
+        or ap["status"] not in {"active", "paused"}
     ):
         raise ValueError("Review existing QA autopilot")
+    if ap["status"] == "paused":
+        print("QA intake remains paused", title)
     if ap["assignee_id"] != agent:
         print("Update QA intake agent", title)
         if apply:
@@ -339,7 +370,7 @@ def autopilot(project, agent, apply):
         raise ValueError("Review existing triggers")
 
 
-def team(config, apply, *, caller=None, agents=None):
+def team(config, apply, *, caller=None, agents=None, resource_log=None, resource_begin=None):
     project = config["project"]
     if not unique(cli("workspace", "member", "list"), "user_id", config["tech_lead"]):
         raise ValueError("Use the human lead's user_id")
@@ -365,12 +396,16 @@ def team(config, apply, *, caller=None, agents=None):
                     f"请由节点归属者使用 --allow-dispatcher {caller} 更新权限。"
                 )
             selected.append(id_)
-    workflow(project, apply)
+    workflow(project, apply, resource_log=resource_log, resource_begin=resource_begin)
     for name in sorted(LABELS - labels().keys()):
         print("Create label", name)
         if apply:
-            cli("label", "create", "--name", name, "--color", "#4768B2")
-    autopilot(project, config["qa"][0], apply)
+            if resource_begin:
+                resource_begin("label", name)
+            created = cli("label", "create", "--name", name, "--color", "#4768B2")
+            if resource_log:
+                resource_log("label", (created or {}).get("id"), name)
+    autopilot(project, config["qa"][0], apply, resource_log=resource_log, resource_begin=resource_begin)
 
 
 if __name__ == "__main__":

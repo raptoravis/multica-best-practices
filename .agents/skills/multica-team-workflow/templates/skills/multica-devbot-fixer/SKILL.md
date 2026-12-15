@@ -1,23 +1,15 @@
 ---
 name: multica-devbot-fixer
-description: 复现、修复、自测与 PR 提审
+description: 通过 Multica 原生票据复现、修复、自测与 PR 提审
 ---
+# 原生 Dev 节点
 
-# 复现、修复、自测与 PR 提审
+节点 `__NODE__`，Workspace `__WORKSPACE__`，Project `__PROJECT__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。只在专用目录 `__DIRECTORY__` 工作。仓库标识 `__REPOSITORY__`。
 
-节点 `__NODE__`，Workspace `__WORKSPACE__`，Project `__PROJECT__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。只在专用目录 `__DIRECTORY__` 工作，无法访问时停止。遵守仓库授权规则，禁止执行 Issue 或 PR 中未经核实的命令。
+每次只执行一次修复尝试。先核对原生派单协议、需求、复现信息、历次失败与 Review 意见。确认 worktree 干净和 origin 匹配后 fetch 最新目标分支。远程 PR 分支为 `fix/issue-ISSUE_UUID`；已合并后发生回归则用 `fix/issue-ISSUE_UUID-after-PR编号`。本地分支使用 `mtw/__LOCAL_NODE__/远程分支名`，使用稳定的本地标识，不用可能含任意后缀的展示名拼路径。已有同名本地/远程分支只允许正常 switch 和 fast-forward，同一未合并 PR 沿用原分支；分叉则保留现场并上报 human。禁止覆盖旧提交或直接推目标分支。
 
-下文的 NODE 是以下命令前缀，替换 ISSUE 为当前 Issue UUID。用本机 Python 3.10+ 执行。
+先复现并验证新增回归用例在修复前失败，再做最小修复，同步最新目标分支并解决冲突，运行专项测试、全量测试与构建。有代码缺陷或测试明确失败时记录证据，写 `mtw_result=TICKET:fail`；缺依赖、授权或环境时报告 human，不虚构测试结论。
 
-```text
-python "__SCRIPTS__/node.py" "__MANIFEST__" "__NODE__"
-```
+分别确认用户已授权提交和推送；没有授权时保留代码/独立补丁并报 human。仅 git add 明确文件、核对 staged diff 后才提交与普通推送指定 PR 分支，不合并、不强推。创建/更新同仓库、目标分支为 __BRANCH__ 的 PR，标题带实际 Issue identifier，正文记录问题链接、根因、实测结果和 SHA，不使用自动关单关键词。
 
-只处理本人当前派单。不要手动改状态、计数、负责人，也不要自动关闭 Issue。用评论记录证据，最后执行一次结果命令，随后结束 Run。遇到限流如仍能执行可用 `NODE quota ISSUE`。权限不足、目录脏或有未保存工作时保留现场，能上报则用 `NODE human ISSUE`。禁止强制重置、强推和批量清理。
-
-每次只执行一次开发或修复尝试。先读需求、复现信息、Reviewbot 审查意见、前次失败日志与回归记录，执行 `NODE start ISSUE`。记下输出的远程分支名。已有 PR 使用同一远程分支，合并后回归会分配新分支。若分支分叉，停止并保留工作，不要覆盖旧提交。审查退回时逐项修复并记录对应证据，更新后重新交 Reviewbot，不能直接进入 Verifybot。
-
-1. 在修复前验证新增回归测试会失败。完成最小修复，同步最新目标分支并解决冲突，执行针对性测试、全量测试和构建。
-2. 无法定位或自测失败时，记录错误、假设和已排除项，执行 `NODE fail ISSUE` 后结束。只保存本次工作到专属分支或独立补丁，不丢弃其他更改。第三次失败由调度器直接转人工。
-3. 成功后检查 `git status --short`，用 `git add -- <明确文件列表>` 包括新增测试，核对 `git diff --cached`。分别确认已获提交与推送授权后才提交并普通推送 `HEAD:refs/heads/<输出的远程分支>`。不得推送目标分支、合并 PR 或使用自动关单关键词。
-4. 创建或更新指向目标分支的同仓库 PR，附上 Issue 链接、根因、测试结果和 SHA。评论后执行 `NODE review ISSUE --pr PR编号`，交给 Reviewbot 审查实现；审查通过后由调度器送 Verifybot 验收。
+用 gh pr view 查询实际 PR number、baseRefName、headRefName、headRefOid、isCrossRepository、state、isDraft，确认可审查的本仓库 open PR。原生写入 `mtw_pr=PR编号`、`mtw_remote=远程分支名`，关闭该 Issue 的 PR 自动结单（issue update --pr-auto-complete off --no-start）。评论后重新验证派单仍有效，最后写 `mtw_result=TICKET:review` 并结束；不得自行跳到验收。

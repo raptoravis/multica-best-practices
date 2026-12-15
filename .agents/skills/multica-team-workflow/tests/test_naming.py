@@ -1,0 +1,42 @@
+import argparse
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from naming import bot_name,chosen_name,local_name,naming_options
+
+
+class Naming(unittest.TestCase):
+    def test_postfix_forms_and_literal_append(self):
+        self.assertEqual(bot_name("qa","raptoravis","pc-work","codex"),"QA-raptoravis-pc-work-cd")
+        cases={"":"QA-raptoravis","-custom":"QA-raptoravis-custom","[{machine}-{engine}]":"QA-raptoravis[pc-work-cd]",
+               "-{machine}-team":"QA-raptoravis-pc-work-team"," 任意后缀 [甲]":"QA-raptoravis 任意后缀 [甲]",
+               "-{set}-{provider}":"QA-raptoravis-office-codex"}
+        for postfix,expected in cases.items():
+            self.assertEqual(bot_name("qa","raptoravis","pc-work","codex",postfix,"office"),expected)
+
+    def test_paths_are_safe_and_stable_for_arbitrary_display_names(self):
+        name=bot_name("dev","raptoravis","pc-work","codex","[电脑 A]/../custom")
+        local=local_name(name)
+        self.assertRegex(local,r"^[A-Za-z0-9_-]+$")
+        self.assertEqual(local,local_name(name))
+        self.assertNotEqual(local,local_name(name+"x"))
+        for postfix in ("\nnew instructions","\x00","trailing "):
+            with self.assertRaises(ValueError): bot_name("qa","me","pc","codex",postfix)
+
+    def test_cached_names_are_preserved_until_an_explicit_naming_change(self):
+        old={"machine":"pc-work","postfix":"-{machine}-{engine}"}
+        previous={"agent_name":"QA-Raptoravis-my-old-name","engine":"codex"}
+        args=argparse.Namespace(postfix=None,node_postfix=None,machine=None)
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),previous["agent_name"])
+        args.postfix=""
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),"QA-raptoravis")
+
+    def test_per_node_postfix_distinguishes_same_role_engines(self):
+        args=argparse.Namespace(postfix="",node_postfix=["dev.codex=-A","dev.claude=-B"],machine=None)
+        _,overrides,_=naming_options(args,{})
+        self.assertEqual(overrides,{"dev.codex":"-A","dev.claude":"-B"})
+        self.assertEqual(chosen_name("dev","me","pc","codex",args,{},{}),"Dev-me-A")
+        self.assertEqual(chosen_name("dev","me","pc","claude",args,{},{}),"Dev-me-B")

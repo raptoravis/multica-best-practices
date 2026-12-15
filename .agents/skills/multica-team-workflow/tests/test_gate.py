@@ -353,3 +353,43 @@ class GateHelpers(unittest.TestCase):
             image = "sha256:" + "a" * 64
             run.return_value = subprocess.CompletedProcess([], 0, "linux " + image, "")
             self.assertEqual(checks.load_checks(manifest), (image, [["pytest"]]))
+
+    def test_host_checks_require_no_docker(self):
+        import json
+        import tempfile
+        from setup_workflow import ROOT, git
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(checks, "docker") as docker:
+            root = Path(tmp).resolve()
+            manifest = root / "node.json"
+            command = [sys.executable, "-c", "from pathlib import Path; assert Path('README.md').is_file()"]
+            (root / "checks.json").write_text(json.dumps(dict(executor="host", commands=[command])))
+            loaded = checks.load_checks(manifest)
+            self.assertIsNone(loaded[0])
+            source = git(ROOT, "rev-parse", "--show-toplevel")
+            repo = root / "repo"
+            git(ROOT, "clone", "--no-local", "--depth", "1", source, str(repo))
+            sha = git(repo, "rev-parse", "HEAD")
+            self.assertEqual(gate.test_revision(repo, sha, loaded, lambda: None),
+                             git(repo, "rev-parse", "HEAD^{tree}"))
+            failed = (None, [[sys.executable, "-c", "raise SystemExit(1)"]])
+            self.assertIsNone(gate.test_revision(repo, sha, failed, lambda: None))
+            gate.clean(repo)
+            docker.assert_not_called()
+
+    def test_host_checks_reject_revision_changes_and_check_ownership(self):
+        import tempfile
+        from setup_workflow import ROOT, git
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            git(ROOT, "clone", "--no-local", "--depth", "1",
+                git(ROOT, "rev-parse", "--show-toplevel"), str(repo))
+            sha = git(repo, "rev-parse", "HEAD")
+            dirty = (None, [[sys.executable, "-c", "from pathlib import Path; Path('README.md').write_text('changed')"]])
+            with self.assertRaisesRegex(ValueError, "changed the tested revision"):
+                gate.test_revision(repo, sha, dirty, lambda: None)
+            gate.clean(repo)
+            with self.assertRaisesRegex(ValueError, "assignment ended"):
+                gate.test_revision(repo, sha, (None, [[sys.executable, "-V"]]),
+                                   lambda: (_ for _ in ()).throw(ValueError("assignment ended")))

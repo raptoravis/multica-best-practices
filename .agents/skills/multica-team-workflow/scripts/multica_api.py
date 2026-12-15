@@ -13,14 +13,14 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def cli(*args, stdin=None):
+def cli(*args, stdin=None, json_output=True):
     prof = ["--profile", profile.get()] if profile.get() else []
     scope = ["--workspace-id", workspace_id.get()] if workspace_id.get() else []
     kwargs = {}
     if stdin is not None:
         kwargs["input"] = stdin
     result = subprocess.run(
-        ["multica", *prof, *scope, *args, "--output", "json"],
+        ["multica", *prof, *scope, *args, *(["--output", "json"] if json_output else [])],
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -29,6 +29,8 @@ def cli(*args, stdin=None):
     )
     if result.returncode:
         raise RuntimeError(f"{args[:2]}: {result.stderr.strip()}")
+    if not json_output:
+        return result.stdout.strip()
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 

@@ -97,7 +97,8 @@ def main():
     if action not in ("human", "quota"):
         if not repo.is_dir():
             raise ValueError("Missing worktree")
-        worktree(args.manifest.resolve().parents[1], repo, "refs/remotes/origin/" + branch)
+        source = Path(config.get("repo_dir") or args.manifest.resolve().parents[1])
+        worktree(source, repo, "refs/remotes/origin/" + branch)
         if repository_id(repo) != config["repository"]:
             raise ValueError("Git origin differs from registered repository")
     if action == "intake" and role == "qa" and not args.issue:

@@ -1,82 +1,90 @@
-# 运行手册
+# 原生工作流运行手册
 
-[安装参数和命令](../SKILL.md) · [调度器](../scripts/dispatcher.py) · [验收脚本](../scripts/gate.py)
-
-## 升级到工作流版本 3
-
-版本 3 的 `mtw_verified` 新增验收阶段和实测提交列表。版本 2 的旧记录无法证明这些信息，不能直接用于关单。先在旧环境完成交接，无法完成的任务转人工核实。所有节点升级后再从调度机恢复自动派单。
-
-1. 暂停新派单，等当前 Run 和交接完成。保留原调度状态文件。所有成员先分别更新本机节点，暂不传 `--team`。更新、改名、迁移 Runtime 和停用前都会检查未交接的 Issue，即使节点已空闲也要等待释放。
-2. 确认所有成员的 origin 和目标分支一致。节点说明的 `MTW_SCOPE` 记录工作流版本、工作区、项目、仓库、分支、节点和角色。常规 GitHub SSH 和 HTTPS 地址会归一化，凭据不写入标记。调度机执行 `--team` 或 `--team-only` 重新生成 team.json，非默认目标分支首次同步时显式传 `--branch`。旧节点或混合配置会阻止同步。
-3. 预览调度再重启服务。调度器会跳过标记不匹配的节点，节点执行前还会复查实际 origin。已消费的票据记录在 `mtw_consumed`，人工重新打开或改派不会再次消费旧结果。要重新自动派单，请在旧交接结束后恢复正确的状态和阶段标签，并清空负责人。新版四段票据依赖本地 Run 游标，丢失状态文件时先人工核对在途派单。
-4. `claims` 按 Issue 保存等待核实的派单。派单请求超时、响应丢失或回读失败时保留票据、节点和派单前的 Run 游标。自发起派单至少 120 秒、至少三次成功回读均未确认派单且无活动 Run 后才允许重试。重派时 `superseded` 保留此前未确认节点的票据与游标。旧票据和负责人仍匹配时恢复原交接。旧请求迟到导致负责人和新票据冲突时，等待 Run 结束后交给负责人核实，不消耗修复次数。
-5. 升级前已写入本地 `pending`、但没有凭据快照的批准和验收成功记录会转人工核对。保留状态文件，先完成在途交接再升级。验收测试或 CI 失败时也会复查 PR Head 和基准，版本变化退回更新，不计入失败次数。
+[安装与清理参数](../SKILL.md) · [原生派单说明](../templates/skills/multica-dispatchbot-coordinator/SKILL.md) · [执行节点协议](../templates/native-worker.md)
 
 ## 部署前检查
 
-成员安装和更新默认由技能调用 wizard.py，通过 CLI 登录态选择工作区与项目，自动生成绑定，不需要自行查询 UUID 或粘贴 Token。仅调度机使用 --team。团队成员变化后在调度机再次运行向导并同步 --team，再重启调度器加载新名单。节点停用通过 instructions 标记，调度器不再投递新单，旧 Run 不会被强行停止。
+运行时编排由 Multica 原生 Agent、Workflow 和 Autopilot 完成。禁止部署自编排常驻程序、Windows 计划任务、systemd、后台脚本，也不能用 Autopilot 包一层 Python 调度脚本冒充原生。安装向导用 Python 生成并验证配置，运行中的派单和节点交接不调用这些安装/legacy 程序。Git、gh 和项目测试命令仍用于真正的开发与验证。
 
-- 为每个项目使用一组专用 Agent 和一个调度进程。停用旧的事件派发、超时回收和自动关单规则。Workflow 保留状态列，所有权由调度器更新。注册服务与调度命令默认预览，带 `--apply` 才写入远端。远端操作分步执行，可在检查已创建的资源后重跑。
-- 保留本地生成文件的私密性。节点安装和 `--team-only` 都会在应用配置时初始化缺失的 `.multica/.gitignore`，已有文件保持原样。若已有该文件，自行核对 local-node、skills、bindings、team、checks、dispatch、临时文件和锁文件的忽略规则。分离开发与验收的凭证和运行账户。worktree 共享 Git 对象和配置，不能隔离不可信代码。
-- 调度机从目标仓库的 `.multica/team.json` 启动，运行账号需能非交互执行 `git ls-remote --refs origin refs/heads/<目标分支>`。关单前调度器校验本地 origin 和远端分支 SHA。无法读取时保留交接等待重试。主干变化时重新派给 Verify 执行第二阶段，不增加失败次数。
-- 在 GitHub 对目标分支启用保护，要求 PR、必需 CI、合并前分支保持最新，禁止直接推送、强推和绕过，限制合并身份。允许 merge commit。禁止依赖自动合并和外部合并队列。gh 与 origin 必须指向同一仓库。客户端无法原子锁定远程基线，服务端要求最新基线是必要保障。
-- 验收机使用本地 Docker Linux 引擎和已安装的可信镜像。镜像需包含 Git、sh、sleep、mkdir、cp、项目工具和全部离线依赖，不得内置凭证。用可信的主仓库 `.multica/checks.json` 指定镜像与命令。旧版数组格式可保留，需在安装和运行环境都设置 `MTW_CHECK_IMAGE`。预览及执行时校验命令与本地镜像，按解析出的镜像 ID 运行。不会拉取镜像或回退到宿主机执行。示例中的镜像和命令需替换为本项目真实配置。
+- 当前项目保存 `.multica/cache/<目标仓库代号>/`，每次显式传入 --repo-dir、--state-dir。不要在目标代码仓库保存管理缓存。Token 由 CLI 保管，不复制进配置或日志。
+- 首次选择 member、admin、dispatcher 或 cleanup。普通成员只注册四类执行节点；管理员还注册 Dispatch。仅派单模式也需要本人当前机器的在线 coding Runtime，不借用其他机器。
+- 当前账号必须能访问目标项目和调用队列中的节点。新 Agent 默认私有；跨账号由节点所有者用 --allow-dispatcher 指定完整调用名单，不公开整个工作区。
+- 所有节点与队列必须具有一致的 Workspace、Project、repository、branch、workflow_version；四类节点含 MTW_NATIVE_WORKER 1，协调节点含 MTW_NATIVE_DISPATCHER 1。混合旧指令不启用原生派单。
+- 复用兼容、没有自动 handler 的既有 Workflow，不替换业务流程。原有 Backlog 分诊/ai-fix 队伍保持独立，新派单跳过 excluded_labels，默认包括 ai-fix。其他业务提醒保持原样。
+- 每个项目仅一个 Native dispatch Autopilot，绑定唯一 Dispatch Agent，max_concurrent_tasks=1，run_only，每分钟、Asia/Shanghai。QA intake 另每两小时唤醒第一个 QA。不要手动 trigger 业务规则来冒充无副作用测试。
+- Git 提交、推送、合并分别遵守用户授权。本安装 merge_policy=manual。分支保护/必需 CI 无法启用时报告阻塞，不绕过服务端权限或伪造通过。
 
-```json
-{
-  "image": "project-checks:local",
-  "commands": [
-    ["python", "-m", "compileall", "-q", "src"],
-    ["python", "-m", "unittest", "discover", "-s", "tests"],
-    ["python", "-m", "unittest", "tests.test_regression"]
-  ]
-}
-```
+## 名字与多套缓存
 
-每次验收仅只读挂载该提交的浅层 Git 快照，在一次性容器内复制并检出 detached HEAD。容器禁用网络，不挂载宿主工作区、用户目录或 Docker socket，不转发合并凭证。命令共享容器内的工作目录，逐项检查派单，每项限时一小时。检查输出放到忽略目录或工作树外。依赖历史、多仓库、LFS、子模块或联网服务的项目需先准备离线环境并核实验收覆盖。测试失败或超时只清理该次容器和快照，禁止对原目录执行强制重置或批量清理。
+新名字为角色-成员[postfix]，postfix 原样附加，可为空。默认 -{machine}-{engine}，也可机器名加自定义文本、任意文本或带字面方括号。--node-postfix role.provider=SUFFIX 可区分同角色多个引擎。沿用缓存时保留名字和 ID，显式命名变更才重新计算；本地路径和 Git 分支使用稳定 local_name。
 
-## 谁负责下一步
+--set 指定已缓存套件，--new-set --set office 创建独立新套。无明确选择时提示沿用或新建，不默认覆盖。原目录是 default，新增使用同级 CACHE_DIR--office；set.json 保存账号、项目和真实主机，新电脑可以沿用项目上下文，但不能悄悄把旧套 Runtime 绑定搬到新机。重名（含大小写差异）不接管，另选 postfix。普通成员新套加入原生队列需要管理员同步，同项目不增加第二个派单入口。
 
-| 事件 | 处理 |
+## 安装配置与服务器状态
+
+缓存保存 local-node、team、checks、native、resources 和渲染后的 instructions。native.json 固定 Dispatch Agent、Runtime、状态工单和 Autopilot ID；resources.json 记录实际创建的资源。未知或变化的 ID 不能按同名接管。创建请求先记 pending，再写返回的精确 ID；结果不明确时核实后恢复，不重建重复资源。
+
+实时派单状态放在 Multica 的 Issue metadata，不在本地 JSON/SQLite：
+
+| 字段 | 含义 |
 | --- | --- |
-| 每两小时 | Autopilot 以 run_only 唤醒首个 QA 执行 intake。已有探索单或未关闭 Bug 达 15 个就跳过。首个 QA 离线可能跳过该时段，可在恢复后补跑。 |
-| 新 Bug | QA 先去重，创建未分配 Todo，标记 attempt:0 与 type:bug。type:qa-session 独立结单。 |
-| 派单 | 每轮分页读取 Backlog、Todo、In Progress、In Review、Blocked，只有未分配的 Todo 和待审查或验收的 In Review 可接单。跳过人工、阻塞和活动 Run，按创建时间及配置顺序找在线空闲节点。同轮预留节点，无人空闲下轮重试。明确拒绝派单时冷却失败节点，下一轮优先选择后续可用节点。 |
-| 开发成功 | Dev 上报 review，调度器等待 Run 结束，设置 review:pending 和 In Review，下一轮派给空闲 Review。 |
-| 实现审查 | Review 执行 start 审查 PR 差异；reject 退回 Dev 修复，再次上报 review 后重审；approve 记录票据、PR、基准和 Head，调度器切换为 verify:stage-1 后才派 Verify。Review 的 quota/retry 保留审查阶段。 |
-| 验收 | 项目同时只派一个 Verify。核对 gh 目标仓库与 origin 一致，目标基线已包含在 PR 中，且有当前 PR、Head 和基准对应的 Review 批准。批准缺失、版本变化或基线落后时上报 outdated 退回 Dev 更新并重审，不消耗 attempt。detached HEAD 测试（失败自动清理验收临时产物）后再核对基线、PR Head 和必需 CI。只有明确授权的 --merge 才调用 gh，并限定 Head SHA。 |
-| 合并后 | 比较实际合并文件树和测试树。实际 Head 与批准版本不同则停止并转人工。Head 一致但内容不同、主干前进或恢复已合并 PR 时进入 verify:stage-2，检查实际合并 SHA 及最新主干。基线再次移动则保持未完成。 |
-| 完成 | QA 的 done 或 Verify 的 passed 交由调度器关闭。审查批准必须与 mtw_review_input 完全一致。验收必须匹配当前票据、PR、合并 SHA、目标分支及阶段。第一阶段还要求 mtw_tested 的基准、Head 和文件树一致，第二阶段要求实际合并提交和最新主干均有本次测试记录。交接时复查凭据，记录不完整或发生变化时转人工。Issue metadata 是协作记录，不能替代服务端权限。 |
-| 修复失败 | fail、reject、regression 统一替换 attempt:N。第三次直接 need-human 并交给负责人。回归保留 regression，基于已合并 PR 编号开新分支。 |
+| mtw_native_scope | 由工作区、项目、仓库和分支生成的范围摘要 |
+| mtw_ticket / mtw_consumed | 当前派单票据及已消费票据 |
+| mtw_native_claim | prepared/assigned、Agent、角色、开始时间、旧 Run 游标与固定 Run ID |
+| mtw_native_superseded | 有界保留的未确认旧票据，防止迟到请求造成重复执行 |
+| mtw_native_handoff | 可恢复的后继状态、标签、Owner、证据快照与提交阶段 |
+| mtw_native_retries / mtw_native_retry_run / mtw_native_retry_until | 按真实 Run 去重的基础设施重试和退避 |
+| mtw_result | 当前票据对应的执行结果 |
+| mtw_review_input / mtw_reviewed | 精确 Review 票据、PR、BASE 和 HEAD |
+| mtw_tested / mtw_merged / mtw_verified | 实测与实际合并的精确 SHA、阶段和列表 |
+| 状态工单 mtw_cooldown.AgentUUID | 项目内节点的配额或基础设施冷却 |
+| 状态工单 mtw_native_heartbeat / mtw_native_health | 原生巡检时间、队列计数、实际动作和等待原因 |
 
-验收记录格式为 `票据:PR编号:合并SHA:目标分支SHA:合并树SHA:阶段:实测SHA列表`。阶段 `1` 记录已审查的 Head，阶段 `2` 依次记录合并 SHA、目标分支 SHA，使用逗号分隔，两个 SHA 相同只记一次。验收中途阶段被外部修改时停止执行，禁止通过手动切换标签沿用上一阶段的记录。
+metadata 只允许单键写入原始类型值，JSON 存为紧凑 string。每 Issue 最多 50 键、8KB；不覆盖其他业务键。metadata 是协作记录，不能代替平台权限与真实 Run/PR 证据。
 
-## 故障处理
+## 一次派单与交接
 
-- 每轮 JSON 摘要中的 `queue` 统计本轮扫描的任务状态、人工处理和节点冷却数量。`health.pending` 列出交接等待秒数和原因，`uncertain` 列出待确认的派单和回读次数，`blocked` 列出被阻塞的任务，`unconsumed_seconds` 标出超过 45 分钟未消费的票据，`verification_holders` 列出占用验收名额的任务。结合错误日志检查长期积压和 need-human。
-- `verifications` 在重启后保留验收占用。已派验收单转入 Blocked、分页漏读或远端查询失败时，暂停派发下一单。原单交接、取消或被移交后，确认没有活动 Run 再释放名额。普通网关 404 不会清除交接记录，需先检查 CLI Profile、网关和服务端资源。
-- 关单前持久化 `completion_submitted`。发生中断时，如果查到已完成则结束交接。如果同一票据仍在原状态，可能是请求未生效，也可能是人工重新打开。调度器不重放关单，保留现场并在 `health.attention` 提示 `completion_unknown`。负责人核实 Issue 历史、合并 SHA 和日志后决定关单或重新排队。确认旧 Run 结束，恢复正确的阶段与状态并清空负责人，下一轮会清除提示。
-- 验收凭据损坏但能确认票据和归属时，任务转交技术负责人。票据或消费记录的字段类型错误导致归属无法核实时，`health.attention` 会提示 `invalid_metadata`。调度器保留远端现场，确认活动 Run 已结束后释放验收名额。暂停派单，核对历史记录、修复字段并按实际状态重新排队，禁止手工补造验收结果。
-- 已派单后新增阻塞依赖时暂停执行和交接，解除后继续核对当前票据。节点停用或仓库、角色、分支、版本与团队清单不符时暂停消费结果，先检查节点配置和未完成的交接。不要清空调度状态文件来绕过检查。
-- 明确拒绝派单时，失败节点在本项目跨 Issue 冷却。该单连续派单失败时退避从 60 秒逐次翻倍，最长 30 分钟，备用节点可在原节点冷却期间接手。派单失败不消耗修复次数。
-- 节点上报 quota 或终止 Run 的错误匹配限流时，在本项目跨 Issue 冷却此 Agent 至调度机本地时间下一次 00:05。配置调度机时区为 Asia/Shanghai。quota-retry 保留在待重派任务上，活跃同角色全部冷却时转人工。冷却不预测余额，多个 Agent 共享账号时仍可能各触发一次限流。
-- 运行中的 Run 不因 Issue 静默被抢走。排队或等待目录超过 45 分钟且 Issue 无更新时请求取消，待后续轮询确认无活动 Run 才释放。Run 正常结束但漏报结果 60 秒后回收；完全无结果的静默任务 45 分钟后回收。普通执行失败或取消会冷却 45 分钟，连续三次基础设施重试转人工并重置该单重试计数。卡在 running 时检查 Runtime，必要时由负责人明确停止 Run，禁止直接重复派单。
-- 派单票据 mtw_ticket 绑定角色和负责人，兼容旧版三段票据，mtw_result 绑定票据；调度器通过派单前 Run 游标匹配本次执行，不受本机与服务端时钟偏移影响。稽核时对照 mtw_pr、mtw_remote、mtw_review_input、mtw_reviewed、mtw_tested、mtw_merged、mtw_verified 和 Run 日志。调度机的 dispatch-项目UUID.json 保存未完成交接、失败重试、Run 游标和冷却，仅在 `--apply` 时通过旁边的 SQLite 锁防止同目录重复运行（只读预览不加锁）。故障迁移先停旧进程，复制 JSON 后再启动。不要多机同时启动，不具备分布式锁。CLI 多步写入无法与外部人工改派完全互斥，操作前先暂停调度。
-- 发生回归时先暂停发布，查明合并提交与后续提交的依赖。可以通过独立回退 PR 恢复，回退必须经过授权、CI 和独立验收。禁止自动改写主干。人工恢复前检查旧 Run 已结束，保存日志，明确是否重置计数，再移除 need-human、清空负责人，按实际情况恢复 Todo 或带验收标签的 In Review。
-- 更新或停用前暂停派单。调度账号变更时重复传入 --allow-dispatcher 指定完整名单，--private 撤销调用权限。切换期间先完成新注册再停用旧节点，仍有未交接 Issue 的节点不能停用。停用时同步设为私有，节点命令也会拒绝停用标记。旧版停用后仍保留授权的节点可在同一机器别名下用 --private 一并撤权。中断后以相同参数重试，向导从 local-node-*.json.new 恢复。多次远端写入不能原子回滚，复核节点、授权和团队清单后再恢复调度。
-- 迁移旧版本时，旧 Issue 没有票据，调度器不会自动接管已分配任务。先核实现场，清理旧冷却标记，重新排队。旧 PR 不符合新命名时先人工处理。
+1. Dispatch 分页读取完整队列，只选本项目未分配、无阻塞、没有活动 Run 的 Todo 或待审查/验收单；不接管人工 Owner。按 created_at 和队列优先顺序选在线空闲节点，同轮预留；整个项目只允许一个 Verify 活跃派单。
+2. 先持久写 prepared claim、票据和派单前 Run 游标，回读匹配。status 更新用 --no-start，然后一次 assign 启动 Run，回读并固定本次 Run ID。不把一次超时当成可以重派。
+3. 未确认请求至少等待 120 秒、3 次成功回读且无活动 Run，才能有界重派；最多三代不确定请求，随后转人工。保留旧票据和游标，遇到迟到请求冲突不覆盖 Owner。
+4. 结果必须绑定相同票据、Agent 和真实终态 Run。completed 没有报告先等 60 秒。运行仍活跃时不抢单或强制取消。
+5. 先写可恢复 handoff，再在每次写入前回读身份/状态/证据。标签、consumed、status --no-start、unassign 分步执行；中断恢复原计划，不重复加失败次数或消费旧结果。完成请求响应不明确时记录 completion_unknown 并转人工，不能误关人类重开的单。
+6. fail/reject/regression 共用三次预算。outdated、quota 和基础设施错误不增加代码失败次数。基础设施错误独立三次预算，并按 Run ID 去重；配额按明确 retry-after 或下一个 Asia/Shanghai 00:05 冷却，不猜余额、不重复唤醒。
+7. 每轮最多 20 个业务写操作，结束 Run，由平台下一次唤醒。不能通过循环、子代理或额外规则延长成本或绕过单并发。
 
-## 验收清单
+## 原生验收与合并
 
-增加 Reviewbot 时先暂停调度并等待旧 Run 与交接结束；保留旧工作区与状态文件，更新全部节点指令并注册独立 Review 节点，在调度机重跑 --team 生成包含 review 池的清单和 review:pending 标签后再重启。未审查的旧 In Review 单应核实现场并清空负责人后重新排队，缺少 mtw_reviewed 的单会进入 Review；已合并且无批准的旧 PR 转人工处理。仅更新脚本不会自动部署远端节点。
+checks.json 使用 executor=host 和真实命令。向导把已验证的命令嵌入 Verify instructions；不需要 Docker、不执行 gate.py。测试在独立的精确 SHA 副本完成，依赖由可信命令准备，不复制主工作区 env，不覆盖其他工作。
 
-从 Skill 目录执行 `python -B -m unittest discover -s tests`。自动测试使用本地克隆和模拟远端，不会提交或推送。实际试运行使用隔离项目、独立测试仓库和获授权的身份。
+Dev 复现、修复、自测并在获单独授权后提交/推送 PR，写 review 结果。Review 在 detached HEAD 审查确切 BASE/HEAD，批准必须与原始输入完全一致。拒绝回 Dev，修复后重新 Review，不直接进入验收。
 
-1. 预览注册和共享配置，核实项目、目录、调用权限、CI 和 Workflow。重复运行不应产生重复节点或定时任务。
-2. 手动触发 QA Autopilot，检查只创建一个探索单。创建两张带 type:bug 与 attempt:0 的未分配 Todo，令一个 Dev 忙碌，确认排队后可恢复。
-3. 模拟 Run 429、掉线、人工接管与重复启动，核对冷却跨 Issue 生效、活动任务不被重派、第三次失败交给人类。
-4. 验证 Dev → Review 驳回 → Dev 修复 → Review 通过 → Verify 的循环；Review 限流后应重派 Review，PR 或基准变化必须使旧批准失效。缺少 review 池时应等待。
-5. 在已授权的测试 PR 上验证新增测试进入远程差异，验收期间修改 Head 应阻止合并。合并后中断再执行应只做恢复验收。让专项测试失败，确认没有误关单。
-6. 将在途验收单设为 Blocked，重启调度器，确认备用节点不会接到第二张验收单。恢复后检查实际验收阶段、实测提交和健康摘要。模拟关单响应丢失后人工重开，确认旧票据不会再次触发关单。
-7. 用 `--team-only --reuse` 预览调度机原配置。在成员机改名、停用再恢复一个角色，核对 Agent ID 和工作目录均保持不变。多节点注册中断后，保留 `.json.new` 中已确认的 ID，按原参数重试。
-8. 停止调度器并暂停 Autopilot 即可停止新任务，已有 Run 单独核查。保留工作区与状态文件以便恢复。
+Verify stage-1 测试当前 PR Head 与必要 CI，保存 mtw_tested；通过后报告 awaiting_merge。只有人工实际合并且批准 Head 不变，Dispatch 才释放等待票据并给 Verify 新的 stage-2 票据。stage-2 分别实测真实 MERGED 和最新 TIP；两者相同只测一次。期间 TIP 移动则 reverify，不计失败。稳定版本上的失败才报 regression。Dispatch 最后再次查询远端 PR/分支，证据一致后关单；目标又前进则再次第二阶段。
+
+## 更新与原生迁移
+
+管理员更新前暂停精确记录的派单 Autopilot，等当前协调 Run 结束。先更新四类节点，再更新 Dispatch instructions 和内嵌队列，回读配置后恢复规则。中断保留 .json.new、native.json 和资源账本，用同一账号、参数恢复。
+
+从外部服务迁移时先停旧派单；向导注销原 Windows 任务并禁用旧 bootstrap，确认旧进程为 0 后才启用原生规则。legacy service.py 和 dispatcher.py 的执行入口拒绝启动。旧本地 dispatch 状态仅保留诊断，不作为新原生运行状态源。旧在途票据只有在真实 Run、Owner 和结果能唯一核实时才继承，否则保留原 Owner 转人工核实。
+
+## 升级到工作流版本 3
+
+v3 的验收证据包含阶段与实际测试的提交列表；v2 记录不足以关单。原生协议版本 1 保持 v3 票据和证据格式，增加服务器 claim/handoff、Run 绑定和 native 标记。升级前完成旧在途工作，随后更新所有执行节点；不能仅更改版本号或为旧 PR 补造批准。
+
+## 上线验证
+
+- 重跑安装预览应显示节点 Unchanged，不重复创建控制工单或自动化。
+- 回读五类 Agent 的 ID、Runtime、model、thinking_level、scope、协议标记和并发 1。跨账号调用权限须由实际调用者验证。
+- 回读两个 Autopilot 的准确 Agent、run_only、时区和单个启用触发器；不要只看 status=active，还要读 runs 的真实结果。
+- 等待自然触发，检查 Dispatch Run、控制工单 heartbeat/health、实际队列动作。只读验证用派单节点的 MTW_NATIVE_AUDIT 指令，不写业务状态；不随意 trigger QA/业务规则。
+- 检查没有旧 Windows/systemd 任务或外部 dispatch/service 进程。安装代码、单元测试通过，不等于实际 PR 开发/合并或全部实测通过。
+- 本地测试：在 Skill 目录执行 `python -B -m unittest discover -s tests`。测试用临时 Git 克隆与模拟 Multica，不提交、不推送。实际 PR 合并须另获授权，不能为端到端测试伪造线上证据。
+
+## 配额阻塞与恢复
+
+原生协调 Agent 自身被 provider usage limit 拒绝时不能继续调度。读取实际 Autopilot Run 的失败原因，暂停本安装的 Native dispatch 与 QA intake，保存 quota_blocked 和诊断；不能写假 heartbeat、改用其他账号/引擎或让计划反复失败。普通更新保留暂停状态，人工确认额度恢复后显式传 --resume-native，验证原记录的 QA/Dispatch 规则身份再启用，等待自然 Run。用户手动暂停的规则也不应因普通配置更新被默默开启。
+
+## Cleanup
+
+`wizard.py --mode cleanup --state-dir "<CACHE_DIR>" --non-interactive` 默认只读预览，已获明确清理授权后追加 --apply。只处理 --set 选定的一套，保留兄弟缓存和 bot；共享资源仍被其他套使用时先阻止清理。先暂停原生派单并等协调 Run 结束，按准确 ID 删除 Dispatch/QA 自动化和原生控制工单；移除遗留服务、撤销调用授权并归档当前账号的节点，再处理安装创建的标签、Workflow、worktree 和已合入分支。缓存最后删除，空父目录只在没有其他安装/自定义内容时清理。
+
+资源共享、未提交/未合入工作、身份漂移、在途任务或未知缓存文件会阻止清理并保留恢复记录。cleanup-state.json 用于重试；Windows 文件锁导致部分缓存删除失败时恢复身份记录。清理过程中禁止重新安装。原有自定义 Workflow、其他成员、业务 Issue/PR 和共享 Runtime 不属于清理范围；Multica 当前只支持 Agent 归档，保留的历史不能称作永久删除。

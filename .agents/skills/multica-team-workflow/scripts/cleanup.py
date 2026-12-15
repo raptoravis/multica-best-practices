@@ -1,0 +1,414 @@
+"""Uninstall only resources pinned to this installation; delete its cache last."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from multica_api import check_scope, cli, load, profile
+from native_contract import canonical_text
+from provision import ensure_released
+from resources import SCOPE, save
+from setup_workflow import INACTIVE, ROOT, common, git, matches_scope, repository_id
+
+
+def safe_home(home, repo):
+    home = Path(home).absolute()
+    structured = home.name == ".multica" or bool(re.fullmatch(r"\.multica--[A-Za-z0-9_-]+",home.name)) or (home.parent.name == "cache" and home.parent.parent.name == ".multica")
+    if (not structured or home.resolve() != home or home.is_symlink()
+            or home == repo or repo.is_relative_to(home) or ROOT.is_relative_to(home)
+            or (home / ".git").exists()):
+        raise ValueError("Unsafe cleanup cache path")
+    allowed = {".gitignore", "resources.json", "cleanup-state.json", "bindings.json", "checks.json",
+               "team.json", "native.json", "set.json", "dispatcher-service.json", "dispatcher.log", "install-dispatcher.ps1", "skills"}
+    for entry in home.iterdir():
+        if entry.name not in allowed and not re.fullmatch(
+            r"local-node-[A-Za-z0-9_-]+\.json(?:\.new)?|dispatch-[A-Za-z0-9_-]+\.(?:json|lock)(?:-journal)?|.+\.tmp", entry.name
+        ):
+            raise ValueError(f"Unrecognized cache entry; preserve it: {entry}")
+    for entry in home.rglob("*"):
+        if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()) or entry.resolve() != entry:
+            raise ValueError(f"Redirected cache entry: {entry}")
+    return home
+
+
+def inventory(home):
+    manifests = [load(p) for p in sorted(home.glob("local-node-*.json*"))
+                 if p.name.endswith((".json", ".json.new"))]
+    if (home / "native.json").exists():
+        manifests.append(load(home / "native.json"))
+    ledger = load(home / "resources.json") if (home / "resources.json").exists() else None
+    team = load(home / "team.json") if (home / "team.json").exists() else None
+    base = next(iter(manifests), None) or team or ledger
+    if not base or not base.get("repo_dir"):
+        raise ValueError("No installation with an explicit repository path was found")
+    config = dict(base)
+    if not config.get("owner") and ledger:
+        config["owner"] = ledger.get("owner")
+    for data in [*manifests, *([ledger] if ledger else []), *([team] if team else [])]:
+        for field in ("workspace", "project", "repository", "repo_dir"):
+            if data.get(field) != config.get(field):
+                raise ValueError("Cache contains multiple installations; do not delete it")
+    if team and not ledger:
+        raise ValueError("Legacy team cache lacks resources.json; verify exact created IDs before cleanup")
+    if ledger and ledger.get("legacy_untracked"):
+        raise ValueError("Legacy resources remain unverified; preserve cache until exact created IDs are recorded")
+    if ledger and ledger.get("pending"):
+        raise ValueError("Unconfirmed resource creation; preserve cache and verify exact IDs before cleanup")
+    nodes = {}
+    for manifest in manifests:
+        if manifest.get("owner") != config.get("owner"):
+            raise ValueError("Cache contains another account's nodes")
+        for node in [*manifest.get("agents", []), *manifest.get("retired_agents", [])]:
+            if not node.get("agent_id"):
+                raise ValueError("Node ID missing; cannot infer ownership from its name")
+            node = dict(node, runtime_id=manifest.get("bindings", {}).get(node["agent_name"]))
+            prior = nodes.get(node["agent_id"])
+            if prior and any(prior.get(k) != node.get(k) for k in ("working_directory", "engine", "role")):
+                raise ValueError("Conflicting node records")
+            nodes[node["agent_id"]] = node
+    return config, list(nodes.values()), ledger
+
+
+def workspace_issues():
+    offset = 0
+    while True:
+        page = cli("issue", "list", "--include-closed", "--limit", "100", "--offset", str(offset),
+                   "--fields", "id,project_id,labels")
+        yield from page["issues"]
+        if not page["has_more"]:
+            return
+        if not page["issues"]:
+            raise ValueError("Incomplete workspace issue pagination")
+        offset += len(page["issues"])
+
+
+def validate_nodes(config, nodes, remote):
+    by_id = {a["id"]: a for a in remote}
+    for node in nodes:
+        current = by_id.get(node["agent_id"])
+        if not current:
+            if any(a["name"] == node["agent_name"] for a in remote):
+                raise ValueError("Agent ID changed; refusing a same-name replacement")
+            continue
+        text = current.get("instructions") or ""
+        active = dict(current, instructions=text.removeprefix(INACTIVE + "\n"))
+        if (current.get("owner_id") != config["owner"] or current["name"] != node["agent_name"]
+                or (node.get("runtime_id") and current["runtime_id"] != node["runtime_id"])
+                or not matches_scope(config, active, node["role"][:-3].lower())):
+            raise ValueError(f"Agent ownership or managed scope changed: {node['agent_name']}")
+        if not current.get("archived_at") and current.get("status") != "idle":
+            raise ValueError(f"Agent has an unfinished run: {node['agent_name']}")
+    ensure_released(config["project"], {n["agent_id"] for n in nodes})
+
+
+def local_paths(config, nodes):
+    repo = Path(config["repo_dir"])
+    key = hashlib.sha256(f"{common(repo)}|{config['workspace']}|{config['project']}".encode()).hexdigest()[:12]
+    registered = {Path(line[9:]).resolve() for line in git(repo, "worktree", "list", "--porcelain").splitlines()
+                  if line.startswith("worktree ")}
+    paths, branches = set(), set()
+    for node in nodes:
+        local = node.get("local_name", node["agent_name"])
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
+            raise ValueError("Invalid managed worktree name")
+        path = Path(node["working_directory"])
+        if path != repo.parent / f"wt-{key}-{local}" or path.resolve() != path or path.is_symlink():
+            raise ValueError(f"Unrecognized or legacy shared worktree; preserve it: {path}")
+        if path.exists():
+            if path not in registered or common(path) != common(repo):
+                raise ValueError(f"Worktree is no longer owned by the target repository: {path}")
+            if git(path, "status", "--porcelain", "--untracked-files=all"):
+                raise ValueError(f"Uncommitted work; preserve it: {path}")
+        if path in registered or path.exists():
+            paths.add(path)
+        for branch in git(repo, "for-each-ref", "--format=%(refname:short)", f"refs/heads/mtw/{local}/").splitlines():
+            try:
+                git(repo, "merge-base", "--is-ancestor", branch, "refs/remotes/origin/" + config["branch"])
+            except RuntimeError:
+                raise ValueError(f"Unmerged local branch; preserve it: {branch}") from None
+            branches.add(branch)
+    return sorted(paths), sorted(branches)
+
+
+def service_control(home, *, apply=False):
+    file = home / "dispatcher-service.json"
+    if not file.exists():
+        return None
+    data = load(file)
+    if (Path(data["config"]) != home / "team.json" or Path(data["runner"]) != ROOT / "scripts" / "service.py"
+            or data.get("service_manager") != "Windows Task Scheduler"):
+        raise ValueError("Unrecognized dispatcher service identity")
+    if os.name != "nt":
+        raise ValueError("Clean up this Windows service on its original Windows machine")
+    # Metadata is data on stdin, never interpolated into PowerShell code.
+    code = r'''
+$ErrorActionPreference='Stop'
+$d=[Console]::In.ReadToEnd() | ConvertFrom-Json
+$task=Get-ScheduledTask -TaskName $d.task_name -TaskPath $d.task_path -ErrorAction SilentlyContinue
+$expected='-B "{0}" "{1}" --apply --interval {2}' -f $d.runner,$d.config,$d.interval_seconds
+function Resolve-UserSid([string]$identity) {
+  if ($identity.StartsWith('S-1-')) { return ([Security.Principal.SecurityIdentifier]::new($identity)).Value }
+  return ([Security.Principal.NTAccount]::new($identity)).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+$ownerSid=Resolve-UserSid $d.user
+if ($ownerSid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'Use the original Windows account' }
+if ($task -and ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $d.executable -or $task.Actions[0].Arguments -ne $expected -or (Resolve-UserSid $task.Principal.UserId) -ne $ownerSid)) { throw 'Scheduled task identity changed' }
+$dispatcher=Join-Path (Split-Path $d.runner) 'dispatcher.py'
+$configPattern='(?:^|\s|")'+[regex]::Escape($d.config)+'(?:"|\s|$)'
+$runnerPattern='(?:^|\s|")'+[regex]::Escape($d.runner)+'(?:"|\s|$)'
+$dispatcherPattern='(?:^|\s|")'+[regex]::Escape($dispatcher)+'(?:"|\s|$)'
+$workers=@(Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -match $configPattern -and $_.CommandLine -match '(?:^|\s)--apply(?:\s|$)' -and ($_.CommandLine -match $runnerPattern -or $_.CommandLine -match $dispatcherPattern) })
+if ($d.apply) {
+  if ($task) { Disable-ScheduledTask -InputObject $task | Out-Null; Stop-ScheduledTask -InputObject $task }
+  foreach ($p in $workers) { if (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue) { Stop-Process -Id $p.ProcessId -ErrorAction Stop } }
+  foreach ($p in $workers) { if (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue) { Wait-Process -Id $p.ProcessId -Timeout 10 -ErrorAction Stop } }
+  if ($task) { Unregister-ScheduledTask -InputObject $task -Confirm:$false }
+}
+@{task_exists=[bool]$task; worker_count=$workers.Count; task_name=$d.task_name} | ConvertTo-Json -Compress
+'''
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        raise ValueError("PowerShell is required to verify the recorded service")
+    result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", code],
+                            input=json.dumps(dict(data, apply=apply)), capture_output=True,
+                            encoding="utf-8", errors="replace", check=False, timeout=45)
+    if result.returncode:
+        raise ValueError("Dispatcher service verification failed: " + result.stderr.strip())
+    return json.loads(result.stdout)
+
+
+def build_plan(home, config, nodes, ledger):
+    repo = Path(config["repo_dir"])
+    safe_home(home, repo)
+    if repository_id(repo) != config["repository"]:
+        raise ValueError("Target origin no longer matches this installation")
+    remote = cli("agent", "list", "--include-archived")
+    validate_nodes(config, nodes, remote)
+    if (home/"native.json").exists():
+        controller=load(home/"native.json")
+        served={n["agent_id"] for n in nodes}
+        for role in ("qa","dev","review","verify"):
+            served.update(controller.get(role,[]))
+        ensure_released(config["project"],served)
+    owned_ids={n["agent_id"] for n in nodes}
+    if ledger and any(e["kind"] in {"label","workflow"} for e in ledger.get("created",[])):
+        for agent in remote:
+            if agent["id"] in owned_ids or agent.get("archived_at"):
+                continue
+            for line in (agent.get("instructions") or "").splitlines():
+                if line.startswith("MTW_SCOPE "):
+                    marker=json.loads(line.removeprefix("MTW_SCOPE "))
+                    if marker[1:5]==[config[k] for k in ("workspace","project","repository","branch")]:
+                        raise ValueError("Other bot sets still use this project's shared team resources; preserve this cache")
+    paths, branches = local_paths(config, nodes)
+    service = service_control(home)
+    entries = ledger.get("created", []) if ledger else []
+    if ledger and any(ledger.get(k) != config.get(k) for k in SCOPE):
+        raise ValueError("Resource ledger identity changed")
+    labels = {l["id"]: l for l in cli("label", "list")} if any(e["kind"] == "label" for e in entries) else {}
+    autos = {a["id"]: a for a in cli("autopilot", "list")["autopilots"]} if any(e["kind"] == "autopilot" for e in entries) else {}
+    workflows = {w["id"]: w for w in cli("workflow", "list")} if any(e["kind"] == "workflow" for e in entries) else {}
+    actions, label_ids = [], set()
+    for entry in entries:
+        kind, id_ = entry["kind"], entry["id"]
+        if kind == "label":
+            current = labels.get(id_)
+            if current:
+                if current["name"] != entry["name"]:
+                    raise ValueError("Created label has been repurposed")
+                label_ids.add(id_)
+        elif kind == "autopilot":
+            current = autos.get(id_)
+            if current:
+                current = cli("autopilot", "get", id_)["autopilot"]
+                expected = dict(entry["details"], title=entry["name"], project_id=config["project"])
+                allowed_qa = {expected.pop("assignee_id", None)}
+                allowed_qa.update(n["agent_id"] for n in nodes if n["role"].lower() == "qabot")
+                if (home / "team.json").exists():
+                    allowed_qa.update(load(home / "team.json").get("qa", []))
+                if current.get("assignee_id") not in allowed_qa:
+                    raise ValueError("Created autopilot was reassigned outside this installation")
+                if any(current.get(k) != v for k, v in expected.items()):
+                    raise ValueError("Created autopilot has been repurposed")
+        elif kind == "workflow":
+            current = workflows.get(id_)
+            if current:
+                current = cli("workflow", "get", id_)
+                if (current["name"] != entry["name"] or set(current.get("project_ids", [])) - {config["project"]}
+                        or current.get("owner_id", config["owner"]) != config["owner"]
+                        or entry["details"].get("restore") != "default"):
+                    raise ValueError("Created workflow is shared or has changed identity")
+                binding = cli("project", "workflow", "get", config["project"])
+                if (binding.get("workflow") or {}).get("id") == id_:
+                    cli("project", "workflow", "set", config["project"], "default", "--dry-run")
+        elif kind == "control_issue":
+            try:
+                current = cli("issue", "get", id_)
+            except RuntimeError as error:
+                if not re.search(r"\bissue(?:\s+[0-9a-f-]+)? not found\b", str(error), re.I):
+                    raise
+                current = None
+            if current:
+                if (current["project_id"] != config["project"] or current["title"] != entry["name"]
+                        or canonical_text(current.get("description")) != canonical_text(entry["details"]["description"])
+                        or cli("issue", "runs", id_, "--active")):
+                    raise ValueError("Native control Issue changed identity or has an active run")
+        else:
+            raise ValueError(f"Unknown created resource kind: {kind}")
+        if current:
+            actions.append(entry)
+    if label_ids:
+        if any(labels[id_].get("usage_count") != 0 for id_ in label_ids):
+            for issue in workspace_issues():
+                if issue.get("project_id") != config["project"] and label_ids.intersection(l["id"] for l in issue.get("labels", [])):
+                    raise ValueError(f"Created label is used by another project: {issue['id']}")
+        for agent in remote:
+            if agent.get("archived_at"):
+                continue
+            for line in (agent.get("instructions") or "").splitlines():
+                if line.startswith("MTW_SCOPE "):
+                    scope = json.loads(line.removeprefix("MTW_SCOPE "))
+                    if scope[1] == config["workspace"] and scope[2] != config["project"]:
+                        raise ValueError("Another workflow installation may share these workspace labels")
+    agents = []
+    for node in nodes:
+        current = next((a for a in remote if a["id"] == node["agent_id"]), None)
+        if current and (not current.get("archived_at") or current.get("permission_mode", current.get("visibility")) != "private"):
+            agents.append(dict(node, archived=bool(current.get("archived_at"))))
+    return dict(service=service, resources=actions, worktrees=paths, branches=branches, agents=agents)
+
+
+def cleanup(args):
+    home = Path(args.state_dir).absolute()
+    if not home.exists():
+        print("Cleanup already complete: cache is absent", home)
+        return
+    # Validate the path before reading any records from it.
+    safe_home(home, Path(args.repo_dir).resolve())
+    config, nodes, ledger = inventory(home)
+    repo = Path(config["repo_dir"])
+    if args.repo_dir != "." and Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve() != repo:
+        raise ValueError("Explicit target repository differs from the cleanup cache")
+    safe_home(home, repo)
+    profile.set(args.profile or config.get("profile") or None)
+    check_scope(config)
+    owner = cli("user", "profile", "get")["id"]
+    if config.get("owner", owner) != owner:
+        raise ValueError("Cleanup must use the installation owner's account")
+    config["owner"] = owner
+    plan = build_plan(home, config, nodes, ledger)
+    print("Cleanup", config["repository"], config["project"])
+    if plan["service"]:
+        print("Remove dispatcher service", plan["service"]["task_name"])
+    for entry in plan["resources"]:
+        print("Delete", entry["kind"], entry["name"], entry["id"])
+    for node in plan["agents"]:
+        print("Archive agent (Multica retains history)", node["agent_name"], node["agent_id"])
+    for path in plan["worktrees"]:
+        print("Remove worktree", path)
+    for branch in plan["branches"]:
+        print("Delete merged local branch", branch)
+    print("Delete cache last", home)
+    if not args.apply:
+        print("Cleanup preview only; no resources changed.")
+        return
+    if (home / "native.json").exists():
+        from native import pause_native
+        pause_native(home, config)
+    journal = home / "cleanup-state.json"
+    state = load(journal) if journal.exists() else dict(scope={k:config[k] for k in SCOPE}, completed=[])
+    if state["scope"] != {k:config[k] for k in SCOPE}:
+        raise ValueError("Cleanup checkpoint belongs to another installation")
+    save(journal, state)
+
+    def finish(key):
+        if key not in state["completed"]:
+            state["completed"].append(key)
+            save(journal, state)
+
+    service_control(home, apply=True)
+    finish("service")
+    # Delete intake before archiving nodes; then recheck races with a last queued run.
+    for entry in plan["resources"]:
+        if entry["kind"] == "autopilot":
+            cli("autopilot", "delete", entry["id"], json_output=False)
+            finish("autopilot:" + entry["id"])
+    for entry in plan["resources"]:
+        if entry["kind"] == "control_issue":
+            cli("issue", "delete", entry["id"], "--yes")
+            finish("control_issue:" + entry["id"])
+    validate_nodes(config, nodes, cli("agent", "list", "--include-archived"))
+    for node in plan["agents"]:
+        validate_nodes(config, [node], cli("agent", "list", "--include-archived"))
+        cli("agent", "update", node["agent_id"], "--permission-mode", "private")
+        if not node["archived"]:
+            cli("agent", "archive", node["agent_id"])
+        finish("agent:" + node["agent_id"])
+    for entry in plan["resources"]:
+        if entry["kind"] == "workflow":
+            binding = cli("project", "workflow", "get", config["project"])
+            if (binding.get("workflow") or {}).get("id") == entry["id"]:
+                cli("project", "workflow", "set", config["project"], "default")
+            cli("workflow", "delete", entry["id"])
+            finish("workflow:" + entry["id"])
+        elif entry["kind"] == "label":
+            cli("label", "delete", entry["id"])
+            finish("label:" + entry["id"])
+    # Git refuses dirty worktrees, checked-out branches and unmerged branch deletion; never force.
+    paths, branches = local_paths(config, nodes)
+    for path in paths:
+        git(repo, "worktree", "remove", str(path))
+        finish("worktree:" + str(path))
+    for branch in branches:
+        git(repo, "branch", "-d", "--", branch)
+        finish("branch:" + branch)
+    remaining = build_plan(home, config, nodes, ledger)
+    if remaining["agents"] or remaining["resources"] or remaining["worktrees"] or remaining["branches"]:
+        raise ValueError("Cleanup is incomplete; preserve cache and retry")
+    if remaining["service"] and (remaining["service"]["task_exists"] or remaining["service"]["worker_count"]):
+        raise ValueError("Dispatcher still exists; preserve cache")
+    safe_home(home, repo)
+    # Exact, resolved installation directory has been checked again immediately before removal.
+    recovery = {p.name: p.read_bytes() for p in home.iterdir()
+                if p.is_file() and (p.suffix in {".json", ".new"} or p.name == ".gitignore")}
+    try:
+        shutil.rmtree(home)
+    except OSError:
+        # A Windows file lock can interrupt rmtree after some records are gone.
+        # Restore the ownership records so the same command remains resumable.
+        if home.is_symlink() or home.resolve() != home:
+            raise
+        home.mkdir(parents=True, exist_ok=True)
+        for name, content in recovery.items():
+            path = home / name
+            if not path.exists():
+                with path.open("xb") as stream:
+                    stream.write(content)
+        raise
+    prune_empty_cache_parents(home)
+    print("Cleanup complete. Cache removed. Agent history remains archived in Multica.")
+
+
+def prune_empty_cache_parents(home):
+    """Remove empty scaffolding, preserving sibling installations and custom ignore rules."""
+    if home.parent.name != "cache" or home.parent.parent.name != ".multica":
+        return
+    parent, container = home.parent, home.parent.parent
+    if parent.resolve() != parent or container.resolve() != container:
+        return
+    try:
+        parent.rmdir()
+    except OSError:
+        return
+    ignore = container / ".gitignore"
+    generated = "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\ncache/\n"
+    if set(container.iterdir()) == {ignore} and not ignore.is_symlink() and ignore.read_text(encoding="utf-8") in {"cache/\n", generated}:
+        ignore.unlink()
+    try:
+        container.rmdir()
+    except OSError:
+        pass

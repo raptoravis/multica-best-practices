@@ -13,6 +13,10 @@ import time
 from pathlib import Path
 
 from multica_api import cli, load, profile, workspace_id
+from model_settings import select_settings
+from resources import Ledger
+from native import pause_native, provision_native
+from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
 from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
 from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid
@@ -114,6 +118,28 @@ def member_code(user):
         if value:
             return value[:36].lower()
     return "member-" + user["id"][:8]
+
+
+def select_mode(args, saved, interactive):
+    explicit = args.mode
+    implied = "dispatcher" if args.team_only else "admin" if args.team else None
+    if explicit and implied and explicit != implied:
+        raise ValueError("--mode conflicts with --team or --team-only")
+    selected = explicit or implied or saved.get("installation_mode")
+    if selected is None:
+        selected = choose("mode", "安装模式", [
+            dict(id="member", name="普通成员：仅配置本机执行节点"),
+            dict(id="admin", name="管理员／调度机：本机节点、团队队列和 QA 自动化"),
+            dict(id="dispatcher", name="仅调度：团队队列和 QA 自动化，不安装本机节点"),
+            dict(id="cleanup", name="清理：卸载本工作流创建的资源，包括缓存（先预览）"),
+        ], "name", interactive=interactive)["id"]
+    if selected not in {"member", "admin", "dispatcher", "cleanup"}:
+        raise ValueError("Unknown saved installation mode")
+    args.mode = selected
+    args.team = selected in {"admin", "dispatcher"}
+    args.team_only = selected == "dispatcher"
+    print("安装模式：" + {"member": "普通成员", "admin": "管理员／调度机", "dispatcher": "仅调度", "cleanup": "清理"}[selected])
+    return selected
 
 
 def base_branch(repo):
@@ -274,8 +300,8 @@ def write_json(path, obj):
             tmp_path.unlink(missing_ok=True)
 
 
-def existing(repo):
-    home = repo / ".multica"
+def existing(repo, state_dir=None):
+    home = Path(state_dir) if state_dir else repo / ".multica"
     files = {p.name: p for p in home.glob("local-node-*.json")}
     for pending in home.glob("local-node-*.json.new"):
         files[pending.name.removesuffix(".new")] = pending
@@ -308,6 +334,13 @@ def roster(config, agents, previous):
         key: config[key]
         for key in ("workspace", "project", "tech_lead", "repository", "branch", "workflow_version")
     }
+    if config.get("repo_dir"):
+        data["repo_dir"] = config["repo_dir"]
+    if config.get("installation_mode"):
+        data["installation_mode"] = config["installation_mode"]
+    for field in ("postfix","node_postfix","set_id","machine","member"):
+        if field in config: data[field]=config[field]
+    data["excluded_labels"] = previous.get("excluded_labels", ["ai-fix"])
     if config.get("profile"):
         data["profile"] = config["profile"]
     for role in ROLES:
@@ -333,7 +366,7 @@ def roster(config, agents, previous):
     return data
 
 
-def projected_agents(remote, config, owner, renames, removed):
+def projected_agents(remote, config, owner, renames, removed, bindings=None):
     simulated = copy.deepcopy(remote)
     by_name = {a["name"]: a for a in simulated}
     for name in removed:
@@ -358,6 +391,7 @@ def projected_agents(remote, config, owner, renames, removed):
                     id="preview:" + name,
                     name=name,
                     owner_id=owner,
+                    runtime_id=(bindings or {}).get(name),
                     status="idle",
                     max_concurrent_tasks=1,
                     instructions=instructions,
@@ -381,21 +415,36 @@ def preview_team(config, agents, previous, caller):
 
 
 def configure(args):
+    if args.mode == "cleanup":
+        from cleanup import cleanup
+        if not args.state_dir:
+            raise ValueError("cleanup requires the installation's explicit --state-dir")
+        select_set(args,Path(args.repo_dir).resolve(),choose,sys.stdin.isatty() and not args.non_interactive)
+        return cleanup(args)
     interactive = sys.stdin.isatty() and not args.non_interactive
     if args.team_only:
         args.team = True
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
-    home = repo / ".multica"
+    home = select_set(args,repo,choose,interactive)
     if home.resolve() != home:
         raise ValueError("不支持重定向的 .multica 目录")
     team_file = home / "team.json"
-    if args.team and (team_file.is_symlink() or team_file.resolve() != team_file):
+    if team_file.is_symlink() or team_file.resolve() != team_file:
         raise ValueError("不支持重定向的 team.json")
-    previous = load(team_file) if args.team and team_file.exists() else {}
-    manifests = [] if args.team_only and previous else existing(repo)
-    last = manifests[0] if len(manifests) == 1 else {}
-    if args.team_only and previous:
+    previous = load(team_file) if team_file.exists() else {}
+    manifests = [] if (args.team_only or args.mode == "dispatcher") and previous else existing(repo, home)
+    last = manifests[0] if len(manifests) == 1 else (previous or descriptor(home)) if not manifests else {}
+    if (args.team_only or args.mode == "dispatcher") and previous:
         last = previous
+    select_mode(args, last, interactive)
+    if args.mode == "cleanup":
+        from cleanup import cleanup
+        args.state_dir = str(home)
+        return cleanup(args)
+    if (home / "cleanup-state.json").exists():
+        raise ValueError("Cleanup is in progress; resume with --mode cleanup before installing again")
+    if not args.team:
+        previous = {}
     profile.set(args.profile or last.get("profile") or None)
     spaces = login(interactive=interactive, allow_cloud_setup=args.setup_cloud)
     if args.reuse and last:
@@ -426,6 +475,9 @@ def configure(args):
         ):
             saved_manifest.update(workspace=space["id"], project=project["id"])
     user = cli("user", "profile", "get")
+    defaults=getattr(args,"set_defaults",{})
+    if args.new_set and not args.member and defaults.get("owner")==user["id"]:
+        args.member=defaults.get("member")
     members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
     if not any(m["id"] == user["id"] for m in members):
         raise ValueError("无法确认当前账号的 Workspace 成员身份")
@@ -448,6 +500,8 @@ def configure(args):
             )
         print(f"{space['name']} / {project['title']} · 仅同步团队调度 · 负责人 {lead['name']}")
         base_cfg = dict(
+            repo_dir=str(repo),
+            installation_mode=args.mode,
             repository=repository_id(repo),
             workflow_version=WORKFLOW_VERSION,
             branch=args.branch or previous.get("branch") or base_branch(repo),
@@ -457,7 +511,11 @@ def configure(args):
         )
         if profile.get():
             base_cfg["profile"] = profile.get()
-        preview_team(base_cfg, remote, previous, user["id"])
+        planned = preview_team(base_cfg, remote, previous, user["id"])
+        runtime_loader = lambda: local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive)
+        if all(planned[r] for r in ROLES):
+            provision_native(planned, home, user, member=args.member or previous.get("member") or member_code(user),
+                             runtime_loader=runtime_loader, args=args, apply=False)
         if not args.apply and (
             not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"
         ):
@@ -468,8 +526,16 @@ def configure(args):
         if not all(data[r] for r in ROLES):
             raise ValueError("团队仍缺少角色。待其他成员完成注册后重试 --team-only。")
         initialize_home(home)
-        team(data, True, caller=user["id"], agents=agents)
+        begin_set(home,args,base_cfg,user["id"])
+        pause_native(home, dict(data, owner=user["id"]))
+        ledger = Ledger(home, dict(data, owner=user["id"]))
+        ledger.require_resolved()
+        team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
+        data = provision_native(data, home, user, member=args.member or previous.get("member") or member_code(user),
+                                runtime_loader=runtime_loader, args=args, apply=True)
+        ledger.require_resolved()
         write_json(team_file, data)
+        complete_set(home)
         print("团队配置已同步", team_file)
         return
     rows = local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive)
@@ -546,7 +612,7 @@ def configure(args):
         saved = load(home / "bindings.json")
     if old and not saved:
         saved = {n["agent_name"]: mine.get(n["agent_name"]) for n in old["agents"]}
-    if not old:
+    if not old and not args.new_set:
         recovered = []
         machines = set()
         providers = {r["id"]: r["provider"].lower() for r in rows}
@@ -578,7 +644,7 @@ def configure(args):
         if len(machines) > 1:
             raise ValueError("同一 Runtime 存在多组机器名称，无法安全确定原节点")
         if recovered:
-            old = {"agents": recovered}
+            old = {"agents": recovered,"_recovered":True}
             machine = machine or next(iter(machines), None)
     machine = machine_name(machine)
     print(
@@ -587,12 +653,17 @@ def configure(args):
     roles = select_roles(rows, old, saved, args.roles, interactive)
     options = argparse.Namespace(
         repo_dir=repo,
+        state_dir=home,
+        mode=args.mode,
         workspace=space["id"],
         project=project["id"],
         member=member,
         machine=machine,
         tech_lead=lead["id"],
         branch=branch,
+        postfix=args.postfix,
+        node_postfix=args.node_postfix,
+        set_id=args.set_id,
         **{role + "_engines": ",".join(roles.get(role, {})) for role in ROLES},
     )
     options.previous = old
@@ -604,6 +675,9 @@ def configure(args):
         if n.get("working_directory")
     }
     config = install(options, preview=True)
+    options.model_settings = select_settings(config["agents"], old,
+                                             getattr(args, "models", None),
+                                             getattr(args, "efforts", None))
     if profile.get():
         config["profile"] = profile.get()
     bindings = {
@@ -645,7 +719,7 @@ def configure(args):
                 and text.startswith(INACTIVE)
                 and f"Project `{project['id']}`" in text
                 and f"节点 `{name}`" in text
-                and any(name == bot_name(role, member, machine, provider) for role in ROLES)
+                and any(n["agent_name"]==name and n.get("agent_id")==agent["id"] for n in old.get("retired_agents",[]))
                 and permissions_need_update(agent, [])
             ):
                 removed.add(name)
@@ -667,11 +741,17 @@ def configure(args):
     register(config, bindings, False, **registration)
     if args.team:
         print("将同步团队队列、Workflow、标签和 QA 定时任务。")
-        simulated = projected_agents(remote, config, user["id"], renames, removed)
-        preview_team(config, simulated, previous, user["id"])
+        simulated = projected_agents(remote, config, user["id"], renames, removed, bindings)
+        planned = preview_team(config, simulated, previous, user["id"])
+        if all(planned[r] for r in ROLES):
+            provision_native(planned, home, user, member=member, rows=rows, args=args, agents=simulated, apply=False)
     if not args.apply and (not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"):
         print("仅预览，未修改项目或节点。")
         return
+    if args.team:
+        pause_native(home, dict(config, owner=user["id"]))
+    initialize_home(home)
+    begin_set(home,args,config,user["id"])
     config = install(options, write_manifest=False)
     config.update(owner=user["id"], bindings=bindings)
     if profile.get():
@@ -703,15 +783,31 @@ def configure(args):
         data = roster(config, agents, previous)
         if not all(data[r] for r in ROLES):
             raise ValueError("节点安装已完成，团队仍缺少角色。待其他成员完成注册后重试 --team。")
-        team(data, True, caller=user["id"], agents=agents)
+        ledger = Ledger(home, dict(data, owner=user["id"]))
+        ledger.require_resolved()
+        team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
+        data = provision_native(data, home, user, member=member, rows=rows, args=args, apply=True)
+        ledger.require_resolved()
         write_json(team_file, data)
         print("团队配置已同步", team_file)
+    complete_set(home)
     print("本机配置已同步", member)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-dir", default=".")
+    parser.add_argument("--state-dir", help="Configuration cache directory, separate from the code repository")
+    parser.add_argument("--set", dest="set_id", help="Select a cached bot set by its local ID")
+    parser.add_argument("--new-set", action="store_true", help="Create another independent set, preserving all existing sets")
+    parser.add_argument("--postfix", help="Optional literal postfix; supports {machine}, {engine}, {provider}, {set}; --postfix= means empty")
+    parser.add_argument("--node-postfix", action="append", help="Override one node's postfix: role.provider=SUFFIX (repeatable)")
+    parser.add_argument("--mode", choices=("member", "admin", "dispatcher", "cleanup"),
+                        help="Installation mode; asked on first setup and saved for updates")
+    parser.add_argument("--dispatch-engine", help="Local runtime provider or UUID for the native coordinator (default: saved or Codex)")
+    parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
+    parser.add_argument("--dispatch-effort", help="Native coordinator effort; defaults to high when supported")
+    parser.add_argument("--resume-native", action="store_true", help="Explicitly resume native/QA rules after a saved provider quota block is resolved")
     for name in (
         "workspace",
         "project",
@@ -719,6 +815,8 @@ def main(argv=None):
         "branch",
         "tech-lead",
         "roles",
+        "models",
+        "efforts",
         "device",
         "machine",
         "profile",
@@ -734,7 +832,7 @@ def main(argv=None):
     parser.add_argument(
         "--reuse",
         action="store_true",
-        help="Reuse the single saved workspace and project after checking access",
+        help="Reuse the selected cached bot set, preserving names, IDs, models and bindings",
     )
     parser.add_argument(
         "--non-interactive", action="store_true", help="Print missing choices and exit 2"
@@ -754,7 +852,7 @@ def main(argv=None):
     parser.add_argument(
         "--team-only",
         action="store_true",
-        help="Initialize or update central team configuration without local nodes",
+        help="Only configure native Dispatch and team settings (requires a local coding runtime)",
     )
     try:
         configure(parser.parse_args(argv))

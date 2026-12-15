@@ -406,7 +406,8 @@ class Dispatcher:
             if plan["result"] == "passed":
                 tip = plan["evidence"]["verified"].split(":")[3]
                 self.waiting[key] = "target_unavailable"
-                moved = target_tip(self.file.parent.parent, self.cfg) != tip
+                source = Path(self.cfg.get("repo_dir") or self.file.parent.parent)
+                moved = target_tip(source, self.cfg) != tip
                 self.waiting.pop(key)
             current = cli("issue", "get", key)
             if current["status"] != fresh["status"] or not self.ready(current, plan):
@@ -875,7 +876,7 @@ class Dispatcher:
             elif not item.get("blocked_count") and (
                 item["status"] == "todo"
                 or (item["status"] == "in_review" and role in {"review", "verify"})
-            ):
+            ) and not set(self.cfg.get("excluded_labels", [])).intersection(tags(item)):
                 candidates.append((item, role))
         pools = {}
         for role in OUTCOMES:
@@ -929,6 +930,8 @@ def main():
     parser.add_argument("--interval", type=int, default=0, help="Seconds, zero runs once")
     parser.add_argument("--profile", help="Multica CLI profile name")
     args = parser.parse_args()
+    if args.apply or args.interval:
+        parser.error("External dispatch execution is retired; use the native Multica Dispatch Agent and Autopilot")
     if args.profile:
         profile.set(args.profile)
     config = load(args.config)

@@ -109,8 +109,11 @@ def test_revision(repo, sha, commands, check_owner):
         snapshot = Path(tmp).resolve()
         git(snapshot, "init", "--quiet")
         git(snapshot, "fetch", "--no-tags", "--depth=1", str(Path(repo).resolve()), sha)
-        # The checkout will be materialized on Linux even if the host uses Windows.
-        for option, value in (("autocrlf", "false"), ("symlinks", "true"), ("filemode", "true")):
+        # Docker materializes on Linux; host execution uses the host's Git capabilities.
+        options = (("autocrlf", "false"),)
+        if commands[0] is not None:
+            options += (("symlinks", "true"), ("filemode", "true"))
+        for option, value in options:
             git(snapshot, "config", "core." + option, value)
         if git(snapshot, "rev-parse", "FETCH_HEAD") != sha:
             raise ValueError("Unexpected snapshot revision")

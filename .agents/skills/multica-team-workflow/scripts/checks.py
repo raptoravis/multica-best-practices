@@ -1,4 +1,4 @@
-"""Run trusted check commands on a disposable copy, without host credentials."""
+"""Run trusted checks on a disposable revision, locally or in Docker."""
 
 import os
 import re
@@ -46,6 +46,13 @@ def load_checks(manifest):
         raise ValueError(f"Expected non-empty argument arrays in {path}")
     if any(cmd[0] in {"true", "echo", ":", "exit"} for cmd in commands):
         raise ValueError(f"Replace placeholder checks in {path}")
+    executor = data.get("executor", "docker" if image else "host") if isinstance(data, dict) else "docker"
+    if executor == "host":
+        if image:
+            raise ValueError("Host checks must not specify a Docker image")
+        return None, commands
+    if executor != "docker":
+        raise ValueError(f"Unknown checks executor: {executor}")
     if not isinstance(image, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]*", image):
         raise ValueError("Configure a trusted local Linux image in checks.json or MTW_CHECK_IMAGE")
     result = docker(
@@ -59,6 +66,8 @@ def load_checks(manifest):
 
 def run_checks(snapshot, sha, checks, check_owner):
     image, commands = checks
+    if image is None:
+        return run_host_checks(snapshot, sha, commands, check_owner)
     name = "mtw-" + uuid.uuid4().hex
     if "," in str(snapshot):
         raise ValueError("Docker snapshot path cannot contain commas")
@@ -113,3 +122,22 @@ def run_checks(snapshot, sha, checks, check_owner):
         return True
     finally:
         docker("rm", "--force", name, check=False, capture=True)
+
+
+def run_host_checks(snapshot, sha, commands, check_owner):
+    """Materialize only the tested commit; never reset the user's working tree."""
+    repo = snapshot.parent
+    check_owner()
+    subprocess.run(["git", "checkout", "--detach", sha], cwd=repo, check=True)
+    for command in commands:
+        check_owner()
+        result = subprocess.run(command, cwd=repo, timeout=3600, check=False)
+        if result.returncode:
+            return False
+    check_owner()
+    for args, expected in ((["rev-parse", "HEAD"], sha), (["branch", "--show-current"], ""),
+                           (["status", "--porcelain"], "")):
+        actual = subprocess.check_output(["git", *args], cwd=repo, encoding="utf-8").strip()
+        if actual != expected:
+            raise ValueError("Checks changed the tested revision or left uncommitted files")
+    return True
