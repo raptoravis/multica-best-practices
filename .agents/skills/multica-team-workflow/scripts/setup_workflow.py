@@ -1,146 +1,230 @@
-#!/usr/bin/env python3
+"""Install the local, per-node workflow. Never modify a shared checkout."""
+
 import argparse
+import hashlib
 import json
-import os
-import shutil
+import re
+import socket
 import subprocess
-import sys
+from pathlib import Path
+
+from checks import load_checks
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLES = {
+    "qa": "qabot-runner",
+    "dev": "devbot-fixer",
+    "review": "reviewbot-reviewer",
+    "verify": "verifybot-gatekeeper",
+}
+ALIASES = {"claude": "cc", "codex": "cd", "antigravity": "agy", "grok": "gk"}
 
 
-def run_cmd(cmd, cwd=None, check=True):
+def machine_name(override=None):
+    if override is not None:
+        return valid(override.strip().lower())
+    host = socket.gethostname().split(".")[0].lower()
+    slug = re.sub(r"[^a-z0-9_-]+", "-", host).strip("-_")
+    if not slug or len(slug) > 48:
+        slug = (slug[:35] or "host") + "-" + hashlib.sha256(host.encode()).hexdigest()[:8]
+    return slug
+
+
+def bot_name(role, member, machine, engine):
+    prefix = "QA" if role == "qa" else role.capitalize()
+    return f"{prefix}-{member.capitalize()}-{machine}-{ALIASES.get(engine, engine)}"
+
+
+def git(repo, *args):
     result = subprocess.run(
-        cmd, cwd=cwd, text=True, capture_output=True
+        ["git", *args], cwd=repo, encoding="utf-8", errors="replace", capture_output=True
     )
-    if check and result.returncode != 0:
-        print(f"[ERROR] Command failed: {' '.join(cmd)}\n{result.stderr}", file=sys.stderr)
-        sys.exit(result.returncode)
-    return result
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout.strip()
 
 
-def parse_engines(raw):
-    if not raw or raw.lower() in ("none", "null", "-"):
+def valid(name):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}", name):
+        raise ValueError(f"Invalid member or engine: {name!r}")
+    return name
+
+
+def engines(raw):
+    if raw.strip().lower() in ("", "none", "null", "-"):
         return []
-    return [x.strip() for x in raw.split(",") if x.strip()]
+    return list(dict.fromkeys(valid(e.strip().lower()) for e in raw.split(",")))
 
 
-def ensure_worktree(repo_root, wt_name, branch_name):
-    wt_path = os.path.abspath(os.path.join(repo_root, "..", wt_name))
-    if os.path.exists(wt_path):
-        print(f"[INFO] Worktree already exists: {wt_path}")
-        return wt_path
-    print(f"[INFO] Creating isolated git worktree at {wt_path} (branch: {branch_name})...")
-    run_cmd(["git", "fetch", "origin"], cwd=repo_root, check=False)
-    res = run_cmd(
-        ["git", "worktree", "add", "-B", branch_name, wt_path, "origin/main"],
-        cwd=repo_root,
-        check=False,
+def worktree(repo, path, base):
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError(f"Unexpected redirected path {path}")
+    if not path.exists():
+        git(repo, "worktree", "add", "--detach", str(path), base)
+    registered = {
+        Path(line[9:]).resolve()
+        for line in git(
+            repo, "-c", "core.quotePath=false", "worktree", "list", "--porcelain"
+        ).splitlines()
+        if line.startswith("worktree ")
+    }
+    if (
+        not (path / ".git").is_file()
+        or Path(git(path, "rev-parse", "--show-toplevel")).resolve() != path
+        or common(path) != common(repo)
+        or path.resolve() not in registered
+    ):
+        raise ValueError(f"Not a registered worktree of {repo}: {path}")
+
+
+def common(repo):
+    return Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+
+
+def install(args, *, preview=False, write_manifest=True):
+    repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
+    member = valid(args.member.strip()).lower()
+    git(repo, "check-ref-format", "--branch", args.branch)
+    if args.branch.startswith("-") or not re.fullmatch(r"[\w./-]+", args.branch):
+        raise ValueError("Invalid base branch")
+    base = f"refs/remotes/origin/{args.branch}"
+    if engines(getattr(args, "verify_engines", "")):
+        load_checks(repo / ".multica" / f"local-node-{member}.json")
+    if not preview:
+        git(repo, "fetch", "origin", f"refs/heads/{args.branch}:{base}")
+    key = hashlib.sha256(f"{common(repo)}|{args.workspace}|{args.project}".encode()).hexdigest()[
+        :12
+    ]
+    home = repo / ".multica"
+    if home.is_symlink() or home.resolve() != home:
+        raise ValueError("Redirected .multica directory")
+    if not preview:
+        home.mkdir(exist_ok=True)
+    ignore = home / ".gitignore"
+    if not preview and not ignore.exists():
+        with ignore.open("x", encoding="utf-8") as f:
+            f.write(
+                "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
+            )
+    manifest = home / f"local-node-{member}.json"
+    old = getattr(args, "previous", None)
+    if old is None:
+        old = json.loads(manifest.read_text(encoding="utf-8-sig")) if manifest.exists() else {}
+    if old.get("workspace") and (old["workspace"], old["project"]) != (
+        args.workspace,
+        args.project,
+    ):
+        raise ValueError("Existing manifest belongs to another project")
+    machine = machine_name(getattr(args, "machine", None) or old.get("machine"))
+    prior = {(n["role"].lower(), n["engine"].lower()): n for n in old.get("agents", [])}
+    previous_paths = [
+        Path(n["working_directory"]) for n in old.get("agents", []) if n.get("working_directory")
+    ]
+    agents = []
+    for role, suffix in ROLES.items():
+        for engine in engines(getattr(args, role + "_engines", "")):
+            prefix = "QA" if role == "qa" else role.capitalize()
+            name = bot_name(role, member, machine, engine)
+            if any(n["agent_name"] == name for n in agents):
+                raise ValueError(f"Duplicate engine alias for {name}")
+            previous = prior.get((prefix.lower() + "bot", engine), {})
+            # Renaming a remote node must not strand local branches or uncommitted work.
+            local = previous.get("local_name", previous.get("agent_name", name))
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
+                raise ValueError("Invalid local worktree name")
+            path = repo.parent / f"wt-{key}-{local}"
+            legacy = repo.parent / f"wt-{role}"
+            if (
+                previous.get("working_directory")
+                and Path(previous["working_directory"]) == legacy
+                and legacy.exists()
+            ):
+                if previous_paths.count(legacy) == 1 and legacy not in getattr(
+                    args, "other_directories", set()
+                ):
+                    path = legacy
+                else:
+                    print(f"保留旧共享目录 {legacy}，为 {name} 使用独立目录 {path}")
+            if not preview or path.exists():
+                worktree(repo, path, base)
+            skill = "multica-" + suffix
+            target = home / "skills" / name / "SKILL.md"
+            if target.resolve() != target:
+                raise ValueError("Redirected skill path")
+            if not preview:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            content = (ROOT / "templates" / "skills" / skill / "SKILL.md").read_text(
+                encoding="utf-8"
+            )
+            values = {
+                f"__{k}__": str(v)
+                for k, v in dict(
+                    TECH_LEAD=args.tech_lead,
+                    BRANCH=args.branch,
+                    NODE=name,
+                    DIRECTORY=path,
+                    PROJECT=args.project,
+                    WORKSPACE=args.workspace,
+                    SCRIPTS=ROOT / "scripts",
+                    MANIFEST=manifest,
+                ).items()
+            }
+            content = re.sub(
+                "|".join(re.escape(k) for k in values),
+                lambda m: values[m.group(0)],
+                content,
+            )
+            if not preview:
+                target.write_text(content, encoding="utf-8")
+            agents.append(
+                dict(
+                    agent_name=name,
+                    local_name=local,
+                    role=prefix + "bot",
+                    engine=engine,
+                    working_directory=str(path),
+                    skill=skill,
+                    instructions=str(target),
+                )
+            )
+            if preview:
+                agents[-1]["preview_instructions"] = content
+    if not agents:
+        raise ValueError("Specify at least one engine")
+    data = dict(
+        workspace=args.workspace,
+        project=args.project,
+        member=member,
+        machine=machine,
+        branch=args.branch,
+        tech_lead=args.tech_lead,
+        agents=agents,
     )
-    if res.returncode != 0:
-        run_cmd(
-            ["git", "worktree", "add", "-B", branch_name, wt_path, "HEAD"],
-            cwd=repo_root,
-            check=True,
-        )
-    return wt_path
+    if manifest.is_symlink():
+        raise ValueError("Redirected manifest")
+    if preview or not write_manifest:
+        return data
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(manifest)
+    return data
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Initialize Multica QA-Dev-Verify workflow for a team workspace and project."
-    )
-    parser.add_argument("--workspace", required=True, help="Multica Workspace name or ID")
-    parser.add_argument("--project", required=True, help="Multica Project name or ID")
-    parser.add_argument("--member", required=True, help="Member short name (e.g., alice)")
-    parser.add_argument("--qa-engines", default="", help="Comma-separated QA engines (e.g., antigravity,claude)")
-    parser.add_argument("--dev-engines", default="", help="Comma-separated Dev engines (e.g., claude,codex,grok,omp)")
-    parser.add_argument("--verify-engines", default="", help="Comma-separated Verify engines (e.g., claude)")
-    parser.add_argument("--tech-lead", default="@TechLead", help="Human Tech Lead handle for escalation")
-    parser.add_argument("--repo-dir", default=".", help="Path to the main git repository root")
+    import sys
 
-    args = parser.parse_args()
-    repo_root = os.path.abspath(args.repo_dir)
+    if len(sys.argv) == 1 or "--wizard" in sys.argv:
+        from wizard import main as wizard
 
-    git_check = run_cmd(["git", "rev-parse", "--show-toplevel"], cwd=repo_root, check=False)
-    if git_check.returncode != 0:
-        print(f"[ERROR] {repo_root} is not a valid Git repository.", file=sys.stderr)
-        sys.exit(1)
-    repo_root = git_check.stdout.strip()
-
-    skill_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    templates_dir = os.path.join(skill_root, "templates", "skills")
-    target_skills_dir = os.path.join(repo_root, ".multica", "skills")
-    os.makedirs(target_skills_dir, exist_ok=True)
-
-    # Copy and render sub-skills into .multica/skills/
-    for skill_name in ["multica-qabot-runner", "multica-devbot-fixer", "multica-verifybot-gatekeeper"]:
-        src_file = os.path.join(templates_dir, skill_name, "SKILL.md")
-        dst_dir = os.path.join(target_skills_dir, skill_name)
-        os.makedirs(dst_dir, exist_ok=True)
-        dst_file = os.path.join(dst_dir, "SKILL.md")
-        with open(src_file, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = content.replace("__TECH_LEAD__", args.tech_lead)
-        with open(dst_file, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[OK] Installed sub-skill: {dst_file}")
-
-    member_cap = args.member.strip().capitalize()
-    qa_list = parse_engines(args.qa_engines)
-    dev_list = parse_engines(args.dev_engines)
-    verify_list = parse_engines(args.verify_engines)
-
-    registered_agents = []
-
-    if qa_list:
-        wt_qa = ensure_worktree(repo_root, "wt-qa", "qa-workspace")
-        for eng in qa_list:
-            registered_agents.append({
-                "agent_name": f"QA-{member_cap}-{eng.capitalize()}",
-                "role": "QAbot",
-                "engine": eng,
-                "working_directory": wt_qa,
-                "skill": "multica-qabot-runner",
-            })
-
-    if dev_list:
-        wt_dev = ensure_worktree(repo_root, "wt-dev", "dev-workspace")
-        for eng in dev_list:
-            registered_agents.append({
-                "agent_name": f"Dev-{member_cap}-{eng.capitalize()}",
-                "role": "Devbot",
-                "engine": eng,
-                "working_directory": wt_dev,
-                "skill": "multica-devbot-fixer",
-            })
-
-    if verify_list:
-        wt_verify = ensure_worktree(repo_root, "wt-verify", "verify-workspace")
-        for eng in verify_list:
-            registered_agents.append({
-                "agent_name": f"Verify-{member_cap}-{eng.capitalize()}",
-                "role": "Verifybot",
-                "engine": eng,
-                "working_directory": wt_verify,
-                "skill": "multica-verifybot-gatekeeper",
-            })
-
-    manifest = {
-        "workspace": args.workspace,
-        "project": args.project,
-        "member": args.member,
-        "tech_lead": args.tech_lead,
-        "agents": registered_agents,
-    }
-
-    manifest_path = os.path.join(repo_root, ".multica", f"local-node-{args.member.lower()}.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
-
-    print("\n========================================================")
-    print("Multica Team Workflow Local Setup Complete!")
-    print(f"Manifest saved to: {manifest_path}")
-    print("========================================================")
-    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+        return wizard([arg for arg in sys.argv[1:] if arg != "--wizard"])
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("workspace", "project", "member", "tech-lead"):
+        parser.add_argument("--" + key, required=True)
+    for role in ROLES:
+        parser.add_argument(f"--{role}-engines", default="")
+    parser.add_argument("--repo-dir", default=".")
+    parser.add_argument("--branch", default="main")
+    parser.add_argument("--machine", help="Short machine alias, defaults to hostname")
+    install(parser.parse_args())
 
 
 if __name__ == "__main__":

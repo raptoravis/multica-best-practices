@@ -1,0 +1,195 @@
+"""Commands used by the rendered node instructions."""
+
+import argparse
+import re
+import uuid
+from pathlib import Path
+
+from checks import load_checks
+from dispatcher import role_of
+from gate import clean, prepare, review_revision, verify, view
+from multica_api import check_scope, cli, enqueue, load, meta, put, tags
+from setup_workflow import git, worktree
+
+
+def owned(key, config, role, agent, ticket=None):
+    item = cli("issue", "get", key)
+    actual = meta(item, "ticket")
+    if (
+        item["project_id"] != config["project"]
+        or item["assignee_id"] != agent
+        or not actual.endswith("." + agent)
+        or (ticket and ticket != actual)
+        or "need-human" in tags(item)
+        or role_of(item) != role
+        or item["status"] != ("in_review" if role in {"review", "verify"} else "in_progress")
+        or meta(item, "result").startswith(actual + ":")
+    ):
+        raise ValueError("No active assignment for this node")
+    return item
+
+
+def fix_branch(item):
+    merged = meta(item, "merged").split(":")[0]
+    return (
+        "fix/issue-" + str(uuid.UUID(item["id"])) + ("-after-" + str(int(merged)) if merged else "")
+    )
+
+
+def resolve_agent(config, node, name):
+    agent_id = node.get("agent_id")
+    agents = cli("agent", "list")
+    if agent_id:
+        matches = [a["id"] for a in agents if a["id"] == agent_id]
+        if len(matches) == 1:
+            return matches[0]
+    owner = config.get("owner")
+    matches = [
+        a["id"] for a in agents if a["name"] == name and (not owner or a.get("owner_id") == owner)
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Unable to uniquely resolve agent {name!r}")
+    return matches[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("name")
+    parser.add_argument(
+        "action",
+        choices=[
+            "intake",
+            "start",
+            "bug",
+            "review",
+            "approve",
+            "verify",
+            "done",
+            "fail",
+            "human",
+            "quota",
+            "reject",
+        ],
+    )
+    parser.add_argument("issue", nargs="?")
+    parser.add_argument("--title")
+    parser.add_argument("--file", type=Path)
+    parser.add_argument("--pr", type=int)
+    parser.add_argument("--merge", action="store_true")
+    args = parser.parse_args()
+    config = load(args.manifest)
+    check_scope(config)
+    nodes = [a for a in config["agents"] if a["agent_name"] == args.name]
+    if len(nodes) != 1:
+        raise ValueError(f"Node {args.name!r} not found in manifest {args.manifest}")
+    node = nodes[0]
+    agent = resolve_agent(config, node, args.name)
+    role = node["role"][:-3].lower()
+    branch = config["branch"]
+    action = args.action
+    repo = Path(node["working_directory"])
+    if action not in ("human", "quota"):
+        if not repo.is_dir():
+            raise ValueError("Missing worktree")
+        worktree(args.manifest.resolve().parents[1], repo, "refs/remotes/origin/" + branch)
+    if action == "intake" and role == "qa" and not args.issue:
+        from datetime import datetime
+
+        enqueue(
+            config["project"],
+            True,
+            "[QA Session] " + datetime.now().isoformat(timespec="minutes"),
+            "按 QA 节点说明执行探索测试并记录覆盖范围。",
+        )
+        return
+    if not args.issue:
+        parser.error("Issue required")
+    item = owned(args.issue, config, role, agent)
+    key, ticket = item["id"], meta(item, "ticket")
+
+    def check():
+        current = owned(key, config, role, agent, ticket)
+        if role in {"review", "verify"} and any(
+            meta(current, k) != meta(item, k) for k in ("pr", "remote", "reviewed")
+        ):
+            raise ValueError("PR changed during verification")
+
+    if action == "start" and role in ("qa", "dev"):
+        prepare(
+            repo,
+            branch,
+            fix_branch(item) if role == "dev" else None,
+            node.get("local_name", args.name),
+        )
+        return
+    if role == "qa" and action == "bug" and args.title and args.file:
+        enqueue(config["project"], False, args.title, args.file.read_text(encoding="utf-8-sig"))
+        return
+    if role == "dev" and action == "review" and args.pr and args.pr > 0:
+        pr, remote = str(args.pr), fix_branch(item)
+        info = view(repo, pr, branch, remote)
+        if (
+            info["state"] != "OPEN"
+            or git(repo, "status", "--porcelain")
+            or git(repo, "rev-parse", "HEAD") != info["headRefOid"]
+        ):
+            raise ValueError("Push the clean tested revision first")
+        put(key, "remote", remote)
+        put(key, "pr", pr)
+        put(key, "reviewed", "")
+    elif role == "review" and action in ("start", "approve", "reject"):
+        remote = meta(item, "remote")
+        if (
+            not re.fullmatch(f"fix/issue-{uuid.UUID(key)}(?:-after-[0-9]+)?", remote)
+            or not meta(item, "pr").isdigit()
+        ):
+            raise ValueError("Expected a linked issue PR")
+        snapshot, head = review_revision(repo, branch, item, remote)
+        if action == "start":
+            clean(repo)
+            git(repo, "checkout", "--detach", head)
+            check()
+            put(key, "review_input", snapshot)
+            print("Review revision:", snapshot)
+            return
+        if snapshot != meta(item, "review_input"):
+            raise ValueError("PR or base changed. Restart review.")
+        clean(repo)
+        if git(repo, "rev-parse", "HEAD") != head:
+            raise ValueError("Review checkout does not match PR head")
+        check()
+        if action == "approve":
+            put(key, "reviewed", snapshot)
+            action = "approved"
+        put(key, "result", ticket + ":" + action)
+        print("Reported", action)
+        return
+    elif role == "verify" and action in ("verify", "reject"):
+        remote = meta(item, "remote")
+        if (
+            not re.fullmatch(f"fix/issue-{uuid.UUID(key)}(?:-after-[0-9]+)?", remote)
+            or not meta(item, "pr").isdigit()
+            or not tags(item).intersection({"verify:stage-1", "verify:stage-2"})
+        ):
+            raise ValueError("Expected a linked issue PR and verification stage")
+        if action == "reject":
+            if view(repo, meta(item, "pr"), branch, remote)["state"] != "OPEN":
+                raise ValueError("Cannot reject a merged or closed PR")
+        else:
+            commands = load_checks(args.manifest)
+            action = verify(repo, branch, item, remote, commands, check, args.merge)
+            if not action:
+                return
+    elif (role, action) not in {("qa", "done"), ("dev", "fail")} and action not in (
+        "human",
+        "quota",
+    ):
+        parser.error("Action not allowed for this role or missing arguments")
+    check()
+    put(key, "result", ticket + ":" + action)
+    print("Reported", action)
+
+
+if __name__ == "__main__":
+    main()

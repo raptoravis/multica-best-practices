@@ -1,4 +1,6 @@
-# Multica 团队多机多 Agent 全自动 QA-Dev-Verify 闭环架构与配置全集
+# Multica QA-Dev-Verify 初版设计存档
+
+> **历史资料，不可直接部署。** 当前流程已增加 Reviewbot：Dev 开发或修复 → Review 实现审查 → 有问题退回 Dev 修复并重审 → 通过后 Verify 验收。以下内容保留原设计的推导过程。共享角色目录、清理命令、按父提交数判断 FF、五条后台派单规则和旧角色提示词均已废弃。请使用[当前安装入口](../.agents/skills/multica-team-workflow/SKILL.md)和[运行手册](../.agents/skills/multica-team-workflow/references/automations-checklist.md)。
 
 > **版本说明**：本方案经过全面架构 Review 与边界条件加固，采用**“纯 Multica 原生零外部进程”**为主架构，无需维护额外后台守护进程即可在团队共享 Workspace 与 Project 中实现：**QA 定时探索提单 -> 空闲与额度感知派发 -> Dev 自动修复（含额度熔断重派与人类兜底） -> Verify 双阶段验收（含非 Fast-Forward 合并二次回归验收）**。
 

@@ -1,0 +1,145 @@
+"""Multica 0.15 JSON interface. Use a dedicated, fixed CLI profile."""
+
+import json
+import subprocess
+from contextvars import ContextVar
+from pathlib import Path
+
+workspace_id = ContextVar("workspace_id", default=None)
+profile = ContextVar("profile", default=None)
+
+
+def load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def cli(*args, stdin=None):
+    prof = ["--profile", profile.get()] if profile.get() else []
+    scope = ["--workspace-id", workspace_id.get()] if workspace_id.get() else []
+    kwargs = {}
+    if stdin is not None:
+        kwargs["input"] = stdin
+    result = subprocess.run(
+        ["multica", *prof, *scope, *args, "--output", "json"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        **kwargs,
+    )
+    if result.returncode:
+        raise RuntimeError(f"{args[:2]}: {result.stderr.strip()}")
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def check_scope(config):
+    import uuid
+
+    if "profile" in config:
+        profile.set(config["profile"] or None)
+    try:
+        workspace_id.set(str(uuid.UUID(config["workspace"])))
+    except ValueError:
+        workspace_id.set(None)  # Legacy manifests used the current workspace name.
+    workspace = cli("workspace", "get")
+    if config["workspace"] not in (workspace["id"], workspace["slug"], workspace["name"]):
+        raise ValueError("Wrong active Multica workspace")
+    workspace_id.set(workspace["id"])
+    project = cli("project", "get", config["project"])
+    if (
+        project["id"] != config["project"]
+        or project["workspace_id"] != workspace["id"]
+        or project.get("archived_at")
+    ):
+        raise ValueError("Expected active project UUID in current workspace")
+    return workspace["id"]
+
+
+def issues(project, statuses="todo,in_progress,in_review"):
+    offset = 0
+    while True:
+        page = cli(
+            "issue",
+            "list",
+            "--status",
+            statuses,
+            "--project",
+            project,
+            "--limit",
+            "100",
+            "--offset",
+            str(offset),
+        )
+        if not page["issues"] and page["has_more"]:
+            raise RuntimeError("Empty page")
+        for item in page["issues"]:
+            if item["project_id"] != project:
+                raise ValueError("Project mismatch")
+            yield item
+        if not page["has_more"]:
+            return
+        offset += len(page["issues"])
+
+
+def tags(item):
+    return {x["name"] for x in item.get("labels") or []}
+
+
+def labels():
+    return {
+        x["name"]: x["id"]
+        for x in cli("label", "list")
+        if x.get("resource_type", "issue") == "issue"
+    }
+
+
+def meta(item, key):
+    data = item.get("metadata")
+    if data is None:
+        return ""
+    if not isinstance(data, dict) or not isinstance(data.get("mtw_" + key, ""), str):
+        raise ValueError(f"Invalid mtw_{key} on issue {item.get('id')}")
+    return data.get("mtw_" + key, "")
+
+
+def put(issue, key, value):
+    cli(
+        "issue",
+        "metadata",
+        "set",
+        issue,
+        "--key",
+        "mtw_" + key,
+        "--type",
+        "string",
+        "--value",
+        value,
+    )
+
+
+def enqueue(project, qa, title, description):
+    catalog = labels()
+    kind = "type:qa-session" if qa else "type:bug"
+    if qa:
+        queue = list(issues(project, "backlog,todo,in_progress,in_review,blocked"))
+        if any(kind in tags(i) for i in queue) or sum("type:bug" in tags(i) for i in queue) >= 15:
+            return
+    required = [kind] if qa else ["attempt:0", kind]
+    ids = [catalog[x] for x in required]
+    item = cli(
+        "issue",
+        "create",
+        "--project",
+        project,
+        "--title",
+        title,
+        "--description-stdin",
+        "--status",
+        "todo",
+        "--pr-auto-complete",
+        "off",
+        stdin=description,
+    )
+    print(item["id"], flush=True)
+    for label in ids:  # Apply the dispatchable type last.
+        cli("issue", "label", "add", item["id"], label)

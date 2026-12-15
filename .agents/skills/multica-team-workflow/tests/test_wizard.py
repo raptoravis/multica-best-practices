@@ -1,0 +1,665 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import multica_api as api
+import provision
+import wizard as w
+from setup_workflow import ROOT, bot_name, git, machine_name
+
+
+class Discovery(unittest.TestCase):
+    def test_machine_names(self):
+        with patch("socket.gethostname", return_value="HOME.example.net"):
+            self.assertEqual(machine_name(), "home")
+        for engine, alias in {
+            "claude": "cc",
+            "codex": "cd",
+            "antigravity": "agy",
+            "grok": "gk",
+            "omp": "omp",
+        }.items():
+            self.assertEqual(bot_name("qa", "alice", "home", engine), "QA-Alice-home-" + alias)
+        self.assertEqual(bot_name("verify", "alice", "office", "codex"), "Verify-Alice-office-cd")
+
+    def tearDown(self):
+        api.workspace_id.set(None)
+        api.profile.set(None)
+
+    def test_login(self):
+        with (
+            patch.object(w, "cli", side_effect=[RuntimeError("not logged in"), [{"id": "ws"}]]),
+            patch.object(w.subprocess, "run") as run,
+        ):
+            self.assertEqual(w.login(), [{"id": "ws"}])
+            run.assert_called_once_with(["multica", "login"], check=True)
+
+    def test_network_not_auth(self):
+        with (
+            patch.object(w, "cli", side_effect=RuntimeError("network down")),
+            patch.object(w.subprocess, "run") as run,
+        ):
+            with self.assertRaises(RuntimeError):
+                w.login()
+            run.assert_not_called()
+
+    def test_clean_profile(self):
+        with (
+            patch.object(
+                w,
+                "cli",
+                side_effect=RuntimeError("No server configured. Run 'multica setup' first."),
+            ),
+            patch.object(w.subprocess, "run") as run,
+        ):
+            with self.assertRaises(RuntimeError):
+                w.login()
+            run.assert_not_called()
+        with (
+            patch.object(
+                w,
+                "cli",
+                side_effect=[
+                    RuntimeError("No server configured. Run 'multica setup' first."),
+                    [{"id": "ws"}],
+                ],
+            ),
+            patch.object(w.subprocess, "run") as run,
+        ):
+            self.assertEqual(w.login(allow_cloud_setup=True), [{"id": "ws"}])
+            run.assert_called_once_with(["multica", "setup"], check=True)
+
+    def test_scoped_cli(self):
+        api.workspace_id.set("second")
+        api.profile.set("staging")
+        with patch.object(api.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "[]"
+            api.cli("project", "list")
+            self.assertEqual(
+                run.call_args.args[0],
+                [
+                    "multica",
+                    "--profile",
+                    "staging",
+                    "--workspace-id",
+                    "second",
+                    "project",
+                    "list",
+                    "--output",
+                    "json",
+                ],
+            )
+
+    def test_choice(self):
+        rows = [dict(id="one", name="same"), dict(id="two", name="same")]
+        with self.assertRaises(w.ChoiceRequired):
+            w.choose("workspace", "Workspace", rows, "name", "same")
+        with patch("builtins.input", return_value="2"):
+            self.assertEqual(
+                w.choose("workspace", "Workspace", rows, "name", interactive=True), rows[1]
+            )
+
+    def test_runtime_filter(self):
+        runtime = dict(
+            owner_id="me",
+            workspace_id="ws",
+            device_info="host · 1",
+            status="online",
+            daemon_id="d",
+            id="r",
+        )
+        rows = [
+            runtime,
+            dict(runtime, owner_id="them"),
+            dict(runtime, device_info="laptop · 1", daemon_id="other"),
+            dict(runtime, workspace_id="other"),
+        ]
+        with (
+            patch.object(w, "cli", return_value=rows),
+            patch.object(w.socket, "gethostname", return_value="HOST"),
+            patch.dict(w.os.environ, {"MULTICA_DAEMON_ID": ""}),
+        ):
+            self.assertEqual(w.local_runtimes("me", "ws"), [runtime])
+
+    def test_same_hostname_requires_one_daemon(self):
+        first = dict(
+            owner_id="me",
+            workspace_id="ws",
+            device_info="host",
+            status="online",
+            name="Codex",
+            daemon_id="d1",
+            id="r1",
+            provider="codex",
+        )
+        second = dict(first, id="r2", daemon_id="d2", provider="claude")
+        with (
+            patch.object(w, "cli", return_value=[first, second]),
+            patch.object(w.socket, "gethostname", return_value="host"),
+            patch.dict(w.os.environ, {"MULTICA_DAEMON_ID": ""}),
+        ):
+            with self.assertRaises(w.ChoiceRequired):
+                w.local_runtimes("me", "ws")
+            self.assertEqual(w.local_runtimes("me", "ws", device="d2"), [second])
+            with self.assertRaises(w.ChoiceRequired):
+                w.local_runtimes("me", "ws", device="host")
+
+    def test_permissions_are_exact(self):
+        current = dict(permission_mode="public_to", public_to_member_ids=["leader", "former"])
+        self.assertTrue(provision.permissions_need_update(current, ["leader"]))
+        self.assertTrue(provision.permissions_need_update(current, []))
+        self.assertFalse(provision.permissions_need_update(current, ["former", "leader"]))
+        self.assertTrue(
+            provision.permissions_need_update(
+                dict(current, public_to_workspace=True), ["leader", "former"]
+            )
+        )
+        self.assertFalse(
+            provision.can_invoke(
+                dict(owner_id="other", permission_mode="public_to", public_to_member_ids=[]),
+                "leader",
+            )
+        )
+        self.assertEqual(provision.permission_args([], "me")[1], ["--permission-mode", "private"])
+
+    def test_restrict_existing_allowlist_on_remote(self):
+        name = "Dev-Alex-home-cd"
+        instructions = f"节点 `{name}` Project `p`"
+        agent = dict(
+            name=name,
+            id="a",
+            status="idle",
+            runtime_id="r",
+            owner_id="me",
+            instructions=instructions,
+            max_concurrent_tasks=1,
+            permission_mode="public_to",
+            public_to_member_ids=["leader", "former"],
+            public_to_workspace=True,
+        )
+        config = dict(
+            project="p",
+            agents=[dict(agent_name=name, engine="codex", preview_instructions=instructions)],
+        )
+        runtime = dict(id="r", provider="codex", owner_id="me")
+        with patch.object(provision, "cli", side_effect=[[agent], [runtime], {}]) as call:
+            provision.register(config, {name: "r"}, True, owner="me", allow_members=["leader"])
+            flags = call.call_args.args
+            self.assertEqual(flags[:3], ("agent", "update", "a"))
+            self.assertIn("--public-to-workspace=false", flags)
+            self.assertEqual(flags[flags.index("--public-to-member") + 1], "leader")
+            self.assertNotIn("former", flags)
+
+    def test_retire_waits_for_handoff_even_when_idle(self):
+        agent = dict(
+            name="old", id="a", owner_id="me", status="idle", instructions="节点 `old` Project `p`"
+        )
+        with (
+            patch.object(provision, "cli", return_value=[agent]) as call,
+            patch.object(provision, "issues", return_value=[dict(id="issue", assignee_id="a")]),
+        ):
+            with self.assertRaisesRegex(ValueError, "issue"):
+                provision.retire({"old"}, {"project": "p"}, "me", True)
+            call.assert_called_once_with("agent", "list")
+
+    def test_role_mapping(self):
+        options = [dict(id="aa", provider="codex"), dict(id="bb", provider="claude")]
+        self.assertEqual(
+            w.read_roles("dev=1,2 qa=claude", options),
+            {"dev": {"codex": "aa", "claude": "bb"}, "qa": {"claude": "bb"}},
+        )
+        with self.assertRaises(ValueError):
+            w.read_roles("dev=codex", [options[0], dict(options[0], id="another")])
+
+    def test_roster(self):
+        a = dict(
+            id="node",
+            name="Dev-Me-Codex",
+            instructions="节点 `Dev-Me-Codex` Project `p`",
+            max_concurrent_tasks=1,
+        )
+        agents = [
+            a,
+            dict(a, id="paused", instructions=provision.INACTIVE + a["instructions"]),
+            dict(a, id="other", instructions="节点 `Dev-Me-Codex` Project `q`"),
+        ]
+        config = dict(workspace="ws", project="p", tech_lead="lead")
+        self.assertEqual(w.roster(config, agents, {"dev": ["paused", "other"]})["dev"], ["node"])
+
+    def test_start_daemon_custom_device_fallback(self):
+        runtime = dict(
+            owner_id="me",
+            workspace_id="ws",
+            device_info="CustomBox · 1",
+            status="online",
+            daemon_id="d-custom",
+            name="Codex",
+            id="r",
+        )
+        with (
+            patch.object(
+                w, "cli", side_effect=[[runtime], {"status": "running"}] + [[runtime]] * 11
+            ),
+            patch.object(w.time, "sleep"),
+            patch.object(w.socket, "gethostname", return_value="LOCALHOST"),
+            patch.dict(w.os.environ, {"MULTICA_DAEMON_ID": ""}),
+            self.assertRaises(w.ChoiceRequired),
+        ):
+            w.local_runtimes("me", "ws", start=True)
+
+    def test_cross_account_permission_check(self):
+        private_agent = dict(
+            id="a1",
+            name="Dev-Bob-home-cd",
+            owner_id="bob",
+            permission_mode="private",
+            max_concurrent_tasks=1,
+        )
+        self.assertFalse(provision.can_invoke(private_agent, "alice"))
+        shared_agent = dict(
+            private_agent, permission_mode="public_to", public_to_member_ids=["alice"]
+        )
+        self.assertTrue(provision.can_invoke(shared_agent, "alice"))
+        self.assertFalse(provision.can_invoke(shared_agent, "charlie"))
+
+    def test_not_my_agent(self):
+        config = dict(
+            project="p",
+            agents=[dict(agent_name="Dev-X", engine="codex", preview_instructions="new")],
+        )
+        with patch.object(
+            provision,
+            "cli",
+            side_effect=[
+                [dict(name="Dev-X", owner_id="other")],
+                [dict(id="r", provider="codex", owner_id="me")],
+            ],
+        ) as remote:
+            with self.assertRaises(ValueError):
+                provision.register(config, {"Dev-X": "r"}, True, owner="me")
+            self.assertEqual(remote.call_count, 2)
+
+
+class Installation(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(api.workspace_id.set, None)
+        self.repo = Path(tmp.name).resolve() / "repo"
+        git(
+            ROOT,
+            "clone",
+            "--no-local",
+            "--depth",
+            "1",
+            git(ROOT, "rev-parse", "--show-toplevel"),
+            str(self.repo),
+        )
+        self.agents = []
+        self.writes = []
+        for mod in (w, provision):
+            mock = patch.object(mod, "cli", self.remote)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def remote(self, *a):
+        if a == ("workspace", "list"):
+            return [dict(id="ws", name="Workspace"), dict(id="ws2", name="Other")]
+        self.assertEqual(api.workspace_id.get(), "ws")
+        if a == ("project", "list"):
+            return [
+                dict(
+                    id="p", title="Project", workspace_id="ws", lead_id="lead", lead_type="member"
+                ),
+                dict(id="q", title="Other", workspace_id="ws"),
+            ]
+        if a == ("user", "profile", "get"):
+            return dict(id="me", github_login="alex")
+        if a == ("workspace", "member", "list"):
+            return [dict(user_id="me", name="Alex"), dict(user_id="lead", name="Leader")]
+        if a == ("runtime", "list"):
+            return [
+                dict(
+                    owner_id="me",
+                    workspace_id="ws",
+                    device_info=w.socket.gethostname() + " · release",
+                    status="online",
+                    name="Codex",
+                    daemon_id=w.os.environ.get("MULTICA_DAEMON_ID") or "daemon",
+                    provider="codex",
+                    id="r",
+                )
+            ]
+        if a == ("agent", "list"):
+            return self.agents
+        if a[:2] == ("agent", "create"):
+            self.writes.append("create")
+            self.agents.append(
+                dict(
+                    id="id",
+                    name=a[a.index("--name") + 1],
+                    status="idle",
+                    runtime_id="r",
+                    owner_id="me",
+                    max_concurrent_tasks=1,
+                    instructions=a[a.index("--instructions") + 1],
+                )
+            )
+            return {}
+        if a[:2] == ("agent", "update"):
+            self.writes.append("update")
+            if "--name" in a:
+                self.agents[0]["name"] = a[a.index("--name") + 1]
+            self.agents[0]["instructions"] = a[a.index("--instructions") + 1]
+            return {}
+        raise AssertionError(a)
+
+    def test_install_and_update(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive"]
+        setup = common + [
+            "--workspace",
+            "Workspace",
+            "--project",
+            "Project",
+            "--roles",
+            "dev=codex",
+            "--machine",
+            "Home",
+        ]
+        w.main(setup)
+        self.assertFalse((self.repo / ".multica").exists())
+        self.assertEqual(self.writes, [])
+        w.main(setup + ["--apply"])
+        manifest = json.loads(
+            (self.repo / ".multica/local-node-alex.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["bindings"], {"Dev-Alex-home-cd": "r"})
+        self.assertEqual(manifest["tech_lead"], "lead")
+        self.assertEqual(manifest["branch"], git(self.repo, "branch", "--show-current"))
+        self.assertEqual(self.writes, ["create"])
+        w.main(common + ["--reuse", "--apply"])
+        self.assertEqual(self.writes, ["create"])
+        w.main(common + ["--reuse", "--tech-lead", "Alex", "--apply"])
+        self.assertEqual(self.writes, ["create", "update"])
+        self.assertIn("人工负责人 `me`", self.agents[0]["instructions"])
+        w.main(common + ["--reuse", "--machine", "office", "--apply"])
+        updated = api.load(self.repo / ".multica/local-node-alex.json")
+        self.assertEqual(updated["bindings"], {"Dev-Alex-office-cd": "r"})
+        self.assertEqual(
+            updated["agents"][0]["working_directory"], manifest["agents"][0]["working_directory"]
+        )
+        self.assertEqual(self.agents[0]["name"], "Dev-Alex-office-cd")
+        self.assertEqual(self.writes, ["create", "update", "update"])
+
+    def test_two_machines(self):
+        self.agents.append(
+            dict(
+                id="other",
+                name="Dev-Alex-office-cd",
+                owner_id="me",
+                runtime_id="other",
+                instructions="节点 `Dev-Alex-office-cd` Project `p`",
+                status="idle",
+                max_concurrent_tasks=1,
+            )
+        )
+        options = [
+            "--repo-dir",
+            str(self.repo),
+            "--non-interactive",
+            "--workspace",
+            "ws",
+            "--project",
+            "p",
+            "--roles",
+            "dev=codex",
+            "--machine",
+        ]
+        with self.assertRaises(SystemExit):
+            w.main(options + ["office", "--apply"])
+        self.assertFalse(self.writes)
+        w.main(options + ["home", "--apply"])
+        self.assertEqual(
+            [a["name"] for a in self.agents], ["Dev-Alex-office-cd", "Dev-Alex-home-cd"]
+        )
+        self.assertEqual(self.writes, ["create"])
+
+    def test_resume_rename(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--apply"]
+        w.main(
+            common
+            + ["--workspace", "ws", "--project", "p", "--machine", "home", "--roles", "dev=codex"]
+        )
+
+        def interrupt(*args):
+            if args[:2] == ("agent", "update"):
+                raise RuntimeError("interrupted")
+            return self.remote(*args)
+
+        with patch.object(provision, "cli", side_effect=interrupt), self.assertRaises(SystemExit):
+            w.main(common + ["--reuse", "--machine", "office"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        self.assertEqual(api.load(manifest)["machine"], "home")
+        self.assertTrue(manifest.with_suffix(".json.new").exists())
+        w.main(common + ["--reuse"])
+        self.assertFalse(manifest.with_suffix(".json.new").exists())
+        self.assertEqual(self.writes, ["create", "update"])
+        self.assertEqual(self.agents[0]["name"], "Dev-Alex-office-cd")
+
+    def test_failed_replacement_does_not_retire_old_node(self):
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--apply", "--machine", "home"]
+        w.main(args + ["--workspace", "ws", "--project", "p", "--roles", "dev=codex"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        before = manifest.read_bytes()
+
+        def interrupt(*args):
+            if args[:2] == ("agent", "create"):
+                raise RuntimeError("registration interrupted")
+            return self.remote(*args)
+
+        with patch.object(provision, "issues", return_value=[]):
+            with (
+                patch.object(provision, "cli", side_effect=interrupt),
+                self.assertRaises(SystemExit),
+            ):
+                w.main(args + ["--reuse", "--roles", "qa=codex"])
+            self.assertEqual(manifest.read_bytes(), before)
+            self.assertEqual(self.writes, ["create"])
+            w.main(args + ["--reuse"])
+        self.assertEqual(self.writes, ["create", "create", "update"])
+        self.assertTrue(self.agents[0]["instructions"].startswith(provision.INACTIVE))
+        self.assertEqual(api.load(manifest)["agents"][0]["role"], "QAbot")
+
+    def test_migrate_named_manifest_and_reuse_exclusive_worktree(self):
+        legacy = self.repo.parent / "wt-dev"
+        git(self.repo, "worktree", "add", "--detach", str(legacy), "HEAD")
+        marker = legacy / "unfinished.txt"
+        marker.write_text("preserve")
+        manifest = self.repo / ".multica/local-node-alex.json"
+        w.write_json(
+            manifest,
+            dict(
+                workspace="Workspace",
+                project="Project",
+                member="Alex",
+                agents=[
+                    dict(
+                        agent_name="Dev-Alex-Codex",
+                        engine="Codex",
+                        role="Devbot",
+                        working_directory=str(legacy),
+                    )
+                ],
+            ),
+        )
+        w.main(["--repo-dir", str(self.repo), "--non-interactive", "--apply", "--reuse"])
+        result = api.load(manifest)
+        self.assertEqual((result["workspace"], result["project"]), ("ws", "p"))
+        self.assertEqual(result["agents"][0]["working_directory"], str(legacy))
+        self.assertEqual(marker.read_text(), "preserve")
+        self.assertEqual(self.writes, ["create"])
+
+    def test_private_revokes_previous_grants(self):
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--apply"]
+        w.main(
+            args
+            + [
+                "--workspace",
+                "ws",
+                "--project",
+                "p",
+                "--roles",
+                "dev=codex",
+                "--allow-dispatcher",
+                "Leader",
+            ]
+        )
+        self.agents[0].update(permission_mode="public_to", public_to_member_ids=["lead"])
+        with patch.object(provision, "cli", side_effect=self.remote) as calls:
+            w.main(args + ["--reuse", "--private"])
+            update = next(c.args for c in calls.call_args_list if c.args[:2] == ("agent", "update"))
+            self.assertEqual(update[update.index("--permission-mode") + 1], "private")
+        self.assertEqual(
+            api.load(self.repo / ".multica/local-node-alex.json")["allow_dispatchers"], []
+        )
+
+    def test_recover_from_remote(self):
+        self.agents.append(
+            dict(
+                id="id",
+                name="Dev-Alex-Codex",
+                status="idle",
+                runtime_id="r",
+                owner_id="me",
+                max_concurrent_tasks=1,
+                instructions="节点 `Dev-Alex-Codex` Project `p`",
+            )
+        )
+        w.main(
+            [
+                "--repo-dir",
+                str(self.repo),
+                "--non-interactive",
+                "--workspace",
+                "ws",
+                "--project",
+                "p",
+                "--apply",
+            ]
+        )
+        self.assertEqual(self.writes, ["update"])
+        self.assertEqual(self.agents[0]["name"], f"Dev-Alex-{machine_name()}-cd")
+        self.assertEqual(self.agents[0]["id"], "id")
+        self.assertTrue((self.repo / ".multica/local-node-alex.json").is_file())
+
+    def test_allow_dispatcher_and_team_only(self):
+        self.created_args = []
+        base_remote = self.remote
+
+        def extended(*a):
+            if a[:2] == ("agent", "create"):
+                self.created_args.append(a)
+                base_remote(*a)
+                self.agents[-1]["id"] = f"id-{len(self.agents)}"
+                return {"id": self.agents[-1]["id"]}
+            if a[:3] == ("project", "workflow", "get"):
+                return {"uses_default": False, "workflow": {"name": "QA-Dev-Verify p"}}
+            if a[:2] == ("workflow", "list"):
+                return [{"id": "w", "name": "QA-Dev-Verify p"}]
+            if a[:2] == ("workflow", "get"):
+                return {
+                    "steps": [
+                        {"status_key": k, "handler": {"type": "none"}}
+                        for k in ("todo", "in_progress", "in_review", "done")
+                    ]
+                }
+            if a[:2] == ("label", "list"):
+                return [{"name": x, "id": x, "resource_type": "issue"} for x in provision.LABELS]
+            if a[:2] == ("autopilot", "list"):
+                return {"autopilots": []}
+            if a[:2] == ("autopilot", "create"):
+                self.ap_prompt = a[a.index("--description") + 1]
+                self.ap_agent = a[a.index("--agent") + 1]
+                return {"autopilot": {"id": "ap"}}
+            if a[:2] == ("autopilot", "get"):
+                return {
+                    "autopilot": dict(
+                        assignee_id=self.ap_agent,
+                        project_id="p",
+                        execution_mode="run_only",
+                        description=self.ap_prompt,
+                        status="active",
+                    ),
+                    "triggers": [],
+                }
+            if a[:2] == ("autopilot", "trigger-add"):
+                return {}
+            return base_remote(*a)
+
+        with (
+            patch.object(w, "cli", extended),
+            patch.object(provision, "cli", extended),
+            patch.object(api, "cli", extended),
+            patch("setup_workflow.load_checks"),
+        ):
+            w.main(
+                [
+                    "--repo-dir",
+                    str(self.repo),
+                    "--non-interactive",
+                    "--workspace",
+                    "ws",
+                    "--project",
+                    "p",
+                    "--machine",
+                    "home",
+                    "--roles",
+                    "qa=codex dev=codex review=codex verify=codex",
+                    "--allow-dispatcher",
+                    "Leader",
+                    "--apply",
+                ]
+            )
+            self.assertIn("--permission-mode", self.created_args[0])
+            self.assertIn("public_to", self.created_args[0])
+            self.assertIn("lead", self.created_args[0])
+            manifest = api.load(self.repo / ".multica/local-node-alex.json")
+            self.assertEqual(manifest["allow_dispatchers"], ["lead"])
+            self.assertTrue(all(a.get("agent_id") for a in manifest["agents"]))
+
+            # Now simulate a dedicated scheduler host with zero local runtimes running --team-only.
+            with patch.object(w, "local_runtimes", side_effect=AssertionError("should not run")):
+                w.main(
+                    [
+                        "--repo-dir",
+                        str(self.repo),
+                        "--non-interactive",
+                        "--workspace",
+                        "ws",
+                        "--project",
+                        "p",
+                        "--team-only",
+                    ]
+                )
+                self.assertFalse((self.repo / ".multica/team.json").exists())
+                w.main(
+                    [
+                        "--repo-dir",
+                        str(self.repo),
+                        "--non-interactive",
+                        "--workspace",
+                        "ws",
+                        "--project",
+                        "p",
+                        "--team-only",
+                        "--apply",
+                    ]
+                )
+            team_cfg = api.load(self.repo / ".multica/team.json")
+            for role in ("qa", "dev", "review", "verify"):
+                self.assertEqual(len(team_cfg[role]), 1)

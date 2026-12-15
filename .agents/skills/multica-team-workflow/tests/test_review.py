@@ -1,0 +1,127 @@
+import copy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import gate
+import multica_api as api
+import node
+import wizard
+
+
+class ReviewNode(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.item = dict(
+            id="00000000-0000-0000-0000-000000000001",
+            project_id="project",
+            assignee_id="reviewer",
+            status="in_review",
+            labels=[{"name": "type:bug"}, {"name": "review:pending"}],
+            metadata={
+                "mtw_ticket": "100.nonce.reviewer",
+                "mtw_pr": "42",
+                "mtw_remote": "fix/issue-00000000-0000-0000-0000-000000000001",
+            },
+        )
+        self.snapshot = "100.nonce.reviewer:42:base:head"
+        self.config = dict(
+            project="project",
+            branch="main",
+            agents=[
+                dict(
+                    agent_name="Review-Test",
+                    agent_id="reviewer",
+                    role="Reviewbot",
+                    working_directory=str(self.repo),
+                )
+            ],
+        )
+        mocks = dict(
+            load=lambda p: self.config,
+            check_scope=lambda c: None,
+            resolve_agent=lambda *a: "reviewer",
+            worktree=lambda *a: None,
+            cli=lambda *a: copy.deepcopy(self.item),
+            put=self.put,
+            review_revision=lambda *a: (self.snapshot, "head"),
+            clean=lambda *a: None,
+            git=lambda *a: "head",
+        )
+        for name, fn in mocks.items():
+            mock = patch.object(node, name, side_effect=fn)
+            setattr(self, name, mock.start())
+            self.addCleanup(mock.stop)
+
+    def put(self, key, name, value):
+        self.item["metadata"]["mtw_" + name] = value
+
+    def run_action(self, action):
+        with patch.object(
+            sys,
+            "argv",
+            ["node.py", str(self.repo / "local.json"), "Review-Test", action, self.item["id"]],
+        ):
+            node.main()
+
+    def test_start_then_approve(self):
+        self.run_action("start")
+        self.assertEqual(api.meta(self.item, "review_input"), self.snapshot)
+        self.assertEqual(api.meta(self.item, "result"), "")
+        self.run_action("approve")
+        self.assertEqual(api.meta(self.item, "reviewed"), self.snapshot)
+        self.assertEqual(api.meta(self.item, "result"), "100.nonce.reviewer:approved")
+
+    def test_reject_records_no_approval(self):
+        self.run_action("start")
+        self.run_action("reject")
+        self.assertEqual(api.meta(self.item, "result"), "100.nonce.reviewer:reject")
+        self.assertEqual(api.meta(self.item, "reviewed"), "")
+
+    def test_approval_requires_start_and_stable_revision(self):
+        with self.assertRaises(ValueError):
+            self.run_action("approve")
+        self.run_action("start")
+        self.snapshot = "100.nonce.reviewer:42:new-base:head"
+        with self.assertRaises(ValueError):
+            self.run_action("approve")
+        self.assertEqual(api.meta(self.item, "reviewed"), "")
+
+    def test_wrong_checkout_blocks_approval(self):
+        self.run_action("start")
+        self.git.side_effect = lambda *a: "other"
+        with self.assertRaises(ValueError):
+            self.run_action("approve")
+
+    def test_ownership_change_blocks_approval(self):
+        self.run_action("start")
+        self.item["assignee_id"] = "human"
+        with self.assertRaises(ValueError):
+            self.run_action("approve")
+
+    def test_role_selection_accepts_review(self):
+        self.assertEqual(
+            wizard.read_roles("review=codex", [{"provider": "codex", "id": "runtime"}]),
+            {"review": {"codex": "runtime"}},
+        )
+
+
+class ReviewRevision(unittest.TestCase):
+    def test_moving_head_blocks_snapshot(self):
+        item = dict(metadata={"mtw_pr": "42", "mtw_ticket": "ticket"})
+        with (
+            patch.object(gate, "view", return_value=dict(state="OPEN", headRefOid="old")),
+            patch.object(gate, "sync", return_value="base"),
+            patch.object(gate, "git", return_value="new"),
+        ):
+            with self.assertRaises(ValueError):
+                gate.review_revision("repo", "main", item, "fix")
+
+
+if __name__ == "__main__":
+    unittest.main()

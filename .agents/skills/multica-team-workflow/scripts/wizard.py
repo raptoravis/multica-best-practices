@@ -1,0 +1,724 @@
+"""Interactive setup and update. No credentials or hand-written UUID files needed."""
+
+import argparse
+import copy
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from multica_api import cli, load, profile, workspace_id
+from provision import INACTIVE, register, retire, team
+from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid
+
+
+class ChoiceRequired(Exception):
+    """A chat client can present the printed choices and resume with flags."""
+
+
+def multica_cmd(*args):
+    prof = ["--profile", profile.get()] if profile.get() else []
+    return ["multica", *prof, *args]
+
+
+def login(interactive=False, allow_cloud_setup=False):
+    workspace_id.set(None)
+    command = "login"
+    try:
+        return cli("workspace", "list")
+    except RuntimeError as error:
+        if "no server configured" in str(error).lower():
+            # A pristine CLI has no server URL. Require explicit confirmation before Cloud setup.
+            if not allow_cloud_setup:
+                if not interactive:
+                    raise RuntimeError(
+                        "尚未配置 Multica 服务器。Cloud 请加 --setup-cloud 或先运行 multica setup，"
+                        "自托管请先运行 multica setup self-host。"
+                    ) from None
+                answer = (
+                    input(
+                        "未检测到服务器配置。是否初始化 Multica Cloud（会启动本机 daemon）？"
+                        "自托管请选 N 并先运行 multica setup self-host [y/N] "
+                    )
+                    .strip()
+                    .lower()
+                )
+                if answer != "y":
+                    raise RuntimeError(
+                        "已取消 Cloud 初始化。自托管请先运行 multica setup self-host。"
+                    ) from None
+            command = "setup"
+            print("首次配置 Multica Cloud，登录后 CLI 会启动本机 daemon。")
+        elif not re.search(
+            r"not (?:logged in|authenticated)|unauthenticated|401|multica login|"
+            r"(?:invalid|expired|missing) (?:access )?token|token (?:expired|invalid)",
+            str(error),
+            re.I,
+        ):
+            raise
+    print("请在浏览器中完成 Multica 登录。无需复制 Token。", flush=True)
+    subprocess.run(multica_cmd(command), check=True)
+    return cli("workspace", "list")
+
+
+def choose(key, title, rows, field, requested=None, preferred=None, interactive=False):
+    if not rows:
+        raise ValueError(f"未找到可选的{title}。请检查当前账号的访问权限。")
+    if requested:
+        exact = [r for r in rows if requested == r["id"]]
+        matches = exact or [
+            r
+            for r in rows
+            if requested.casefold() in (r[field].casefold(), (r.get("slug") or "").casefold())
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            print(f"{title}选择已失效，请重新选择。")
+        else:
+            rows = matches
+    elif len(rows) == 1:
+        return rows[0]
+    default = None
+    print(f"请选择{title}（--{key}）")
+    for index, row in enumerate(rows, 1):
+        if row["id"] == preferred:
+            default = index
+        note = row.get("slug") or row.get("role") or row.get("status") or ""
+        suffix = f" [{row['id']}]" if not interactive else ""
+        print(f"  {index}. {row[field]} {note}{suffix}", "（已配置）" if default == index else "")
+    if not interactive:
+        raise ChoiceRequired
+    while True:
+        answer = input(f"输入序号{'，回车沿用 ' + str(default) if default else ''} > ").strip()
+        if not answer and default:
+            return rows[default - 1]
+        if answer.isdecimal() and 1 <= int(answer) <= len(rows):
+            return rows[int(answer) - 1]
+
+
+def member_code(user):
+    for value in (
+        user.get("github_login"),
+        user.get("git_name"),
+        user.get("name"),
+        (user.get("email") or "").split("@")[0],
+    ):
+        value = re.sub(r"[^a-zA-Z0-9_-]+", "-", value or "").strip("-_")
+        if value:
+            return value[:36].lower()
+    return "member-" + user["id"][:8]
+
+
+def base_branch(repo):
+    try:
+        result = git(repo, "ls-remote", "--symref", "origin", "HEAD")
+    except RuntimeError:
+        return git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix(
+            "origin/"
+        )
+    match = re.search(r"^ref: refs/heads/(.+)\s+HEAD$", result, re.M)
+    if not match:
+        raise ValueError("origin 没有可识别的默认分支，请显式指定 --branch")
+    return match[1].strip()
+
+
+def local_runtimes(user, workspace, start=False, device=None, interactive=False):
+    host = socket.gethostname().lower()
+
+    def read(allow_device=True):
+        all_rows = cli("runtime", "list")
+        owned = [r for r in all_rows if r["owner_id"] == user and r["workspace_id"] == workspace]
+        daemon = os.environ.get("MULTICA_DAEMON_ID")
+        local = [
+            r
+            for r in owned
+            if (
+                r["daemon_id"] == daemon
+                if daemon
+                else (r.get("device_info") or "").split(" · ")[0].strip().lower()
+                in {host, host.split(".")[0]}
+            )
+        ]
+        matched = {r.get("daemon_id") for r in local}
+        ambiguous = len(matched) > 1 or None in matched or "" in matched
+        if device or ambiguous or (not local and allow_device):
+            devices = {
+                r["daemon_id"]: (r.get("device_info") or r["name"]).split(" · ")[0]
+                for r in owned
+                if r.get("daemon_id")
+                and (r["status"] == "online" or r["daemon_id"] in matched)
+                and (device or not ambiguous or r["daemon_id"] in matched)
+            }
+            if not devices and (device or ambiguous):
+                raise ValueError("无法唯一确认当前设备，请检查 daemon 和 --device")
+            if devices:
+                choices = [
+                    dict(id=k, name=v, status=k if interactive else "") for k, v in devices.items()
+                ]
+                if not device and len(choices) == 1:
+                    suffix = f" [{choices[0]['id']}]"
+                    print(f"无法自动匹配本机，请确认设备（--device） {choices[0]['name']}{suffix}")
+                    if not interactive or input("这是当前电脑吗？[y/N] ").strip().lower() != "y":
+                        raise ChoiceRequired
+                selected = choose(
+                    "device", "当前电脑", choices, "name", device, interactive=interactive
+                )
+                return [r for r in owned if r["daemon_id"] == selected["id"]]
+        return local
+
+    rows = read(allow_device=not start or bool(device))
+    if start and not any(r["status"] == "online" for r in rows):
+        if cli("daemon", "status")["status"] == "stopped":
+            subprocess.run(multica_cmd("daemon", "start"), check=True)
+        for _ in range(10):
+            time.sleep(2)
+            rows = read(allow_device=bool(device))
+            if any(r["status"] == "online" for r in rows):
+                break
+        if not any(r["status"] == "online" for r in rows) and not device:
+            rows = read(allow_device=True)
+    return rows
+
+
+def read_roles(raw, options):
+    by_id = {r["id"]: r for r in options}
+    result = {}
+    for group in raw.split():
+        role, sep, engines = group.partition("=")
+        role = role.lower()
+        if not sep or role not in ROLES or role in result:
+            raise ValueError("角色格式应为 qa=1 dev=1,2 review=2 verify=2")
+        result[role] = {}
+        for choice in engines.split(","):
+            if choice.isdecimal() and 1 <= int(choice) <= len(options):
+                runtime = options[int(choice) - 1]
+            elif choice in by_id:
+                runtime = by_id[choice]
+            else:
+                matches = [r for r in options if r["provider"].lower() == choice.lower()]
+                if len(matches) != 1:
+                    raise ValueError(f"无法唯一确定引擎 {choice}，请从列表中选择。")
+                runtime = matches[0]
+            provider = valid(runtime["provider"].lower())
+            if provider in result[role]:
+                raise ValueError(f"同一角色不能重复绑定 {provider}")
+            result[role][provider] = runtime["id"]
+    if not result:
+        raise ValueError("至少选择一个角色。")
+    return result
+
+
+def select_roles(rows, old, saved, requested, interactive):
+    previous = []
+    for role in ROLES:
+        selected = []
+        for node in old.get("agents", []):
+            if node["role"][:-3].lower() != role:
+                continue
+            binding = saved.get(node["agent_name"])
+            selected.append(binding if any(r["id"] == binding for r in rows) else node["engine"])
+        if selected:
+            previous.append(role + "=" + ",".join(selected))
+    previous = " ".join(previous)
+    options = sorted(
+        [r for r in rows if r["status"] == "online" or r["id"] in saved.values()],
+        key=lambda r: (r["provider"], r["id"]),
+    )
+    if not options:
+        raise ValueError("本机没有可用 Runtime。可用 --start-daemon 启动并等待自动发现。")
+    print("本机引擎（--roles，多角色可复用同一引擎）")
+    for i, r in enumerate(options, 1):
+        print(
+            f"  {i}. {r['provider']} · {r.get('custom_name') or r['name']} · {r['status']}",
+            "" if interactive else r["id"],
+        )
+    if previous:
+        print("上次配置", ", ".join(a["agent_name"] for a in old["agents"]))
+    if requested is None and interactive:
+        requested = input(
+            "按序号选角色，例如 qa=1 dev=1,2 review=2 verify=2。回车沿用上次配置 > "
+        ).strip()
+    if not requested and not previous:
+        print('请选择本机角色和引擎，例如 --roles "qa=claude dev=codex review=claude verify=codex"')
+        raise ChoiceRequired
+    return read_roles(requested or previous, options)
+
+
+def write_json(path, obj):
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError("拒绝写入重定向配置路径")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=path.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            json.dump(obj, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def existing(repo):
+    home = repo / ".multica"
+    files = {p.name: p for p in home.glob("local-node-*.json")}
+    for pending in home.glob("local-node-*.json.new"):
+        files[pending.name.removesuffix(".new")] = pending
+    result = []
+    for name, path in sorted(files.items()):
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("Redirected manifest")
+        data = load(path)
+        data["member"] = valid(data["member"]).lower()
+        if name != f"local-node-{data['member']}.json":
+            raise ValueError("Manifest member mismatch")
+        for node in data["agents"]:
+            node["engine"] = node["engine"].lower()
+        result.append(data)
+    return result
+
+
+def matches_saved(value, selected, rows, field):
+    ids = {r["id"] for r in rows if r["id"] == value}
+    matches = ids or {
+        r["id"]
+        for r in rows
+        if value.casefold() in (r[field].casefold(), (r.get("slug") or "").casefold())
+    }
+    return matches == {selected["id"]}
+
+
+def roster(config, agents, previous):
+    data = {key: config[key] for key in ("workspace", "project", "tech_lead")}
+    if config.get("profile"):
+        data["profile"] = config["profile"]
+    for role in ROLES:
+        candidates = [
+            a["id"]
+            for a in agents
+            if a["name"].lower().startswith(role + "-")
+            and not (a.get("instructions") or "").startswith(INACTIVE)
+            and f"Project `{config['project']}`" in (a.get("instructions") or "")
+            and f"节点 `{a['name']}`" in a["instructions"]
+            and a["max_concurrent_tasks"] == 1
+        ]
+        valid_ids = set(candidates)
+        data[role] = list(
+            dict.fromkeys([*(i for i in previous.get(role, []) if i in valid_ids), *candidates])
+        )
+    return data
+
+
+def projected_agents(remote, config, owner, renames, removed):
+    simulated = copy.deepcopy(remote)
+    by_name = {a["name"]: a for a in simulated}
+    for name in removed:
+        if name in by_name:
+            prev = by_name[name].get("instructions") or ""
+            if not prev.startswith(INACTIVE):
+                by_name[name]["instructions"] = INACTIVE + "\n" + prev
+    for node in config.get("agents", []):
+        name = node["agent_name"]
+        original = renames.get(name)
+        target = by_name.get(original) if original else by_name.get(name)
+        instructions = node.get("preview_instructions") or Path(node["instructions"]).read_text(
+            encoding="utf-8"
+        )
+        if target:
+            target["name"] = name
+            target["instructions"] = instructions
+            target["max_concurrent_tasks"] = 1
+        else:
+            simulated.append(
+                dict(
+                    id="preview:" + name,
+                    name=name,
+                    owner_id=owner,
+                    status="idle",
+                    max_concurrent_tasks=1,
+                    instructions=instructions,
+                )
+            )
+    return simulated
+
+
+def preview_team(config, agents, previous, caller):
+    data = roster(config, agents, previous)
+    by_id = {a["id"]: a["name"] for a in agents}
+    for role in ROLES:
+        names = [by_id.get(i, i) for i in data[role]]
+        print(f"团队队列 {role}: {', '.join(names) if names else '（缺失）'}")
+    missing = [r for r in ROLES if not data[r]]
+    if missing:
+        print("提示：当前团队仍缺少角色：" + ", ".join(missing) + "，待其他成员注册后重试 --team。")
+        return data
+    team(data, False, caller=caller, agents=agents)
+    return data
+
+
+def configure(args):
+    interactive = sys.stdin.isatty() and not args.non_interactive
+    if args.team_only:
+        args.team = True
+    if args.profile:
+        profile.set(args.profile)
+    repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
+    home = repo / ".multica"
+    if home.resolve() != home:
+        raise ValueError("不支持重定向的 .multica 目录")
+    manifests = existing(repo)
+    last = manifests[0] if len(manifests) == 1 else {}
+    if not args.profile and last.get("profile"):
+        profile.set(last["profile"])
+    spaces = login(interactive=interactive, allow_cloud_setup=args.setup_cloud)
+    if args.reuse and last:
+        args.workspace = args.workspace or last["workspace"]
+        if args.workspace == last["workspace"]:
+            args.project = args.project or last["project"]
+    space = choose(
+        "workspace", "Workspace", spaces, "name", args.workspace, last.get("workspace"), interactive
+    )
+    workspace_id.set(space["id"])
+    projects = [
+        p
+        for p in cli("project", "list")
+        if p["workspace_id"] == space["id"] and not p.get("archived_at")
+    ]
+    project = choose(
+        "project",
+        "项目",
+        projects,
+        "title",
+        args.project,
+        last.get("project") if last.get("workspace") == space["id"] else None,
+        interactive,
+    )
+    for saved_manifest in manifests:
+        if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
+            saved_manifest["project"], project, projects, "title"
+        ):
+            saved_manifest.update(workspace=space["id"], project=project["id"])
+    user = cli("user", "profile", "get")
+    members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
+    if not any(m["id"] == user["id"] for m in members):
+        raise ValueError("无法确认当前账号的 Workspace 成员身份")
+    remote = cli("agent", "list")
+    team_file = home / "team.json"
+    previous = load(team_file) if args.team and team_file.exists() else {}
+    if previous and (previous["workspace"] != space["id"] or previous["project"] != project["id"]):
+        raise ValueError("本机调度配置属于另一个项目，停止覆盖。")
+    if args.team_only:
+        lead = next((m for m in members if m["id"] == previous.get("tech_lead")), None)
+        if not lead and project.get("lead_type") == "member":
+            lead = next((m for m in members if m["id"] == project.get("lead_id")), None)
+        if args.tech_lead or not lead:
+            lead = choose(
+                "tech-lead",
+                "技术负责人",
+                members,
+                "name",
+                args.tech_lead,
+                lead["id"] if lead else None,
+                interactive=interactive,
+            )
+        print(f"{space['name']} / {project['title']} · 仅同步团队调度 · 负责人 {lead['name']}")
+        base_cfg = dict(
+            workspace=space["id"],
+            project=project["id"],
+            tech_lead=lead["id"],
+        )
+        if profile.get():
+            base_cfg["profile"] = profile.get()
+        preview_team(base_cfg, remote, previous, user["id"])
+        if not args.apply and (
+            not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"
+        ):
+            print("仅预览，未修改项目或节点。")
+            return
+        agents = cli("agent", "list")
+        data = roster(base_cfg, agents, previous)
+        if not all(data[r] for r in ROLES):
+            raise ValueError("团队仍缺少角色。待其他成员完成注册后重试 --team-only。")
+        team(data, True, caller=user["id"], agents=agents)
+        write_json(team_file, data)
+        print("团队配置已同步", team_file)
+        return
+    rows = local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive)
+    mine = {a["name"]: a["runtime_id"] for a in remote if a["owner_id"] == user["id"]}
+    matching = [
+        m
+        for m in manifests
+        if m["workspace"] == space["id"]
+        and m["project"] == project["id"]
+        and (
+            m.get("owner") == user["id"]
+            or (
+                not m.get("owner")
+                and (
+                    m["member"] == member_code(user)
+                    or (args.member and m["member"] == args.member.lower())
+                    or any(n["agent_name"] in mine for n in m["agents"])
+                )
+            )
+        )
+    ]
+    if args.member:
+        matching = [m for m in matching if m["member"] == args.member.lower()]
+    old = matching[0] if len(matching) == 1 else {}
+    if len(matching) > 1:
+        old = choose(
+            "member",
+            "本机配置",
+            [dict(m, id=m["member"]) for m in matching],
+            "member",
+            interactive=interactive,
+        )
+    member = valid(args.member or old.get("member") or member_code(user)).lower()
+    local_ids = {r["id"] for r in rows}
+    if not old and any(m["member"] == member for m in manifests):
+        if args.member:
+            raise ValueError("该成员代号已被另一配置使用")
+        member = member[:36] + "-" + project["id"][:8]
+    if not old and any(m["member"] == member for m in manifests):
+        raise ValueError("本机已有其他账号的同名配置，请指定 --member")
+    lead = next((m for m in members if m["id"] == old.get("tech_lead")), None)
+    if not lead and project.get("lead_type") == "member":
+        lead = next((m for m in members if m["id"] == project.get("lead_id")), None)
+    if args.tech_lead or not lead:
+        lead = choose(
+            "tech-lead",
+            "技术负责人",
+            members,
+            "name",
+            args.tech_lead,
+            lead["id"] if lead else None,
+            interactive=interactive,
+        )
+    allow_dispatchers = old.get("allow_dispatchers")
+    if args.private:
+        allow_dispatchers = []
+    if args.allow_dispatcher:
+        resolved = []
+        for target in args.allow_dispatcher:
+            picked = choose(
+                "allow-dispatcher",
+                "调度账号",
+                members,
+                "name",
+                target,
+                interactive=interactive,
+            )
+            resolved.append(picked["id"])
+        allow_dispatchers = sorted(set(resolved))
+    branch = args.branch or old.get("branch") or base_branch(repo)
+    machine = args.machine or old.get("machine")
+    saved = old.get("bindings", {})
+    if old and not saved and (home / "bindings.json").is_file():
+        saved = load(home / "bindings.json")
+    if old and not saved:
+        saved = {n["agent_name"]: mine.get(n["agent_name"]) for n in old["agents"]}
+    if not old:
+        recovered = []
+        machines = set()
+        providers = {r["id"]: r["provider"].lower() for r in rows}
+        for a in remote:
+            text = a.get("instructions") or ""
+            if (
+                a["owner_id"] != user["id"]
+                or a["runtime_id"] not in local_ids
+                or text.startswith(INACTIVE)
+                or f"Project `{project['id']}`" not in text
+                or f"节点 `{a['name']}`" not in text
+            ):
+                continue
+            engine = providers[a["runtime_id"]]
+            suffix = "-" + ALIASES.get(engine, engine)
+            for role in ROLES:
+                prefix = f"{role}-{member}-"
+                tail = a["name"].lower().removeprefix(prefix)
+                if tail == a["name"].lower():
+                    continue
+                if tail.endswith(suffix):
+                    machines.add(tail[: -len(suffix)])
+                elif tail != engine:
+                    continue
+                recovered.append(dict(agent_name=a["name"], role=role + "bot", engine=engine))
+                saved[a["name"]] = a["runtime_id"]
+        if len(machines) > 1:
+            raise ValueError("同一 Runtime 存在多组机器名称，无法安全确定原节点")
+        if recovered:
+            old = {"agents": recovered}
+            machine = machine or next(iter(machines), None)
+    machine = machine_name(machine)
+    print(
+        f"{space['name']} / {project['title']} · {member} · {machine} · {branch} · 负责人 {lead['name']}"
+    )
+    roles = select_roles(rows, old, saved, args.roles, interactive)
+    options = argparse.Namespace(
+        repo_dir=repo,
+        workspace=space["id"],
+        project=project["id"],
+        member=member,
+        machine=machine,
+        tech_lead=lead["id"],
+        branch=branch,
+        **{role + "_engines": ",".join(roles.get(role, {})) for role in ROLES},
+    )
+    options.previous = old
+    options.other_directories = {
+        Path(n["working_directory"])
+        for m in manifests
+        if m is not old
+        for n in m["agents"]
+        if n.get("working_directory")
+    }
+    config = install(options, preview=True)
+    if profile.get():
+        config["profile"] = profile.get()
+    bindings = {
+        n["agent_name"]: roles[n["role"][:-3].lower()][n["engine"]] for n in config["agents"]
+    }
+    prior = {(n["role"].lower(), n["engine"]): n["agent_name"] for n in old.get("agents", [])}
+    # Resume an interrupted batch rename without creating a second agent.
+    for key, name in prior.items():
+        pending = old.get("pending_renames", {}).get(name)
+        if pending in mine:
+            prior[key] = pending
+    renames = {}
+    for node in config["agents"]:
+        name = node["agent_name"]
+        original = prior.get((node["role"].lower(), node["engine"]))
+        if original and original != name:
+            renames[name] = original
+    removed = (
+        (set(prior.values()) | set(old.get("pending_retire", [])))
+        - bindings.keys()
+        - set(renames.values())
+    )
+    registration = dict(
+        owner=user["id"],
+        renames=renames,
+        local_ids=local_ids,
+        allow_members=allow_dispatchers,
+    )
+    if allow_dispatchers is not None:
+        print(
+            "调度权限",
+            [m["name"] for m in members if m["id"] in allow_dispatchers and m["id"] != user["id"]]
+            or "仅本人",
+        )
+    if removed:
+        print("以下节点将停止接单，保留远程记录：", sorted(removed))
+        retire(removed, config, user["id"], False, local_ids=local_ids)
+    register(config, bindings, False, **registration)
+    if args.team:
+        print("将同步团队队列、Workflow、标签和 QA 定时任务。")
+        simulated = projected_agents(remote, config, user["id"], renames, removed)
+        preview_team(config, simulated, previous, user["id"])
+    if not args.apply and (not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"):
+        print("仅预览，未修改项目或节点。")
+        return
+    config = install(options, write_manifest=False)
+    config.update(owner=user["id"], bindings=bindings)
+    if profile.get():
+        config["profile"] = profile.get()
+    if allow_dispatchers is not None:
+        config["allow_dispatchers"] = allow_dispatchers
+    manifest = home / f"local-node-{member}.json"
+    if renames:
+        config["pending_renames"] = renames
+    # Retain the active manifest until the remote changes have succeeded.
+    pending_file = manifest.with_suffix(".json.new")
+    config["pending_retire"] = sorted(removed)
+    write_json(pending_file, config)
+    agent_ids = register(config, bindings, True, **registration)
+    retire(removed, config, user["id"], True, local_ids=local_ids)
+    for node in config["agents"]:
+        if node["agent_name"] in agent_ids:
+            node["agent_id"] = agent_ids[node["agent_name"]]
+    config.pop("pending_renames", None)
+    config.pop("pending_retire", None)
+    write_json(manifest, config)
+    pending_file.unlink()
+    if args.team:
+        agents = cli("agent", "list")
+        data = roster(config, agents, previous)
+        if not all(data[r] for r in ROLES):
+            raise ValueError("节点安装已完成，团队仍缺少角色。待其他成员完成注册后重试 --team。")
+        team(data, True, caller=user["id"], agents=agents)
+        write_json(team_file, data)
+        print("团队配置已同步", team_file)
+    print("本机配置已同步", member)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-dir", default=".")
+    for name in (
+        "workspace",
+        "project",
+        "member",
+        "branch",
+        "tech-lead",
+        "roles",
+        "device",
+        "machine",
+        "profile",
+    ):
+        parser.add_argument("--" + name)
+    access = parser.add_mutually_exclusive_group()
+    access.add_argument("--private", action="store_true", help="Revoke dispatcher grants")
+    access.add_argument(
+        "--allow-dispatcher",
+        action="append",
+        help="Grant invocation permission on local nodes to this dispatcher member (repeatable)",
+    )
+    parser.add_argument(
+        "--reuse",
+        action="store_true",
+        help="Reuse the single saved workspace and project after checking access",
+    )
+    parser.add_argument(
+        "--non-interactive", action="store_true", help="Print missing choices and exit 2"
+    )
+    parser.add_argument("--apply", action="store_true", help="Apply the selected settings")
+    parser.add_argument(
+        "--setup-cloud",
+        action="store_true",
+        help="Explicitly run 'multica setup' for Multica Cloud when no server is configured",
+    )
+    parser.add_argument(
+        "--start-daemon", action="store_true", help="Start local daemon if no runtime is online"
+    )
+    parser.add_argument(
+        "--team", action="store_true", help="Also initialize the central team configuration"
+    )
+    parser.add_argument(
+        "--team-only",
+        action="store_true",
+        help="Initialize or update central team configuration without local nodes",
+    )
+    try:
+        configure(parser.parse_args(argv))
+    except ChoiceRequired:
+        raise SystemExit(2)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()
