@@ -7,6 +7,7 @@ import re
 import socket
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 
 from checks import load_checks
 
@@ -42,6 +43,58 @@ def git(repo, *args):
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
     return result.stdout.strip()
+
+
+def parse_repo_url(url):
+    text = url.strip()
+    scp = re.fullmatch(r"(?:[^@]+@)?([^:/]+):(.+)", text)
+    if scp and "://" not in text:
+        host, path = scp.group(1), scp.group(2)
+    else:
+        parsed = urlparse(text)
+        host, path = parsed.hostname or "", parsed.path
+        if parsed.port and parsed.port != {"https": 443, "http": 80, "ssh": 22}.get(parsed.scheme):
+            host += f":{parsed.port}"
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    if not host or path.count("/") != 1:
+        raise ValueError("Unsupported GitHub remote URL")
+    return host.lower(), path.lower()
+
+
+WORKFLOW_VERSION = 2
+
+
+def repository_id(repo):
+    url = git(repo, "remote", "get-url", "origin")
+    if Path(url).is_absolute() or url.startswith(("./", "../")):
+        # Local test clones must not publish host paths.
+        path = str((Path(repo) / url).resolve())
+        return "local-" + hashlib.sha256(path.encode()).hexdigest()
+    host, path = parse_repo_url(url)
+    return host + "/" + path
+
+
+def scope_marker(config, name, role):
+    if config.get("workflow_version") != WORKFLOW_VERSION:
+        raise ValueError("请更新节点并重新生成 team.json")
+    fields = ("workspace", "project", "repository", "branch")
+    if not all(config.get(k) for k in fields):
+        raise ValueError("Missing team scope")
+    data = [WORKFLOW_VERSION, *(config[k] for k in fields), name, role]
+    return "MTW_SCOPE " + json.dumps(data, separators=(",", ":"))
+
+
+def matches_scope(config, agent, role):
+    if not agent.get("name"):
+        return False
+    markers = [
+        line
+        for line in (agent.get("instructions") or "").splitlines()
+        if line.startswith("MTW_SCOPE ")
+    ]
+    return markers == [scope_marker(config, agent["name"], role)]
 
 
 def valid(name):
@@ -120,6 +173,13 @@ def install(args, *, preview=False, write_manifest=True):
     previous_paths = [
         Path(n["working_directory"]) for n in old.get("agents", []) if n.get("working_directory")
     ]
+    scope = dict(
+        workspace=args.workspace,
+        project=args.project,
+        repository=repository_id(repo),
+        branch=args.branch,
+        workflow_version=WORKFLOW_VERSION,
+    )
     agents = []
     for role, suffix in ROLES.items():
         for engine in engines(getattr(args, role + "_engines", "")):
@@ -174,6 +234,7 @@ def install(args, *, preview=False, write_manifest=True):
                 lambda m: values[m.group(0)],
                 content,
             )
+            content += "\n" + scope_marker(scope, name, role) + "\n"
             if not preview:
                 target.write_text(content, encoding="utf-8")
             agents.append(
@@ -192,11 +253,9 @@ def install(args, *, preview=False, write_manifest=True):
     if not agents:
         raise ValueError("Specify at least one engine")
     data = dict(
-        workspace=args.workspace,
-        project=args.project,
+        **scope,
         member=member,
         machine=machine,
-        branch=args.branch,
         tech_lead=args.tech_lead,
         agents=agents,
     )

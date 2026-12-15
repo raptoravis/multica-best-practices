@@ -13,6 +13,7 @@ from pathlib import Path
 
 from multica_api import check_scope, cli, issues, labels, load, meta, profile, put, tags
 from provision import INACTIVE
+from setup_workflow import matches_scope, WORKFLOW_VERSION
 
 TERMINAL = {"failed", "completed", "cancelled", "canceled", "timed_out"}
 OUTCOMES = {
@@ -176,6 +177,7 @@ class Dispatcher:
         self.state.setdefault("pending", {})
         self.state.setdefault("retries", {})
         self.state.setdefault("seen_runs", {})
+        self.claims = self.state.setdefault("claims", {})
         self.pending = self.state["pending"]
         self.cooldown = self.state["cooldown"]
         self.seen_runs = self.state["seen_runs"]
@@ -264,6 +266,10 @@ class Dispatcher:
                 or cli("issue", "runs", key, "--active")
             ):
                 return
+            # The saved pending plan can resume after a crash. Never consume the
+            # same report again when a human later reopens or reassigns the issue.
+            if plan["ticket"] and meta(current, "consumed") != plan["ticket"]:
+                put(key, "consumed", plan["ticket"])
             cmd = ["issue", "update", key, "--status", plan["status"], "--no-start"]
             if human:
                 cmd.extend(["--assignee-id", self.cfg["tech_lead"]])
@@ -282,8 +288,13 @@ class Dispatcher:
         ):
             return
         ticket = meta(item, "ticket")
-        if not ticket or ticket.split(".")[-1] != owner:
-            return  # never reclaim manual assignments
+        if (
+            not ticket
+            or ticket.split(".")[-1] != owner
+            or meta(item, "consumed") == ticket
+            or (len(ticket.split(".")) == 4 and ticket not in self.seen_runs)
+        ):
+            return  # Only legacy three-part tickets predate the durable run cursor.
         active = cli("issue", "runs", key, "--active")
         if active:
             for run in active:
@@ -302,6 +313,7 @@ class Dispatcher:
         if (
             fresh.get("assignee_id") != owner
             or meta(fresh, "ticket") != ticket
+            or meta(fresh, "consumed") == ticket
             or fresh["status"] != item["status"]
             or "need-human" in tags(fresh)
         ):
@@ -310,6 +322,21 @@ class Dispatcher:
         result = outcome(fresh, role, history, self.now, seen)
         if result:
             self.finish(fresh, role, result)
+
+    def reconcile_claim(self, item):
+        """Resolve a lost response from the remote assignment, including after restart."""
+        key = item["id"]
+        attempt = self.claims[key]
+        ticket = attempt.get("ticket")
+        if not ticket:
+            return
+        if meta(item, "ticket") == ticket and item.get("assignee_id") == attempt["agent"]:
+            self.seen_runs[ticket] = attempt["prior"]
+            del self.claims[key]
+        else:
+            # Keep only bounded backoff data, never the full history of failed claims.
+            self.claims[key] = {k: attempt[k] for k in ("failures", "until")}
+        self.save()
 
     def claim(self, item, role, agent):
         key = item["id"]
@@ -330,45 +357,87 @@ class Dispatcher:
         if self.apply:
             prior = [r["id"] for r in (cli("issue", "runs", key) or []) if r.get("id")]
             ticket = f"{int(time.time())}.{uuid.uuid4().hex}.{role}.{agent}"
-            put(key, "ticket", ticket)
-            fresh = cli("issue", "get", key)
-            if (
-                fresh.get("assignee_id")
-                or meta(fresh, "ticket") != ticket
-                or fresh["status"] != item["status"]
-                or tags(fresh) != tags(item)
-                or fresh.get("blocked_count")
-                or cli("issue", "runs", key, "--active")
-            ):
-                return
-            self.seen_runs[ticket] = prior
-            self.save()
-            cli(
-                "issue",
-                "update",
-                key,
-                "--status",
-                "in_review" if role in {"review", "verify"} else "in_progress",
-                "--assignee-id",
-                agent,
-                "--pr-auto-complete",
-                "off",
+            # A previously failed dispatch from older versions may still have a cursor.
+            self.seen_runs.pop(meta(fresh, "ticket"), None)
+            failures = min(6, self.claims.get(key, {}).get("failures", 0) + 1)
+            self.claims[key] = dict(
+                ticket=ticket,
+                agent=agent,
+                prior=prior,
+                failures=failures,
+                until=time.time() + min(1800, 60 * 2 ** (failures - 1)),
             )
+            self.save()
+            try:
+                put(key, "ticket", ticket)
+                fresh = cli("issue", "get", key)
+                if (
+                    fresh.get("assignee_id")
+                    or meta(fresh, "ticket") != ticket
+                    or fresh["status"] != item["status"]
+                    or tags(fresh) != tags(item)
+                    or fresh.get("blocked_count")
+                    or cli("issue", "runs", key, "--active")
+                ):
+                    return
+                cli(
+                    "issue",
+                    "update",
+                    key,
+                    "--status",
+                    "in_review" if role in {"review", "verify"} else "in_progress",
+                    "--assignee-id",
+                    agent,
+                    "--pr-auto-complete",
+                    "off",
+                )
+            finally:
+                # If this read fails the durable attempt remains for the next tick.
+                self.reconcile_claim(cli("issue", "get", key))
 
     def tick(self):
+        if self.cfg.get("workflow_version") != WORKFLOW_VERSION:
+            raise ValueError("请更新节点并重新生成 team.json")
         check_scope(self.cfg)
         self.now = time.time()
         self.catalog = labels()
         agents = {x["id"]: x for x in cli("agent", "list")}
         online = {r["id"] for r in cli("runtime", "list") if r["status"] == "online"}
         queue = {i["id"]: i for i in issues(self.cfg["project"])}
+        # An uncertain claim can disappear from the queue after a manual close.
+        # Confirm via get before discarding its cursor (list pagination can race).
+        for key in self.claims.keys() - queue.keys():
+            if self.claims[key].get("ticket"):
+                try:
+                    current = cli("issue", "get", key)
+                    if current["project_id"] == self.cfg["project"] and current["status"] not in (
+                        "done",
+                        "cancelled",
+                    ):
+                        self.reconcile_claim(current)
+                        continue
+                except (
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    OSError,
+                    subprocess.TimeoutExpired,
+                ) as error:
+                    if not NOT_FOUND.search(str(error)):
+                        print(f"reconcile {key}: {error}", file=sys.stderr)
+                        continue
+            del self.claims[key]
+            self.save()
         roles = {}
         for key, item in queue.items():
             try:
+                if key in self.claims and self.claims[key].get("ticket"):
+                    self.reconcile_claim(item)
                 role = role_of(item)
                 if role:
                     for field in (
                         "ticket",
+                        "consumed",
                         "reviewed",
                         "verified",
                         "result",
@@ -421,14 +490,33 @@ class Dispatcher:
                 or (item["status"] == "in_review" and role in {"review", "verify"})
             ):
                 candidates.append((item, role))
+        pools = {}
+        for role in OUTCOMES:
+            pools[role] = []
+            for agent_id in self.cfg.get(role, []):
+                if agent_id in agents and matches_scope(self.cfg, agents[agent_id], role):
+                    pools[role].append(agent_id)
+                else:
+                    print(
+                        f"skip {role} agent {agent_id}: missing or scope mismatch", file=sys.stderr
+                    )
         for item, role in sorted(candidates, key=lambda pair: pair[0]["created_at"]):
+            if self.claims.get(item["id"], {}).get("until", 0) > self.now:
+                continue
             # Serialize verification across machines. Other verifiers are failover capacity.
             if role == "verify" and busy.intersection(self.cfg["verify"]):
                 continue
             agent = (
                 "human"
                 if attempts(item) >= 3
-                else choose(self.cfg.get(role, []), agents, online, busy, self.cooldown, self.now)
+                else choose(
+                    pools[role],
+                    agents,
+                    online,
+                    busy,
+                    self.cooldown,
+                    self.now,
+                )
             )
             if agent:
                 if agent != "human":

@@ -1,16 +1,14 @@
 """Verify an exact GitHub PR revision, then verify the published result."""
 
 import json
-import re
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlparse
 
 from checks import run_checks
 from multica_api import cli, labels, meta, put, tags
-from setup_workflow import git
+from setup_workflow import git, parse_repo_url
 
 
 def clean(repo):
@@ -50,22 +48,6 @@ def prepare(repo, branch, remote=None, name=None):
 
 def github(repo, *args):
     return subprocess.check_output(["gh", *args], cwd=repo, encoding="utf-8", timeout=120)
-
-
-def parse_repo_url(url):
-    text = url.strip()
-    scp = re.fullmatch(r"(?:[^@]+@)?([^:/]+):(.+)", text)
-    if scp and "://" not in text:
-        host, path = scp.group(1), scp.group(2)
-    else:
-        parsed = urlparse(text)
-        host, path = parsed.hostname or "", parsed.path
-    path = path.strip("/")
-    if path.endswith(".git"):
-        path = path[:-4]
-    if not host or path.count("/") != 1:
-        raise ValueError(f"Unsupported GitHub remote URL: {url!r}")
-    return host.lower(), path.lower()
 
 
 def verify_github_origin(repo):
@@ -173,12 +155,15 @@ def verify(repo, branch, item, remote, commands, check_owner, merge):
             print("Update PR with current base before review")
             return "outdated"
         tested = test_revision(repo, head, commands, check_owner)
-        if not tested:
+        passed = bool(tested) and required_checks(repo, pr)
+        current_base = sync(repo, branch, remote)
+        current = view(repo, pr, branch, remote)
+        if current["state"] != "OPEN":
+            raise ValueError("PR no longer open. Revalidate.")
+        if current_base != base or current != info:
+            return "outdated"
+        if not passed:
             return "reject"
-        if not required_checks(repo, pr):
-            return "reject"
-        if sync(repo, branch, remote) != base or view(repo, pr, branch, remote) != info:
-            raise ValueError("Base or PR changed. Revalidate.")
         check_owner()
         put(key, "tested", f"{pr}:{base}:{head}:{tested}")
         if not merge:
@@ -213,6 +198,8 @@ def verify(repo, branch, item, remote, commands, check_owner, merge):
         # Test both the actual merge and the newest integration if main advanced.
         for sha in dict.fromkeys([merged, tip]):
             if not test_revision(repo, sha, commands, check_owner):
+                if sync(repo, branch) != tip:
+                    raise ValueError("Base moved during post-merge tests. Re-run verification.")
                 return "regression"
     if sync(repo, branch) != tip:
         raise ValueError("Base moved during post-merge tests. Re-run verification.")

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from setup_workflow import matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
 
 INACTIVE = "MTW_INACTIVE 本节点已从本机配置移除，停止执行任务。"
@@ -105,6 +106,10 @@ def register(
         instructions = node.get("preview_instructions") or Path(node["instructions"]).read_text(
             encoding="utf-8"
         )
+        if "workflow_version" in config and not matches_scope(
+            config, {"name": name, "instructions": instructions}, node["role"][:-3].lower()
+        ):
+            raise ValueError(f"节点 {name} 的注册信息与清单不匹配")
         current = unique(existing, "name", name)
         original = (renames or {}).get(name)
         if original:
@@ -131,6 +136,7 @@ def register(
             ):
                 if not owner or current["status"] != "idle":
                     raise ValueError(f"{name} is busy or unmanaged. Cannot update.")
+                ensure_released(config["project"], {current["id"]})
                 print(
                     "Rename " + current["name"] + " ->" if current["name"] != name else "Update",
                     name,
@@ -317,6 +323,7 @@ def team(config, apply, *, caller=None, agents=None):
                 or (agent.get("instructions") or "").startswith(INACTIVE)
                 or agent["max_concurrent_tasks"] != 1
                 or not agent["name"].lower().startswith(role + "-")
+                or not matches_scope(config, agent, role)
                 or id_ in selected
             ):
                 raise ValueError(f"Invalid or duplicate {role} agent {id_}")

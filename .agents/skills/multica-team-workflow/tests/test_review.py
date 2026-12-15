@@ -33,6 +33,7 @@ class ReviewNode(unittest.TestCase):
         self.config = dict(
             project="project",
             branch="main",
+            repository="repo",
             agents=[
                 dict(
                     agent_name="Review-Test",
@@ -45,6 +46,7 @@ class ReviewNode(unittest.TestCase):
         mocks = dict(
             load=lambda p: self.config,
             check_scope=lambda c: None,
+            repository_id=lambda repo: "repo",
             resolve_agent=lambda *a: "reviewer",
             worktree=lambda *a: None,
             cli=lambda *a: copy.deepcopy(self.item),
@@ -68,6 +70,26 @@ class ReviewNode(unittest.TestCase):
             ["node.py", str(self.repo / "local.json"), "Review-Test", action, self.item["id"]],
         ):
             node.main()
+
+    def test_consumed_ticket_refused(self):
+        self.item["metadata"]["mtw_consumed"] = api.meta(self.item, "ticket")
+        with self.assertRaisesRegex(ValueError, "No active assignment"):
+            self.run_action("start")
+        self.put.assert_not_called()
+
+    def test_changed_origin_refused(self):
+        self.repository_id.side_effect = lambda repo: "another-repo"
+        with self.assertRaisesRegex(ValueError, "origin"):
+            self.run_action("start")
+        self.review_revision.assert_not_called()
+
+    def test_verify_reject_rechecks_approval(self):
+        self.config["agents"][0]["role"] = "Verifybot"
+        self.item["labels"][1]["name"] = "verify:stage-1"
+        self.item["metadata"]["mtw_ticket"] = "123.rand.verify.reviewer"
+        self.item["metadata"]["mtw_reviewed"] = "old-review:42:base:old"
+        self.run_action("reject")
+        self.assertEqual(api.meta(self.item, "result"), "123.rand.verify.reviewer:outdated")
 
     def test_start_then_approve(self):
         self.run_action("start")

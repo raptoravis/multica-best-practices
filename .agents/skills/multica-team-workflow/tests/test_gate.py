@@ -41,8 +41,7 @@ class Gate(unittest.TestCase):
 
     def test_head_changed(self):
         self.view.side_effect = [self.open, dict(self.open, headRefOid="new")]
-        with self.assertRaises(ValueError):
-            self.check()
+        self.assertEqual(self.check(), "outdated")
         self.assertEqual(self.github.call_count, 1)
 
     def test_merged_head_must_match_review(self):
@@ -51,11 +50,33 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.test_revision.call_count, 1)
         self.assertEqual([call.args[1] for call in self.put.call_args_list], ["tested"])
 
+    def test_failed_checks_revalidate_before_rejection(self):
+        for failure in ("test", "ci"):
+            for drift in ("head", "base", "none"):
+                with self.subTest(failure=failure, drift=drift):
+                    self.git.side_effect = ["head", "base"]
+                    self.sync.side_effect = ["base", "new" if drift == "base" else "base"]
+                    self.view.side_effect = [
+                        self.open,
+                        dict(self.open, headRefOid="new") if drift == "head" else self.open,
+                    ]
+                    self.test_revision.return_value = None if failure == "test" else "tree"
+                    self.github.return_value = '[{"bucket":"fail"}]'
+                    self.assertEqual(self.check(), "reject" if drift == "none" else "outdated")
+                    self.put.assert_not_called()
+
     def test_changed_tree_fails(self):
         self.git.side_effect = ["head", "base", "merged", "other"]
         self.test_revision.side_effect = ["tree", None]
         self.assertEqual(self.check(), "regression")
         self.assertEqual(self.test_revision.call_args.args[1], "merged")
+
+    def test_post_merge_failure_with_moving_tip_is_not_regression(self):
+        self.git.side_effect = ["head", "base", "merged", "other"]
+        self.test_revision.side_effect = ["tree", None]
+        self.sync.side_effect = ["base", "base", "merged", "changed"]
+        with self.assertRaisesRegex(ValueError, "Base moved"):
+            self.check()
 
     def test_no_permission(self):
         self.assertIsNone(self.check(False))

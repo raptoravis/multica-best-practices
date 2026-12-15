@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import multica_api as api
 import provision
 import wizard as w
+from setup_workflow import WORKFLOW_VERSION, scope_marker, repository_id
 from setup_workflow import ROOT, bot_name, git, machine_name
 
 
@@ -187,13 +188,51 @@ class Discovery(unittest.TestCase):
             agents=[dict(agent_name=name, engine="codex", preview_instructions=instructions)],
         )
         runtime = dict(id="r", provider="codex", owner_id="me")
-        with patch.object(provision, "cli", side_effect=[[agent], [runtime], {}]) as call:
+        with (
+            patch.object(provision, "issues", return_value=[]),
+            patch.object(provision, "cli", side_effect=[[agent], [runtime], {}]) as call,
+        ):
             provision.register(config, {name: "r"}, True, owner="me", allow_members=["leader"])
             flags = call.call_args.args
             self.assertEqual(flags[:3], ("agent", "update", "a"))
             self.assertIn("--public-to-workspace=false", flags)
             self.assertEqual(flags[flags.index("--public-to-member") + 1], "leader")
             self.assertNotIn("former", flags)
+
+    def test_update_waits_for_handoff(self):
+        current = dict(
+            name="Dev-old",
+            id="agent",
+            runtime_id="r",
+            owner_id="me",
+            instructions="节点 `Dev-old` Project `p`",
+            status="idle",
+            max_concurrent_tasks=1,
+        )
+        runtime = dict(id="r", provider="codex", owner_id="me")
+        for apply in (False, True):
+            for name in ("Dev-old", "Dev-new"):
+                config = dict(
+                    project="p",
+                    agents=[dict(agent_name=name, engine="codex", preview_instructions="updated")],
+                )
+                with (
+                    patch.object(provision, "cli", side_effect=[[current], [runtime]]) as call,
+                    patch.object(
+                        provision,
+                        "issues",
+                        return_value=[dict(id="busy-issue", assignee_id="agent")],
+                    ),
+                    self.assertRaisesRegex(ValueError, "busy-issue"),
+                ):
+                    provision.register(
+                        config,
+                        {name: "r"},
+                        apply,
+                        owner="me",
+                        renames={name: "Dev-old"} if name != "Dev-old" else {},
+                    )
+                self.assertEqual(call.call_count, 2)
 
     def test_retire_waits_for_handoff_even_when_idle(self):
         agent = dict(
@@ -216,6 +255,17 @@ class Discovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             w.read_roles("dev=codex", [options[0], dict(options[0], id="another")])
 
+    def test_repository_identity(self):
+        for url in (
+            "https://user:secret@github.com/Org/Repo.git",
+            "git@github.com:org/repo",
+            "ssh://git@github.com:22/org/repo.git",
+        ):
+            with patch("setup_workflow.git", return_value=url):
+                self.assertEqual(repository_id("."), "github.com/org/repo")
+        with patch("setup_workflow.git", return_value="https://example.com:8443/Org/repo"):
+            self.assertEqual(repository_id("."), "example.com:8443/org/repo")
+
     def test_roster(self):
         a = dict(
             id="node",
@@ -228,8 +278,35 @@ class Discovery(unittest.TestCase):
             dict(a, id="paused", instructions=provision.INACTIVE + a["instructions"]),
             dict(a, id="other", instructions="节点 `Dev-Me-Codex` Project `q`"),
         ]
-        config = dict(workspace="ws", project="p", tech_lead="lead")
+        config = dict(
+            workspace="ws",
+            project="p",
+            tech_lead="lead",
+            branch="main",
+            repository="github.com/org/repo",
+            workflow_version=WORKFLOW_VERSION,
+        )
+        a["instructions"] += "\n" + scope_marker(config, a["name"], "dev")
+        for field, value in (
+            ("branch", "other"),
+            ("repository", "github.com/another/repo"),
+            ("workflow_version", 1),
+        ):
+            wrong = dict(config, **{field: value})
+            with self.assertRaises(ValueError):
+                w.roster(wrong, agents, {})
         self.assertEqual(w.roster(config, agents, {"dev": ["paused", "other"]})["dev"], ["node"])
+        for field, value in (("branch", "release"), ("repository", "github.com/fork/repo")):
+            name = "Dev-B"
+            second = dict(
+                a,
+                id="second",
+                name=name,
+                instructions=f"节点 `{name}` Project `p`\n"
+                + scope_marker(dict(config, **{field: value}), name, "dev"),
+            )
+            with self.assertRaisesRegex(ValueError, "Dev-B"):
+                w.roster(config, [a, second], {})
 
     def test_start_daemon_custom_device_fallback(self):
         runtime = dict(
@@ -300,6 +377,9 @@ class Installation(unittest.TestCase):
             git(ROOT, "rev-parse", "--show-toplevel"),
             str(self.repo),
         )
+        available = patch.object(provision, "issues", return_value=[])
+        available.start()
+        self.addCleanup(available.stop)
         self.agents = []
         self.writes = []
         for mod in (w, provision):
@@ -661,5 +741,8 @@ class Installation(unittest.TestCase):
                     ]
                 )
             team_cfg = api.load(self.repo / ".multica/team.json")
+            self.assertEqual(team_cfg["repository"], repository_id(self.repo))
+            self.assertEqual(team_cfg["branch"], manifest["branch"])
+            self.assertEqual(team_cfg["workflow_version"], WORKFLOW_VERSION)
             for role in ("qa", "dev", "review", "verify"):
                 self.assertEqual(len(team_cfg[role]), 1)

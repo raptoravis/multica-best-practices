@@ -9,7 +9,7 @@ from checks import load_checks
 from dispatcher import role_of
 from gate import clean, prepare, review_revision, verify, view
 from multica_api import check_scope, cli, enqueue, load, meta, put, tags
-from setup_workflow import git, worktree
+from setup_workflow import git, worktree, repository_id, matches_scope
 
 
 def owned(key, config, role, agent, ticket=None):
@@ -19,6 +19,7 @@ def owned(key, config, role, agent, ticket=None):
         item["project_id"] != config["project"]
         or item["assignee_id"] != agent
         or not actual.endswith("." + agent)
+        or meta(item, "consumed") == actual
         or (ticket and ticket != actual)
         or "need-human" in tags(item)
         or role_of(item) != role
@@ -39,6 +40,11 @@ def fix_branch(item):
 def resolve_agent(config, node, name):
     agent_id = node.get("agent_id")
     agents = cli("agent", "list")
+    agents = [
+        a
+        for a in agents
+        if a["name"] == name and matches_scope(config, a, node["role"][:-3].lower())
+    ]
     if agent_id:
         matches = [a["id"] for a in agents if a["id"] == agent_id]
         if len(matches) == 1:
@@ -93,6 +99,8 @@ def main():
         if not repo.is_dir():
             raise ValueError("Missing worktree")
         worktree(args.manifest.resolve().parents[1], repo, "refs/remotes/origin/" + branch)
+        if repository_id(repo) != config["repository"]:
+            raise ValueError("Git origin differs from registered repository")
     if action == "intake" and role == "qa" and not args.issue:
         from datetime import datetime
 
@@ -174,8 +182,9 @@ def main():
         ):
             raise ValueError("Expected a linked issue PR and verification stage")
         if action == "reject":
-            if view(repo, meta(item, "pr"), branch, remote)["state"] != "OPEN":
-                raise ValueError("Cannot reject a merged or closed PR")
+            snapshot, _ = review_revision(repo, branch, item, remote)
+            if snapshot.partition(":")[2] != meta(item, "reviewed").partition(":")[2]:
+                action = "outdated"
         else:
             commands = load_checks(args.manifest)
             action = verify(repo, branch, item, remote, commands, check, args.merge)

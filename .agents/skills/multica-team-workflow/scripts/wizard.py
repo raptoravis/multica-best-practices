@@ -14,6 +14,7 @@ from pathlib import Path
 
 from multica_api import cli, load, profile, workspace_id
 from provision import INACTIVE, register, retire, team
+from setup_workflow import WORKFLOW_VERSION, matches_scope, repository_id
 from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid
 
 
@@ -303,12 +304,15 @@ def matches_saved(value, selected, rows, field):
 
 
 def roster(config, agents, previous):
-    data = {key: config[key] for key in ("workspace", "project", "tech_lead")}
+    data = {
+        key: config[key]
+        for key in ("workspace", "project", "tech_lead", "repository", "branch", "workflow_version")
+    }
     if config.get("profile"):
         data["profile"] = config["profile"]
     for role in ROLES:
         candidates = [
-            a["id"]
+            a
             for a in agents
             if a["name"].lower().startswith(role + "-")
             and not (a.get("instructions") or "").startswith(INACTIVE)
@@ -316,9 +320,15 @@ def roster(config, agents, previous):
             and f"节点 `{a['name']}`" in a["instructions"]
             and a["max_concurrent_tasks"] == 1
         ]
-        valid_ids = set(candidates)
+        for agent in candidates:
+            if not matches_scope(config, agent, role):
+                raise ValueError(
+                    f"节点 {agent['name']} 的仓库、分支或工作流版本不匹配，请先更新节点"
+                )
+        ids = [agent["id"] for agent in candidates]
+        valid_ids = set(ids)
         data[role] = list(
-            dict.fromkeys([*(i for i in previous.get(role, []) if i in valid_ids), *candidates])
+            dict.fromkeys([*(i for i in previous.get(role, []) if i in valid_ids), *ids])
         )
     return data
 
@@ -437,6 +447,9 @@ def configure(args):
             )
         print(f"{space['name']} / {project['title']} · 仅同步团队调度 · 负责人 {lead['name']}")
         base_cfg = dict(
+            repository=repository_id(repo),
+            workflow_version=WORKFLOW_VERSION,
+            branch=args.branch or previous.get("branch") or base_branch(repo),
             workspace=space["id"],
             project=project["id"],
             tech_lead=lead["id"],

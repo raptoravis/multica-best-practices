@@ -26,6 +26,8 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive
 3. 退出码 0 表示已生成预览或已执行。退出码 1 时先根据错误检查权限、网络、重名和设备状态并自行恢复。预览应说明目标项目、分支、负责人、角色和新增、更新、停用范围。确认用户已授权相应范围后使用相同参数追加 `--apply`。不额外要求成员重复确认已明确授权的操作。预览不创建 worktree 或修改项目。浏览器登录和显式启动 daemon 属于独立本机操作。
 4. 完成后检查本机清单、worktree 和远端 Agent 配置，重跑预览确认 Unchanged。汇报变更、剩余阻塞与验证范围，不把节点注册等同于全队上线。
 
+工作流版本 2 要求所有节点与团队清单使用相同的仓库、目标分支和版本。升级时先完成在途交接，逐台更新节点，再同步团队清单并重启调度器。详见[版本升级步骤](references/automations-checklist.md#升级到工作流版本-2)。
+
 ## 安装和更新行为
 
 所有节点按 `角色-成员-机器名-引擎缩写` 命名，例如 `QA-Alice-home-cc`、`Dev-Alice-office-cd`、`Verify-Alice-home-agy`。角色为 QA、Dev、Review 或 Verify。Claude 用 cc，Codex 用 cd，Antigravity 用 agy，Grok 用 gk，其余引擎使用小写 provider。绑定 Runtime 时仍使用完整 provider。

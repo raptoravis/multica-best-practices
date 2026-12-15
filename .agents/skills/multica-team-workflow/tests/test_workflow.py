@@ -301,6 +301,10 @@ class Queue(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "state.json"
         self.cfg = dict(
+            workspace="ws",
+            repository="github.com/org/repo",
+            branch="main",
+            workflow_version=setup.WORKFLOW_VERSION,
             qa=["qa"],
             dev=["dev"],
             review=["review"],
@@ -310,7 +314,14 @@ class Queue(unittest.TestCase):
         )
         self.items = [issue("todo", None)]
         self.agents = [
-            dict(id=a, status="idle", runtime_id="r", max_concurrent_tasks=1)
+            dict(
+                id=a,
+                name=a,
+                instructions=setup.scope_marker(self.cfg, a, a),
+                status="idle",
+                runtime_id="r",
+                max_concurrent_tasks=1,
+            )
             for a in ("qa", "dev", "verify", "review")
         ]
         self.active = []
@@ -358,6 +369,13 @@ class Queue(unittest.TestCase):
             raise AssertionError(args)
 
     def tick(self):
+        for agent in self.agents:
+            agent.setdefault("name", agent["id"])
+            for role in ("dev", "review", "verify", "qa"):
+                if agent["id"] in self.cfg.get(role, []):
+                    agent.setdefault(
+                        "instructions", setup.scope_marker(self.cfg, agent["name"], role)
+                    )
         d.Dispatcher(self.cfg, self.path, True).tick()
 
     def report(self, value):
@@ -399,6 +417,133 @@ class Queue(unittest.TestCase):
         item["metadata"]["mtw_verified"] = api.meta(item, "ticket") + ":42:merged:tip:tree"
         self.report("passed")
         self.assertEqual(item["status"], "done")
+
+    def test_manual_reassignment_does_not_repeat_failure(self):
+        self.tick()
+        self.report("fail")
+        item = self.items[0]
+        self.assertEqual(api.meta(item, "consumed"), api.meta(item, "ticket"))
+        item.update(status="in_progress", assignee_id="dev")
+        self.tick()
+        self.assertEqual(d.attempts(item), 1)
+        self.assertEqual(item["assignee_id"], "dev")
+        self.assertEqual(item["status"], "in_progress")
+
+    def test_reopened_issue_retains_manual_assignment(self):
+        self.items = [issue("in_review", None)]
+        item = self.items[0]
+        item["metadata"]["mtw_reviewed"] = "review-ticket:42:base:head"
+        self.tick()
+        item["metadata"]["mtw_verified"] = api.meta(item, "ticket") + ":42:m:t:tree"
+        self.report("passed")
+        self.assertEqual(item["status"], "done")
+        item["status"] = "in_review"
+        self.tick()
+        self.assertEqual(item["status"], "in_review")
+
+    def test_legacy_ticket_is_consumed_even_without_cursor(self):
+        self.items = [issue()]
+        self.report("fail")
+        self.items[0].update(status="in_progress", assignee_id="dev")
+        self.tick()
+        self.assertEqual(d.attempts(self.items[0]), 1)
+
+    def test_consumed_ticket_resumes_pending_status_update(self):
+        self.tick()
+        item = self.items[0]
+        original = self.cli
+
+        def interrupted(*args):
+            if args[:2] == ("issue", "update"):
+                raise RuntimeError("interrupted")
+            return original(*args)
+
+        with patch.object(d, "cli", interrupted):
+            self.report("fail")
+        self.assertIn(item["id"], api.load(self.path)["pending"])
+        self.assertEqual(api.meta(item, "consumed"), api.meta(item, "ticket"))
+        self.tick()
+        self.assertEqual(item["status"], "todo")
+        self.assertIsNone(item["assignee_id"])
+        self.assertEqual(d.attempts(item), 1)
+
+    def test_dispatch_skips_drifted_agent(self):
+        for field, value in (("branch", "next"), ("repository", "github.com/other/repo")):
+            self.agents[1]["instructions"] = setup.scope_marker(
+                dict(self.cfg, **{field: value}), "dev", "dev"
+            )
+            self.tick()
+            self.assertIsNone(self.items[0]["assignee_id"])
+
+    def test_old_team_config_refused(self):
+        del self.cfg["workflow_version"]
+        with self.assertRaisesRegex(ValueError, "team.json"):
+            d.Dispatcher(self.cfg, self.path, True).tick()
+        self.assertFalse(self.calls)
+
+    def test_failed_claim_backoff_survives_restart(self):
+        original = self.cli
+
+        def denied(*args):
+            if args[:2] == ("issue", "update"):
+                raise RuntimeError("denied")
+            return original(*args)
+
+        key = self.items[0]["id"]
+        with (
+            patch.object(d, "cli", side_effect=denied) as calls,
+            patch.object(d.time, "time", return_value=100) as now,
+        ):
+            self.tick()
+            self.tick()
+            self.assertEqual(
+                sum(c.args[:2] == ("issue", "update") for c in calls.call_args_list), 1
+            )
+            now.return_value = 161
+            self.tick()
+            state = api.load(self.path)
+            self.assertEqual(state["seen_runs"], {})
+            self.assertEqual(state["claims"], {key: {"failures": 2, "until": 281}})
+        self.tick()
+        self.assertEqual(api.load(self.path)["claims"], {})
+        self.assertEqual(self.items[0]["assignee_id"], "dev")
+
+    def test_closed_issue_drops_uncertain_claim(self):
+        item = self.items[0]
+        disp = d.Dispatcher(self.cfg, self.path, True)
+        disp.claims[item["id"]] = dict(ticket="t", agent="dev", prior=["r"], until=123, failures=1)
+        disp.save()
+        item["status"] = "done"
+        with patch.object(d, "issues", return_value=[]):
+            self.tick()
+        state = api.load(self.path)
+        self.assertEqual(state["claims"], {})
+        self.assertEqual(state["seen_runs"], {})
+
+    def test_lost_assignment_response_and_read_recover_after_restart(self):
+        original = self.cli
+        self.history = [dict(id="previous", agent_id="dev", status="failed")]
+
+        def timeout(*args):
+            if self.items[0]["assignee_id"] and args[:2] == ("issue", "get"):
+                raise RuntimeError("unavailable")
+            result = original(*args)
+            if args[:2] == ("issue", "update"):
+                raise RuntimeError("lost response")
+            return result
+
+        with patch.object(d, "cli", timeout):
+            self.tick()
+        item = self.items[0]
+        self.assertIn(item["id"], api.load(self.path)["claims"])
+        item["updated_at"] = "2099-01-01T00:00:00Z"
+        self.tick()
+        state = api.load(self.path)
+        self.assertEqual(state["claims"], {})
+        self.assertEqual(state["seen_runs"][api.meta(item, "ticket")], ["previous"])
+        self.assertEqual(sum(c[:2] == ("issue", "update") for c in self.calls), 1)
+        self.report("review")
+        self.assertEqual(item["status"], "in_review")
 
     def test_no_double_booking(self):
         self.items.append(dict(issue("todo", None), id="other"))
