@@ -227,9 +227,10 @@ def build_plan(home, config, nodes, ledger):
                 current = cli("autopilot", "get", id_)["autopilot"]
                 expected = dict(entry["details"], title=entry["name"], project_id=config["project"])
                 allowed_qa = {expected.pop("assignee_id", None)}
-                allowed_qa.update(n["agent_id"] for n in nodes if n["role"].lower() == "qabot")
-                if (home / "team.json").exists():
-                    allowed_qa.update(load(home / "team.json").get("qa", []))
+                if entry["name"].startswith("QA intake "):
+                    allowed_qa.update(n["agent_id"] for n in nodes if n["role"].lower() == "qabot")
+                    if (home / "team.json").exists():
+                        allowed_qa.update(load(home / "team.json").get("qa", []))
                 if current.get("assignee_id") not in allowed_qa:
                     raise ValueError("Created autopilot was reassigned outside this installation")
                 if any(current.get(k) != v for k, v in expected.items()):
@@ -323,9 +324,18 @@ def cleanup(args):
     if not args.apply:
         print("Cleanup preview only; no resources changed.")
         return
-    if (home / "native.json").exists():
-        from native import pause_native
-        pause_native(home, config)
+    # The complete scoped inventory already confirmed absent IDs. Cleanup must
+    # not re-fetch deleted rules through the stricter installation/update path.
+    for entry in plan["resources"]:
+        if entry["kind"] != "autopilot":
+            continue
+        ap = cli("autopilot", "get", entry["id"])["autopilot"]
+        expected = dict(entry["details"], title=entry["name"], project_id=config["project"])
+        if ap.get("id") != entry["id"] or any(ap.get(k) != v for k, v in expected.items()):
+            raise ValueError("Created autopilot changed before cleanup pause")
+        if ap.get("status") == "active":
+            cli("autopilot", "update", entry["id"], "--status", "paused")
+    validate_nodes(config, nodes, cli("agent", "list", "--include-archived"))
     journal = home / "cleanup-state.json"
     state = load(journal) if journal.exists() else dict(scope={k:config[k] for k in SCOPE}, completed=[])
     if state["scope"] != {k:config[k] for k in SCOPE}:
@@ -339,7 +349,7 @@ def cleanup(args):
 
     service_control(home, apply=True)
     finish("service")
-    # Delete intake before archiving nodes; then recheck races with a last queued run.
+    # Delete both dispatch rules before archiving nodes; recheck last queued runs.
     for entry in plan["resources"]:
         if entry["kind"] == "autopilot":
             cli("autopilot", "delete", entry["id"], json_output=False)

@@ -4,7 +4,9 @@ import hashlib
 import json
 
 PROTOCOL = 1
+QA_BUG_SOURCE_LABEL = "source:qabot"
 POLICY = {
+    "qa_bug_source_label": QA_BUG_SOURCE_LABEL,
     "failure_budget": 3, "infrastructure_retry_budget": 3,
     "claim_grace_seconds": 120, "claim_absence_reads": 3,
     "uncertain_claim_budget": 3,
@@ -37,6 +39,23 @@ def scope_digest(config):
 def canonical_text(value):
     """Windows CLI stdin may store CRLF; that is not an ownership or content change."""
     return value.replace("\r\n", "\n") if isinstance(value, str) else value
+
+
+def qa_bug_source_valid(issue, qa_ids, scope, project):
+    """Installation/test specification; native workers enforce this with CLI reads."""
+    labels = issue.get("labels") or []
+    metadata = issue.get("metadata") or {}
+    if not isinstance(labels, list) or not isinstance(metadata, dict):
+        return False
+    if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels):
+        return False
+    names = {label["name"] for label in labels}
+    return (issue.get("project_id") == project
+            and {"type:bug", QA_BUG_SOURCE_LABEL}.issubset(names)
+            and "type:qa-session" not in names
+            and issue.get("creator_type") == "agent"
+            and issue.get("creator_id") in qa_ids
+            and metadata.get("mtw_native_scope") == scope)
 
 
 def transition(role, result, attempts=0):

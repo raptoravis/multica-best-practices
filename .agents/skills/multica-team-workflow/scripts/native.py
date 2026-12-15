@@ -7,9 +7,10 @@ from pathlib import Path
 
 from model_settings import select_settings
 from engine_switch import switch_target
-from runtime_auth import codex_auth_context, quota_block_message
+from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import POLICY, PROTOCOL, canonical_text, scope_digest
+from native_contract import POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
+from native_autopilots import plan_rules, rule_specs, install_rules
 from naming import chosen_name, local_name, naming_options
 from provision import can_invoke, register
 from resources import Ledger, save
@@ -31,16 +32,22 @@ def pause_native(home, config):
         return
     if any(state.get(k) != config.get(k) for k in ("workspace", "project", "repository", "branch", "owner")):
         raise ValueError("Native dispatcher belongs to another scope")
-    ap = cli("autopilot", "get", state["autopilot_id"])["autopilot"]
-    if ap["assignee_id"] != state["agents"][0]["agent_id"] or ap["project_id"] != config["project"]:
-        raise ValueError("Native autopilot identity changed")
-    if ap["status"] == "active":
-        cli("autopilot", "update", ap["id"], "--status", "paused")
-        state["paused_for_update"] = True
-        save(Path(home) / "native.json", state)
-    agent = cli("agent", "get", state["agents"][0]["agent_id"])
-    if agent["status"] != "idle":
-        raise ValueError("Native dispatch Run is still active; rule paused, wait for its handoff and retry")
+    plans = plan_rules(home, state, state, cli)
+    paused = set(state.get("paused_for_update_ids", []))
+    assignees = {state["agents"][0]["agent_id"]}
+    for plan in plans.values():
+        if not plan["data"]:
+            continue
+        ap = plan["data"]["autopilot"]
+        assignees.add(ap["assignee_id"])
+        if ap["status"] == "active":
+            paused.add(ap["id"])
+            state["paused_for_update_ids"] = sorted(paused)
+            save(Path(home) / "native.json", state)
+            cli("autopilot", "update", ap["id"], "--status", "paused")
+    for id_ in assignees:
+        if cli("agent", "get", id_)["status"] != "idle":
+            raise ValueError("Native dispatch/QA Run is still active; rules paused, wait for its handoff and retry")
 
 
 def select_runtime(rows, owner, previous, requested=None):
@@ -88,17 +95,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             if (not a or "MTW_NATIVE_WORKER 1" not in (a.get("instructions") or "")
                     or not matches_scope(team, a, role) or not can_invoke(a, user["id"])):
                 raise ValueError(f"Upgrade/authorize native worker before enabling dispatch: {id_}")
-    title = "Native dispatch " + team["project"]
+    title = rule_specs(scope)["dev"]["title"]
     created = load(home / "resources.json").get("created", []) if (home / "resources.json").exists() else []
-    pinned_rules = [e["id"] for e in created if e["kind"] == "autopilot" and e["name"] == title]
-    if len(pinned_rules) > 1:
-        raise ValueError("Multiple recorded native rules; review exact IDs")
-    if not old.get("autopilot_id") and pinned_rules:
-        old = dict(old, autopilot_id=pinned_rules[0])
-    listed = cli("autopilot", "list")["autopilots"]
-    collisions = [a for a in listed if a["title"] == title and a["id"] != old.get("autopilot_id")]
-    if collisions:
-        raise ValueError("A native dispatcher already owns this project; reuse or explicitly migrate its recorded identity")
+    plans = plan_rules(home, scope, old, cli)
     all_rows = rows if rows is not None else runtime_loader()
     prior = old.get("agents", [{}])[0]
     switched = switch_target(prior, getattr(args, "engine_switches", {})) if prior else None
@@ -107,6 +106,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     runtime = select_runtime(all_rows, user["id"], old,
                              switched or getattr(args, "dispatch_engine", None))
     engine = runtime["provider"].lower()
+    auth_context = None
+    if engine == "codex":
+        auth_context = saved_auth_context(home, old.get("auth_context", {}), runtime["id"])
+        print(auth_context_message(auth_context))
     prior = old.get("agents", [{}])[0]
     naming_cache=old if old.get("agents") else team
     selector = getattr(args, "postfix_selector", None)
@@ -183,6 +186,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     embedded = {k:scope[k] for k in ("workspace", "project", "repository", "branch", "tech_lead")}
     embedded.update(protocol=PROTOCOL, native_scope=scope_digest(scope), control_issue=control,
                     dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"), merge_policy="manual",
+                    qa_bug_source_label=QA_BUG_SOURCE_LABEL,
+                    qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
+                                              | {a["id"] for a in old.get("embedded", {}).get("pools", {}).get("qa", [])}),
                     excluded_labels=team.get("excluded_labels", ["ai-fix"]),
                     pools={r: [{"id": id_, "runtime_id": workers[id_]["runtime_id"], "name": workers[id_]["name"]}
                                for id_ in team[r]] for r in ROLES})
@@ -194,9 +200,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     renames = {name:prior["agent_name"]} if prior.get("agent_name") and prior["agent_name"] != name else {}
     kwargs = dict(owner=user["id"], local_ids={r["id"] for r in all_rows}, renames=renames)
     register(registration, registration["bindings"], False, **kwargs)
-    print("Native Autopilot", title, "* * * * * Asia/Shanghai", "single Agent / max_concurrent_tasks=1")
+    for lane, plan in plans.items():
+        print("Native Autopilot", plan["spec"]["title"], plan["spec"]["cron"], "Asia/Shanghai", "Dispatch Agent / max_concurrent_tasks=1")
     if not apply:
-        listed_ap = next((a for a in listed if a["id"] == old.get("autopilot_id")), {})
+        listed_ap = (plans["dev"]["data"] or {}).get("autopilot", {})
         runtime_status, _ = activation_decision(old, listed_ap.get("status"), getattr(args,"resume_native",False))
         if runtime_status == "quota_blocked":
             print(quota_block_message())
@@ -211,9 +218,12 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     target.write_text(instructions, encoding="utf-8")
     state = dict(registration, control_issue=control, dispatch_backend="multica-native")
     if engine == "codex":
-        state["auth_context"] = codex_auth_context()
+        state["auth_context"] = auth_context
     if old.get("activation"):
         state["activation"] = old["activation"]
+    for key in ("autopilot_id", "qa_autopilot_id", "paused_for_update", "paused_for_update_ids"):
+        if key in old:
+            state[key] = old[key]
     node.pop("preview_instructions")
     if not node.get("agent_id"):
         state["pending_registration"] = True
@@ -233,55 +243,19 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if (item.get("metadata") or {}).get(key) != value:
             cli("issue", "metadata", "set", control, "--key", key, "--type", "string", "--value", value)
     retire_legacy(home)
-    prompt = "MTW_NATIVE_DISPATCH " + scope_digest(scope) + " Execute one bounded native pass using your installed instructions."
-    ap_id = old.get("autopilot_id")
-    if ap_id:
-        data = cli("autopilot", "get", ap_id)
-        ap = data["autopilot"]
-        if (ap["title"] != title or ap["project_id"] != scope["project"] or ap["assignee_id"] != dispatcher
-                or ap["description"] != prompt or ap["execution_mode"] != "run_only"):
-            raise ValueError("Native Autopilot identity changed")
-    else:
-        ledger.begin("autopilot", title, assignee_id=dispatcher, description=prompt, execution_mode="run_only")
-        result = cli("autopilot", "create", "--title", title, "--description", prompt,
-                     "--project", scope["project"], "--mode", "run_only", "--agent", dispatcher)
-        ap = result.get("autopilot", result)
-        ap_id = ap["id"]
-        ledger.record("autopilot", ap_id, title, assignee_id=dispatcher, description=prompt, execution_mode="run_only")
-        data = cli("autopilot", "get", ap_id)
-    triggers = data["triggers"]
-    if not triggers:
-        cli("autopilot", "trigger-add", ap_id, "--kind", "schedule", "--cron", "* * * * *", "--timezone", "Asia/Shanghai")
-    elif (len(triggers) != 1 or not triggers[0]["enabled"] or triggers[0]["cron_expression"] != "* * * * *"
-          or triggers[0]["timezone"] != "Asia/Shanghai"):
-        raise ValueError("Native dispatch trigger changed; preserve it for review")
-    state.update(autopilot_id=ap_id, embedded=embedded)
-    recovered = bool((item.get("metadata") or {}).get("mtw_native_activation") == "active"
-                     and (item.get("metadata") or {}).get("mtw_native_heartbeat"))
-    runtime_status, enable = activation_decision(old, data["autopilot"]["status"], getattr(args,"resume_native",False), recovered)
-    if runtime_status == "quota_blocked" and data["autopilot"]["status"] == "active":
-        cli("autopilot", "update", ap_id, "--status", "paused")
-    if getattr(args,"resume_native",False):
-        qa_rules = []
-        for qa_id in old.get("activation",{}).get("paused_qa_autopilot_ids",[]):
-            qa = cli("autopilot","get",qa_id)["autopilot"]
-            record = next((e for e in created if e["kind"] == "autopilot" and e["id"] == qa_id), None)
-            if (not record or qa["project_id"] != scope["project"] or qa["title"] != "QA intake " + scope["project"]
-                    or qa["assignee_id"] != team["qa"][0] or qa["description"] != record["details"]["description"]):
-                raise ValueError("Quota-paused QA rule identity changed; do not resume it")
-            qa_rules.append(qa)
-        for qa in qa_rules:
-            if qa["status"] == "paused":
-                cli("autopilot","update",qa["id"],"--status","active")
+    resume = getattr(args, "resume_native", False)
+    blocked = old.get("activation", {}).get("status") == "quota_blocked" and not resume
+    state["embedded"] = embedded
+    runtime_status = install_rules(home, state, old, plans, dispatcher, ledger, cli, quota_blocked=blocked, resume=resume)
+    ap_id = state["autopilot_id"]
+    if resume and runtime_status == "awaiting_run":
         state["activation"] = {"status":"awaiting_run"}
         cli("issue","metadata","set",control,"--key","mtw_native_activation","--type","string","--value","awaiting_run")
-    if enable and data["autopilot"]["status"] != "active":
-        cli("autopilot", "update", ap_id, "--status", "active")
-    state.pop("paused_for_update",None)
     save(home / "native.json", state)
     ledger.require_resolved()
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
-    return dict(team, dispatch_backend="multica-native", dispatch=dispatcher, control_issue=control, dispatch_autopilot=ap_id,runtime_status=runtime_status)
+    return dict(team, dispatch_backend="multica-native", dispatch=dispatcher, control_issue=control, dispatch_autopilot=ap_id,
+                qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status)
 
 
 def retire_legacy(home):

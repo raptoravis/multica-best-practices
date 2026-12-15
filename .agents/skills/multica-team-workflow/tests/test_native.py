@@ -61,12 +61,14 @@ class NativeInstallation(unittest.TestCase):
         if a[:2]==("agent","create"):
             agent=dict(id="dispatch",name=a[a.index("--name")+1],owner_id="owner",runtime_id="runtime",status="idle",permission_mode="private",max_concurrent_tasks=1,
                        instructions=a[a.index("--instructions")+1],model=a[a.index("--model")+1],thinking_level=a[a.index("--thinking-level")+1])
+            agent["custom_args"]=json.loads(a[a.index("--custom-args")+1]) if "--custom-args" in a else []
             self.agents.append(agent)
             return copy.deepcopy(agent)
         if a[:2]==("agent","update"):
             agent=next(x for x in self.agents if x["id"]==a[2])
             for flag,key in (("--runtime-id","runtime_id"),("--instructions","instructions"),("--name","name"),("--model","model"),("--thinking-level","thinking_level"),("--permission-mode","permission_mode")):
                 if flag in a: agent[key]=a[a.index(flag)+1]
+            if "--custom-args" in a:agent["custom_args"]=json.loads(a[a.index("--custom-args")+1])
             return copy.deepcopy(agent)
         if a[:2]==("agent","archive"):
             next(x for x in self.agents if x["id"]==a[2]).update(archived_at="now",status="archived")
@@ -97,15 +99,20 @@ class NativeInstallation(unittest.TestCase):
         if a[:2]==("autopilot","list"):
             return {"autopilots":copy.deepcopy(list(self.autos.values()))}
         if a[:2]==("autopilot","create"):
-            ap=dict(id="native-ap",title=a[a.index("--title")+1],project_id=a[a.index("--project")+1],assignee_id=a[a.index("--agent")+1],description=a[a.index("--description")+1],execution_mode="run_only",status="active")
+            title=a[a.index("--title")+1]
+            ap=dict(id="qa-ap" if title=="派发QAbot自动化" else "native-ap",title=title,project_id=a[a.index("--project")+1],assignee_id=a[a.index("--agent")+1],description=a[a.index("--description")+1],execution_mode="run_only",status="active")
             self.autos[ap["id"]]=ap; self.triggers[ap["id"]]=[]
             return {"autopilot":copy.deepcopy(ap)}
         if a[:2]==("autopilot","get"):
             return {"autopilot":copy.deepcopy(self.autos[a[2]]),"triggers":copy.deepcopy(self.triggers[a[2]])}
         if a[:2]==("autopilot","trigger-add"):
             self.triggers[a[2]].append(dict(id="trigger",enabled=True,cron_expression=a[a.index("--cron")+1],timezone=a[a.index("--timezone")+1])); return {}
+        if a[:2]==("autopilot","trigger-update"):
+            next(t for t in self.triggers[a[2]] if t['id']==a[3])['cron_expression']=a[a.index('--cron')+1];return {}
         if a[:2]==("autopilot","update"):
-            self.autos[a[2]]["status"]=a[a.index("--status")+1]; return {}
+            for flag,key in (("--status","status"),("--title","title"),("--description","description"),("--agent","assignee_id"),("--mode","execution_mode")):
+                if flag in a: self.autos[a[2]][key]=a[a.index(flag)+1]
+            return {}
         if a[:2]==("autopilot","delete"):
             self.autos.pop(a[2]); self.triggers.pop(a[2]); return {}
         raise AssertionError(a)
@@ -139,10 +146,17 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(team["dispatch"],"dispatch")
         self.assertEqual(len(self.agents),5)
         self.assertEqual(self.triggers["native-ap"][0]["cron_expression"],"* * * * *")
+        self.assertEqual(self.triggers["qa-ap"][0]["cron_expression"],"*/30 * * * *")
+        self.assertEqual(len(self.autos),2)
+        self.assertEqual({a["assignee_id"] for a in self.autos.values()},{"dispatch"})
+        self.assertIn("MTW_NATIVE_QA_DISPATCH",self.autos["qa-ap"]["description"])
         state=json.loads((self.home/"native.json").read_text(encoding="utf-8"))
         self.assertEqual(state["embedded"]["dispatcher_agent"],"dispatch")
         self.assertEqual(state["embedded"]["control_issue"],"control")
+        self.assertEqual(state["embedded"]["qa_bug_source_label"],"source:qabot")
+        self.assertEqual(state["embedded"]["qa_origin_agent_ids"],["qa"])
         self.assertEqual(state["agents"][0]["thinking_level"],"high")
+        self.assertEqual(state["agents"][0]["custom_args"],provision.CODEX_ARGS)
         instructions=self.agents[-1]["instructions"]
         self.assertIn("MTW_NATIVE_DISPATCHER 1",instructions)
         self.assertNotIn("__CONFIG__",instructions)
@@ -155,11 +169,22 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.issues["control"]["metadata"]["mtw_native_scope"],scope_digest(self.team))
 
     def test_existing_native_rule_is_not_taken_over_by_name(self):
-        self.autos["other"]={"id":"other","title":"Native dispatch project"}
+        self.autos["other"]={"id":"other","title":"Native dispatch project","project_id":"project"}
         with self.assertRaisesRegex(ValueError,"already owns"):
             self.install()
         self.assertEqual(len(self.agents),4)
         self.assertFalse(self.issues)
+
+    def test_qa_legacy_interval_migrates_on_the_same_trigger(self):
+        self.install()
+        self.triggers['qa-ap'][0]['cron_expression']='0 */2 * * *'
+        before=copy.deepcopy(self.triggers)
+        calls=len(self.calls)
+        self.install()
+        self.assertEqual(self.triggers['qa-ap'][0]['id'],before['qa-ap'][0]['id'])
+        self.assertEqual(self.triggers['qa-ap'][0]['cron_expression'],'*/30 * * * *')
+        self.assertEqual(self.triggers['native-ap'],before['native-ap'])
+        self.assertFalse(any(a[:2] in [('autopilot','create'),('autopilot','trigger-add')] for a in self.calls[calls:]))
 
     def test_non_native_worker_and_wrong_runtime_are_blocked(self):
         self.agents[0]["instructions"]="old worker"
@@ -169,6 +194,14 @@ class NativeInstallation(unittest.TestCase):
         self.rows[0]["owner_id"]="other"
         with self.assertRaisesRegex(ValueError,"one local online runtime"):
             self.install()
+
+    def test_source_creator_history_survives_qa_pool_changes(self):
+        self.install()
+        qa2=copy.deepcopy(self.workers[0]);qa2["id"]="qa2";qa2["name"]="QA-bob-home-cd"
+        qa2["instructions"]="MTW_NATIVE_WORKER 1\n"+setup.scope_marker(self.team,qa2["name"],"qa")
+        self.agents.append(qa2);self.team["qa"]=["qa2"]
+        self.install()
+        self.assertEqual(native.native_state(self.home)["embedded"]["qa_origin_agent_ids"],["qa","qa2"])
 
     def test_native_control_identity_and_active_update_are_guarded(self):
         self.install()
@@ -204,6 +237,23 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.autos["native-ap"]["status"],"paused")
         self.assertEqual(native.native_state(self.home)["activation"]["status"],"quota_blocked")
 
+    def cleanup_after_one_deleted_rule(self, deleted):
+        team=self.install()
+        (self.home/"team.json").write_text(json.dumps(team),encoding="utf-8")
+        self.autos.pop(deleted);self.triggers.pop(deleted)
+        args=argparse.Namespace(state_dir=str(self.home),repo_dir=str(self.repo),profile=None,apply=True)
+        with patch.object(cleanup,"cli",side_effect=self.remote),patch.object(cleanup,"check_scope"),patch.object(cleanup,"ensure_released",return_value=None):
+            cleanup.cleanup(args)
+        self.assertFalse(self.home.exists())
+        self.assertFalse(self.autos)
+        self.assertFalse(self.issues)
+
+    def test_cleanup_resumes_after_qa_rule_was_deleted(self):
+        self.cleanup_after_one_deleted_rule("qa-ap")
+
+    def test_cleanup_resumes_after_dev_rule_was_deleted(self):
+        self.cleanup_after_one_deleted_rule("native-ap")
+
     def test_dispatch_provider_switch_keeps_identity_and_quota_pause(self):
         self.install()
         before = native.native_state(self.home)
@@ -228,15 +278,12 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertEqual(sum(a[:2] == ("agent", "update") for a in self.calls), update_count)
         self.assertEqual(len(self.agents), 5)
-        self.assertEqual(len(self.autos), 1)
+        self.assertEqual(len(self.autos), 2)
 
     def test_explicit_resume_only_restarts_recorded_quota_paused_rules(self):
         self.install()
-        self.autos["qa-ap"]=dict(id="qa-ap",title="QA intake project",project_id="project",assignee_id="qa",description="owned QA intake",status="paused")
-        self.triggers["qa-ap"]=[]
+        self.autos["qa-ap"]["status"]="paused"
         state=native.native_state(self.home)
-        ledger=Ledger(self.home,state)
-        ledger.record("autopilot","qa-ap","QA intake project",assignee_id="qa",description="owned QA intake",execution_mode="run_only")
         state["activation"]={"status":"quota_blocked","paused_qa_autopilot_ids":["qa-ap"]}
         save(self.home/"native.json",state)
         self.autos["native-ap"]["status"]="paused"
@@ -270,8 +317,178 @@ class NativeInstallation(unittest.TestCase):
                 self.install()
         self.assertEqual(len(self.autos),1)
         self.install()
-        self.assertEqual(sum(a[:2]==("autopilot","create") for a in self.calls),1)
+        self.assertEqual(sum(a[:2]==("autopilot","create") for a in self.calls),2)
         self.assertEqual(native.native_state(self.home)["autopilot_id"],"native-ap")
+
+    def test_manual_qa_pause_and_quota_block_preserve_both_rules(self):
+        self.install()
+        self.autos["qa-ap"]["status"]="paused"
+        self.install()
+        self.assertEqual(self.autos["qa-ap"]["status"],"paused")
+        self.assertEqual(self.autos["native-ap"]["status"],"active")
+        state=native.native_state(self.home);state["activation"]={"status":"quota_blocked"}
+        save(self.home/"native.json",state)
+        self.install()
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
+
+    def test_update_pauses_both_entries_before_changing_workers(self):
+        self.install()
+        native.pause_native(self.home,dict(self.team,owner="owner"))
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
+        self.assertEqual(set(native.native_state(self.home)["paused_for_update_ids"]),{"native-ap","qa-ap"})
+        self.install()
+        self.assertEqual({a["status"] for a in self.autos.values()},{"active"})
+
+    def test_quota_resume_does_not_enable_a_manually_paused_qa_entry(self):
+        self.install()
+        for ap in self.autos.values():ap["status"]="paused"
+        state=native.native_state(self.home)
+        state["activation"]={"status":"quota_blocked","paused_qa_autopilot_ids":[]}
+        save(self.home/"native.json",state)
+        self.args.resume_native=True
+        self.install()
+        self.assertEqual(self.autos["native-ap"]["status"],"active")
+        self.assertEqual(self.autos["qa-ap"]["status"],"paused")
+
+    def test_lost_update_pause_response_retains_both_original_active_states(self):
+        self.install()
+        base=self.remote
+        def lost(*a,**kw):
+            result=base(*a,**kw)
+            if a[:3]==("autopilot","update","qa-ap") and "--status" in a:
+                raise RuntimeError("pause response lost")
+            return result
+        with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"pause response lost"):
+            native.pause_native(self.home,dict(self.team,owner="owner"))
+        self.assertEqual(set(native.native_state(self.home)["paused_for_update_ids"]),{"native-ap","qa-ap"})
+        native.pause_native(self.home,dict(self.team,owner="owner"))
+        self.install()
+        self.assertEqual({a["status"] for a in self.autos.values()},{"active"})
+
+    def test_lost_initial_rule_pause_response_is_recovered_without_duplicate_rules(self):
+        base=self.remote
+        def lost(*a,**kw):
+            result=base(*a,**kw)
+            if a[:3]==("autopilot","update","native-ap") and "--status" in a:
+                raise RuntimeError("initial pause response lost")
+            return result
+        with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"initial pause response lost"):
+            self.install()
+        self.install()
+        self.assertEqual(set(self.autos),{"native-ap","qa-ap"})
+        self.assertEqual({a["status"] for a in self.autos.values()},{"active"})
+
+    def test_legacy_qa_intake_migrates_in_place_and_recovers_a_lost_response(self):
+        self.install()
+        self.autos["native-ap"]["title"]="Native dispatch project"
+        self.autos["qa-ap"].update(title="QA intake project",assignee_id="qa",
+                                     description="MTW_QA_INTAKE project 仅执行本节点说明中的 QA 排队命令，禁止直接探索。")
+        ledger=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
+        for e in ledger["created"]:
+            if e["kind"]=="autopilot":
+                ap=self.autos[e["id"]];e["name"]=ap["title"]
+                e["details"]={k:ap[k] for k in ("assignee_id","description","execution_mode")}
+        save(self.home/"resources.json",ledger)
+        state=native.native_state(self.home);state.pop("qa_autopilot_id")
+        state["activation"]={"status":"quota_blocked","paused_qa_autopilot_ids":["qa-ap"]}
+        save(self.home/"native.json",state)
+        for ap in self.autos.values():ap["status"]="paused"
+        base=self.remote
+        def lost(*a,**kw):
+            result=base(*a,**kw)
+            if a[:3]==("autopilot","update","qa-ap") and "--title" in a:
+                raise RuntimeError("migration response lost")
+            return result
+        with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"response lost"):
+            self.install()
+        self.install()
+        self.assertEqual(set(self.autos),{"native-ap","qa-ap"})
+        self.assertEqual({a["assignee_id"] for a in self.autos.values()},{"dispatch"})
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
+        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        entries=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]
+        self.assertEqual({e["details"]["assignee_id"] for e in entries if e["kind"]=="autopilot"},{"dispatch"})
+
+    def test_repurposed_qa_entry_is_not_migrated_or_resumed(self):
+        self.install()
+        self.autos["qa-ap"]["description"]="unrelated business automation"
+        before=copy.deepcopy(self.autos)
+        with self.assertRaisesRegex(ValueError,"identity changed"):
+            self.install()
+        self.assertEqual(before,self.autos)
+
+    def test_display_names_are_project_scoped_and_preserved_on_reuse(self):
+        self.autos["foreign"] = dict(id="foreign", title="派发Devbot自动化", project_id="another-project")
+        self.install()
+        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        before=copy.deepcopy(self.autos)
+        self.install()
+        self.assertEqual(before,self.autos)
+
+    def test_previous_english_titles_migrate_without_new_ids_or_triggers(self):
+        self.install()
+        ledger=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
+        old_titles={"native-ap":"Dev dispatch project","qa-ap":"QA dispatch project"}
+        for id_,title in old_titles.items():self.autos[id_]["title"]=title
+        for entry in ledger["created"]:
+            if entry["kind"]=="autopilot":entry["name"]=old_titles[entry["id"]]
+        save(self.home/"resources.json",ledger)
+        triggers=copy.deepcopy(self.triggers)
+        self.install()
+        self.assertEqual(set(self.autos),set(old_titles))
+        self.assertEqual(self.triggers,triggers)
+        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+
+    def test_pinned_english_references_without_creation_ledger_are_preserved(self):
+        self.install()
+        self.autos["native-ap"]["title"]="Dev dispatch project"
+        self.autos["qa-ap"]["title"]="QA dispatch project"
+        ledger=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
+        ledger["created"]=[e for e in ledger["created"] if e["kind"]!="autopilot"]
+        save(self.home/"resources.json",ledger)
+        self.install()
+        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+        self.assertFalse(any(e["kind"]=="autopilot" for e in json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]))
+
+    def test_rule_repurposed_before_activation_is_left_paused(self):
+        base=self.remote
+        def changed(*a,**kw):
+            if a[:3]==("autopilot","get","native-ap") and self.triggers.get("qa-ap"):
+                self.autos["native-ap"]["description"]="changed by another owner"
+            return base(*a,**kw)
+        with patch.object(native,"cli",side_effect=changed),self.assertRaisesRegex(ValueError,"identity changed before activation"):
+            self.install()
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
+
+    def test_second_rule_drift_rolls_back_the_first_activated_rule(self):
+        base=self.remote
+        activated=False
+        def changed(*a,**kw):
+            nonlocal activated
+            if a[:3]==("autopilot","update","native-ap") and a[-2:]==("--status","active"):
+                activated=True
+            if activated and a[:3]==("autopilot","get","qa-ap"):
+                self.autos["qa-ap"]["description"]="changed after Dev activation"
+            return base(*a,**kw)
+        with patch.object(native,"cli",side_effect=changed),self.assertRaisesRegex(ValueError,"identity changed before activation"):
+            self.install()
+        self.assertTrue(activated)
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
+
+    def test_lost_second_activation_response_rolls_back_both_entries(self):
+        base=self.remote
+        def lost(*a,**kw):
+            result=base(*a,**kw)
+            if a[:3]==("autopilot","update","qa-ap") and a[-2:]==("--status","active"):
+                raise RuntimeError("activation response lost")
+            return result
+        with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"activation response lost"):
+            self.install()
+        self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
 
 
 class NativePolicy(unittest.TestCase):
@@ -292,6 +509,12 @@ class NativePolicy(unittest.TestCase):
         text=(setup.ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
         for key in ("mtw_native_claim","mtw_native_handoff","mtw_consumed","completion_unknown","awaiting_merge","RESOURCE_EXHAUSTED"):
             self.assertIn(key,text)
+        for key in ("MTW_NATIVE_QA_DISPATCH", "mtw_native_qa_session", "creation_unknown", "mtw_native_qa_heartbeat"):
+            self.assertIn(key,text)
+        self.assertIn("开发入口不领取或关闭 QA 探索单",text)
+        qa=(setup.ROOT/"templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("MTW_QA_INTAKE",qa)
+        self.assertIn("不承接定时造单入口",qa)
         for path in (setup.ROOT/"templates/skills").glob("*/SKILL.md"):
             body=path.read_text(encoding="utf-8")
             self.assertNotRegex(body,r"python\s+.*(?:node|gate|dispatcher)\.py")

@@ -12,6 +12,7 @@ import multica_api as api
 import provision
 import wizard as w
 import model_settings
+import task_environment
 import node
 from setup_workflow import WORKFLOW_VERSION, scope_marker, repository_id
 from setup_workflow import ROOT, bot_name, git, machine_name
@@ -21,7 +22,7 @@ def run_wizard(args):
     # Existing installation scenarios explicitly represent a member choice.
     if not any(flag in args for flag in ("--new-set", "--set", "--reuse")):
         args = [*args, "--reuse"]
-    if not any(flag in args for flag in ("--mode", "--team", "--team-only")):
+    if not any(flag in args for flag in ("--mode", "--team")):
         args = [*args, "--mode", "member"]
     # Existing installation fixtures explicitly opt into the historical template.
     def option(name, default):
@@ -66,19 +67,136 @@ class Discovery(unittest.TestCase):
             ask.assert_not_called()
         self.assertIsNone(args.postfix)
     def test_initial_mode_is_required_and_saved_choice_is_reused(self):
-        args = argparse.Namespace(mode=None, team=False, team_only=False)
+        args = argparse.Namespace(mode=None, team=False)
         with self.assertRaises(w.ChoiceRequired):
             w.select_mode(args, {}, False)
         self.assertEqual(w.select_mode(args, {"installation_mode": "admin"}, False), "admin")
         self.assertTrue(args.team)
-        self.assertFalse(args.team_only)
 
     def test_mode_flags_and_conflicts(self):
-        args = argparse.Namespace(mode=None, team=False, team_only=True)
-        self.assertEqual(w.select_mode(args, {}, False), "dispatcher")
-        args = argparse.Namespace(mode="member", team=True, team_only=False)
+        args = argparse.Namespace(mode=None, team=True)
+        self.assertEqual(w.select_mode(args, {}, False), "admin")
+        args = argparse.Namespace(mode="member", team=True)
         with self.assertRaises(ValueError):
             w.select_mode(args, {}, False)
+
+    def test_removed_dispatcher_mode_is_rejected_before_discovery(self):
+        with patch.object(w, "login") as login:
+            for flags in (["--mode", "dispatcher"], ["--team-only"]):
+                with self.subTest(flags=flags), self.assertRaises(SystemExit) as error:
+                    w.main(flags + ["--apply"])
+                self.assertEqual(error.exception.code, 2)
+            login.assert_not_called()
+        with patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as error:
+            w.main(["--help"])
+        self.assertEqual(error.exception.code, 0)
+        self.assertIn("--mode {member,admin,cleanup}", output.getvalue())
+        self.assertNotIn("--team-only", output.getvalue())
+
+    def test_legacy_dispatcher_cache_requires_a_supported_mode_choice(self):
+        args = argparse.Namespace(mode=None, team=False)
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_mode(args, {"installation_mode": "dispatcher"}, False)
+        with patch("builtins.input", return_value="2"):
+            self.assertEqual(w.select_mode(args, {"installation_mode": "dispatcher"}, True), "admin")
+        self.assertTrue(args.team)
+
+    def test_existing_project_dispatcher_changes_later_installations_to_member(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        rule = dict(id="existing", title="Native dispatch p", project_id="p", status="paused")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            args = argparse.Namespace(mode="admin", team=True)
+            with patch.object(w, "cli", return_value={"autopilots": [rule]}) as remote:
+                self.assertTrue(w.select_project_mode(args, home, scope))
+            self.assertEqual((args.mode, args.team), ("member", False))
+            remote.assert_called_once_with("autopilot", "list")
+            self.assertEqual(list(home.iterdir()), [])
+
+    def test_dispatcher_detection_is_project_scoped_and_failures_do_not_downgrade(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(mode="admin", team=True)
+            for rules in ([], [dict(id="other", project_id="q", title="Native dispatch p")]):
+                with patch.object(w, "cli", return_value={"autopilots": rules}):
+                    self.assertFalse(w.select_project_mode(args, Path(tmp).resolve(), scope))
+                self.assertEqual(args.mode, "admin")
+            with patch.object(w, "cli", side_effect=RuntimeError("network down")):
+                with self.assertRaisesRegex(RuntimeError, "network down"):
+                    w.select_project_mode(args, Path(tmp).resolve(), scope)
+            self.assertEqual(args.mode, "admin")
+
+    def test_original_administrator_requires_recorded_identity(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        rule = dict(id="existing", title="Native dispatch p", project_id="p",
+                    assignee_id="dispatch", execution_mode="run_only", status="paused")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            w.write_json(home / "native.json", dict(scope, autopilot_id="existing",
+                                                   agents=[dict(agent_id="dispatch")]))
+            args = argparse.Namespace(mode="admin", team=True)
+            with patch.object(w, "cli", side_effect=[{"autopilots": [rule]}, {"autopilot": rule}]):
+                self.assertFalse(w.select_project_mode(args, home, scope))
+            self.assertEqual(args.mode, "admin")
+            changed = dict(rule, assignee_id="replacement")
+            with patch.object(w, "cli", side_effect=[{"autopilots": [changed]}, {"autopilot": changed}]):
+                with self.assertRaisesRegex(ValueError, "identity changed"):
+                    w.select_project_mode(args, home, scope)
+            with self.assertRaisesRegex(ValueError, "another installation"):
+                w.select_project_mode(args, home, dict(scope, owner="other"))
+
+    def test_recorded_rule_recovers_from_ledger_without_adopting_unknown_dispatcher(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        rule = dict(id="existing", title="Native dispatch p", project_id="p",
+                    assignee_id="dispatch", execution_mode="run_only")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            w.write_json(home / "resources.json", dict(scope, created=[
+                dict(kind="autopilot", name="Native dispatch p", id="existing")]))
+            args = argparse.Namespace(mode="admin", team=True)
+            with patch.object(w, "cli", side_effect=[{"autopilots": [rule]}, {"autopilot": rule}]):
+                self.assertFalse(w.select_project_mode(args, home, scope))
+            with patch.object(w, "cli", side_effect=[{"autopilots": [rule, dict(rule, id="duplicate")]},
+                                                     {"autopilot": rule}]):
+                with self.assertRaisesRegex(ValueError, "Multiple native dispatchers"):
+                    w.select_project_mode(args, home, scope)
+
+    def test_renamed_native_rule_still_counts_and_member_mode_does_not_read_team_rules(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        rule = dict(id="existing", title="Renamed", project_id="p", description="MTW_NATIVE_DISPATCH digest pass")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            args = argparse.Namespace(mode="admin", team=True)
+            with patch.object(w, "cli", return_value={"autopilots": [rule]}):
+                self.assertTrue(w.select_project_mode(args, home, scope))
+            with patch.object(w, "cli") as remote:
+                self.assertFalse(w.select_project_mode(args, home, scope))
+                remote.assert_not_called()
+
+    def test_partial_team_installation_is_not_silently_downgraded(self):
+        scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
+                     repo_dir="repo", owner="me")
+        rule = dict(id="existing", title="Native dispatch p", project_id="p")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            for resources in (
+                dict(created=[dict(kind="workflow", name="QA-Dev-Verify p", id="workflow")]),
+                dict(created=[dict(kind="autopilot", name="QA intake p", id="qa-rule")]),
+                dict(created=[], pending=[dict(kind="autopilot", name="Native dispatch p")]),
+            ):
+                with self.subTest(resources=resources):
+                    w.write_json(home / "resources.json", dict(scope, **resources))
+                    args = argparse.Namespace(mode="admin", team=True)
+                    with patch.object(w, "cli", return_value={"autopilots": [rule]}) as remote:
+                        with self.assertRaisesRegex(ValueError, "partial installation"):
+                            w.select_project_mode(args, home, scope)
+                    self.assertEqual(args.mode, "admin")
+                    remote.assert_called_once_with("autopilot", "list")
 
     def test_machine_names(self):
         with patch("socket.gethostname", return_value="HOME.example.net"):
@@ -216,6 +334,43 @@ class Discovery(unittest.TestCase):
             with self.assertRaises(w.ChoiceRequired):
                 w.local_runtimes("me", "ws", device="host")
 
+    def test_offline_start_uses_saved_account_and_exact_daemon_without_touching_online_daemon(self):
+        row = dict(id="r", provider="codex", owner_id="me", workspace_id="ws", device_info="host",
+                   status="offline", daemon_id="daemon")
+        with tempfile.TemporaryDirectory() as tmp:
+            binding = dict(runtime_id="r", daemon_id="daemon", daemon_profile="saved-profile", codex_home=str(Path(tmp).resolve()))
+            token = api.profile.set("saved-profile")
+            self.addCleanup(api.profile.reset, token)
+            online = False
+            def remote(*a):
+                if a == ("runtime", "list"): return [dict(row, status="online" if online else "offline")]
+                if a == ("daemon", "status"): return {"status":"stopped"}
+                raise AssertionError(a)
+            def start(*a, **kw):
+                nonlocal online
+                online = True
+                self.assertEqual(a[0], ["multica", "--profile", "saved-profile", "daemon", "start", "--daemon-id", "daemon"])
+                self.assertEqual(kw["env"]["CODEX_HOME"], binding["codex_home"])
+            with patch.object(w, "cli", side_effect=remote), patch.object(w.socket, "gethostname", return_value="host"), \
+                 patch.dict(w.os.environ, {"MULTICA_DAEMON_ID":"", "CODEX_HOME":"another-installer-account"}), \
+                 patch.object(w.subprocess, "run", side_effect=start) as launch, patch.object(w.time, "sleep"):
+                self.assertEqual(w.local_runtimes("me", "ws", start=True, saved_binding=binding)[0]["id"], "r")
+                self.assertEqual(launch.call_count, 1)
+                w.local_runtimes("me", "ws", start=True, saved_binding=binding)
+                self.assertEqual(launch.call_count, 1)
+
+    def test_offline_start_refuses_other_profile_runtime_or_daemon(self):
+        row = dict(id="r", provider="codex", owner_id="me", workspace_id="ws", device_info="host",
+                   status="offline", daemon_id="daemon")
+        with tempfile.TemporaryDirectory() as tmp:
+            binding = dict(runtime_id="r", daemon_id="daemon", daemon_profile=api.profile.get(), codex_home=str(Path(tmp).resolve()))
+            with patch.object(w, "cli", return_value=[row]), patch.object(w.socket, "gethostname", return_value="host"), \
+                 patch.dict(w.os.environ, {"MULTICA_DAEMON_ID":""}), patch.object(w.subprocess, "run") as launch:
+                for field in ("runtime_id", "daemon_id", "daemon_profile"):
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "does not match"):
+                        w.local_runtimes("me", "ws", start=True, saved_binding=dict(binding, **{field:"other"}))
+                launch.assert_not_called()
+
     def test_permissions_are_exact(self):
         current = dict(permission_mode="public_to", public_to_member_ids=["leader", "former"])
         self.assertTrue(provision.permissions_need_update(current, ["leader"]))
@@ -248,6 +403,7 @@ class Discovery(unittest.TestCase):
             permission_mode="public_to",
             public_to_member_ids=["leader", "former"],
             public_to_workspace=True,
+            custom_args=provision.CODEX_ARGS,
         )
         config = dict(
             project="p",
@@ -256,7 +412,7 @@ class Discovery(unittest.TestCase):
         runtime = dict(id="r", provider="codex", owner_id="me")
         with (
             patch.object(provision, "issues", return_value=[]),
-            patch.object(provision, "cli", side_effect=[[agent], [runtime], {}]) as call,
+            patch.object(provision, "cli", side_effect=[[agent], [runtime], agent, agent, {}]) as call,
         ):
             provision.register(config, {name: "r"}, True, owner="me", allow_members=["leader"])
             flags = call.call_args.args
@@ -274,6 +430,7 @@ class Discovery(unittest.TestCase):
             instructions="节点 `Dev-old` Project `p`",
             status="idle",
             max_concurrent_tasks=1,
+            custom_args=provision.CODEX_ARGS,
         )
         runtime = dict(id="r", provider="codex", owner_id="me")
         for apply in (False, True):
@@ -283,7 +440,7 @@ class Discovery(unittest.TestCase):
                     agents=[dict(agent_name=name, agent_id="agent", engine="codex", preview_instructions="updated")],
                 )
                 with (
-                    patch.object(provision, "cli", side_effect=[[current], [runtime]]) as call,
+                    patch.object(provision, "cli", side_effect=[[current], [runtime], current]) as call,
                     patch.object(
                         provision,
                         "issues",
@@ -298,7 +455,7 @@ class Discovery(unittest.TestCase):
                         owner="me",
                         renames={name: "Dev-old"} if name != "Dev-old" else {},
                     )
-                self.assertEqual(call.call_count, 2)
+                self.assertEqual(call.call_count, 3)
 
     def test_retire_waits_for_handoff_even_when_idle(self):
         agent = dict(
@@ -430,6 +587,9 @@ class Discovery(unittest.TestCase):
 
 class Installation(unittest.TestCase):
     def setUp(self):
+        environment = patch.object(task_environment, "host_defaults", return_value={})
+        environment.start()
+        self.addCleanup(environment.stop)
         native = patch.object(w, "provision_native", side_effect=lambda team, *a, **kw: team)
         native.start()
         self.addCleanup(native.stop)
@@ -462,7 +622,7 @@ class Installation(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def remote(self, *a):
+    def remote(self, *a, stdin=None):
         if a == ("workspace", "list"):
             return [dict(id="ws", name="Workspace"), dict(id="ws2", name="Other")]
         self.assertEqual(api.workspace_id.get(), "ws")
@@ -492,6 +652,19 @@ class Installation(unittest.TestCase):
             ] + getattr(self, "extra_runtimes", [])
         if a == ("agent", "list"):
             return self.agents
+        if a[:2] == ("agent", "get"):
+            agent=next(agent for agent in self.agents if agent["id"] == a[2])
+            return dict(agent, custom_args=agent.get("custom_args", []))
+        if a[:3] == ("agent", "env", "get"):
+            agent = next(agent for agent in self.agents if agent["id"] == a[3])
+            return dict(agent_id=a[3], custom_env=dict(agent.get("custom_env", {})))
+        if a[:3] == ("agent", "env", "set"):
+            self.writes.append("environment")
+            agent = next(agent for agent in self.agents if agent["id"] == a[3])
+            agent["custom_env"] = json.loads(stdin)
+            return {}
+        if a == ("autopilot", "list"):
+            return {"autopilots": getattr(self, "autopilots", [])}
         if a[:2] == ("agent", "create"):
             self.writes.append("create")
             self.agents.append(
@@ -503,6 +676,7 @@ class Installation(unittest.TestCase):
                     owner_id="me",
                     max_concurrent_tasks=1,
                     instructions=a[a.index("--instructions") + 1],
+                    custom_args=json.loads(a[a.index("--custom-args") + 1]) if "--custom-args" in a else [],
                     model=a[a.index("--model") + 1] if "--model" in a else None,
                     thinking_level=a[a.index("--thinking-level") + 1] if "--thinking-level" in a else None,
                     permission_mode=a[a.index("--permission-mode") + 1]
@@ -521,6 +695,8 @@ class Installation(unittest.TestCase):
                 agent["name"] = a[a.index("--name") + 1]
             if "--runtime-id" in a:
                 agent["runtime_id"] = a[a.index("--runtime-id") + 1]
+            if "--custom-args" in a:
+                agent["custom_args"] = json.loads(a[a.index("--custom-args") + 1])
             agent["instructions"] = a[a.index("--instructions") + 1]
             for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):
                 if flag in a:
@@ -532,6 +708,74 @@ class Installation(unittest.TestCase):
                 ]
             return {}
         raise AssertionError(a)
+
+    def test_later_admin_installs_member_without_modifying_team_resources(self):
+        self.autopilots = [dict(id="original", title="Native dispatch p", project_id="p", status="paused")]
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p",
+                  "--roles", "dev=codex", "--postfix=-new"]
+        for flags in (["--mode", "admin"], ["--team"]):
+            with self.subTest(flags=flags), patch.object(w, "team") as team, patch.object(w, "pause_native") as pause:
+                before = {str(p): p.read_bytes() for p in (self.repo / ".multica").rglob("*") if p.is_file()}
+                writes = list(self.writes)
+                run_wizard(common + flags)
+                self.assertEqual(before, {str(p): p.read_bytes() for p in (self.repo / ".multica").rglob("*") if p.is_file()})
+                self.assertEqual(self.writes, writes)
+                run_wizard(common + flags + ["--apply"])
+                manifest = api.load(self.repo / ".multica/local-node-alex.json")
+                self.assertEqual(manifest["installation_mode"], "member")
+                self.assertEqual(api.load(self.repo / ".multica/set.json")["installation_mode"], "member")
+                self.assertFalse((self.repo / ".multica/team.json").exists())
+                self.assertFalse((self.repo / ".multica/native.json").exists())
+                team.assert_not_called()
+                pause.assert_not_called()
+                w.provision_native.assert_not_called()
+        self.assertEqual(self.writes, ["create"])
+        self.assertEqual(self.autopilots[0]["status"], "paused")
+        descriptor = self.repo / ".multica/set.json"
+        w.write_json(descriptor, dict(api.load(descriptor), installation_mode="admin"))
+        manifest = self.repo / ".multica/local-node-alex.json"
+        w.write_json(manifest, dict(api.load(manifest), installation_mode="admin"))
+        run_wizard(common + ["--mode", "admin", "--apply"])
+        self.assertEqual(api.load(descriptor)["installation_mode"], "member")
+
+    def test_dispatcher_appearing_after_preview_is_checked_before_writes(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p",
+                  "--mode", "admin", "--roles", "dev=codex", "--postfix=-new", "--apply"]
+        def preview(*args):
+            self.assertEqual(self.writes, [])
+            self.autopilots = [dict(id="original", title="Native dispatch p", project_id="p")]
+            return {r: [] for r in w.ROLES}
+        with patch.object(w, "preview_team", side_effect=preview), patch.object(w, "team") as team:
+            run_wizard(common)
+            team.assert_not_called()
+        self.assertEqual(api.load(self.repo / ".multica/local-node-alex.json")["installation_mode"], "member")
+        w.provision_native.assert_not_called()
+
+    def test_legacy_team_cache_downgrade_preserves_custom_nodes_and_retired_records(self):
+        common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
+        run_wizard(common + ["--roles", "qa=codex dev=codex", "--postfix=-custom", "--apply"])
+        run_wizard(common + ["--roles", "dev=codex", "--apply"])
+        home = self.repo / ".multica"
+        manifest = home / "local-node-alex.json"
+        original = api.load(manifest)
+        w.write_json(home / "team.json", original)
+        team_bytes = (home / "team.json").read_bytes()
+        # Old manifests can use names instead of UUIDs; normalize them after reload.
+        w.write_json(manifest, dict(original, workspace="Workspace", project="Project"))
+        self.autopilots = [dict(id="original", title="Native dispatch p", project_id="p")]
+        self.writes.clear()
+        for flags in (["--mode", "admin"], ["--team"]):
+            with self.subTest(flags=flags), patch.object(w, "team") as team:
+                run_wizard(common + flags + ["--apply"])
+                actual = api.load(manifest)
+                self.assertEqual(actual["agents"], original["agents"])
+                self.assertEqual(actual["retired_agents"], original["retired_agents"])
+                self.assertEqual(actual["bindings"], original["bindings"])
+                self.assertEqual(actual["installation_mode"], "member")
+                self.assertEqual((home / "team.json").read_bytes(), team_bytes)
+                team.assert_not_called()
+        self.assertEqual(self.writes, [])
+        w.provision_native.assert_not_called()
 
     def test_first_install_requires_postfix_before_any_creation(self):
         args = ["--repo-dir", str(self.repo), "--non-interactive", "--mode", "member", "--reuse",
@@ -798,6 +1042,40 @@ class Installation(unittest.TestCase):
             node.main()
             enqueue.assert_called_once()
 
+    def test_saved_codex_environment_empty_postfix_and_model_survive_reuse(self):
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
+        with patch.object(task_environment, "host_defaults", return_value={"GODEBUG": "tlsmlkem=0"}):
+            run_wizard(args + ["--roles", "qa=codex dev=codex", "--postfix=", "--apply"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        before = api.load(manifest)
+        writes = list(self.writes)
+        run_wizard(args + ["--reuse", "--apply"])
+        self.assertEqual(self.writes, writes)
+        after = api.load(manifest)
+        self.assertEqual(after["managed_task_environment"], {"GODEBUG": "tlsmlkem=0"})
+        self.assertEqual(after["agents"], before["agents"])
+        self.assertEqual([a["agent_name"] for a in after["agents"]], ["QA-alex", "Dev-alex"])
+        self.assertTrue(all(a["custom_env"] == {"GODEBUG": "tlsmlkem=0"} for a in self.agents))
+
+    def test_legacy_authorized_account_record_is_resolved_before_starting_daemon(self):
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
+        run_wizard(args + ["--roles", "dev=codex", "--apply"])
+        home = self.repo / ".multica"
+        state = api.load(home / "local-node-alex.json")
+        w.write_json(home / "native.json", dict(state, auth_context={}))
+        selected_home = str(self.repo.parent)
+        record = dict(runtime_id="r", selected_home=selected_home, selected_account_fingerprint="fp",
+                      daemon_id="daemon", daemon_profile=None, user_authorized=True, runtime_run_verified=True,
+                      verification=dict(runtime_id="r", run_id="run", account_fingerprint="fp", matches_selected_orca=True,
+                                        auth_resolved_path=str(Path(selected_home)/"auth.json")))
+        w.write_json(home / "runtime-source-change.json", record)
+        with patch.object(w, "local_runtimes", return_value=self.remote("runtime", "list")) as discover:
+            run_wizard(args + ["--reuse", "--start-daemon"])
+        expected = discover.call_args.kwargs["saved_binding"]
+        self.assertEqual(expected["codex_home"], selected_home)
+        self.assertEqual(expected["runtime_id"], "r")
+        self.assertEqual(expected["daemon_id"], "daemon")
+
     def test_partial_registration_pins_first_agent_before_retry(self):
         args = ["--repo-dir", str(self.repo), "--non-interactive", "--apply"]
 
@@ -843,15 +1121,25 @@ class Installation(unittest.TestCase):
         run_wizard(args + ["--reuse"])
         self.assertFalse(self.writes)
 
-    def test_team_only_reuse_selects_team_profile_before_login(self):
+    def test_legacy_dispatcher_migration_preserves_profile_and_branch(self):
         team = self.repo / ".multica/team.json"
         w.write_json(
             team,
             dict(
-                workspace="ws", project="p", profile="scheduler", branch="release", tech_lead="lead"
+                workspace="ws", project="p", profile="scheduler", branch="release", tech_lead="lead",
+                installation_mode="dispatcher"
             ),
         )
-        args = ["--repo-dir", str(self.repo), "--non-interactive", "--team-only", "--reuse"]
+        native_file = self.repo / ".multica/native.json"
+        native = dict(api.load(team), repo_dir=str(self.repo), repository=repository_id(self.repo),
+                      owner="me", member="oldmember", machine="oldbox")
+        w.write_json(native_file, native)
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--reuse"]
+        with patch.object(w, "login") as login, self.assertRaises(SystemExit) as error:
+            w.main(args)
+        self.assertEqual(error.exception.code, 2)
+        login.assert_not_called()
+        args += ["--mode", "admin", "--roles", "dev=codex", "--postfix=-new"]
         for flags, expected in (([], "scheduler"), (["--profile", "explicit"], "explicit")):
             api.profile.set(None)
             with (
@@ -870,6 +1158,14 @@ class Installation(unittest.TestCase):
                     (cfg["workspace"], cfg["project"], cfg["branch"], cfg["profile"]),
                     ("ws", "p", "release", expected),
                 )
+                self.assertEqual((cfg["member"], cfg["machine"]), ("oldmember", "oldbox"))
+        # An interrupted legacy installation may retain only its native record.
+        team.unlink()
+        with patch.object(w, "preview_team") as preview:
+            run_wizard(args + ["--profile", "explicit", "--member", "chosen", "--machine", "chosenbox"])
+        cfg = preview.call_args.args[0]
+        self.assertEqual((cfg["member"], cfg["machine"], cfg["branch"]), ("chosen", "chosenbox", "release"))
+        self.assertEqual(api.load(native_file), native)
         self.assertFalse(self.writes)
 
     def test_two_machines(self):
@@ -1090,7 +1386,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(self.agents[0]["id"], "id")
         self.assertTrue((self.repo / ".multica/local-node-alex.json").is_file())
 
-    def test_allow_dispatcher_and_team_only(self):
+    def test_allow_dispatcher_and_admin_team_update(self):
         self.created_args = []
         base_remote = self.remote
 
@@ -1165,51 +1461,17 @@ class Installation(unittest.TestCase):
             self.assertEqual(manifest["allow_dispatchers"], ["lead"])
             self.assertTrue(all(a.get("agent_id") for a in manifest["agents"]))
 
-            # A separate scheduler clone has no manifest or ignore file from node installation.
-            scheduler = self.repo.parent / "scheduler"
-            git(
-                ROOT,
-                "clone",
-                "--no-local",
-                "--depth",
-                "1",
-                git(self.repo, "remote", "get-url", "origin"),
-                str(scheduler),
-            )
-            with patch.object(w, "local_runtimes", side_effect=AssertionError("should not run")):
-                run_wizard(
-                    [
-                        "--repo-dir",
-                        str(scheduler),
-                        "--non-interactive",
-                        "--workspace",
-                        "ws",
-                        "--project",
-                        "p",
-                        "--team-only",
-                    ]
-                )
-                self.assertFalse((scheduler / ".multica").exists())
-                run_wizard(
-                    [
-                        "--repo-dir",
-                        str(scheduler),
-                        "--non-interactive",
-                        "--workspace",
-                        "ws",
-                        "--project",
-                        "p",
-                        "--team-only",
-                        "--apply",
-                    ]
-                )
-            team_cfg = api.load(scheduler / ".multica/team.json")
+            common = ["--repo-dir", str(self.repo), "--non-interactive", "--team", "--reuse"]
+            run_wizard(common)
+            self.assertFalse((self.repo / ".multica/team.json").exists())
+            run_wizard(common + ["--apply"])
+            team_cfg = api.load(self.repo / ".multica/team.json")
             for name in ("team.json", "dispatch-p.json", "dispatch-p.tmp", "dispatch-p.lock"):
                 path = ".multica/" + name
-                self.assertEqual(git(scheduler, "check-ignore", "--", path), path)
-            ignore = scheduler / ".multica/.gitignore"
+                self.assertEqual(git(self.repo, "check-ignore", "--", path), path)
+            ignore = self.repo / ".multica/.gitignore"
             ignore.write_text("custom-rule\n", encoding="utf-8")
-            w.initialize_home(scheduler / ".multica")
+            w.initialize_home(self.repo / ".multica")
             self.assertEqual(ignore.read_text(encoding="utf-8"), "custom-rule\n")
             self.assertEqual(team_cfg["repository"], repository_id(self.repo))
             self.assertEqual(team_cfg["branch"], manifest["branch"])

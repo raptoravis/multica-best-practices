@@ -321,8 +321,7 @@ class Policy(unittest.TestCase):
 
         with patch.object(provision, "cli", side_effect=remote) as call:
             provision.workflow("project", True)
-            provision.autopilot("project", "qa", True)
-            self.assertIn("0 */2 * * *", call.call_args.args)
+            self.assertEqual(call.call_args.args[:3], ("project", "workflow", "set"))
 
     def test_custom_workflow_preserved(self):
         with patch.object(

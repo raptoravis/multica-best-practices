@@ -13,7 +13,9 @@ multica issue runs ISSUE --active --output json
 
 必须核对项目 `__PROJECT__`、本人 assignee UUID、当前角色、没有 blocked_count/need-human/ai-fix、`mtw_native_scope=__NATIVE_SCOPE__`、且 `mtw_ticket` 没有等于 `mtw_consumed`。票据格式 `Unix秒.随机nonce.角色.AgentUUID`；票据最后一段必须是本人 UUID，角色必须匹配。读取 mtw_native_claim，确认其 ticket、agent、role 与派单一致；运行中只处理这一个 Issue，不接管别人的运行或身份。派单变化、权限不足或有未保存工作时保留现场，上报 human；绝不强制重置、强推或批量清理。
 
-仅 Dispatch Agent 能变更状态、负责人、阶段和失败预算，执行节点只写本次结果与可核实证据。除 QA intake/提 Bug 外，不新建派单，不派生子代理、不新建自动化。通过原生 metadata 单键写入，禁止覆盖整份 metadata：
+dev、review、verify 角色处理 Bug 时还须核对 type:bug 与 `__QA_ORIGIN_LABEL__` 同时存在，服务端 creator_type=agent；读取 creator_id 对应 Agent，确认其角色 qa 和完整 MTW_SCOPE 匹配本次项目、仓库与目标分支。人工创建、其他流程创建、无来源标签或缺 scope 的工单不处理；不能自行补来源标签、修改创建者或借用已有票据绕过。每次续办、写最终结果前再次检查，漂移时保留现场报 human。
+
+仅 Dispatch Agent 能变更状态、负责人、阶段和失败预算，执行节点只写本次结果与可核实证据。仅 QA 在实际探索中可以提 Bug；执行节点不创建探索单或派单，不派生子代理、不新建自动化。通过原生 metadata 单键写入，禁止覆盖整份 metadata：
 
 ```text
 multica issue metadata set ISSUE --key KEY --type string --value VALUE --output json

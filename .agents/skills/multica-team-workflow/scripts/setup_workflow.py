@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
-from native_contract import scope_digest
+from native_contract import scope_digest, QA_BUG_SOURCE_LABEL
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -251,6 +251,7 @@ def install(args, *, preview=False, write_manifest=True):
                     MANIFEST=manifest,
                     REPOSITORY=scope["repository"],
                     NATIVE_SCOPE=scope_digest(scope),
+                    QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
                     CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
                     if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',
                 ).items()
@@ -295,6 +296,7 @@ def install(args, *, preview=False, write_manifest=True):
         tech_lead=args.tech_lead,
         agents=agents,
         retired_agents=list(prior.values()),
+        managed_task_environment=dict(getattr(args, "managed_task_environment", old.get("managed_task_environment", {}))),
     )
     if manifest.is_symlink():
         raise ValueError("Redirected manifest")

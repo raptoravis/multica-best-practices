@@ -7,11 +7,13 @@
 运行时编排由 Multica 原生 Agent、Workflow 和 Autopilot 完成。禁止部署自编排常驻程序、Windows 计划任务、systemd、后台脚本，也不能用 Autopilot 包一层 Python 调度脚本冒充原生。安装向导用 Python 生成并验证配置，运行中的派单和节点交接不调用这些安装/legacy 程序。Git、gh 和项目测试命令仍用于真正的开发与验证。
 
 - 当前项目保存 `.multica/cache/<目标仓库代号>/`，每次显式传入 --repo-dir、--state-dir。不要在目标代码仓库保存管理缓存。Token 由 CLI 保管，不复制进配置或日志。
-- 首次选择 member、admin、dispatcher 或 cleanup。普通成员只注册四类执行节点；管理员还注册 Dispatch。仅派单模式也需要本人当前机器的在线 coding Runtime，不借用其他机器。
+- 首次选择 member、admin 或 cleanup。普通成员只注册本机执行节点；管理员还注册 Dispatch，需要本人当前机器的在线 coding Runtime，不借用其他机器。不提供仅调度模式，拒绝 --mode dispatcher / --team-only；旧 dispatcher 缓存先重新选模式，再沿用原安装身份迁移。
+- 项目已有原生派单入口（含暂停规则）时，后加入者自动转为 member，预览说明原因，保存最终模式；不改已有团队资源。原管理员必须持有匹配账号、项目和准确 ID 的安装记录才可更新。应用前复查；重复入口或归属不明时停止，不按名字接管。客户端无法保证同时首次安装的原子唯一性，应避免并发初始化。
 - 当前账号必须能访问目标项目和调用队列中的节点。新 Agent 默认私有；跨账号由节点所有者用 --allow-dispatcher 指定完整调用名单，不公开整个工作区。
+- Bug 准入要求 type:bug + source:qabot、服务端 QA 创建者在已验证名单、且 scope 匹配；标签最后发布，人工旧单不补标冒充。Dispatch 与执行节点都复核来源。升级可用状态工单 handoff-only 维护标记，由原生协调完成真实终态交接，不启动新任务；已在跑的任务等结束，不取消。
 - 所有节点与队列必须具有一致的 Workspace、Project、repository、branch、workflow_version；四类节点含 MTW_NATIVE_WORKER 1，协调节点含 MTW_NATIVE_DISPATCHER 1。混合旧指令不启用原生派单。
 - 复用兼容、没有自动 handler 的既有 Workflow，不替换业务流程。原有 Backlog 分诊/ai-fix 队伍保持独立，新派单跳过 excluded_labels，默认包括 ai-fix。其他业务提醒保持原样。
-- 每个项目仅一个 Native dispatch Autopilot，绑定唯一 Dispatch Agent，max_concurrent_tasks=1，run_only，每分钟、Asia/Shanghai。QA intake 另每两小时唤醒第一个 QA。不要手动 trigger 业务规则来冒充无副作用测试。
+- 每个项目一套两条派发 Autopilot：派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，派发Devbot自动化每分钟处理 Dev → Review → Verify；两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。QA 节点不承接造单入口；旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。不要手动 trigger 业务规则来冒充无副作用测试。
 - Git 提交、推送、合并分别遵守用户授权。本安装 merge_policy=manual。分支保护/必需 CI 无法启用时报告阻塞，不绕过服务端权限或伪造通过。
 
 ## 名字与多套缓存
@@ -85,7 +87,7 @@ v3 的验收证据包含阶段与实际测试的提交列表；v2 记录不足�
 
 先区分安装会话当前所选账户与独立 daemon 实际使用的账户。特别是 Orca 提供账户专用 CODEX_HOME 时，它不自动改变已运行的 Multica Desktop daemon 环境。记录失败 Run、认证来源与核对范围，保留原始错误；无法取得当时账户标识时明确标注未知。usage limit 只证明那个 Run 的请求被限额拒绝，不能据此断言当前已选账户没有额度。成员说明当前账户可用时优先排查旧认证来源；不擅自复制凭据、切换账户或重启共享 daemon。详情见[账户来源核对](../SKILL.md#先区分当前选择的账户与-runtime-实际认证来源)。
 
-原生协调 Agent 自身被 provider usage limit 拒绝时不能继续调度。读取实际 Autopilot Run 的失败原因，暂停本安装的 Native dispatch 与 QA intake，保存 quota_blocked 和诊断；不能写假 heartbeat、改用其他账号/引擎或让计划反复失败。普通更新保留暂停状态，人工确认额度恢复后显式传 --resume-native，验证原记录的 QA/Dispatch 规则身份再启用，等待自然 Run。用户手动暂停的规则也不应因普通配置更新被默默开启。
+原生协调 Agent 自身被 provider usage limit 拒绝时不能继续调度。读取实际 Autopilot Run 的失败原因，暂停本安装的 QA dispatch 与 Dev dispatch，保存 quota_blocked 和诊断；不能写假 heartbeat、改用其他账号/引擎或让计划反复失败。普通更新保留暂停状态，人工确认额度恢复后显式传 --resume-native，验证原记录的 QA/Dev dispatch 规则身份再启用，等待自然 Run。用户手动暂停的规则也不应因普通配置更新被默默开启。
 
 ## Cleanup
 

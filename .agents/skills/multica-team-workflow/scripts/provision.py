@@ -7,8 +7,11 @@ from tempfile import TemporaryDirectory
 
 from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
+from native_contract import QA_BUG_SOURCE_LABEL
+from task_environment import configure_environment
 
 LABELS = {
+    QA_BUG_SOURCE_LABEL,
     "type:dispatch-control",
     "type:bug",
     "type:qa-session",
@@ -20,6 +23,60 @@ LABELS = {
     "verify:stage-2",
     *(f"attempt:{n}" for n in range(4)),
 }
+
+# Same managed execution defaults as best-practices:scripts/multica-sync/agent_args.py.
+CODEX_ARGS = ["-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"']
+
+
+def arguments(value):
+    if value is not None and (not isinstance(value, list) or any(not isinstance(x, str) for x in value)):
+        raise ValueError("Agent custom_args must be an array of strings or null")
+    return list(value or [])
+
+
+def runtime_arguments(node, current, runtime_id):
+    existing = arguments((current or {}).get("custom_args"))
+    if node.get("engine_switch_source") and node["engine"] != "codex" and existing == CODEX_ARGS:
+        return []  # Retry an incomplete runtime switch even after runtime_id changed.
+    switching = bool(current and node.get("engine_switch_source") and current.get("runtime_id") != runtime_id)
+    if switching:
+        if existing and existing != CODEX_ARGS:
+            raise ValueError("Cannot switch provider with unmanaged custom_args")
+        return list(CODEX_ARGS) if node["engine"] == "codex" else []
+    return existing or (list(CODEX_ARGS) if node["engine"] == "codex" else [])
+
+
+def refresh_agent(snapshot):
+    fresh = cli("agent", "get", snapshot["id"])
+    if any(fresh.get(k) != snapshot.get(k) for k in ("id", "name", "runtime_id", "owner_id")):
+        raise ValueError("Agent identity changed before updating custom_args")
+    if "custom_args" not in fresh:
+        raise ValueError("Agent custom_args missing from authoritative read-back")
+    if ("custom_args" in snapshot and arguments(fresh["custom_args"]) != arguments(snapshot["custom_args"])):
+        raise ValueError("Agent custom_args changed after preview; preserve manual settings")
+    def setting(record, key):
+        value = record.get(key)
+        if key in ("model", "thinking_level"):
+            return value or ""
+        if key == "public_to_workspace":
+            return bool(value)
+        if key == "public_to_member_ids":
+            return set(value or [])
+        if key == "permission_mode":
+            return value or record.get("visibility")
+        return value
+    for key in ("model", "thinking_level", "instructions", "max_concurrent_tasks", "permission_mode", "public_to_workspace", "public_to_member_ids"):
+        if setting(fresh, key) != setting(snapshot, key):
+            raise ValueError("Agent settings changed after preview: " + key)
+    return fresh
+
+
+def verify_arguments(id_, name, runtime_id, expected, owner=None):
+    saved = cli("agent", "get", id_)
+    if (saved.get("id") != id_ or saved.get("name") != name or saved.get("runtime_id") != runtime_id
+            or (owner and saved.get("owner_id") != owner) or "custom_args" not in saved
+            or arguments(saved["custom_args"]) != expected):
+        raise ValueError("Agent custom_args read-back verification failed: " + name)
 
 
 def unique(rows, key, value):
@@ -139,6 +196,15 @@ def register(
                 or f"Project `{config['project']}`" not in previous
             ):
                 raise ValueError(f"Refusing to take over unrelated agent {name}")
+            current = refresh_agent(current)
+        desired_args = runtime_arguments(node, current, runtime["id"])
+        node["custom_args"] = desired_args
+        args_changed = bool(current and arguments(current.get("custom_args")) != desired_args)
+        arg_flags = ["--custom-args", json.dumps(desired_args)] if args_changed or (not current and desired_args) else []
+        if arg_flags:
+            print("Custom args", name, json.dumps(desired_args))
+        if current:
+            previous = current.get("instructions") or ""
             if (
                 current["name"] != name
                 or current["runtime_id"] != runtime["id"]
@@ -146,6 +212,7 @@ def register(
                 or current["max_concurrent_tasks"] != 1
                 or any((current.get(k) or "") != (node[k] or "") for k in ("model", "thinking_level") if k in node)
                 or permissions_need_update(current, allowed if allow_members is not None else None)
+                or args_changed
             ):
                 if not owner or current["status"] != "idle":
                     raise ValueError(f"{name} is busy or unmanaged. Cannot update.")
@@ -155,6 +222,9 @@ def register(
                     name,
                 )
                 if apply:
+                    current = refresh_agent(current)
+                    if current["status"] != "idle":
+                        raise ValueError(f"{name} became busy before update")
                     cli(
                         "agent",
                         "update",
@@ -168,14 +238,18 @@ def register(
                         "--instructions",
                         instructions,
                         *model_flags,
+                        *arg_flags,
                         *perm_flags,
                     )
+                    if arg_flags:
+                        verify_arguments(current["id"], name, runtime["id"], desired_args, owner)
             else:
                 print("Unchanged", name)
             if current.get("id"):
                 ids[name] = current["id"]
                 if apply and checkpoint:
                     checkpoint(node, ids[name])
+                configure_environment(config, node, ids[name], runtime["id"], owner, apply, cli)
             continue
         print("Register", name)
         if apply:
@@ -191,6 +265,7 @@ def register(
                 "--instructions",
                 instructions,
                 *model_flags,
+                *arg_flags,
                 *perm_flags,
             )
             if isinstance(created, dict) and created.get("id"):
@@ -209,6 +284,10 @@ def register(
                 ids[name] = confirmed["id"]
             if checkpoint and name in ids:
                 checkpoint(node, ids[name])
+            if arg_flags and name in ids:
+                verify_arguments(ids[name], name, runtime["id"], desired_args, owner)
+            if name in ids:
+                configure_environment(config, node, ids[name], runtime["id"], owner, True, cli)
     return ids
 
 
@@ -305,71 +384,6 @@ def workflow(project, apply, *, resource_log=None, resource_begin=None):
             cli(*cmd)
 
 
-def autopilot(project, agent, apply, *, resource_log=None, resource_begin=None):
-    title = "QA intake " + project
-    item = unique(cli("autopilot", "list")["autopilots"], "title", title)
-    prompt = f"MTW_QA_INTAKE {project} 仅执行本节点说明中的 QA 排队命令，禁止直接探索。"
-    if not item:
-        print("Create autopilot", title)
-        if not apply:
-            return
-        if resource_begin:
-            resource_begin("autopilot", title, assignee_id=agent, description=prompt, execution_mode="run_only")
-        item = cli(
-            "autopilot",
-            "create",
-            "--title",
-            title,
-            "--project",
-            project,
-            "--mode",
-            "run_only",
-            "--agent",
-            agent,
-            "--description",
-            prompt,
-        )
-        item = item.get("autopilot", item)
-        if resource_log:
-            resource_log("autopilot", item.get("id"), title, assignee_id=agent,
-                         description=prompt, execution_mode="run_only")
-    data = cli("autopilot", "get", item["id"])
-    ap = data["autopilot"]
-    if (
-        ap["project_id"] != project
-        or ap["execution_mode"] != "run_only"
-        or ap["description"] != prompt
-        or ap["status"] not in {"active", "paused"}
-    ):
-        raise ValueError("Review existing QA autopilot")
-    if ap["status"] == "paused":
-        print("QA intake remains paused", title)
-    if ap["assignee_id"] != agent:
-        print("Update QA intake agent", title)
-        if apply:
-            cli("autopilot", "update", item["id"], "--agent", agent)
-    if not data["triggers"]:
-        print("Schedule every two hours")
-        if apply:
-            cli(
-                "autopilot",
-                "trigger-add",
-                item["id"],
-                "--kind",
-                "schedule",
-                "--cron",
-                "0 */2 * * *",
-                "--timezone",
-                "Asia/Shanghai",
-            )
-    elif (
-        len(data["triggers"]) != 1
-        or not data["triggers"][0]["enabled"]
-        or data["triggers"][0]["cron_expression"] != "0 */2 * * *"
-    ):
-        raise ValueError("Review existing triggers")
-
-
 def team(config, apply, *, caller=None, agents=None, resource_log=None, resource_begin=None):
     project = config["project"]
     if not unique(cli("workspace", "member", "list"), "user_id", config["tech_lead"]):
@@ -405,7 +419,6 @@ def team(config, apply, *, caller=None, agents=None, resource_log=None, resource
             created = cli("label", "create", "--name", name, "--color", "#4768B2")
             if resource_log:
                 resource_log("label", (created or {}).get("id"), name)
-    autopilot(project, config["qa"][0], apply, resource_log=resource_log, resource_begin=resource_begin)
 
 
 if __name__ == "__main__":

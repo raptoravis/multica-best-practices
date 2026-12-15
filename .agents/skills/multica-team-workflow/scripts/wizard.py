@@ -17,6 +17,8 @@ from model_settings import select_settings
 from engine_switch import parse_switches, switch_workers, validate_switches
 from naming import naming_options
 from resources import Ledger
+from task_environment import selected_defaults
+from runtime_auth import saved_auth_context
 from native import native_state, pause_native, provision_native
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
@@ -124,24 +126,74 @@ def member_code(user):
 
 def select_mode(args, saved, interactive):
     explicit = args.mode
-    implied = "dispatcher" if args.team_only else "admin" if args.team else None
+    implied = "admin" if args.team else None
     if explicit and implied and explicit != implied:
-        raise ValueError("--mode conflicts with --team or --team-only")
+        raise ValueError("--mode conflicts with --team")
     selected = explicit or implied or saved.get("installation_mode")
+    if selected == "dispatcher":
+        print("旧缓存使用已移除的仅调度模式，请重新选择普通成员或管理员／调度机。")
+        selected = None
     if selected is None:
         selected = choose("mode", "安装模式", [
             dict(id="member", name="普通成员：仅配置本机执行节点"),
             dict(id="admin", name="管理员／调度机：本机节点、团队队列和 QA 自动化"),
-            dict(id="dispatcher", name="仅调度：团队队列和 QA 自动化，不安装本机节点"),
             dict(id="cleanup", name="清理：卸载本工作流创建的资源，包括缓存（先预览）"),
         ], "name", interactive=interactive)["id"]
-    if selected not in {"member", "admin", "dispatcher", "cleanup"}:
+    if selected not in {"member", "admin", "cleanup"}:
         raise ValueError("Unknown saved installation mode")
     args.mode = selected
-    args.team = selected in {"admin", "dispatcher"}
-    args.team_only = selected == "dispatcher"
-    print("安装模式：" + {"member": "普通成员", "admin": "管理员／调度机", "dispatcher": "仅调度", "cleanup": "清理"}[selected])
+    args.team = selected == "admin"
+    print("安装模式：" + {"member": "普通成员", "admin": "管理员／调度机", "cleanup": "清理"}[selected])
     return selected
+
+
+def select_project_mode(args, home, config):
+    """Keep the recorded administrator; later installations join as members."""
+    if not args.team:
+        return False
+    old = native_state(home)
+    fields = ("workspace", "project", "repository", "repo_dir", "owner")
+    if old and any(old.get(k) != config[k] for k in fields):
+        raise ValueError("Native configuration belongs to another installation")
+    titles = {prefix + config["project"] for prefix in ("Native dispatch ", "Dev dispatch ")}
+    titles.add("派发Devbot自动化")
+    ledger_file = home / "resources.json"
+    if ledger_file.is_symlink() or ledger_file.resolve() != ledger_file:
+        raise ValueError("Redirected resource ledger")
+    ledger = load(ledger_file) if ledger_file.exists() else {}
+    if ledger and any(ledger.get(k) != config[k] for k in fields):
+        raise ValueError("Resource ledger belongs to another installation")
+    recorded = {e["id"] for e in ledger.get("created", [])
+                if e["kind"] == "autopilot" and e["name"] in titles}
+    if old.get("autopilot_id"):
+        recorded.add(old["autopilot_id"])
+    if len(recorded) > 1:
+        raise ValueError("Multiple recorded native rules; review exact IDs")
+    rules = cli("autopilot", "list")["autopilots"]
+    existing = [a for a in rules if a.get("project_id") == config["project"]
+                and (a.get("title") in titles
+                     or (a.get("description") or "").startswith("MTW_NATIVE_DISPATCH "))]
+    if recorded:
+        pinned = next(iter(recorded))
+        current = cli("autopilot", "get", pinned)["autopilot"]
+        agent_id = next((n.get("agent_id") for n in old.get("agents", [])), None)
+        if (current.get("id") != pinned or current.get("project_id") != config["project"]
+                or current.get("title") not in titles or current.get("execution_mode") != "run_only"
+                or (agent_id and current.get("assignee_id") != agent_id)):
+            raise ValueError("Native autopilot identity changed")
+        if any(a["id"] != pinned for a in existing):
+            raise ValueError("Multiple native dispatchers own this project; review exact IDs")
+        return False
+    if len(existing) > 1:
+        raise ValueError("Multiple native dispatchers own this project; review exact IDs")
+    if not existing:
+        return False
+    if old or ledger.get("pending") or ledger.get("created"):
+        raise ValueError("A native dispatcher already owns this project; explicitly migrate the partial installation")
+    args.mode, args.team = "member", False
+    print("该项目已有管理员／原生派单入口，改为普通成员模式，仅配置本机执行节点。")
+    print("保留现有 Dispatch、QA 自动化和团队设置；节点注册后由原管理员同步队列。")
+    return True
 
 
 def base_branch(repo):
@@ -157,7 +209,7 @@ def base_branch(repo):
     return match[1].strip()
 
 
-def local_runtimes(user, workspace, start=False, device=None, interactive=False):
+def local_runtimes(user, workspace, start=False, device=None, interactive=False, *, saved_binding=None):
     host = socket.gethostname().lower()
 
     def read(allow_device=True):
@@ -203,13 +255,31 @@ def local_runtimes(user, workspace, start=False, device=None, interactive=False)
 
     rows = read(allow_device=not start or bool(device))
     if start and not any(r["status"] == "online" for r in rows):
+        binding = saved_binding
+        if binding:
+            if ((binding.get("daemon_profile") or "") != (profile.get() or "")
+                    or not binding.get("daemon_id") or not binding.get("codex_home")
+                    or not Path(binding["codex_home"]).is_absolute() or not Path(binding["codex_home"]).is_dir()
+                    or not any(r["id"] == binding.get("runtime_id") and r["daemon_id"] == binding["daemon_id"]
+                               and r.get("provider", "").lower() == "codex" for r in rows)):
+                raise ValueError("Saved Runtime auth binding does not match this local daemon/profile; verify the original binding before starting")
+        def ready(candidates):
+            return any(r["status"] == "online" and (not binding or
+                       (r["id"] == binding["runtime_id"] and r["daemon_id"] == binding["daemon_id"])) for r in candidates)
         if cli("daemon", "status")["status"] == "stopped":
-            subprocess.run(multica_cmd("daemon", "start"), check=True)
+            if binding:
+                environment = dict(os.environ, CODEX_HOME=binding["codex_home"])
+                print("Start saved daemon with expected CODEX_HOME", binding["codex_home"])
+                subprocess.run(multica_cmd("daemon", "start", "--daemon-id", binding["daemon_id"]), check=True, env=environment)
+            else:
+                subprocess.run(multica_cmd("daemon", "start"), check=True)
         for _ in range(10):
             time.sleep(2)
             rows = read(allow_device=bool(device))
-            if any(r["status"] == "online" for r in rows):
+            if ready(rows):
                 break
+        if binding and not ready(rows):
+            raise ValueError("Saved Runtime/daemon did not return online; do not adopt another runtime")
         if not any(r["status"] == "online" for r in rows) and not device:
             rows = read(allow_device=True)
     return rows
@@ -280,7 +350,7 @@ def select_roles(rows, old, saved, requested, interactive):
 
 
 def select_postfix(args, previous, member, machine, nodes, interactive=False):
-    """Require a naming choice before the first creation, including Dispatch-only installs."""
+    """Require a naming choice before the first node creation."""
     if args.postfix is not None or previous.get("agents") or previous.get("retired_agents"):
         return
     _, overrides, supplied = naming_options(args, previous)
@@ -379,7 +449,7 @@ def roster(config, agents, previous):
         data["repo_dir"] = config["repo_dir"]
     if config.get("installation_mode"):
         data["installation_mode"] = config["installation_mode"]
-    for field in ("postfix","node_postfix","set_id","machine","member"):
+    for field in ("postfix","node_postfix","set_id","machine","member","managed_task_environment"):
         if field in config: data[field]=config[field]
     data["excluded_labels"] = previous.get("excluded_labels", ["ai-fix"])
     if config.get("profile"):
@@ -468,8 +538,6 @@ def configure(args):
     interactive = sys.stdin.isatty() and not args.non_interactive
     args.postfix_selector = lambda old, member, machine, nodes: select_postfix(
         args, old, member, machine, nodes, interactive)
-    if args.team_only:
-        args.team = True
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     home = select_set(args,repo,choose,interactive)
     if home.resolve() != home:
@@ -478,10 +546,8 @@ def configure(args):
     if team_file.is_symlink() or team_file.resolve() != team_file:
         raise ValueError("不支持重定向的 team.json")
     previous = load(team_file) if team_file.exists() else {}
-    manifests = [] if (args.team_only or args.mode == "dispatcher") and previous else existing(repo, home)
-    last = manifests[0] if len(manifests) == 1 else (previous or descriptor(home)) if not manifests else {}
-    if (args.team_only or args.mode == "dispatcher") and previous:
-        last = previous
+    manifests = existing(repo, home)
+    last = manifests[0] if len(manifests) == 1 else (previous or descriptor(home) or native_state(home)) if not manifests else {}
     select_mode(args, last, interactive)
     if args.mode == "cleanup":
         from cleanup import cleanup
@@ -497,6 +563,10 @@ def configure(args):
         args.workspace = args.workspace or last["workspace"]
         if args.workspace == last["workspace"]:
             args.project = args.project or last["project"]
+        if last.get("installation_mode") == "dispatcher":
+            for field in ("branch", "tech_lead", "member", "machine"):
+                if not getattr(args, field) and last.get(field):
+                    setattr(args, field, last[field])
     space = choose(
         "workspace", "Workspace", spaces, "name", args.workspace, last.get("workspace"), interactive
     )
@@ -515,11 +585,6 @@ def configure(args):
         last.get("project") if last.get("workspace") == space["id"] else None,
         interactive,
     )
-    for saved_manifest in manifests:
-        if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
-            saved_manifest["project"], project, projects, "title"
-        ):
-            saved_manifest.update(workspace=space["id"], project=project["id"])
     user = cli("user", "profile", "get")
     defaults=getattr(args,"set_defaults",{})
     if args.new_set and not args.member and defaults.get("owner")==user["id"]:
@@ -527,66 +592,39 @@ def configure(args):
     members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
     if not any(m["id"] == user["id"] for m in members):
         raise ValueError("无法确认当前账号的 Workspace 成员身份")
-    remote = cli("agent", "list")
     if previous and (previous["workspace"] != space["id"] or previous["project"] != project["id"]):
         raise ValueError("本机调度配置属于另一个项目，停止覆盖。")
-    if args.team_only:
-        if args.engine_switches:
-            validate_switches(args.engine_switches, native_state(home).get("agents", []))
-        lead = next((m for m in members if m["id"] == previous.get("tech_lead")), None)
-        if not lead and project.get("lead_type") == "member":
-            lead = next((m for m in members if m["id"] == project.get("lead_id")), None)
-        if args.tech_lead or not lead:
-            lead = choose(
-                "tech-lead",
-                "技术负责人",
-                members,
-                "name",
-                args.tech_lead,
-                lead["id"] if lead else None,
-                interactive=interactive,
-            )
-        print(f"{space['name']} / {project['title']} · 仅同步团队调度 · 负责人 {lead['name']}")
-        base_cfg = dict(
-            repo_dir=str(repo),
-            installation_mode=args.mode,
-            repository=repository_id(repo),
-            workflow_version=WORKFLOW_VERSION,
-            branch=args.branch or previous.get("branch") or base_branch(repo),
-            workspace=space["id"],
-            project=project["id"],
-            tech_lead=lead["id"],
-        )
-        if profile.get():
-            base_cfg["profile"] = profile.get()
-        planned = preview_team(base_cfg, remote, previous, user["id"])
-        runtime_loader = lambda: local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive)
-        if all(planned[r] for r in ROLES):
-            provision_native(planned, home, user, member=args.member or previous.get("member") or member_code(user),
-                             runtime_loader=runtime_loader, args=args, apply=False)
-        if not args.apply and (
-            not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"
+    project_scope = dict(workspace=space["id"], project=project["id"], owner=user["id"],
+                         repo_dir=str(repo), repository=repository_id(repo))
+    if args.reuse and last.get("installation_mode") == "dispatcher":
+        legacy_native = native_state(home)
+        if legacy_native and any(legacy_native.get(k) != v for k, v in project_scope.items()):
+            raise ValueError("Native configuration belongs to another installation")
+        for field in ("branch", "tech_lead", "member", "machine"):
+            if not getattr(args, field) and legacy_native.get(field):
+                setattr(args, field, legacy_native[field])
+    if select_project_mode(args, home, project_scope):
+        previous = {}
+        manifests = existing(repo, home)
+    for saved_manifest in manifests:
+        if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
+            saved_manifest["project"], project, projects, "title"
         ):
-            print("仅预览，未修改项目或节点。")
-            return
-        agents = cli("agent", "list")
-        data = roster(base_cfg, agents, previous)
-        if not all(data[r] for r in ROLES):
-            raise ValueError("团队仍缺少角色。待其他成员完成注册后重试 --team-only。")
-        initialize_home(home)
-        begin_set(home,args,base_cfg,user["id"])
-        pause_native(home, dict(data, owner=user["id"]))
-        ledger = Ledger(home, dict(data, owner=user["id"]))
-        ledger.require_resolved()
-        team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
-        data = provision_native(data, home, user, member=args.member or previous.get("member") or member_code(user),
-                                runtime_loader=runtime_loader, args=args, apply=True)
-        ledger.require_resolved()
-        write_json(team_file, data)
-        complete_set(home)
-        print("团队配置已同步", team_file)
-        return
-    rows = local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive)
+            saved_manifest.update(workspace=space["id"], project=project["id"])
+    remote = cli("agent", "list")
+    saved_binding = None
+    if args.start_daemon:
+        saved_native = native_state(home)
+        if saved_native and any(saved_native.get(k) != v for k, v in project_scope.items()):
+            raise ValueError("Saved Runtime auth binding belongs to another installation")
+        codex_bindings = {saved_native.get("bindings", {}).get(n["agent_name"])
+                          for n in saved_native.get("agents", []) if n.get("engine") == "codex"}
+        codex_bindings.discard(None)
+        if len(codex_bindings) > 1:
+            raise ValueError("Saved Codex Runtime binding is ambiguous")
+        if codex_bindings:
+            saved_binding = saved_auth_context(home, saved_native.get("auth_context", {}), next(iter(codex_bindings))).get("expected_runtime")
+    rows = local_runtimes(user["id"], space["id"], args.start_daemon, args.device, interactive, saved_binding=saved_binding)
     mine = {a["name"]: a["runtime_id"] for a in remote if a["owner_id"] == user["id"]}
     matching = [
         m
@@ -723,6 +761,9 @@ def configure(args):
         **{role + "_engines": ",".join(roles.get(role, {})) for role in ROLES},
     )
     options.previous = old
+    options.managed_task_environment = selected_defaults(old)
+    if options.managed_task_environment:
+        print("Codex task environment defaults", json.dumps(options.managed_task_environment))
     options.other_directories = {
         Path(n["working_directory"])
         for m in manifests
@@ -804,6 +845,9 @@ def configure(args):
     if not args.apply and (not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"):
         print("仅预览，未修改项目或节点。")
         return
+    if select_project_mode(args, home, project_scope):
+        options.mode = "member"
+        config["installation_mode"] = "member"
     if args.team:
         pause_native(home, dict(config, owner=user["id"]))
     initialize_home(home)
@@ -846,7 +890,7 @@ def configure(args):
         ledger.require_resolved()
         write_json(team_file, data)
         print("团队配置已同步", team_file)
-    complete_set(home)
+    complete_set(home, args.mode)
     print("本机配置已同步", member)
 
 
@@ -858,7 +902,7 @@ def main(argv=None):
     parser.add_argument("--new-set", action="store_true", help="Create another independent set, preserving all existing sets")
     parser.add_argument("--postfix", help="Choose the suffix before first bot creation; supports {machine}, {engine}, {provider}, {set}; --postfix= explicitly selects no suffix")
     parser.add_argument("--node-postfix", action="append", help="Override one node's postfix: role.provider=SUFFIX (repeatable)")
-    parser.add_argument("--mode", choices=("member", "admin", "dispatcher", "cleanup"),
+    parser.add_argument("--mode", choices=("member", "admin", "cleanup"),
                         help="Installation mode; asked on first setup and saved for updates")
     parser.add_argument("--dispatch-engine", help="Local runtime provider or UUID for the native coordinator (default: saved or Codex)")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
@@ -905,11 +949,6 @@ def main(argv=None):
     )
     parser.add_argument(
         "--team", action="store_true", help="Also initialize the central team configuration"
-    )
-    parser.add_argument(
-        "--team-only",
-        action="store_true",
-        help="Only configure native Dispatch and team settings (requires a local coding runtime)",
     )
     try:
         configure(parser.parse_args(argv))

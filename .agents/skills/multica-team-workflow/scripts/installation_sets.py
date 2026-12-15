@@ -153,8 +153,10 @@ def begin_set(home,args,config,owner):
         save(home/"set.json",data)
 
 
-def complete_set(home):
+def complete_set(home, installation_mode=None):
     data=descriptor(home)
     if data:
         data["provisioning"]=False
+        if installation_mode is not None:
+            data["installation_mode"]=installation_mode
         save(home/"set.json",data)

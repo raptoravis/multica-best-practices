@@ -5,7 +5,7 @@ description: 安装、更新或 cleanup 清理 Multica 原生 Agent 与 Autopilo
 
 # Multica 团队工作流
 
-用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器，也不能把调用外部派单脚本的自动化称为原生调度。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Dispatch Agent、原生状态工单、QA intake 与派单 Autopilot。Python 仅用于安装、更新、测试与清理；派单和节点交接运行时只使用 Multica 原生命令，禁止调用 node.py/gate.py 或其他自编排程序。必须回读原生 Run 与 heartbeat 后才报告上线。
+用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器，也不能把调用外部派单脚本的自动化称为原生调度。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Dispatch Agent、原生状态工单、QA 派发与开发派发 Autopilot。Python 仅用于安装、更新、测试与清理；派单和节点交接运行时只使用 Multica 原生命令，禁止调用 node.py/gate.py 或其他自编排程序。必须回读原生 Run 与 heartbeat 后才报告上线。
 
 成员说“安装”“加入项目”“修改设置”“更新配置”“cleanup”或“卸载清理”时，由技能操作终端并在对话里提供选择。能读取的信息一律先自行读取，不要求成员查找 ID、复制 Token、编写 JSON、手动执行命令或从后台抄配置。仅评审代码时不要登录或部署。遵守目标仓库的 Git 授权规则。
 
@@ -19,7 +19,28 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 
 安装和更新共用该入口。发现已有缓存且没有明确选择时，先询问“沿用哪一套 / 创建新的一套”，不能默认覆盖旧套。`--reuse` 沿用已有设置；多套缓存时使用 `--set <套件ID>` 明确选择。更新会沿用该套的 Workspace、Project、角色、模型、effort、名字和 Agent ID。成员要求更换目标时去掉该参数。终端用户也可直接运行无参数的 `setup_workflow.py` 打开交互向导。旧的完整参数模式仅用于已有自动化。
 
-首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置团队队列与 QA 自动化；`--mode dispatcher` 为只安装原生 Dispatch 节点，不安装本机四类执行节点（仍需本人本机在线 coding Runtime）；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段时补问一次。--team、--team-only 分别兼容 admin、dispatcher，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
+### 已确认设置的持久化
+
+成员明确选择的设置必须落实到脚本、原生资源和所选套件缓存，不能只留在本次对话或诊断记录。再次运行先发现并选择原套件，使用 `--reuse --set <套件ID>`；不因换了安装会话、机器显示名或模型目录优先级就重新选择。缓存和资源账本是准确 ID 与个人选择的保存位置，保留它们；共享技能中不硬编码个人账户、项目或本机路径。
+
+| 设置 | 后续运行规则 |
+| --- | --- |
+| 管理员／成员 | 项目已有管理员时后来者加入为 member；不提供仅调度模式 |
+| QA、Dev、Review、Verify、Dispatch | 沿用本套完整角色集合及各自 engine、Runtime、model、effort、名字、空或自定义 postfix 和 Agent ID |
+| 两个原生自动化 | `派发QAbot自动化` 每 30 分钟，`派发Devbot自动化` 每分钟，Asia/Shanghai；均由 Dispatch 挑选合适 worker |
+| QA 来源门禁 | QA 最后贴 `source:qabot`；开发链只处理同时符合 QA 创建者身份与 scope 的 Bug |
+| Codex custom_args | 使用下文 best-practices 受管默认，已有非空自定义值保留 |
+| 任务网络兼容项 | 保存并复用 `managed_task_environment`，仅给目标 Codex 的缺失/空环境项补齐，保留非空自定义值 |
+| Runtime 认证来源 | 同一 Runtime 保留 `auth_context.expected_runtime`，实际 Run 的历史核对另存，不按当前会话静默改绑 |
+| 暂停和额度恢复 | 保留每条规则原状态，历史 quota_blocked 不因更新自动恢复 |
+
+派发模型可以按成员需求选用快速模型，但“是否可以”或技能建议不等于已选定具体模型；没有明确更改时沿用本套 Dispatch 的 model/effort。全角色选择 Codex、空 postfix 等个人决定保存在套件中，不强加给其他安装。
+
+应用后逐项回读并重跑只读预览；只有需变更的设置才应出现 Update/Register。维护记录不能冒充当前 Run 验证；保存期望账户来源不代表 daemon 启动环境已永久改变。
+
+首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置团队队列与 QA 自动化；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。不提供仅调度模式，旧的 `--mode dispatcher` 和 `--team-only` 参数在读取或修改安装前拒绝。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段，或保存的是已移除的 dispatcher 模式时，先选择支持的模式；迁移沿用原 Workspace、Project、Profile、分支和准确资源 ID，选择 admin 后须选择本机职责。--team 兼容 admin，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
+
+选定 Workspace 和 Project 后先读取该项目的原生派单入口，包括暂停中的规则。项目已有管理员时，后加入的人按普通成员接入；即使选择 admin 或兼容的 --team，也说明原因并改为 member，只配置本机执行节点，把最终模式保存为 member，不修改现有 Dispatch、QA 自动化、Workflow、标签或团队队列。节点仍按原规则授权，由原管理员同步队列。原管理员沿用具有准确资源 ID、账号和项目归属的缓存时允许更新；同账号在另一套缓存安装也不能按名称接管。多个派单入口、原记录身份变化、未完成迁移或无法读取规则时停止核实。应用前再次读取规则，发现新管理员时取消团队变更。客户端检查不提供服务端原子唯一约束，两人同时首次安装仍需避免并发初始化。
 
 1. 向导先尝试读取可访问的 Workspace。已有服务器配置但缺少登录态或凭据过期时自动执行 `multica login`。空白配置在非交互模式下不会静默连 Cloud，确认使用 Cloud 后传 `--setup-cloud`（或先运行 `multica setup`）完成登录和 daemon 初始化；自托管部署请先运行 `multica setup self-host`，不要误连 Cloud。多环境隔离可统一传 `--profile`。成员仅需完成浏览器授权，等待登录完成后继续。Token 由 CLI 自行保存使用，禁止打印、复制、索取或写入项目。不要把网络故障当成需要重新登录。
 2. 退出码 2 代表需要选择。将返回的候选名称以编号或选择按钮展示给成员，保留 ID 映射，不展示整段 CLI 数据。每次带上已经选择的参数重跑。已有明确选择则直接匹配，无须重复询问。
@@ -40,6 +61,8 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 coding agent 的 provider、model、effort 和登录账户是不同设置。Orca／Codex 会话选择有额度的账户，不代表独立运行的 Multica Desktop daemon 使用同一账户；它可能在另一个登录状态下启动，或从另一份 CODEX_HOME／默认 ~/.codex 生成任务认证上下文。当前会话的 `codex login status`、实时模型目录、Runtime online 或另一账户的历史 usage limit，都不能单独证明本次 Run 的账户和可用额度。
 
 多账户场景先读取当前安装会话的 CODEX_HOME、桌面 daemon 的 profile／启动来源、所选 Runtime 的绑定和失败 Run 的时间与 ID；按本机已有诊断能力核对该 Run 实际使用的认证来源。只展示路径、账号别名或不可逆指纹，不输出、复制、索取 Token，不自动 logout/login、覆盖默认认证、换账号或重启共享桌面 daemon。无法读取当时的账户标识时明确记为“Runtime 账户未核对”，不把推测写成确定事实。向导会提示安装会话认证目录，并在 Codex 的 native.json 记录本地 auth_context；其中 runtime_account_verified=false 表示没有完成 Runtime 账户核对，不代表认证无效或账户没有额度。
+
+同一 Runtime 的期望目录、账户指纹、daemon ID/profile 保存为 `auth_context.expected_runtime`，重跑沿用；切到不同 Runtime 不继承。旧安装的 runtime-source-change.json 仅在明确授权、Runtime ID 和实际 Run 的账户指纹/来源路径均相符时迁移。每次更新仍将当前核对状态记为未核对，历史证据保存在 last_verified_run。经授权通过原生 CLI 启动或重启该共享 daemon 时，用已保存的期望 CODEX_HOME，并等待实际 Run 核对；不能改用安装会话目录。`--start-daemon` 只在 stopped 时启动：已有绑定须同时符合本套 scope/owner、当前 profile、本机离线 Runtime 和准确 daemon ID，使用保存的 CODEX_HOME 与 `--daemon-id`，并只接受原 Runtime/daemon 重新 online；无法确认时停止，已有在线 daemon 不重启。该记录不会让未来 Desktop 自行启动的 daemon 自动继承环境；启动来源变化须重新核对，不安装外部常驻器或计划任务，不复制认证文件，也不为仅保存配置而重启运行中的 daemon。
 
 实际 Run 返回 usage limit 时保留原始失败证据，并按配额规则暂停本安装的自动化；quota_blocked 只描述该失败 Run 引起的暂停，不代表当前所选账户没有额度。成员说明当前账户有额度时，应优先诊断是否沿用了旧账户的认证来源，不建议仅因此切换 coding agent。修正运行来源必须使用平台或 CLI 支持的账户选择机制；不得复制 auth.json 或自行将账户凭据注入项目。需要改变共享 daemon／系统默认登录状态时，先说明具体影响并取得成员对此操作的明确授权。确认 Runtime 已绑定成员指定的可用账户、且成员要求恢复后，才用 --resume-native 并等待自然 Run 验证。若来源还未核对，报告“失败 Run 曾报额度错误，Runtime 账户待核对”，不能报告“当前 Codex 账户已无额度”。
 
@@ -62,6 +85,10 @@ MODEL 是由技能从目标引擎实时目录发现并与成员选择匹配的�
 已因配额暂停的 Dispatch/QA 规则在切换后继续暂停。只有成员确认目标 provider 可用并明确要求恢复时才追加 `--resume-native`，然后等待自然 Run 并回读 heartbeat；不能把 bot 配置更新成功当作恢复上线。
 
 ## 安装和更新行为
+
+Codex 执行参数沿用 best-practices 分支 `scripts/multica-sync/agent_args.py` 的受管默认：`["-c","sandbox_mode=\"danger-full-access\"","-c","approval_policy=\"never\""]`。这会使本安装的 Codex 节点使用完整访问且不请求交互批准，首次配置时在预览中说明。只给新建或 custom_args 为 null/空数组的目标 Codex Agent 补齐，远端回读准确 ID、名字、Runtime、归属和完整数组，并写入本机清单；已有非空自定义参数原样保留，其他 provider 默认不注入 Codex 参数。显式切换 provider 时只清除这组受管 Codex 参数，非受管参数阻止切换。不要为此改动宿主日常 Codex 配置、关闭 Windows sandbox 设置、扫描或覆盖无关 Agent；模型与 effort 继续使用实时目录和原生字段。
+
+Multica 隔离任务不一定继承宿主 CLI 的网络配置。首次选择任务兼容项时，按当前已解析 profile 和官方 MULTICA_TASK_CONFIG_ROOT 目录规则读取宿主配置，不跨 profile 借用偏好。仅当明确设置 `disable_tls_mlkem=true` 或 `GODEBUG` 中显式 `tlsmlkem=0`，保存 `managed_task_environment={"GODEBUG":"tlsmlkem=0"}`；显式 tlsmlkem=1 不启用。已有空映射也作为决定保存，重跑不按新的宿主环境重新推导。通过官方 `agent env get/set --custom-env-stdin` 只给本套目标 Codex Agent 的缺失/空项补齐；非空 GODEBUG 与其余环境保留，用官方 `****` 占位保留已有密钥，不打印值。因 CLI 连空值也掩码，需在内存用 --show-values 判断受管项及完整键集合，写前复读并检查准确身份和空闲状态，写后回读；平台无原子环境条件写入，若有外部同时编辑应串行操作。local/team/native 清单传递同一选择，不修改系统全局环境、宿主认证或其他 provider。
 
 新建名字统一为 `角色-成员[postfix]`；[postfix] 表示可选部分，默认不添加字面方括号，也不对成员代号做首字母大写。成员代号沿用缓存或规范化的小写值，已有缓存名字（包括旧格式与大小写）默认原样保留，不能因重新运行技能顺手改名。
 
@@ -88,7 +115,7 @@ postfix 是按原样附加的字符串，不自动补横线。推荐模板为 `-
 
 创建另一套用 `--new-set --set office`，选择角色和 postfix；省略 --set 时向导生成可用 ID并显示，后续预览、应用和重试都要带上该明确 ID。重复指定同一个新套 ID 在本机恢复/沿用这一套，不另造重复 bot；真正再建一套选另一个 ID。默认可沿用同项目的 Workspace/Project/分支上下文，但不会复制旧节点 ID、旧 Runtime 绑定或停用旧节点，也不会默认继承管理员模式。
 
-另一台机器再次运行时同样可新建一套，使用该机器自己的 Runtime；复制过来的缓存允许作为项目上下文，不跟随旧电脑的绝对缓存路径。旧机器的套件不能因新机器上线被悄悄重新绑定。若有名称冲突（包括只差大小写），请选不同 postfix，不按同名接管；明确选择沿用时核对原 ID 和设备。新套的普通成员节点注册完成后，由管理员同步原生队列才能接单；同项目仍只有一个原生派单入口，不能为第二台机器重复复制派单自动化。
+另一台机器再次运行时同样可新建一套，使用该机器自己的 Runtime；复制过来的缓存允许作为项目上下文，不跟随旧电脑的绝对缓存路径。旧机器的套件不能因新机器上线被悄悄重新绑定。若有名称冲突（包括只差大小写），请选不同 postfix，不按同名接管；明确选择沿用时核对原 ID 和设备。新套的普通成员节点注册完成后，由管理员同步原生队列才能接单；同项目仍只有一套 QA/Dev 原生派单，不能为第二台机器重复复制派单自动化。
 
 需要更换机器别名时可用 --machine；--device 只用于定位 Runtime。更新、改名、停用、授权和恢复都限定当前选择的套件、当前账号和本机 Runtime。--private 不扫描或撤销别套 bot 的授权。缺少缓存 ID、同名对象 ID 变化或目录归属无法核实时停止，不能接管。
 
@@ -101,19 +128,25 @@ postfix 是按原样附加的字符串，不自动补横线。推荐模板为 `-
 
 ## 团队初始化或更新
 
-管理员使用 `--mode admin --reuse`；仅安装原生派单节点使用 `--mode dispatcher --reuse`。每次传入同一组 --repo-dir、--state-dir，沿用缓存的 Workspace、Project、Profile、负责人和节点 ID。原生 Dispatch 需要本人当前机器在线 Runtime；默认沿用原绑定或 Codex，可用 --dispatch-engine 指定 provider/Runtime UUID，--dispatch-model、--dispatch-effort 调整模型。默认读取 Codex 实时目录并选择 high，预览展示具体值。
+管理员使用 `--mode admin --reuse`，本机执行节点与原生 Dispatch 在同一安装中管理。每次传入同一组 --repo-dir、--state-dir，沿用缓存的 Workspace、Project、Profile、负责人和节点 ID。原生 Dispatch 需要本人当前机器在线 Runtime；默认沿用原绑定或 Codex，可用 --dispatch-engine 指定 provider/Runtime UUID，--dispatch-model、--dispatch-effort 调整模型。默认读取 Codex 实时目录并选择 high，预览展示具体值。
 
-向导创建唯一 Dispatch Agent（并发 1）、每分钟的 run_only 原生 Autopilot，以及 type:dispatch-control 的原生状态工单。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
+向导创建唯一 Dispatch Agent（并发 1）和两条 run_only 原生 Autopilot，两条都指派给 Dispatch：`派发QAbot自动化` 每 30 分钟选择可用 QA bot，派它 play、发现问题并提 Bug；`派发Devbot自动化` 每分钟将 Bug 送入 Dev → Review → Verify。QA bot 只执行派到本人的探索单并提 Bug，不承担定时造单入口。两入口按角色隔离队列，共用 type:dispatch-control 原生状态工单、claim/handoff 协议和单并发 Agent。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，QA Session 的 prepared 创建记录、claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
+
+旧 `QA intake` 与 `Native dispatch` 按缓存/资源账本中的准确 ID 原地迁移为 QA/Dev dispatch，保留触发器与历史，不按同名接管或重复创建。先暂停两条规则，等 Dispatch 及旧 intake 的执行节点空闲，再更新 instructions、指派和提示词；远端新身份回读成功后更新账本，响应丢失时用原 ID 核对旧/新精确身份后续接。每条规则分别保留手动暂停，quota_blocked 时两条都保持暂停；恢复仍需明确 --resume-native。
+
+QA 新建 Bug 最后发布专用来源标签 `source:qabot`，先补齐 type:bug、attempt:0、证据和 mtw_native_scope。开发链只接同时带该标签、服务端 creator_type=agent、creator_id 属于本套已验证 QA 创建者、且项目/仓库/分支 scope 匹配的单；Dispatch 在 claim/assign/交接前检查，Dev/Review/Verify 开工与写结果前复核 QA 创建者的角色和 MTW_SCOPE。人工贴标签不能变成 QA 来源，重复的人工旧单不补来源标签；运行时不得为放行而补标签或 Bug scope。安装升级可仅给创建者和原 scope 均已核实的本套 QA 旧 Bug 补来源标签，不猜测或批量标人工单。历史 QA ID 只用于已创建 Bug 的来源审核，不恢复旧节点接单。
+
+升级若有已完成待消费的交接，可在状态工单设置 `mtw_native_maintenance=handoff-only`，由原生 Dispatch 按原票据和真实 Run 完成交接；维护期间不新建探索、不领取或 assign 新任务。必要的单次原生维护交接触发是安装操作，不作为业务测试；完成更新、核对新指令后清除维护标记再恢复原规则。仍在跑的任务不取消、不改 Owner，须等其结束。
 
 原生指令见 [Dispatch](templates/skills/multica-dispatchbot-coordinator/SKILL.md) 和四类节点模板。派单前持久记录 prepared claim，回读唯一 Run ID；不确定请求至少等待 120 秒和 3 次成功读取，不立即重复派单。结果须对应同一票据和真实终态 Run，handoff 持久化后按步骤恢复；一次消费后不再用旧结果关单。fail/reject/regression 共用三次预算；网络、配额和基础设施重试独立计数。全部读取和写入限定项目与角色池，不接管人工 Owner 或 ai-fix 小队工单。
 
-管理员更新时先暂停已记录的派单 Autopilot，等原生协调 Run 结束，再更新成员和 Dispatch instructions，最后恢复规则。Runtime、Agent、Autopilot 和控制工单均按准确 ID 核对；中断保留 native.json/resources.json 和 pending 记录，禁止按名称接管未知对象。其他机器发现相同项目的 Native dispatch 自动化时必须复用或明确迁移该唯一入口，不能重复创建。
+管理员更新时先暂停已记录的派单 Autopilot，等原生协调 Run 结束，再更新成员和 Dispatch instructions，最后恢复规则。Runtime、Agent、Autopilot 和控制工单均按准确 ID 核对；中断保留 native.json/resources.json 和 pending 记录，禁止按名称接管未知对象。其他机器发现相同项目的 Native dispatch 自动化时按普通成员加入；更换管理员须另行明确迁移该唯一入口，不能重复创建。
 
 已有无自动 handler 的兼容 Workflow 原样复用；不覆盖业务分诊和提醒。四类执行节点都必须有 MTW_NATIVE_WORKER 1，缺角色或旧指令未迁移时不启用原生派单。新派单跳过 excluded_labels（默认 ai-fix），原票据交接仍需完成。原生状态工单保持 blocked、未分配，仅存安装与协调状态，不加入业务队列。
 
 合并策略为 manual：Verify stage-1 通过后上报 awaiting_merge，原生调度等待人工合并，随后投递新的 stage-2 票据检查真实 MERGED 和最新 TIP；只有凭据和远端 SHA 一致才关单。未获用户明确授权不能提交、推送或合并；GitHub 分支保护/必需 CI 不可用时报告限制，不伪造通过。
 
-应用后回读五类 Agent 的 model/effort、MTW_SCOPE、原生命令和单并发；回读两个 Autopilot、时区、触发器与准确指派；等待派单自动化的自然触发，检查实际 Run 的状态和状态工单的 mtw_native_heartbeat/mtw_native_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的 Dispatch/QA 规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
+应用后回读五类 Agent 的 model/effort、MTW_SCOPE、原生命令和单并发；回读两个 Autopilot、时区、触发器与准确指派；等待派单自动化的自然触发，检查实际 Run 的状态和状态工单的开发 mtw_native_heartbeat/mtw_native_health 和 QA mtw_native_qa_heartbeat/mtw_native_qa_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的 Dispatch/QA 规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
 
 
 ## Cleanup 清理模式
@@ -130,7 +163,7 @@ python "<SKILL_DIR>/scripts/wizard.py" --mode cleanup --state-dir "<CACHE_DIR>" 
 
 新建标签、Autopilot、原生状态工单和 Workflow 的确切 ID 自动写入缓存 resources.json，原有资源不记作新建。清理按账本和本机清单核验账号、项目、仓库、Runtime、托管标记与 ID，不按名称批量删除。旧安装缺少创建账本时先核实确切创建记录，无法证明归属则停止，不能猜测同名资源是本安装创建的。标签被其他项目使用、节点仍有运行或未完成交接、worktree 有未提交工作、本地分支未合入、服务身份或路径变化时阻止清理，保留缓存供处理与重试。禁止强制重置或强删未合入分支。
 
-执行先暂停准确匹配的原生派单规则；存在旧服务时移除旧服务。删除 Dispatch/QA intake 和原生状态工单，重新检查在途工作，再处理远端资源、worktree 和分支。步骤记入 cleanup-state.json，失败保留记录，使用同一命令重试；清理期间阻止重新安装。全部资源回读确认后才删除缓存，清理空的缓存父目录时保留其他安装和自定义文件。若 Windows 文件锁导致缓存删除中断，恢复身份与步骤记录以便重试。重复清理已删除的缓存返回已完成。资源创建请求响应不完整或缺乏永久删除能力时如实报告剩余内容。
+执行先暂停准确匹配的原生派单规则；存在旧服务时移除旧服务。删除 QA/Dev dispatch 和原生状态工单，重新检查在途工作，再处理远端资源、worktree 和分支。步骤记入 cleanup-state.json，失败保留记录，使用同一命令重试；清理期间阻止重新安装。全部资源回读确认后才删除缓存，清理空的缓存父目录时保留其他安装和自定义文件。若 Windows 文件锁导致缓存删除中断，恢复身份与步骤记录以便重试。重复清理已删除的缓存返回已完成。资源创建请求响应不完整或缺乏永久删除能力时如实报告剩余内容。
 
 ## 实现审查前置
 
