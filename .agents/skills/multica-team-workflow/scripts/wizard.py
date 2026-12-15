@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 
 from multica_api import cli, load, profile, workspace_id
-from provision import INACTIVE, register, retire, team
-from setup_workflow import WORKFLOW_VERSION, matches_scope, repository_id
+from provision import INACTIVE, permissions_need_update, register, retire, team
+from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
 from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid
 
 
@@ -287,7 +287,7 @@ def existing(repo):
         data["member"] = valid(data["member"]).lower()
         if name != f"local-node-{data['member']}.json":
             raise ValueError("Manifest member mismatch")
-        for node in data["agents"]:
+        for node in [*data["agents"], *data.get("retired_agents", [])]:
             node["engine"] = node["engine"].lower()
         result.append(data)
     return result
@@ -384,16 +384,19 @@ def configure(args):
     interactive = sys.stdin.isatty() and not args.non_interactive
     if args.team_only:
         args.team = True
-    if args.profile:
-        profile.set(args.profile)
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     home = repo / ".multica"
     if home.resolve() != home:
         raise ValueError("不支持重定向的 .multica 目录")
-    manifests = existing(repo)
+    team_file = home / "team.json"
+    if args.team and (team_file.is_symlink() or team_file.resolve() != team_file):
+        raise ValueError("不支持重定向的 team.json")
+    previous = load(team_file) if args.team and team_file.exists() else {}
+    manifests = [] if args.team_only and previous else existing(repo)
     last = manifests[0] if len(manifests) == 1 else {}
-    if not args.profile and last.get("profile"):
-        profile.set(last["profile"])
+    if args.team_only and previous:
+        last = previous
+    profile.set(args.profile or last.get("profile") or None)
     spaces = login(interactive=interactive, allow_cloud_setup=args.setup_cloud)
     if args.reuse and last:
         args.workspace = args.workspace or last["workspace"]
@@ -427,8 +430,6 @@ def configure(args):
     if not any(m["id"] == user["id"] for m in members):
         raise ValueError("无法确认当前账号的 Workspace 成员身份")
     remote = cli("agent", "list")
-    team_file = home / "team.json"
-    previous = load(team_file) if args.team and team_file.exists() else {}
     if previous and (previous["workspace"] != space["id"] or previous["project"] != project["id"]):
         raise ValueError("本机调度配置属于另一个项目，停止覆盖。")
     if args.team_only:
@@ -466,6 +467,7 @@ def configure(args):
         data = roster(base_cfg, agents, previous)
         if not all(data[r] for r in ROLES):
             raise ValueError("团队仍缺少角色。待其他成员完成注册后重试 --team-only。")
+        initialize_home(home)
         team(data, True, caller=user["id"], agents=agents)
         write_json(team_file, data)
         print("团队配置已同步", team_file)
@@ -569,7 +571,9 @@ def configure(args):
                     machines.add(tail[: -len(suffix)])
                 elif tail != engine:
                     continue
-                recovered.append(dict(agent_name=a["name"], role=role + "bot", engine=engine))
+                recovered.append(
+                    dict(agent_name=a["name"], agent_id=a["id"], role=role + "bot", engine=engine)
+                )
                 saved[a["name"]] = a["runtime_id"]
         if len(machines) > 1:
             raise ValueError("同一 Runtime 存在多组机器名称，无法安全确定原节点")
@@ -596,7 +600,7 @@ def configure(args):
         Path(n["working_directory"])
         for m in manifests
         if m is not old
-        for n in m["agents"]
+        for n in [*m["agents"], *m.get("retired_agents", [])]
         if n.get("working_directory")
     }
     config = install(options, preview=True)
@@ -606,6 +610,10 @@ def configure(args):
         n["agent_name"]: roles[n["role"][:-3].lower()][n["engine"]] for n in config["agents"]
     }
     prior = {(n["role"].lower(), n["engine"]): n["agent_name"] for n in old.get("agents", [])}
+    for retired in old.get("retired_agents", []):
+        role = retired["role"].lower()
+        if retired["engine"] in roles.get(role[:-3], {}):
+            prior.setdefault((role, retired["engine"]), retired["agent_name"])
     # Resume an interrupted batch rename without creating a second agent.
     for key, name in prior.items():
         pending = old.get("pending_renames", {}).get(name)
@@ -622,6 +630,25 @@ def configure(args):
         - bindings.keys()
         - set(renames.values())
     )
+    if args.private:
+        # Older installations retired nodes without revoking their invocation grants.
+        providers = {r["id"]: r["provider"].lower() for r in rows}
+        for agent in remote:
+            name = agent["name"]
+            text = agent.get("instructions") or ""
+            provider = providers.get(agent["runtime_id"])
+            if (
+                provider
+                and agent["owner_id"] == user["id"]
+                and name not in bindings
+                and name not in renames.values()
+                and text.startswith(INACTIVE)
+                and f"Project `{project['id']}`" in text
+                and f"节点 `{name}`" in text
+                and any(name == bot_name(role, member, machine, provider) for role in ROLES)
+                and permissions_need_update(agent, [])
+            ):
+                removed.add(name)
     registration = dict(
         owner=user["id"],
         renames=renames,
@@ -658,11 +685,15 @@ def configure(args):
     pending_file = manifest.with_suffix(".json.new")
     config["pending_retire"] = sorted(removed)
     write_json(pending_file, config)
-    agent_ids = register(config, bindings, True, **registration)
+
+    def checkpoint(node, agent_id):
+        # If the next registration fails, retries must still pin this ID.
+        if node.get("agent_id") != agent_id:
+            node["agent_id"] = agent_id
+            write_json(pending_file, config)
+
+    register(config, bindings, True, checkpoint=checkpoint, **registration)
     retire(removed, config, user["id"], True, local_ids=local_ids)
-    for node in config["agents"]:
-        if node["agent_name"] in agent_ids:
-            node["agent_id"] = agent_ids[node["agent_name"]]
     config.pop("pending_renames", None)
     config.pop("pending_retire", None)
     write_json(manifest, config)

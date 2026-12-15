@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from checks import run_checks
+from evidence import STAGES, reviewed_revision, valid_ticket, verification_stage
 from multica_api import cli, labels, meta, put, tags
 from setup_workflow import git, parse_repo_url
 
@@ -133,17 +134,25 @@ def review_revision(repo, branch, item, remote):
 
 def verify(repo, branch, item, remote, commands, check_owner, merge):
     key, pr = item["id"], meta(item, "pr")
+    if not verification_stage(item):
+        raise ValueError("Expected exactly one verification stage")
     if not pr.isdigit():
         raise ValueError("Missing PR number")
+    ticket = meta(item, "ticket")
+    if (
+        not valid_ticket(ticket, "verify", item.get("assignee_id"))
+        or ticket == meta(item, "reviewed").partition(":")[0]
+    ):
+        raise ValueError("Expected a separate verification ticket")
     info = view(repo, pr, branch, remote)
     base = sync(repo, branch, remote if info["state"] == "OPEN" else None)
     head = info["headRefOid"]
-    reviewed = meta(item, "reviewed").split(":")
-    if len(reviewed) != 4 or reviewed[1] != pr or reviewed[3] != head:
+    reviewed = reviewed_revision(item)
+    if not reviewed or reviewed[1] != head:
         if info["state"] == "OPEN":
             return "outdated"
         raise ValueError("Missing Reviewbot approval for merged PR revision")
-    if info["state"] == "OPEN" and reviewed[2] != base:
+    if info["state"] == "OPEN" and reviewed[0] != base:
         return "outdated"
     tested = None
     if info["state"] == "OPEN":
@@ -189,20 +198,30 @@ def verify(repo, branch, item, remote, commands, check_owner, merge):
     check_owner()
     put(key, "merged", f"{pr}:{merged}")
     published = git(repo, "rev-parse", merged + "^{tree}")
+    stage, revisions = "1", [head]
     if not tested or published != tested or tip != merged:
         catalog = labels()
+        check_owner()
         if "verify:stage-2" not in tags(item):
             cli("issue", "label", "add", key, catalog["verify:stage-2"])
         if "verify:stage-1" in tags(item):
             cli("issue", "label", "remove", key, catalog["verify:stage-1"])
+        # Advance the local expectation only after our own label writes. The
+        # ownership callback reads the issue again, including before each test.
+        item["labels"] = [x for x in item["labels"] if x["name"] not in STAGES] + [
+            {"name": "verify:stage-2"}
+        ]
+        check_owner()
+        stage, revisions = "2", []
         # Test both the actual merge and the newest integration if main advanced.
         for sha in dict.fromkeys([merged, tip]):
             if not test_revision(repo, sha, commands, check_owner):
                 if sync(repo, branch) != tip:
                     raise ValueError("Base moved during post-merge tests. Re-run verification.")
                 return "regression"
+            revisions.append(sha)
     if sync(repo, branch) != tip:
         raise ValueError("Base moved during post-merge tests. Re-run verification.")
     check_owner()
-    put(key, "verified", f"{meta(item, 'ticket')}:{pr}:{merged}:{tip}:{published}")
+    put(key, "verified", f"{ticket}:{pr}:{merged}:{tip}:{published}:{stage}:{','.join(revisions)}")
     return "passed"

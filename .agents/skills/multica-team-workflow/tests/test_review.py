@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import gate
 import multica_api as api
 import node
+import setup_workflow as setup
 import wizard
+from revisions import BASE, HEAD, approve
 
 
 class ReviewNode(unittest.TestCase):
@@ -83,6 +85,26 @@ class ReviewNode(unittest.TestCase):
             self.run_action("start")
         self.review_revision.assert_not_called()
 
+    def test_new_blocker_before_report_stops_approval(self):
+        self.run_action("start")
+
+        def review(*args):
+            self.item["blocked_count"] = 1
+            return self.snapshot, "head"
+
+        self.review_revision.side_effect = review
+        with self.assertRaisesRegex(ValueError, "No active assignment"):
+            self.run_action("approve")
+        self.assertFalse(api.meta(self.item, "reviewed"))
+        self.assertFalse(api.meta(self.item, "result"))
+
+    def test_node_identity_change_before_approval(self):
+        self.run_action("start")
+        self.resolve_agent.side_effect = ["reviewer", "different"]
+        with self.assertRaisesRegex(ValueError, "Node changed"):
+            self.run_action("approve")
+        self.assertFalse(api.meta(self.item, "reviewed"))
+
     def test_verify_reject_rechecks_approval(self):
         self.config["agents"][0]["role"] = "Verifybot"
         self.item["labels"][1]["name"] = "verify:stage-1"
@@ -90,6 +112,43 @@ class ReviewNode(unittest.TestCase):
         self.item["metadata"]["mtw_reviewed"] = "old-review:42:base:old"
         self.run_action("reject")
         self.assertEqual(api.meta(self.item, "result"), "123.rand.verify.reviewer:outdated")
+
+    def test_stage_change_before_merge_stops_merge_and_report(self):
+        self.config["agents"][0]["role"] = "Verifybot"
+        self.item["metadata"]["mtw_ticket"] = "123.rand.verify.reviewer"
+        approve(self.item)
+        self.item["labels"][1]["name"] = "verify:stage-1"
+        opened = dict(state="OPEN", headRefOid=HEAD, mergeCommit=None)
+
+        def change_stage(key, field, value):
+            self.assertEqual(field, "tested")
+            self.item["labels"][1]["name"] = "verify:stage-2"
+
+        with (
+            patch.object(node, "load_checks", return_value=[]),
+            patch.object(gate, "view", return_value=opened),
+            patch.object(gate, "git", side_effect=[HEAD, BASE]),
+            patch.object(gate, "sync", return_value=BASE),
+            patch.object(gate, "test_revision", return_value=HEAD),
+            patch.object(gate, "put", side_effect=change_stage),
+            patch.object(gate, "github", return_value='[{"bucket":"pass"}]') as gh,
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "node.py",
+                    str(self.repo / "local.json"),
+                    "Review-Test",
+                    "verify",
+                    self.item["id"],
+                    "--merge",
+                ],
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "stage"):
+                node.main()
+        self.assertFalse(any(c.args[2] == "merge" for c in gh.call_args_list))
+        self.put.assert_not_called()
 
     def test_start_then_approve(self):
         self.run_action("start")
@@ -134,6 +193,35 @@ class ReviewNode(unittest.TestCase):
 
 
 class ReviewRevision(unittest.TestCase):
+    def test_inactive_or_replaced_node_cannot_resolve(self):
+        cfg = dict(
+            workspace="ws",
+            project="p",
+            repository="repo",
+            branch="main",
+            workflow_version=setup.WORKFLOW_VERSION,
+            owner="me",
+        )
+        name = "QA-Alex-home-cd"
+        marker = setup.scope_marker(cfg, name, "qa")
+        agent = dict(id="a", name=name, owner_id="me", instructions=marker)
+        entry = dict(role="QAbot", agent_id="a")
+        with patch.object(node, "cli", return_value=[agent]):
+            self.assertEqual(node.resolve_agent(cfg, entry, name), "a")
+            agent["instructions"] = setup.INACTIVE + "\n" + marker
+            for manifest in (entry, dict(role="QAbot")):
+                with self.assertRaises(ValueError):
+                    node.resolve_agent(cfg, manifest, name)
+            agent.update(id="replacement", instructions=marker)
+            with self.assertRaises(ValueError):
+                node.resolve_agent(cfg, entry, name)
+            agent.update(id="a", owner_id="other")
+            with self.assertRaises(ValueError):
+                node.resolve_agent(cfg, entry, name)
+            agent.update(owner_id="me", runtime_id="another-device")
+            with self.assertRaises(ValueError):
+                node.resolve_agent(dict(cfg, bindings={name: "registered"}), entry, name)
+
     def test_moving_head_blocks_snapshot(self):
         item = dict(metadata={"mtw_pr": "42", "mtw_ticket": "ticket"})
         with (

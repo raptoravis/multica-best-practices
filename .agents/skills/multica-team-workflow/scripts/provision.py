@@ -5,10 +5,8 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from setup_workflow import matches_scope
+from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
-
-INACTIVE = "MTW_INACTIVE 本节点已从本机配置移除，停止执行任务。"
 
 LABELS = {
     "type:bug",
@@ -82,6 +80,11 @@ def ensure_released(project, agents):
             raise ValueError(f"节点仍有未完成的派单或交接 {issue['id']}，请等待调度器释放")
 
 
+def check_identity(name, expected_id, current):
+    if expected_id and (not current or current.get("id") != expected_id):
+        raise ValueError(f"节点 {name} 的 Agent ID 已变化或记录缺失，请核对原节点再继续")
+
+
 def register(
     config,
     bindings,
@@ -91,6 +94,7 @@ def register(
     renames=None,
     local_ids=None,
     allow_members=None,
+    checkpoint=None,
 ):
     existing = cli("agent", "list")
     runtimes = cli("runtime", "list")
@@ -117,6 +121,7 @@ def register(
             if current and source:
                 raise ValueError(f"节点名 {name} 已被占用，请使用 --machine 指定其他机器名")
             current = source or current
+        check_identity(name, node.get("agent_id"), current)
         if current:
             if local_ids is not None and current["runtime_id"] not in local_ids:
                 raise ValueError(f"{name} 已绑定其他设备，请使用 --machine 指定其他机器名")
@@ -160,6 +165,8 @@ def register(
                 print("Unchanged", name)
             if current.get("id"):
                 ids[name] = current["id"]
+                if apply and checkpoint:
+                    checkpoint(node, ids[name])
             continue
         print("Register", name)
         if apply:
@@ -178,6 +185,20 @@ def register(
             )
             if isinstance(created, dict) and created.get("id"):
                 ids[name] = created["id"]
+            elif owner:
+                # Some CLI versions acknowledge creation without returning its ID.
+                confirmed = unique(cli("agent", "list"), "name", name)
+                if (
+                    not confirmed
+                    or not confirmed.get("id")
+                    or confirmed.get("owner_id") != owner
+                    or confirmed.get("runtime_id") != runtime["id"]
+                    or (confirmed.get("instructions") or "").strip() != instructions.strip()
+                ):
+                    raise ValueError(f"无法确认新节点 {name} 的身份，请核对后重试")
+                ids[name] = confirmed["id"]
+            if checkpoint and name in ids:
+                checkpoint(node, ids[name])
     return ids
 
 
@@ -185,9 +206,11 @@ def retire(names, config, owner, apply, *, local_ids=None):
     if not names:
         return
     agents = cli("agent", "list")
+    known = {n["agent_name"]: n.get("agent_id") for n in config.get("retired_agents", [])}
     ensure_released(config["project"], {a["id"] for a in agents if a["name"] in names})
     for name in sorted(names):
         agent = unique(agents, "name", name)
+        check_identity(name, known.get(name), agent)
         if not agent:
             continue
         previous = agent.get("instructions") or ""
@@ -199,10 +222,19 @@ def retire(names, config, owner, apply, *, local_ids=None):
             or agent["status"] != "idle"
         ):
             raise ValueError(f"不能停用其他人、忙碌或非托管节点 {name}")
-        if not previous.startswith(INACTIVE):
+        inactive = previous.startswith(INACTIVE)
+        if not inactive or permissions_need_update(agent, []):
             print("Pause", name)
             if apply:
-                cli("agent", "update", agent["id"], "--instructions", INACTIVE + "\n" + previous)
+                cli(
+                    "agent",
+                    "update",
+                    agent["id"],
+                    "--instructions",
+                    previous if inactive else INACTIVE + "\n" + previous,
+                    "--permission-mode",
+                    "private",
+                )
 
 
 def workflow(project, apply):

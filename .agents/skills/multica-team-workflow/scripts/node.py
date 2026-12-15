@@ -7,6 +7,7 @@ from pathlib import Path
 
 from checks import load_checks
 from dispatcher import role_of
+from evidence import reviewed_revision, valid_ticket, verification_stage
 from gate import clean, prepare, review_revision, verify, view
 from multica_api import check_scope, cli, enqueue, load, meta, put, tags
 from setup_workflow import git, worktree, repository_id, matches_scope
@@ -18,7 +19,8 @@ def owned(key, config, role, agent, ticket=None):
     if (
         item["project_id"] != config["project"]
         or item["assignee_id"] != agent
-        or not actual.endswith("." + agent)
+        or not valid_ticket(actual, role, agent)
+        or item.get("blocked_count")
         or meta(item, "consumed") == actual
         or (ticket and ticket != actual)
         or "need-human" in tags(item)
@@ -39,22 +41,19 @@ def fix_branch(item):
 
 def resolve_agent(config, node, name):
     agent_id = node.get("agent_id")
-    agents = cli("agent", "list")
-    agents = [
-        a
-        for a in agents
-        if a["name"] == name and matches_scope(config, a, node["role"][:-3].lower())
-    ]
-    if agent_id:
-        matches = [a["id"] for a in agents if a["id"] == agent_id]
-        if len(matches) == 1:
-            return matches[0]
     owner = config.get("owner")
+    runtime = config.get("bindings", {}).get(name)
     matches = [
-        a["id"] for a in agents if a["name"] == name and (not owner or a.get("owner_id") == owner)
+        a["id"]
+        for a in cli("agent", "list")
+        if a["name"] == name
+        and (not agent_id or a["id"] == agent_id)
+        and (not owner or a.get("owner_id") == owner)
+        and (not runtime or a.get("runtime_id") == runtime)
+        and matches_scope(config, a, node["role"][:-3].lower())
     ]
     if len(matches) != 1:
-        raise ValueError(f"Unable to uniquely resolve agent {name!r}")
+        raise ValueError(f"Unable to uniquely resolve active registered agent {name!r}")
     return matches[0]
 
 
@@ -117,9 +116,20 @@ def main():
     key, ticket = item["id"], meta(item, "ticket")
 
     def check():
+        if resolve_agent(config, node, args.name) != agent:
+            raise ValueError("Node changed during assignment")
         current = owned(key, config, role, agent, ticket)
+        if (
+            role == "verify"
+            and action not in {"human", "quota"}
+            and (
+                not verification_stage(current)
+                or verification_stage(current) != verification_stage(item)
+            )
+        ):
+            raise ValueError("Verification stage changed during assignment")
         if role in {"review", "verify"} and any(
-            meta(current, k) != meta(item, k) for k in ("pr", "remote", "reviewed")
+            meta(current, k) != meta(item, k) for k in ("pr", "remote", "review_input", "reviewed")
         ):
             raise ValueError("PR changed during verification")
 
@@ -143,6 +153,7 @@ def main():
             or git(repo, "rev-parse", "HEAD") != info["headRefOid"]
         ):
             raise ValueError("Push the clean tested revision first")
+        check()
         put(key, "remote", remote)
         put(key, "pr", pr)
         put(key, "reviewed", "")
@@ -178,12 +189,15 @@ def main():
         if (
             not re.fullmatch(f"fix/issue-{uuid.UUID(key)}(?:-after-[0-9]+)?", remote)
             or not meta(item, "pr").isdigit()
-            or not tags(item).intersection({"verify:stage-1", "verify:stage-2"})
+            or not verification_stage(item)
         ):
             raise ValueError("Expected a linked issue PR and verification stage")
         if action == "reject":
             snapshot, _ = review_revision(repo, branch, item, remote)
-            if snapshot.partition(":")[2] != meta(item, "reviewed").partition(":")[2]:
+            if (
+                not reviewed_revision(item)
+                or snapshot.partition(":")[2] != meta(item, "reviewed").partition(":")[2]
+            ):
                 action = "outdated"
         else:
             commands = load_checks(args.manifest)

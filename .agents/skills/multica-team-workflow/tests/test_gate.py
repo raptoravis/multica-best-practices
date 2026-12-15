@@ -7,26 +7,29 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import checks
 import gate
+import node
+from revisions import BASE, HEAD, MERGED, OTHER, TIP, TREE, approve
 
 
 class Gate(unittest.TestCase):
     def setUp(self):
         self.item = dict(
             id="key",
-            metadata={"mtw_pr": "42", "mtw_reviewed": "review-ticket:42:base:head"},
+            metadata={"mtw_ticket": "101.nonce.verify.checker"},
             labels=[{"name": "verify:stage-1"}],
         )
-        self.open = dict(state="OPEN", headRefOid="head", mergeCommit=None)
-        self.merged = dict(state="MERGED", headRefOid="head", mergeCommit={"oid": "merged"})
+        approve(self.item)
+        self.open = dict(state="OPEN", headRefOid=HEAD, mergeCommit=None)
+        self.merged = dict(state="MERGED", headRefOid=HEAD, mergeCommit={"oid": MERGED})
         for name in ("sync", "git", "view", "github", "put", "cli", "labels", "test_revision"):
             mock = patch.object(gate, name)
             setattr(self, name, mock.start())
             self.addCleanup(mock.stop)
-        self.sync.side_effect = ["base", "base", "merged", "merged"]
-        self.git.side_effect = ["head", "base", "merged", "tree"]
+        self.sync.side_effect = [BASE, BASE, MERGED, MERGED]
+        self.git.side_effect = [HEAD, BASE, MERGED, TREE]
         self.view.side_effect = [self.open, self.open, self.merged]
         self.github.return_value = '[{"bucket":"pass"}]'
-        self.test_revision.return_value = "tree"
+        self.test_revision.return_value = TREE
         self.labels.return_value = {"verify:stage-1": "l1", "verify:stage-2": "l2"}
 
     def check(self, merge=True):
@@ -34,13 +37,16 @@ class Gate(unittest.TestCase):
 
     def test_exact_tree(self):
         self.assertEqual(self.check(), "passed")
+        self.put.assert_called_with(
+            "key", "verified", f"101.nonce.verify.checker:42:{MERGED}:{MERGED}:{TREE}:1:{HEAD}"
+        )
         self.assertEqual(self.test_revision.call_count, 1)
         self.github.assert_called_with(
-            "repo", "pr", "merge", "42", "--merge", "--match-head-commit", "head"
+            "repo", "pr", "merge", "42", "--merge", "--match-head-commit", HEAD
         )
 
     def test_head_changed(self):
-        self.view.side_effect = [self.open, dict(self.open, headRefOid="new")]
+        self.view.side_effect = [self.open, dict(self.open, headRefOid=OTHER)]
         self.assertEqual(self.check(), "outdated")
         self.assertEqual(self.github.call_count, 1)
 
@@ -54,27 +60,27 @@ class Gate(unittest.TestCase):
         for failure in ("test", "ci"):
             for drift in ("head", "base", "none"):
                 with self.subTest(failure=failure, drift=drift):
-                    self.git.side_effect = ["head", "base"]
-                    self.sync.side_effect = ["base", "new" if drift == "base" else "base"]
+                    self.git.side_effect = [HEAD, BASE]
+                    self.sync.side_effect = [BASE, OTHER if drift == "base" else BASE]
                     self.view.side_effect = [
                         self.open,
                         dict(self.open, headRefOid="new") if drift == "head" else self.open,
                     ]
-                    self.test_revision.return_value = None if failure == "test" else "tree"
+                    self.test_revision.return_value = None if failure == "test" else TREE
                     self.github.return_value = '[{"bucket":"fail"}]'
                     self.assertEqual(self.check(), "reject" if drift == "none" else "outdated")
                     self.put.assert_not_called()
 
     def test_changed_tree_fails(self):
-        self.git.side_effect = ["head", "base", "merged", "other"]
-        self.test_revision.side_effect = ["tree", None]
+        self.git.side_effect = [HEAD, BASE, MERGED, OTHER]
+        self.test_revision.side_effect = [TREE, None]
         self.assertEqual(self.check(), "regression")
-        self.assertEqual(self.test_revision.call_args.args[1], "merged")
+        self.assertEqual(self.test_revision.call_args.args[1], MERGED)
 
     def test_post_merge_failure_with_moving_tip_is_not_regression(self):
-        self.git.side_effect = ["head", "base", "merged", "other"]
-        self.test_revision.side_effect = ["tree", None]
-        self.sync.side_effect = ["base", "base", "merged", "changed"]
+        self.git.side_effect = [HEAD, BASE, MERGED, OTHER]
+        self.test_revision.side_effect = [TREE, None]
+        self.sync.side_effect = [BASE, BASE, MERGED, TIP]
         with self.assertRaisesRegex(ValueError, "Base moved"):
             self.check()
 
@@ -82,28 +88,94 @@ class Gate(unittest.TestCase):
         self.assertIsNone(self.check(False))
         self.assertEqual(self.github.call_count, 1)
 
+    def test_blocker_added_after_stage_one_stops_merge(self):
+        self.item.update(project_id="p", status="in_review", assignee_id="checker")
+        self.item["labels"].append({"name": "type:bug"})
+        ticket = self.item["metadata"]["mtw_ticket"]
+
+        def block(key, field, value):
+            self.assertEqual(field, "tested")
+            self.item["blocked_count"] = 1
+
+        def check_owner():
+            node.owned("key", {"project": "p"}, "verify", "checker", ticket)
+
+        self.put.side_effect = block
+        with patch.object(node, "cli", return_value=self.item):
+            with self.assertRaisesRegex(ValueError, "No active assignment"):
+                gate.verify("repo", "main", self.item, "fix", [], check_owner, True)
+        self.github.assert_called_once_with(
+            "repo", "pr", "checks", "42", "--required", "--json", "bucket"
+        )
+
     def test_recover_after_merge(self):
         self.view.side_effect = [self.merged]
-        self.git.side_effect = ["merged", "tree"]
-        self.sync.side_effect = ["tip", "tip", "tip"]
+        self.git.side_effect = [MERGED, TREE]
+        self.sync.side_effect = [TIP, TIP, TIP]
         self.assertEqual(self.check(), "passed")
         self.github.assert_not_called()
-        self.assertEqual([c.args[1] for c in self.test_revision.call_args_list], ["merged", "tip"])
+        self.assertEqual([c.args[1] for c in self.test_revision.call_args_list], [MERGED, TIP])
+        self.put.assert_called_with(
+            "key", "verified", f"101.nonce.verify.checker:42:{MERGED}:{TIP}:{TREE}:2:{MERGED},{TIP}"
+        )
+
+    def test_retested_merged_tree_is_recorded_only_once_when_tip_matches(self):
+        self.git.side_effect = [HEAD, BASE, MERGED, OTHER]
+        self.test_revision.side_effect = [TREE, OTHER]
+        self.assertEqual(self.check(), "passed")
+        self.assertEqual([c.args[1] for c in self.test_revision.call_args_list], [HEAD, MERGED])
+        self.put.assert_called_with(
+            "key", "verified", f"101.nonce.verify.checker:42:{MERGED}:{MERGED}:{OTHER}:2:{MERGED}"
+        )
+
+    def test_missing_or_conflicting_stage_stops_verification_before_checks(self):
+        for labels in ([], [{"name": "verify:stage-1"}, {"name": "verify:stage-2"}]):
+            self.item["labels"] = labels
+            with self.assertRaisesRegex(ValueError, "stage"):
+                self.check()
+        self.view.assert_not_called()
+        self.github.assert_not_called()
 
     def test_outdated(self):
-        self.git.side_effect = ["head", "older"]
+        self.git.side_effect = [HEAD, OTHER]
         self.assertEqual(self.check(), "outdated")
         self.github.assert_not_called()
 
     def test_missing_or_stale_approval(self):
-        for approval in ("", "ticket:41:base:head", "ticket:42:base:old", "ticket:42:old:head"):
+        ticket = "100.nonce.review.reviewer"
+        for approval in (
+            "",
+            f"{ticket}:41:{BASE}:{HEAD}",
+            f"{ticket}:42:{BASE}:{OTHER}",
+            f"{ticket}:42:{OTHER}:{HEAD}",
+            f":42:{BASE}:{HEAD}",
+            f"100..review.reviewer:42:{BASE}:{HEAD}",
+            f"100.nonce.dev.reviewer:42:{BASE}:{HEAD}",
+            f"garbage:42:{BASE}:{HEAD}",
+            f"{ticket}:42:{BASE}:{HEAD}:extra",
+        ):
             with self.subTest(approval=approval):
                 self.item["metadata"]["mtw_reviewed"] = approval
+                self.item["metadata"]["mtw_review_input"] = approval
                 self.view.side_effect = [self.open]
-                self.sync.side_effect = ["base"]
+                self.sync.side_effect = [BASE]
                 self.assertEqual(self.check(), "outdated")
         self.test_revision.assert_not_called()
         self.github.assert_not_called()
+
+    def test_review_input_must_match_approval(self):
+        self.item["metadata"]["mtw_review_input"] = f"101.nonce.review.other:42:{BASE}:{HEAD}"
+        self.assertEqual(self.check(), "outdated")
+        self.test_revision.assert_not_called()
+        self.github.assert_not_called()
+
+    def test_verification_needs_its_own_ticket(self):
+        for ticket in ("", "100.nonce.review.reviewer", "101.nonce.dev.checker", "100.abc"):
+            self.item["metadata"]["mtw_ticket"] = ticket
+            with self.assertRaisesRegex(ValueError, "verification ticket"):
+                self.check()
+        self.github.assert_not_called()
+        self.test_revision.assert_not_called()
 
     def test_merged_without_approval_is_blocked(self):
         self.item["metadata"]["mtw_reviewed"] = ""

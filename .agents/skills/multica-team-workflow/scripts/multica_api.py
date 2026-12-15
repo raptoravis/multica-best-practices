@@ -93,12 +93,16 @@ def labels():
     }
 
 
+class InvalidMetadata(ValueError):
+    """An issue field has the wrong type, independent of CLI availability."""
+
+
 def meta(item, key):
     data = item.get("metadata")
     if data is None:
         return ""
     if not isinstance(data, dict) or not isinstance(data.get("mtw_" + key, ""), str):
-        raise ValueError(f"Invalid mtw_{key} on issue {item.get('id')}")
+        raise InvalidMetadata(f"Invalid mtw_{key} on issue {item.get('id')}")
     return data.get("mtw_" + key, "")
 
 

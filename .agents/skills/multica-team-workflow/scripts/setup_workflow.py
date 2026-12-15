@@ -36,9 +36,14 @@ def bot_name(role, member, machine, engine):
     return f"{prefix}-{member.capitalize()}-{machine}-{ALIASES.get(engine, engine)}"
 
 
-def git(repo, *args):
+def git(repo, *args, timeout=None):
     result = subprocess.run(
-        ["git", *args], cwd=repo, encoding="utf-8", errors="replace", capture_output=True
+        ["git", *args],
+        cwd=repo,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        timeout=timeout,
     )
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
@@ -63,7 +68,8 @@ def parse_repo_url(url):
     return host.lower(), path.lower()
 
 
-WORKFLOW_VERSION = 2
+WORKFLOW_VERSION = 3
+INACTIVE = "MTW_INACTIVE 本节点已从本机配置移除，停止执行任务。"
 
 
 def repository_id(repo):
@@ -87,7 +93,7 @@ def scope_marker(config, name, role):
 
 
 def matches_scope(config, agent, role):
-    if not agent.get("name"):
+    if not agent.get("name") or (agent.get("instructions") or "").startswith(INACTIVE):
         return False
     markers = [
         line
@@ -134,6 +140,20 @@ def common(repo):
     return Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
 
 
+def initialize_home(home):
+    if home.is_symlink() or home.resolve() != home:
+        raise ValueError("Redirected .multica directory")
+    home.mkdir(exist_ok=True)
+    ignore = home / ".gitignore"
+    if ignore.is_symlink() or ignore.resolve() != ignore:
+        raise ValueError("Redirected .multica/.gitignore")
+    if not ignore.exists():
+        with ignore.open("x", encoding="utf-8") as f:
+            f.write(
+                "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
+            )
+
+
 def install(args, *, preview=False, write_manifest=True):
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     member = valid(args.member.strip()).lower()
@@ -149,16 +169,10 @@ def install(args, *, preview=False, write_manifest=True):
         :12
     ]
     home = repo / ".multica"
-    if home.is_symlink() or home.resolve() != home:
+    if preview and (home.is_symlink() or home.resolve() != home):
         raise ValueError("Redirected .multica directory")
     if not preview:
-        home.mkdir(exist_ok=True)
-    ignore = home / ".gitignore"
-    if not preview and not ignore.exists():
-        with ignore.open("x", encoding="utf-8") as f:
-            f.write(
-                "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
-            )
+        initialize_home(home)
     manifest = home / f"local-node-{member}.json"
     old = getattr(args, "previous", None)
     if old is None:
@@ -169,10 +183,11 @@ def install(args, *, preview=False, write_manifest=True):
     ):
         raise ValueError("Existing manifest belongs to another project")
     machine = machine_name(getattr(args, "machine", None) or old.get("machine"))
-    prior = {(n["role"].lower(), n["engine"].lower()): n for n in old.get("agents", [])}
-    previous_paths = [
-        Path(n["working_directory"]) for n in old.get("agents", []) if n.get("working_directory")
-    ]
+    # Keep the original local name (and therefore the worktree and branches)
+    # across renames and temporary retirement, without re-enabling old roles.
+    history = [*old.get("retired_agents", []), *old.get("agents", [])]
+    prior = {(n["role"].lower(), n["engine"].lower()): n for n in history}
+    previous_paths = [Path(n["working_directory"]) for n in history if n.get("working_directory")]
     scope = dict(
         workspace=args.workspace,
         project=args.project,
@@ -187,7 +202,7 @@ def install(args, *, preview=False, write_manifest=True):
             name = bot_name(role, member, machine, engine)
             if any(n["agent_name"] == name for n in agents):
                 raise ValueError(f"Duplicate engine alias for {name}")
-            previous = prior.get((prefix.lower() + "bot", engine), {})
+            previous = prior.pop((prefix.lower() + "bot", engine), {})
             # Renaming a remote node must not strand local branches or uncommitted work.
             local = previous.get("local_name", previous.get("agent_name", name))
             if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
@@ -248,6 +263,8 @@ def install(args, *, preview=False, write_manifest=True):
                     instructions=str(target),
                 )
             )
+            if previous.get("agent_id"):
+                agents[-1]["agent_id"] = previous["agent_id"]
             if preview:
                 agents[-1]["preview_instructions"] = content
     if not agents:
@@ -258,6 +275,7 @@ def install(args, *, preview=False, write_manifest=True):
         machine=machine,
         tech_lead=args.tech_lead,
         agents=agents,
+        retired_agents=list(prior.values()),
     )
     if manifest.is_symlink():
         raise ValueError("Redirected manifest")
