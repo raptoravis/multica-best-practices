@@ -92,6 +92,6 @@ v3 的验收证据包含阶段与实际测试的提交列表；v2 记录不足�
 
 ## Cleanup
 
-`wizard.py --mode cleanup --state-dir "<CACHE_DIR>" --non-interactive` 默认只读预览，已获明确清理授权后追加 --apply。只处理 --set 选定的一套，保留兄弟缓存和 bot；共享资源仍被其他套使用时先阻止清理。先暂停原生派单并等协调 Run 结束，按准确 ID 删除 Dispatch/QA 自动化和原生控制工单；移除遗留服务、撤销调用授权并归档当前账号的节点，再处理安装创建的标签、Workflow、worktree 和已合入分支。缓存最后删除，空父目录只在没有其他安装/自定义内容时清理。
+`wizard.py --mode cleanup --state-dir "<CACHE_DIR>" --non-interactive` 默认只读预览，已获明确清理授权后追加 --apply。只处理 --set 选定的一套，保留兄弟缓存和 bot。共享资源仍被其他套使用时先阻止清理。先暂停原生派单并等协调 Run 结束，按准确 ID 删除 Dispatch/QA 自动化和原生控制工单。移除遗留服务、撤销调用授权并归档当前账号的节点，再处理安装创建的标签、Workflow、worktree 和已合入分支。缓存最后删除。卸载最后一套时，核对已识别的历史测试日志及空的 `.multica/cache`、`.multica` 目录已移除。若有其他安装、链接或自定义文件，核对保留原因。
 
 资源共享、未提交/未合入工作、身份漂移、在途任务或未知缓存文件会阻止清理并保留恢复记录。cleanup-state.json 用于重试；Windows 文件锁导致部分缓存删除失败时恢复身份记录。清理过程中禁止重新安装。原有自定义 Workflow、其他成员、业务 Issue/PR 和共享 Runtime 不属于清理范围；Multica 当前只支持 Agent 归档，保留的历史不能称作永久删除。

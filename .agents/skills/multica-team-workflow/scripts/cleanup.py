@@ -15,6 +15,18 @@ from resources import SCOPE, save
 from setup_workflow import INACTIVE, ROOT, common, git, matches_scope, repository_id
 
 
+# Historical test output shared by the controller, outside any one set.
+# An arbitrary *-tests.log may belong to the user.
+TEST_LOGS = {
+    "bot-admission-native-tests.log", "commit-preflight-tests.log",
+    "dispatch-five-min-native-tests.log", "fast-dispatch-native-tests.log",
+    "issue-shared-native-tests.log", "issue-shared-workflow-tests.log",
+    "issue-workspace-naming-tests.log", "issue-workspace-tests.log",
+    "native-health-final-tests.log", "native-health-only-tests.log",
+    "native-health-tests.log", "settings-legacy-tests.log", "settings-wizard-tests.log",
+}
+
+
 def safe_home(home, repo):
     home = Path(home).absolute()
     structured = home.name == ".multica" or bool(re.fullmatch(r"\.multica--[A-Za-z0-9_-]+",home.name)) or (home.parent.name == "cache" and home.parent.parent.name == ".multica")
@@ -299,7 +311,10 @@ def build_plan(home, config, nodes, ledger):
 def cleanup(args):
     home = Path(args.state_dir).absolute()
     if not home.exists():
-        print("Cleanup already complete: cache is absent", home)
+        # Retry a locked parent log even after the installation itself is gone.
+        print("Installation cache already absent", home)
+        prune_cache_parents(home, apply=args.apply)
+        print("Cleanup complete." if args.apply else "Cleanup preview only; no resources changed.")
         return
     # Validate the path before reading any records from it.
     safe_home(home, Path(args.repo_dir).resolve())
@@ -328,6 +343,7 @@ def cleanup(args):
         print("Delete merged local branch", branch)
     print("Delete cache last", home)
     if not args.apply:
+        prune_cache_parents(home, apply=False)
         print("Cleanup preview only; no resources changed.")
         return
     # The complete scoped inventory already confirmed absent IDs. Cleanup must
@@ -412,26 +428,50 @@ def cleanup(args):
                 with path.open("xb") as stream:
                     stream.write(content)
         raise
-    prune_empty_cache_parents(home)
+    prune_cache_parents(home, apply=True)
     print("Cleanup complete. Cache removed. Agent history remains archived in Multica.")
 
 
-def prune_empty_cache_parents(home):
-    """Remove empty scaffolding, preserving sibling installations and custom ignore rules."""
-    if home.parent.name != "cache" or home.parent.parent.name != ".multica":
-        return
+def prune_cache_parents(home, *, apply):
+    """Preview or remove only known logs and scaffolding after the last set."""
     parent, container = home.parent, home.parent.parent
-    if parent.resolve() != parent or container.resolve() != container:
+    if parent.name != "cache" or container.name != ".multica" or not container.exists():
         return
-    try:
-        parent.rmdir()
-    except OSError:
-        return
+    for path in (container, parent, home):
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Redirected cleanup path: {path}")
+    if parent.exists():
+        logs = []
+        for entry in sorted(parent.iterdir()):
+            if entry == home and not apply:
+                continue  # Preview the contents after removing the selected set.
+            if (entry.name not in TEST_LOGS or entry.is_symlink()
+                    or entry.resolve() != entry or not entry.is_file()):
+                print("Keep .multica for another installation or custom entry", entry)
+                return
+            logs.append(entry)
+        for log in logs:
+            print("Delete test log", log)
+            if apply:
+                log.unlink()
+        print("Remove empty directory", parent)
+        if apply:
+            parent.rmdir()
+
     ignore = container / ".gitignore"
-    generated = "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\ncache/\n"
-    if set(container.iterdir()) == {ignore} and not ignore.is_symlink() and ignore.read_text(encoding="utf-8") in {"cache/\n", generated}:
-        ignore.unlink()
-    try:
+    generated = {
+        b"cache/\n",
+        b"local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\ncache/\n",
+    }
+    remaining = set(container.iterdir()) - {parent}
+    if (remaining == {ignore} and not ignore.is_symlink() and ignore.is_file()
+            and ignore.resolve() == ignore and ignore.read_bytes().replace(b"\r\n", b"\n") in generated):
+        print("Delete generated ignore file", ignore)
+        if apply:
+            ignore.unlink()
+    elif remaining:
+        print("Keep .multica for custom entry", min(remaining))
+        return
+    print("Remove empty directory", container)
+    if apply:
         container.rmdir()
-    except OSError:
-        pass

@@ -244,7 +244,7 @@ Verify 先核对 PR 是否来自同一仓库、指向正确分支、已经退出
 
 配置缓存保存在调用技能的当前项目 `.multica/cache/<目标仓库代号>/`，不写入目标代码仓库。向导通过 `--repo-dir` 指定目标代码仓库，通过 `--state-dir` 指定这个缓存目录。缓存中的 `local-node-<成员>.json` 记录目标仓库路径、本机角色和绑定，`team.json` 记录团队名单和顺序，`checks.json` 定义验收内容，`native.json` 保存原生派单安装关系；实时派单进度存在 Multica metadata。安装、更新和重试使用同一个缓存目录；请保留这些文件并检查 Git 忽略规则，避免提交本机配置和运行记录。代码 worktree 仍在目标仓库旁。
 
-需要卸载时先选择要清理的 --set，再选择 `cleanup` 模式，或运行 `wizard.py --mode cleanup --state-dir "<缓存目录>" --non-interactive` 查看清理预览，追加 `--apply` 执行。该模式移除本安装创建的 Dispatch/QA 自动化、状态工单、遗留服务、标签、专用 Workflow、worktree 和已合入的节点本地分支，最后删除缓存；节点撤销调用授权并归档（当前 Multica 不支持永久删除 Agent）。创建记录保存在 `resources.json`，清理中断记录在 `cleanup-state.json`，可用原命令继续。原有资源、其他安装、业务 Issue／PR 和未提交或未合入的工作保留；归属不明或资源共享时停止并说明阻塞。详见 [Cleanup 清理模式](SKILL.md#cleanup-清理模式)。
+需要卸载时先选择要清理的 --set，再选择 `cleanup` 模式，或运行 `wizard.py --mode cleanup --state-dir "<缓存目录>" --non-interactive` 查看清理预览，追加 `--apply` 执行。该模式移除本安装创建的 Dispatch/QA 自动化、状态工单、遗留服务、标签、专用 Workflow、worktree 和已合入的节点本地分支，最后删除缓存。卸载最后一套时，一并清除已识别的历史测试日志和空的 `.multica/cache`、`.multica` 目录，保留自定义文件。节点撤销调用授权并归档（当前 Multica 不支持永久删除 Agent）。创建记录保存在 `resources.json`，清理中断记录在 `cleanup-state.json`，可用原命令继续。原有资源、其他安装、业务 Issue／PR 和未提交或未合入的工作保留。归属不明或资源共享时停止并说明阻塞。详见 [Cleanup 清理模式](SKILL.md#cleanup-清理模式)。
 
 - [安装与更新参数](SKILL.md) · [运行手册与上线检查清单](references/automations-checklist.md)
 - 五类角色的操作说明 · [Dispatch](templates/skills/multica-dispatchbot-coordinator/SKILL.md) · [QA](templates/skills/multica-qabot-runner/SKILL.md) · [Dev](templates/skills/multica-devbot-fixer/SKILL.md) · [Review](templates/skills/multica-reviewbot-reviewer/SKILL.md) · [Verify](templates/skills/multica-verifybot-gatekeeper/SKILL.md)

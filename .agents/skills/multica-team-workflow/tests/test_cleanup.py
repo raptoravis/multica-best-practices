@@ -1,9 +1,11 @@
 import argparse
 import copy
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -101,6 +103,7 @@ class Cleanup(unittest.TestCase):
         self.labels["other"] = dict(id="other", name="Business label")
         c.cleanup(self.args)
         self.assertFalse(self.home.exists())
+        self.assertFalse(self.home.parent.parent.exists())
         self.assertFalse(Path(self.node["working_directory"]).exists())
         self.assertEqual(set(self.labels), {"other"})
         self.assertEqual(set(self.autos), {"other"})
@@ -288,9 +291,88 @@ class Cleanup(unittest.TestCase):
         other.mkdir()
         note = other / "notes.txt"
         note.write_text("other installation")
+        log = self.home.parent / "native-health-tests.log"
+        log.write_text("shared")
         self.args.apply = True
         c.cleanup(self.args)
         self.assertEqual(note.read_text(), "other installation")
+        self.assertEqual(log.read_text(), "shared")
+
+    def test_last_set_previews_then_removes_test_logs_and_multica(self):
+        container = self.home.parent.parent
+        (container / ".gitignore").write_bytes(b"cache/\r\n")
+        logs = [self.home.parent / name for name in c.TEST_LOGS]
+        for log in logs:
+            log.write_text("test output")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            c.cleanup(self.args)
+        self.assertIn("native-health-tests.log", output.getvalue())
+        self.assertIn(f"Remove empty directory {container}\n", output.getvalue())
+        self.assertTrue(all(log.exists() for log in logs))
+        self.assertTrue(self.manifest.exists())
+        self.assertFalse(self.mutations())
+        self.args.apply = True
+        c.cleanup(self.args)
+        self.assertFalse(container.exists())
+        self.assertTrue(container.parent.is_dir())
+
+    def test_locked_parent_log_retries_locally_after_cache_removal(self):
+        log = self.home.parent / "issue-workspace-tests.log"
+        log.write_text("test output")
+        unlink = Path.unlink
+
+        def locked(path, *args, **kwargs):
+            if path == log:
+                raise PermissionError("locked test log")
+            return unlink(path, *args, **kwargs)
+
+        self.args.apply = True
+        with patch.object(Path, "unlink", locked), self.assertRaisesRegex(PermissionError, "locked test log"):
+            c.cleanup(self.args)
+        self.assertFalse(self.home.exists())
+        self.calls.clear()
+        args = ["--mode", "cleanup", "--state-dir", str(self.home), "--non-interactive", "--set", "default"]
+        wizard.main(args)
+        self.assertTrue(log.is_file())
+        wizard.main(args + ["--apply"])
+        self.assertFalse(self.home.parent.parent.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_preserve_custom_files_and_log_named_directory(self):
+        cache = self.home.parent
+        custom = cache / "private-tests.log"
+        custom.write_text("user data")
+        nested = cache / "settings-wizard-tests.log"
+        nested.mkdir()
+        self.args.apply = True
+        c.cleanup(self.args)
+        self.assertEqual(custom.read_text(), "user data")
+        self.assertTrue(nested.is_dir())
+        custom.unlink()
+        c.cleanup(self.args)
+        self.assertTrue(nested.is_dir())
+
+    def test_custom_parent_ignore_is_preserved(self):
+        ignore = self.home.parent.parent / ".gitignore"
+        ignore.write_text("custom/\n")
+        self.args.apply = True
+        c.cleanup(self.args)
+        self.assertFalse(self.home.parent.exists())
+        self.assertEqual(ignore.read_text(), "custom/\n")
+
+    def test_preserve_redirected_test_log(self):
+        log = self.home.parent / "settings-legacy-tests.log"
+        target = self.root / "outside.txt"
+        target.write_text("preserve")
+        try:
+            log.symlink_to(target)
+        except OSError as error:
+            self.skipTest(str(error))
+        self.args.apply = True
+        c.cleanup(self.args)
+        self.assertTrue(log.is_symlink())
+        self.assertEqual(target.read_text(), "preserve")
 
     def test_partial_cache_removal_restores_records_for_retry(self):
         original = c.shutil.rmtree
