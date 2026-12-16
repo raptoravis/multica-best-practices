@@ -58,12 +58,12 @@ def missing_issue(error, key):
 
 
 def role_of(item):
-    if {"type:qa-session", "type:bug"} <= tags(item):
+    if {"mtw:type:qa-session", "mtw:type:bug"} <= tags(item):
         return None
-    if "type:qa-session" in tags(item):
+    if "mtw:type:qa-session" in tags(item):
         return "qa"
-    if "type:bug" in tags(item):
-        if "review:pending" in tags(item):
+    if "mtw:type:bug" in tags(item):
+        if "mtw:review:pending" in tags(item):
             return "review"
         if item["status"] == "in_review":
             owner = item.get("assignee_id")
@@ -80,7 +80,7 @@ def role_of(item):
 
 
 def attempts(item):
-    values = [int(tag[8:]) for tag in tags(item) if re.fullmatch(r"attempt:\d+", tag)]
+    values = [int(tag.rsplit(":", 1)[1]) for tag in tags(item) if re.fullmatch(r"mtw:attempt:\d+", tag)]
     return max(values, default=0)
 
 
@@ -100,7 +100,7 @@ def transition(item, role, result):
             result = "human"
     count = attempts(item) + (result in {"fail", "reject", "regression"})
     status = "in_review" if role in {"review", "verify"} else "todo"
-    add, remove = set(), {"quota-retry"}
+    add, remove = set(), {"mtw:quota-retry"}
     if result in {"done", "passed"}:
         status = "done"
     elif result in {"review", "approved"}:
@@ -108,25 +108,25 @@ def transition(item, role, result):
     elif result in {"fail", "reject", "regression", "outdated"}:
         status = "todo"
         if result == "regression":
-            add.add("regression")
+            add.add("mtw:regression")
     elif result == "quota":
-        add.add("quota-retry")
+        add.add("mtw:quota-retry")
     if count >= 3 or result == "human":
         status = "in_progress"
-        add.add("need-human")
+        add.add("mtw:need-human")
     if role != "qa":
-        add.add(f"attempt:{min(count, 3)}")
-        remove.update(f"attempt:{n}" for n in range(4))
+        add.add(f"mtw:attempt:{min(count, 3)}")
+        remove.update(f"mtw:attempt:{n}" for n in range(4))
         remove.update(STAGES)
-        remove.add("review:pending")
+        remove.add("mtw:review:pending")
         if status == "in_review":
             if result == "review" or (role == "review" and result != "approved"):
-                add.add("review:pending")
+                add.add("mtw:review:pending")
             else:
                 stage2 = result == "reverify" or (
-                    role == "verify" and "verify:stage-2" in tags(item)
+                    role == "verify" and "mtw:verify:stage-2" in tags(item)
                 )
-                add.add("verify:stage-2" if stage2 else "verify:stage-1")
+                add.add("mtw:verify:stage-2" if stage2 else "mtw:verify:stage-1")
     return dict(
         role=role,
         evidence=evidence,
@@ -300,7 +300,7 @@ class Dispatcher:
             and item.get("assignee_id") == plan["owner"]
             and meta(item, "ticket") == plan["ticket"]
             and item["status"] in (plan["original"], plan["status"], "blocked")
-            and ("need-human" not in tags(item) or "need-human" in plan["add"])
+            and ("mtw:need-human" not in tags(item) or "mtw:need-human" in plan["add"])
         )
 
     def ready(self, item, plan):
@@ -324,7 +324,7 @@ class Dispatcher:
             # stage. A different or conflicting live stage is always a drift.
             stage = plan.get("clearing_stage")
             if stage and not tags(item) & STAGES:
-                item = dict(item, labels=[*item["labels"], {"name": "verify:stage-" + stage}])
+                item = dict(item, labels=[*item["labels"], {"name": "mtw:verify:stage-" + stage}])
             try:
                 actual = handoff_evidence(item, plan["result"])
             except InvalidMetadata:
@@ -332,9 +332,9 @@ class Dispatcher:
             if (
                 not actual
                 or actual != plan.get("evidence")
-                or "type:bug" not in tags(item)
-                or "type:qa-session" in tags(item)
-                or (plan["result"] == "passed" and "review:pending" in tags(item))
+                or "mtw:type:bug" not in tags(item)
+                or "mtw:type:qa-session" in tags(item)
+                or (plan["result"] == "passed" and "mtw:review:pending" in tags(item))
             ):
                 print(key, "handoff evidence changed, requesting manual review", file=sys.stderr)
                 self.waiting[key] = "invalid_evidence"
@@ -369,7 +369,7 @@ class Dispatcher:
             plan["role"] = next(
                 (r for r in OUTCOMES if owner in self.cfg.get(r, [])), role_of(fresh)
             )
-        human = "need-human" in plan["add"]
+        human = "mtw:need-human" in plan["add"]
         if not self.owns_plan(fresh, plan):
             print(key, "ownership changed, dropping pending action")
         elif fresh["status"] == "done" and meta(fresh, "consumed") == plan["ticket"]:
@@ -471,7 +471,7 @@ class Dispatcher:
             or meta(fresh, "ticket") != ticket
             or meta(fresh, "consumed") == ticket
             or fresh["status"] != item["status"]
-            or "need-human" in tags(fresh)
+            or "mtw:need-human" in tags(fresh)
         ):
             return
         seen = set(self.seen_runs[ticket]) if ticket in self.seen_runs else None
@@ -845,7 +845,7 @@ class Dispatcher:
             except (ValueError, KeyError, TypeError) as error:
                 print(f"skip {key}: {error}", file=sys.stderr)
         summary = Counter(queue[k]["status"] for k in roles)
-        summary["human"] = sum("need-human" in tags(queue[k]) for k in roles)
+        summary["human"] = sum("mtw:need-human" in tags(queue[k]) for k in roles)
         summary["cooling"] = sum(
             max(v.values(), default=0) > self.now for v in self.cooldown.values()
         )
@@ -865,7 +865,7 @@ class Dispatcher:
         candidates = []
         for key, item in queue.items():
             role = roles.get(key)
-            if key in handled or not role or "need-human" in tags(item):
+            if key in handled or not role or "mtw:need-human" in tags(item):
                 continue
             if item.get("assignee_id"):
                 try:

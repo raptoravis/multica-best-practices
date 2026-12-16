@@ -8,10 +8,12 @@ from pathlib import Path
 from model_settings import select_settings
 from codex_binding import device_binding
 from engine_switch import switch_target
+from feature_catalog import catalog_path
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
-from native_autopilots import plan_rules, rule_specs, install_rules
+from native_contract import CONTROL_LABEL, DELIVERY_MARKER, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
+from native_contract import CI_MARKER, ci_settings, verify_merge_grant
+from native_autopilots import plan_rules, install_rules
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from naming import chosen_name, local_name, naming_options
 from provision import can_invoke, register
@@ -24,6 +26,17 @@ def native_state(home):
     if file.is_symlink() or file.resolve() != file:
         raise ValueError("Redirected native configuration")
     return load(file) if file.exists() else {}
+
+
+def native_agents(state):
+    # Existing rule and health checks pin the dispatcher at index zero.
+    agents = state.get("agents", [])
+    if (not isinstance(agents, list) or any(not isinstance(a, dict) for a in agents)
+            or len(agents) > 3 or (agents and agents[0].get("role", "Dispatchbot") != "Dispatchbot")
+            or (len(agents) >= 2 and agents[1].get("role") != "Issuebot")
+            or (len(agents) == 3 and agents[2].get("role") != "Scanbot")):
+        raise ValueError("Invalid native agent identities")
+    return agents
 
 
 def pause_native(home, config):
@@ -49,12 +62,12 @@ def pause_native(home, config):
             cli("autopilot", "update", ap["id"], "--status", "paused")
     for id_ in assignees:
         if cli("agent", "get", id_)["status"] != "idle":
-            raise ValueError("Native dispatch/QA Run is still active; rules paused, wait for its handoff and retry")
+            raise ValueError("Native dispatch/QA/scan Run is still active; rules paused, wait for completion and retry")
 
 
 def select_runtime(rows, owner, previous, requested=None):
     candidates = [r for r in rows if r["owner_id"] == owner and r["status"] == "online"]
-    old = previous.get("agents", [{}])[0]
+    old = (previous.get("agents") or [{}])[0]
     target = requested or previous.get("bindings", {}).get(old.get("agent_name")) or "codex"
     matches = [r for r in candidates if r["id"] == target] or [r for r in candidates if r["provider"].lower() == target.lower()]
     if len(matches) != 1:
@@ -62,9 +75,41 @@ def select_runtime(rows, owner, previous, requested=None):
     return matches[0]
 
 
+def render_admin_node(config, node, **extra):
+    content = (ROOT / "templates" / "skills" / node["skill"] / "SKILL.md").read_text(encoding="utf-8")
+    name = node["agent_name"]
+    values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], **extra)
+    content = re.sub(r"__([A-Z_]+)__", lambda m: values[m[1]], content)
+    return content + "\n" + scope_marker(config, name, node["role"][:-3].lower()) + "\n"
+
+
+def merge_policy(old, requested=None, transfer=None):
+    """Only a fresh installation defaults to auto. Older dispatchers were manual."""
+    if requested is None:
+        if old:
+            requested = old.get("merge_policy", old.get("embedded", {}).get("merge_policy", "manual"))
+        elif transfer is not None:
+            requested = transfer.get("merge_policy", "manual")
+        else:
+            requested = "auto"
+    if requested not in ("auto", "manual"):
+        raise ValueError("Invalid merge policy; specify --merge-policy auto or manual")
+    return requested
+
+
+def saved_ci(old, transfer=None):
+    source = old or transfer or {}
+    if "ci_mode" not in source:
+        source = source.get("embedded", {})
+    if "ci_mode" not in source:
+        return {}
+    return ci_settings(source["ci_mode"], source.get("ci_checks", []))
+
+
 def render_dispatch(config, name, native_config):
     content = (ROOT / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
     values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], TECH_LEAD=config["tech_lead"],
+                  CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
                   SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, indent=2),
                   POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, indent=2))
     content = re.sub(r"__([A-Z_]+)__", lambda m: values.get(m[1], m[0]), content)
@@ -81,30 +126,82 @@ def activation_decision(old, ap_status, resume=False, recovered=False):
     return "awaiting_run", True
 
 
-def provision_native(team, home, user, *, member, rows=None, runtime_loader=None, args=None, agents=None, apply=False):
+def check_admin(team, owner):
+    if team.get("installation_mode") != "admin":
+        raise ValueError("Dispatchbot, Issuebot and Scanbot require admin mode")
+    members = [m for m in cli("workspace", "member", "list") if m["user_id"] == owner]
+    if len(members) == 1 and members[0].get("role") in {"owner", "admin"}:
+        return
+    if len(members) == 1 and members[0].get("role") == "member":
+        projects = [p for p in cli("project", "list") if p["workspace_id"] == team["workspace"]
+                    and p["id"] == team["project"] and not p.get("archived_at")]
+        if len(projects) == 1 and projects[0].get("lead_type") == "member" and projects[0].get("lead_id") == owner:
+            return
+    raise ValueError("仅工作区管理员、所有者或项目负责人可安装 Dispatchbot、Issuebot 和 Scanbot")
+
+
+def scan_authorization(team, owner, old, decision):
+    scope = {k: team.get(k) for k in ("workspace", "project", "repository", "repo_dir", "branch", "profile", "set_id")}
+    scope.update(owner=owner, path=catalog_path(team))
+    previous = old.get("scan_git_authorization") or {}
+    if decision is None and previous.get("scope") == scope:
+        decision = previous.get("publish")
+    return dict(scope=scope, publish=decision)
+
+
+def provision_native(team, home, user, *, member, rows=None, runtime_loader=None, args=None, agents=None,
+                     apply=False, transfer=None):
+    check_admin(team, user["id"])
     home = Path(home)
     member=valid(member.strip()).lower()
     old = native_state(home)
     scope = dict(team, owner=user["id"], member=member, machine=machine_name(getattr(args, "machine", None) or old.get("machine") or team.get("machine")))
+    scope["merge_policy"] = merge_policy(old, getattr(args, "merge_policy", None), transfer)
+    previous_ci = saved_ci(old, transfer)
+    mode = getattr(args, "ci_mode", None) or previous_ci.get("ci_mode", "configured")
+    checks = getattr(args, "ci_checks", None)
+    if checks is None:
+        checks = previous_ci.get("ci_checks", []) if mode == "configured" else []
+    ci = ci_settings(mode, checks)
+    scope.update(ci)
     for field in ("workspace", "project", "repository", "repo_dir", "owner"):
         if old and old.get(field) != scope[field]:
             raise ValueError("Native configuration belongs to another installation")
+    if transfer:
+        if transfer["to"] != user["id"] or transfer["scope"] != scope_digest(team):
+            raise ValueError("Admin transfer scope changed")
+        old.setdefault("embedded", {})["qa_origin_agent_ids"] = transfer["qa_history"]
+        if transfer.get("hold"):
+            old["operator_hold"] = transfer["hold"]
+        if transfer["quota"]:
+            old["activation"] = {"status": "quota_blocked"}
     if not all(team.get(role) for role in ROLES):
         raise ValueError("Native dispatcher requires all four worker pools")
     remote = cli("agent", "list") if agents is None else agents
     workers = {a["id"]:a for a in remote}
+    merge_agents = []
     for role in ROLES:
         for id_ in team[role]:
             a = workers.get(id_)
-            if (not a or "MTW_NATIVE_WORKER 1" not in (a.get("instructions") or "")
-                    or (role in ("dev", "review", "verify") and ISSUE_WORKSPACE_MARKER not in (a.get("instructions") or "").splitlines())
+            lines = (a.get("instructions") or "").splitlines() if a else []
+            if (not a or "MTW_NATIVE_WORKER 1" not in lines
+                    or lines.count("MTW_NATIVE_LABEL_PREFIX mtw:") != 1
+                    or (role == "verify" and lines.count(CI_MARKER) != 1)
+                    or (role in ("dev", "review", "verify") and
+                        (ISSUE_WORKSPACE_MARKER not in lines or
+                         [line for line in lines if line.startswith("MTW_NATIVE_PRECOMMIT ")] != [DELIVERY_MARKER]))
                     or not matches_scope(team, a, role) or not can_invoke(a, user["id"])):
                 raise ValueError(f"Upgrade/authorize native worker before enabling dispatch: {id_}")
-    title = rule_specs(scope)["dev"]["title"]
+            if role == "verify" and verify_merge_grant(lines):
+                merge_agents.append(a["name"])
     created = load(home / "resources.json").get("created", []) if (home / "resources.json").exists() else []
     plans = plan_rules(home, scope, old, cli)
+    if not old.get("control_issue") and not transfer:
+        from admin_switch import check_available
+        check_available(scope, cli)
     all_rows = rows if rows is not None else runtime_loader()
-    prior = old.get("agents", [{}])[0]
+    previous_nodes = native_agents(old)
+    prior = previous_nodes[0] if previous_nodes else {}
     switched = switch_target(prior, getattr(args, "engine_switches", {})) if prior else None
     if switched and getattr(args, "dispatch_engine", None):
         raise ValueError("Use either --switch-engine for Dispatch or --dispatch-engine, not both")
@@ -120,39 +217,94 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                 raise ValueError("本机固定的 Codex 账户与套件期望账户不符")
             auth_context["expected_runtime"] = pinned
         print(auth_context_message(auth_context))
-    prior = old.get("agents", [{}])[0]
     naming_cache=old if old.get("agents") else team
     selector = getattr(args, "postfix_selector", None)
     if selector:
-        selector(old, member, scope["machine"], [("dispatch", engine)])
-    name = chosen_name("dispatch",member,scope["machine"],engine,args,naming_cache,prior,getattr(args,"set_id",team.get("set_id","default")))
+        selector(old, member, scope["machine"], [(role, engine) for role in ("dispatch", "issue", "scan")])
     postfix,overrides,_ = naming_options(args,naming_cache)
-    scope.update(postfix=postfix,node_postfix=overrides,set_id=getattr(args,"set_id",old.get("set_id","default")))
-    local = prior.get("local_name") or local_name(prior.get("agent_name") or name)
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
-        raise ValueError("Invalid native worktree identity")
+    scope.update(postfix=postfix, node_postfix=overrides,
+                 set_id=getattr(args, "set_id", old.get("set_id", team.get("set_id", "default"))))
     repo = Path(scope["repo_dir"])
     key = hashlib.sha256(f"{common(repo)}|{scope['workspace']}|{scope['project']}".encode()).hexdigest()[:12]
-    directory = repo.parent / f"wt-{key}-{local}"
-    if directory.exists():
-        worktree(repo, directory, "refs/remotes/origin/" + scope["branch"])
-    node = dict(agent_name=name, local_name=local, role="Dispatchbot", engine=engine,
-                working_directory=str(directory), skill="multica-dispatchbot-coordinator",
-                instructions=str(home / "skills" / local_name(name) / "SKILL.md"))
-    if prior and prior.get("engine") != engine:
-        node["thinking_level"] = ""
-        node["engine_switch_source"] = prior["engine"]
-    elif prior.get("engine_switch_source"):
-        node["engine_switch_source"] = prior["engine_switch_source"]
-    if prior.get("agent_id"):
-        node["agent_id"] = prior["agent_id"]
-    elif any(a["name"].casefold() == name.casefold() for a in remote):
-        raise ValueError("Native Agent ID record is missing; refusing to adopt a same-name Agent")
+    renames = {}
+
+    def native_node(role, skill, previous):
+        name = chosen_name(role, member, scope["machine"], engine, args, naming_cache, previous, scope["set_id"])
+        local = previous.get("local_name") or local_name(previous.get("agent_name") or name)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
+            raise ValueError("Invalid native worktree identity")
+        directory = repo.parent / f"wt-{key}-{local}"
+        if directory.exists():
+            worktree(repo, directory, "refs/remotes/origin/" + scope["branch"])
+        entry = dict(agent_name=name, local_name=local, role=role.capitalize() + "bot", engine=engine,
+                     working_directory=str(directory), skill=skill,
+                     instructions=str(home / "skills" / local_name(name) / "SKILL.md"))
+        if previous and previous.get("engine") != engine:
+            entry["thinking_level"] = ""
+            entry["engine_switch_source"] = previous["engine"]
+        elif previous.get("engine_switch_source"):
+            entry["engine_switch_source"] = previous["engine_switch_source"]
+        if previous.get("agent_id"):
+            entry["agent_id"] = previous["agent_id"]
+            if previous["agent_name"] != name:
+                renames[name] = previous["agent_name"]
+        elif any(a["name"].casefold() == name.casefold() for a in remote):
+            raise ValueError("Native Agent ID record is missing; refusing to adopt a same-name Agent")
+        return entry
+
+    # A successful update can lose its response before the per-node checkpoint.
+    # Pin both endpoints by Agent ID so a retry cannot adopt arbitrary drift.
+    runtime_updates = {}
+    node = native_node("dispatch", "multica-dispatchbot-coordinator", prior)
+    def companion(index, role, skill):
+        previous = previous_nodes[index] if len(previous_nodes) > index else {}
+        entry = native_node(role, skill, previous)
+        marker = "MTW_NATIVE_" + entry["role"].upper() + " 1"
+        if any(a["id"] != entry.get("agent_id") and matches_scope(scope, a, role)
+               and marker in a["instructions"].splitlines() for a in remote):
+            raise ValueError(f"Native {entry['role']} identity changed or duplicated; verify its exact Agent ID")
+        if entry.get("agent_id"):
+            id_ = entry["agent_id"]
+            current = workers.get(id_)
+            original = old["bindings"].get(previous["agent_name"])
+            if not original:
+                raise ValueError(f"Native {entry['role']} Runtime binding missing")
+            if original != runtime["id"]:
+                runtime_updates[id_] = dict(source=original, target=runtime["id"], name=entry["agent_name"])
+            recovered = (id_ in runtime_updates
+                         and old.get("pending_runtime_updates", {}).get(id_) == runtime_updates[id_]
+                         and current and current["name"] == entry["agent_name"]
+                         and current["runtime_id"] == runtime["id"])
+            if (not current or not matches_scope(old, current, role)
+                    or marker not in current["instructions"].splitlines()
+                    or (current["runtime_id"] != original and not recovered)):
+                raise ValueError(f"Native {entry['role']} identity changed")
+        return entry
+
+    intake = companion(1, "issue", "multica-issuebot-intake")
+    scanner = companion(2, "scan", "multica-scanbot-catalog")
+    nodes = [node, intake, scanner]
+    name, issue_name, scan_name = (entry["agent_name"] for entry in nodes)
+    catalog = catalog_path(scope)
     model = getattr(args, "dispatch_model", None)
     effort = getattr(args, "dispatch_effort", None)
     select_settings([node], old, f"dispatch={model}" if model else None,
                     f"dispatch={effort}" if effort else None,
                     codex_home=pinned["codex_home"] if pinned else None)
+    for entry in (intake, scanner):
+        entry.update({k: node[k] for k in ("model", "thinking_level") if k in node})
+    intake["preview_instructions"] = render_admin_node(scope, intake)
+    grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
+    if grant["publish"] not in ("allow", "deny"):
+        raise ValueError("Specify --scan-publish allow or deny for Scanbot commit and push")
+    print("Scanbot", scan_name, "沿用 Dispatch Runtime 和模型，仅本人。",
+          "仅提交并普通推送" if grant["publish"] == "allow" else "只读分析，不提交或推送",
+          catalog, scope["repository"], "origin/" + scope["branch"])
+    issue_members = getattr(args, "issue_members", None)
+    if not intake.get("agent_id") and issue_members is None:
+        issue_members = []
+    print("Issuebot", issue_name, "沿用 Dispatch Runtime 和模型，调用权限",
+          "保留原设置" if issue_members is None else issue_members or "仅本人")
     ledger = Ledger(home, scope) if apply else None
     if ledger:
         ledger.require_resolved()
@@ -170,13 +322,22 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     marker = "MTW_NATIVE_CONTROL " + scope_digest(scope)
     description = marker + "\nMultica native dispatch state; not a business Bug. Managed by this installation."
     control = old.get("control_issue") or (controls[0]["id"] if controls else None)
+    if transfer:
+        if control and control != transfer["control"]:
+            raise ValueError("Admin transfer CONTROL mismatch")
+        control = transfer["control"]
     if control:
         item = cli("issue", "get", control)
         if item["project_id"] != scope["project"] or canonical_text(item.get("description")) != canonical_text(description):
             raise ValueError("Native control Issue identity changed")
         metadata = item.get("metadata") or {}
+        if transfer:
+            from admin_switch import verify_transfer
+            verify_transfer(item, transfer, node.get("agent_id"))
+        elif metadata.get("mtw_admin_transfer"):
+            raise ValueError("管理员切换中，请先完成 --switch-admin")
         if (metadata.get("mtw_native_scope") not in (None, scope_digest(scope))
-                or metadata.get("mtw_dispatcher_id") not in (None, node.get("agent_id"))):
+                or metadata.get("mtw_dispatcher_id") not in (None, node.get("agent_id"), (transfer or {}).get("dispatch"))):
             raise ValueError("Native control ownership metadata changed")
         if metadata.get("mtw_native_operator_hold"):
             old["operator_hold"] = metadata["mtw_native_operator_hold"]
@@ -191,15 +352,21 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         control = "PREVIEW_CONTROL"
         print("Create native control Issue", marker)
     if apply:
-        labels = [l for l in cli("label", "list") if l["name"] == "type:dispatch-control"]
+        labels = [l for l in cli("label", "list") if l["name"] == CONTROL_LABEL and l.get("resource_type", "issue") == "issue"]
         if len(labels) != 1:
             raise ValueError("Native control label is missing or ambiguous")
         if labels[0]["id"] not in {l["id"] for l in item.get("labels", [])}:
             cli("issue", "label", "add", control, labels[0]["id"])
-    embedded = {k:scope[k] for k in ("workspace", "project", "repository", "branch", "tech_lead")}
-    embedded.update(protocol=PROTOCOL, native_scope=scope_digest(scope), control_issue=control,
+    print("项目 PR 合并策略", scope["merge_policy"], scope["repository"], "→", scope["branch"],
+          "获授权的 Verify " + repr(merge_agents) if scope["merge_policy"] == "auto" and merge_agents
+          else "等待人工合并（手动模式或尚无获授权的 Verify）")
+    print("PR CI", mode, {"configured": "检查全部实际任务，预期检查 " + repr(ci["ci_checks"]),
+                          "strict": "要求严格分支保护和非空必需检查",
+                          "verify-only": "仅依赖本地验收，仍遵守 GitHub 合并限制"}[mode])
+    embedded = {k:scope[k] for k in ("workspace", "project", "repository", "branch", "tech_lead", "merge_policy")}
+    embedded.update(**ci, protocol=PROTOCOL, native_scope=scope_digest(scope), control_issue=control,
                     workspace_mode="issue-shared",
-                    dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"), merge_policy="manual",
+                    dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"),
                     qa_bug_source_label=QA_BUG_SOURCE_LABEL,
                     qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
                                               | {a["id"] for a in old.get("embedded", {}).get("pools", {}).get("qa", [])}),
@@ -210,57 +377,91 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         embedded["profile"] = scope["profile"]
     instructions = render_dispatch(scope, name, embedded)
     node["preview_instructions"] = instructions
-    registration = dict(scope, agents=[node], retired_agents=[], bindings={name:runtime["id"]})
-    renames = {name:prior["agent_name"]} if prior.get("agent_name") and prior["agent_name"] != name else {}
+    scanner["preview_instructions"] = render_admin_node(
+        scope, scanner, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
+        SCOPE=scope_digest(scope), CONTROL=control, CATALOG=catalog, PROFILE=scope.get("profile") or "",
+        PUBLISH=grant["publish"])
+    registration = dict(scope, agents=nodes, retired_agents=[], issue_members=issue_members, scan_git_authorization=grant,
+                        bindings={entry["agent_name"]: runtime["id"] for entry in nodes})
     kwargs = dict(owner=user["id"], local_ids={r["id"] for r in all_rows}, renames=renames)
     register(registration, registration["bindings"], False, **kwargs)
     for lane, plan in plans.items():
-        print("Native Autopilot", plan["spec"]["title"], plan["spec"]["cron"], "Asia/Shanghai", "Dispatch Agent / max_concurrent_tasks=1")
+        print("Native Autopilot", plan["spec"]["title"], plan["spec"]["cron"], "Asia/Shanghai",
+              scan_name if lane == "scan" else name, "max_concurrent_tasks=1")
     if not apply:
         listed_ap = (plans["dev"]["data"] or {}).get("autopilot", {})
         runtime_status, _ = activation_decision(old, listed_ap.get("status"), getattr(args,"resume_native",False))
         if runtime_status == "quota_blocked":
             print(quota_block_message())
-        return dict(team, dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"), control_issue=control, runtime_status=runtime_status)
+        return dict(team, **ci, merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
+                    issuebot=intake.get("agent_id", "PREVIEW_ISSUEBOT"), scanbot=scanner.get("agent_id", "PREVIEW_SCANBOT"),
+                    control_issue=control, runtime_status=runtime_status)
     # Only install-time setup runs locally. All future dispatch state and work run in Multica.
     git(repo, "fetch", "origin", f"refs/heads/{scope['branch']}:refs/remotes/origin/{scope['branch']}")
-    worktree(repo, directory, "refs/remotes/origin/" + scope["branch"])
-    target = Path(node["instructions"])
-    if target.resolve() != target or target.is_symlink():
-        raise ValueError("Redirected native instructions")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(instructions, encoding="utf-8")
+    for entry in nodes:
+        worktree(repo, Path(entry["working_directory"]), "refs/remotes/origin/" + scope["branch"])
+        target = Path(entry["instructions"])
+        if target.resolve() != target or target.is_symlink():
+            raise ValueError("Redirected native instructions")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(entry.pop("preview_instructions"), encoding="utf-8")
     state = dict(registration, control_issue=control, dispatch_backend="multica-native")
     if engine == "codex":
         state["auth_context"] = auth_context
-    if old.get("activation"):
-        state["activation"] = old["activation"]
-    for key in ("autopilot_id", "qa_autopilot_id", "paused_for_update", "paused_for_update_ids", "operator_hold"):
+    for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "paused_for_update",
+                "paused_for_update_ids", "operator_hold"):
         if key in old:
             state[key] = old[key]
-    node.pop("preview_instructions")
-    if not node.get("agent_id"):
-        state["pending_registration"] = True
-        save(home / "native.json", state)
+    # Save old identities for nodes whose rename or Runtime update is still pending.
+    confirmed = [previous_nodes[i] if i < len(previous_nodes) and previous_nodes[i].get("agent_id")
+                 else entry for i, entry in enumerate(nodes)]
+    def save_progress():
+        bindings = {entry["agent_name"]: (runtime["id"] if entry is nodes[i] else old["bindings"][entry["agent_name"]])
+                    for i, entry in enumerate(confirmed)}
+        snapshot = dict(state, agents=confirmed, bindings=bindings)
+        if runtime_updates:
+            snapshot["pending_runtime_updates"] = runtime_updates
+        if any(not entry.get("agent_id") for entry in confirmed):
+            snapshot["pending_registration"] = True
+        save(home / "native.json", snapshot)
+
+    if runtime_updates or any(not n.get("agent_id") for n in nodes):
+        save_progress()
     def checkpoint(n, id_):
         n["agent_id"] = id_
-        state.pop("pending_registration", None)
-        save(home / "native.json", state)
+        confirmed[nodes.index(n)] = n
+        runtime_updates.pop(id_, None)
+        save_progress()
     ids = register(registration, registration["bindings"], True, checkpoint=checkpoint, **kwargs)
     dispatcher = ids[name]
     embedded["dispatcher_agent"] = dispatcher
     final = render_dispatch(scope, name, embedded)
-    target.write_text(final, encoding="utf-8")
+    Path(node["instructions"]).write_text(final, encoding="utf-8")
     # The final instructions embed the real ID and the server control Issue, not a local file path.
-    register(registration, registration["bindings"], True, **dict(kwargs, renames={}))
-    for key, value in dict(mtw_native_scope=scope_digest(scope), mtw_dispatcher_id=dispatcher, mtw_native_version=str(PROTOCOL)).items():
+    register(dict(registration, agents=[node]), registration["bindings"], True, **dict(kwargs, renames={}))
+    if transfer:
+        item = cli("issue", "get", control)
+        verify_transfer(item, transfer, dispatcher)
+    # Workers on other machines recheck this against their CI ticket before merging.
+    merge_config = json.dumps(dict(**ci, merge_policy=scope["merge_policy"], merge_role="verify"),
+                              ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    for key, value in dict(mtw_native_scope=scope_digest(scope), mtw_dispatcher_id=dispatcher,
+                           mtw_native_version=str(PROTOCOL), mtw_native_merge_policy=merge_config).items():
         if (item.get("metadata") or {}).get(key) != value:
             cli("issue", "metadata", "set", control, "--key", key, "--type", "string", "--value", value)
+    confirmed_control = cli("issue", "get", control)
+    metadata = confirmed_control.get("metadata") or {}
+    if (metadata.get("mtw_native_merge_policy") != merge_config or metadata.get("mtw_dispatcher_id") != dispatcher
+            or metadata.get("mtw_native_scope") != scope_digest(scope)):
+        raise ValueError("Verify merge policy read-back failed")
     retire_legacy(home)
+    if transfer:
+        verify_transfer(confirmed_control, transfer, dispatcher, require_new=True)
     resume = getattr(args, "resume_native", False)
     blocked = old.get("activation", {}).get("status") == "quota_blocked" and not resume
     state["embedded"] = embedded
-    runtime_status = install_rules(home, state, old, plans, dispatcher, ledger, cli, quota_blocked=blocked, resume=resume)
+    runtime_status = install_rules(home, state, old, plans, dispatcher, ids[scan_name], ledger, cli,
+                                   quota_blocked=blocked, resume=resume, transfer=transfer)
     ap_id = state["autopilot_id"]
     if resume and runtime_status == "awaiting_run":
         state["activation"] = {"status":"awaiting_run"}
@@ -268,7 +469,11 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     save(home / "native.json", state)
     ledger.require_resolved()
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
-    return dict(team, dispatch_backend="multica-native", dispatch=dispatcher, control_issue=control, dispatch_autopilot=ap_id,
+    print("Issuebot", issue_name, ids[issue_name], "飞书接入请核对该 Agent 的 Messaging → Feishu 绑定")
+    print("Scanbot", scan_name, ids[scan_name], "Autopilot", state["scan_autopilot_id"], catalog)
+    return dict(team, **ci, merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
+                issuebot=ids[issue_name], control_issue=control, dispatch_autopilot=ap_id,
+                scanbot=ids[scan_name], scan_autopilot=state["scan_autopilot_id"],
                 qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status)
 
 

@@ -24,7 +24,7 @@ class ReviewNode(unittest.TestCase):
             project_id="project",
             assignee_id="reviewer",
             status="in_review",
-            labels=[{"name": "type:bug"}, {"name": "review:pending"}],
+            labels=[{"name": "mtw:type:bug"}, {"name": "mtw:review:pending"}],
             metadata={
                 "mtw_ticket": "100.nonce.reviewer",
                 "mtw_pr": "42",
@@ -107,7 +107,7 @@ class ReviewNode(unittest.TestCase):
 
     def test_verify_reject_rechecks_approval(self):
         self.config["agents"][0]["role"] = "Verifybot"
-        self.item["labels"][1]["name"] = "verify:stage-1"
+        self.item["labels"][1]["name"] = "mtw:verify:stage-1"
         self.item["metadata"]["mtw_ticket"] = "123.rand.verify.reviewer"
         self.item["metadata"]["mtw_reviewed"] = "old-review:42:base:old"
         self.run_action("reject")
@@ -117,12 +117,12 @@ class ReviewNode(unittest.TestCase):
         self.config["agents"][0]["role"] = "Verifybot"
         self.item["metadata"]["mtw_ticket"] = "123.rand.verify.reviewer"
         approve(self.item)
-        self.item["labels"][1]["name"] = "verify:stage-1"
+        self.item["labels"][1]["name"] = "mtw:verify:stage-1"
         opened = dict(state="OPEN", headRefOid=HEAD, mergeCommit=None)
 
         def change_stage(key, field, value):
             self.assertEqual(field, "tested")
-            self.item["labels"][1]["name"] = "verify:stage-2"
+            self.item["labels"][1]["name"] = "mtw:verify:stage-2"
 
         with (
             patch.object(node, "load_checks", return_value=[]),

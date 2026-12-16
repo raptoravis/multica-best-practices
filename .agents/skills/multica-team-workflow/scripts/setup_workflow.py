@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
-from native_contract import scope_digest, QA_BUG_SOURCE_LABEL
+from native_contract import scope_digest, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
 from issue_workspace import workspace_policy
 
@@ -148,8 +148,28 @@ def initialize_home(home):
         with ignore.open("x", encoding="utf-8") as f:
             f.write(
                 "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
-                "resources.json\nnative.json\nset.json\ncleanup-state.json\ndispatcher-service.json\n*.log\ninstall-dispatcher.ps1\n"
+                "resources.json\nnative.json\nset.json\ncleanup-state.json\nadmin-switch.json\ndispatcher-service.json\n*.log\ninstall-dispatcher.ps1\n"
             )
+
+
+def verify_git_instructions(decision):
+    if not decision:
+        return f"MTW_VERIFY_DELIVERY deny\n{VERIFY_MERGE}deny\n没有安装成员的 Git 授权，禁止提交、推送和合并 PR。"
+    scope = decision["scope"]
+    commit = "授权" if decision["commit"] == "allow" else "不授权"
+    push = "授权" if decision["push"] == "allow" else "不授权"
+    merge = "allow" if decision.get("merge") == "allow" else "deny"
+    merge_text = ("仅授权在本套项目 auto 模式下按下文 CI 票据规则合并已验收的 PR。"
+                  if merge == "allow" else "禁止合并 PR 或启用自动合并，只能等待人工合并。")
+    delivery = "allow" if decision["commit"] == decision["push"] == "allow" else "deny"
+    return (
+        f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n"
+        f"安装成员 {scope['owner']} 为套件 {scope['set_id']} 内本 Verify 给出的明确长期指令在撤销前有效。"
+        f"{commit}在本单共享工作区的 mtw/issue-UUID 分支提交本单修复。"
+        f"{push}将该提交普通推送至同仓库 fix/issue-UUID 分支并创建或更新 PR。"
+        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QA Bug，"
+        "UUID 必须为当前 Issue 完整 UUID，含协议规定的对应 -after-PR编号 回归分支。"
+    )
 
 
 def install(args, *, preview=False, write_manifest=True):
@@ -201,6 +221,12 @@ def install(args, *, preview=False, write_manifest=True):
         branch=args.branch,
         workflow_version=WORKFLOW_VERSION,
     )
+    decision = getattr(args, "verify_git_authorization", None)
+    if decision:
+        expected = dict(workspace=args.workspace, project=args.project, repository=scope["repository"],
+                        branch=args.branch, member=member, set_id=args.set_id)
+        if any(decision["scope"].get(k) != v for k, v in expected.items()):
+            raise ValueError("Verify Git authorization scope changed after selection")
     agents = []
     for role, suffix in ROLES.items():
         for engine in engines(getattr(args, role + "_engines", "")):
@@ -238,6 +264,10 @@ def install(args, *, preview=False, write_manifest=True):
                 encoding="utf-8"
             )
             content += "\n" + (ROOT / "templates" / "native-worker.md").read_text(encoding="utf-8")
+            if role == "verify":
+                content += "\n" + (ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8")
+                if decision and decision.get("merge") == "allow":
+                    content += "\n" + (ROOT / "templates" / "auto-merge.md").read_text(encoding="utf-8")
             policy = workspace_policy(repo, scope, common(repo))
             if role in ("dev", "review", "verify"):
                 content += "\n" + (ROOT / "templates" / "issue-workspace.md").read_text(encoding="utf-8")
@@ -257,6 +287,7 @@ def install(args, *, preview=False, write_manifest=True):
                     REPOSITORY=scope["repository"],
                     NATIVE_SCOPE=scope_digest(scope),
                     QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
+                    VERIFY_GIT_AUTHORIZATION=verify_git_instructions(decision) if role == "verify" else "",
                     CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
                     if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',
                 ).items()
@@ -305,6 +336,8 @@ def install(args, *, preview=False, write_manifest=True):
         retired_agents=list(prior.values()),
         managed_task_environment=dict(getattr(args, "managed_task_environment", old.get("managed_task_environment", {}))),
     )
+    if decision:
+        data["verify_git_authorization"] = decision
     if manifest.is_symlink():
         raise ValueError("Redirected manifest")
     if preview or not write_manifest:

@@ -159,7 +159,7 @@ def verify(repo, branch, item, remote, commands, check_owner, merge):
         return "outdated"
     tested = None
     if info["state"] == "OPEN":
-        if "verify:stage-2" in tags(item):
+        if "mtw:verify:stage-2" in tags(item):
             raise ValueError("Unexpected open PR during post-merge recovery")
         if git(repo, "rev-parse", f"refs/remotes/origin/{remote}") != head:
             raise ValueError("PR moved during fetch")
@@ -205,14 +205,14 @@ def verify(repo, branch, item, remote, commands, check_owner, merge):
     if not tested or published != tested or tip != merged:
         catalog = labels()
         check_owner()
-        if "verify:stage-2" not in tags(item):
-            cli("issue", "label", "add", key, catalog["verify:stage-2"])
-        if "verify:stage-1" in tags(item):
-            cli("issue", "label", "remove", key, catalog["verify:stage-1"])
+        if "mtw:verify:stage-2" not in tags(item):
+            cli("issue", "label", "add", key, catalog["mtw:verify:stage-2"])
+        if "mtw:verify:stage-1" in tags(item):
+            cli("issue", "label", "remove", key, catalog["mtw:verify:stage-1"])
         # Advance the local expectation only after our own label writes. The
         # ownership callback reads the issue again, including before each test.
         item["labels"] = [x for x in item["labels"] if x["name"] not in STAGES] + [
-            {"name": "verify:stage-2"}
+            {"name": "mtw:verify:stage-2"}
         ]
         check_owner()
         stage, revisions = "2", []

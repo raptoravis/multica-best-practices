@@ -41,6 +41,41 @@ class NativeHealth(unittest.TestCase):
         self.assertIn("dispatch_backlog",result["blockers"])
         self.assertIn("missing_or_stale_heartbeat:dev",result["blockers"])
 
+    def test_scan_has_a_separate_heartbeat_and_does_not_inflate_dispatch_backlog(self):
+        now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        plans = {lane:dict(data=dict(autopilot=dict(status="active"))) for lane in ("dev", "qa", "scan")}
+        runs = {lane:[dict(id=lane, created_at=now.isoformat(), status="running"),
+                      dict(id=lane+"-prior", created_at="2026-12-15T23:55:00Z", status="completed")]
+                for lane in plans}
+        meta = dict(mtw_native_heartbeat=now.isoformat(), mtw_native_qa_heartbeat=now.isoformat())
+        result = health.health_summary({}, plans, runs, meta, now)
+        self.assertEqual(result["blockers"], ["missing_or_stale_heartbeat:scan"])
+        denied = {"scan_git_authorization": {"publish": "deny"}}
+        self.assertEqual(health.health_summary(denied, plans, runs, meta, now)["blockers"], [])
+        meta["mtw_native_scan_heartbeat"] = now.isoformat()
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
+
+    def test_new_rules_cannot_reuse_heartbeats_from_previous_admin(self):
+        now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        plans = {lane:dict(data=dict(autopilot=dict(id="new-"+lane, status="active")))
+                 for lane in ("dev", "qa", "scan")}
+        runs = {lane:[] for lane in plans}
+        meta = dict.fromkeys(("mtw_native_heartbeat", "mtw_native_qa_heartbeat", "mtw_native_scan_heartbeat"),
+                             "2026-12-15T23:58:00Z")
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "degraded")
+        for lane in plans:
+            runs[lane].append(dict(id=lane, created_at="2026-12-15T23:59:00Z", status="completed"))
+        summary = health.health_summary({}, plans, runs, meta, now)
+        self.assertEqual(set(summary["blockers"]), {"missing_or_stale_heartbeat:"+lane for lane in plans})
+        meta.update(mtw_native_heartbeat=now.isoformat(), mtw_native_qa_heartbeat=now.isoformat())
+        denied = {"scan_git_authorization": {"publish": "deny"}}
+        self.assertEqual(health.health_summary(denied, plans, runs, meta, now)["status"], "active")
+        runs["scan"].clear()
+        self.assertEqual(health.health_summary(denied, plans, runs, meta, now)["status"], "degraded")
+        meta["mtw_native_scan_heartbeat"] = now.isoformat()
+        runs["scan"].append(dict(id="new", created_at=now.isoformat(), status="completed"))
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
+
     def fixture(self):
         case=test_native.NativeInstallation()
         case.setUp()
@@ -89,7 +124,8 @@ class NativeHealth(unittest.TestCase):
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             result=health.inspect(case.home,protect=True,apply=True)
         self.assertEqual(result['status'],'paused')
-        self.assertEqual(native_state(case.home)['pause_protection']['paused_here'],['native-ap'])
+        self.assertEqual(native_state(case.home)['pause_protection']['paused_here'],['native-ap', 'scan-ap'])
+        self.assertEqual(native_state(case.home)['activation']['paused_scan_autopilot_id'], 'scan-ap')
         self.assertEqual({x['status'] for x in case.autos.values()},{'paused'})
 
     def test_hold_is_remote_before_first_pause_even_when_response_is_lost(self):
@@ -134,7 +170,7 @@ class NativeHealth(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Incomplete'):
                 health.inspect(case.home,hold=True,apply=True)
         self.assertEqual({x['status'] for x in case.autos.values()},{'active'})
-        case.agents[-1]['owner_id']='other'
+        next(a for a in case.agents if a["id"] == "dispatch")['owner_id']='other'
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             with self.assertRaisesRegex(ValueError,'identity changed'):
                 health.inspect(case.home,hold=True,apply=True)

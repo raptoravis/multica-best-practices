@@ -17,10 +17,13 @@ from model_settings import select_settings
 from engine_switch import parse_switches, switch_workers, validate_switches
 from naming import naming_options
 from resources import Ledger
+from label_migration import migrate_labels
 from task_environment import selected_defaults
 from runtime_auth import saved_auth_context
 from codex_binding import device_binding
-from native import native_state, pause_native, provision_native
+from native import merge_policy, native_state, pause_native, provision_native, saved_ci, scan_authorization
+from native_contract import CI_MODES, ci_settings
+from native_autopilots import discover_dispatcher
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
 from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
@@ -76,7 +79,7 @@ def login(interactive=False, allow_cloud_setup=False):
     return cli("workspace", "list")
 
 
-def choose(key, title, rows, field, requested=None, preferred=None, interactive=False):
+def choose(key, title, rows, field, requested=None, preferred=None, interactive=False, preferred_label="已配置"):
     if not rows:
         raise ValueError(f"未找到可选的{title}。请检查当前账号的访问权限。")
     if requested:
@@ -101,7 +104,7 @@ def choose(key, title, rows, field, requested=None, preferred=None, interactive=
             default = index
         note = row.get("slug") or row.get("role") or row.get("status") or ""
         suffix = f" [{row['id']}]" if not interactive else ""
-        print(f"  {index}. {row[field]} {note}{suffix}", "（已配置）" if default == index else "")
+        print(f"  {index}. {row[field]} {note}{suffix}", f"（{preferred_label}）" if default == index else "")
     if not interactive:
         raise ChoiceRequired
     while True:
@@ -137,7 +140,7 @@ def select_mode(args, saved, interactive):
     if selected is None:
         selected = choose("mode", "安装模式", [
             dict(id="member", name="普通成员：仅配置本机执行节点"),
-            dict(id="admin", name="管理员／调度机：本机节点、团队队列和 QA 自动化"),
+            dict(id="admin", name="管理员／调度机：本机节点、Issuebot、Scanbot、Dispatch 和自动化"),
             dict(id="cleanup", name="清理：卸载本工作流创建的资源，包括缓存（先预览）"),
         ], "name", interactive=interactive)["id"]
     if selected not in {"member", "admin", "cleanup"}:
@@ -193,7 +196,7 @@ def select_project_mode(args, home, config):
         raise ValueError("A native dispatcher already owns this project; explicitly migrate the partial installation")
     args.mode, args.team = "member", False
     print("该项目已有管理员／原生派单入口，改为普通成员模式，仅配置本机执行节点。")
-    print("保留现有 Dispatch、QA 自动化和团队设置；节点注册后由原管理员同步队列。")
+    print("保留现有 Dispatch、Issuebot、Scanbot、自动化和团队设置；节点注册后由原管理员同步队列。")
     return True
 
 
@@ -394,6 +397,87 @@ def select_postfix(args, previous, member, machine, nodes, interactive=False):
         return
 
 
+def select_scan_publish(args, team, owner, old, interactive=False):
+    grant = scan_authorization(team, owner, old, args.scan_publish)
+    scope = grant["scope"]
+    if grant["publish"] in ("allow", "deny"):
+        return grant["publish"]
+    title = f"允许 Scanbot 自动提交 {scope['path']} 并普通推送到 {scope['repository']} 的 {scope['branch']} 分支？"
+    return choose("scan-publish", title, [dict(id="allow", name="授权提交和推送此清单"),
+                                          dict(id="deny", name="仅分析，不写入")],
+                  "name", interactive=interactive)["id"]
+
+
+def select_ci(args, team, old, interactive=False, transfer=None):
+    previous = saved_ci(old, transfer)
+    mode = args.ci_mode or previous.get("ci_mode", "configured")
+    checks = args.ci_checks
+    if interactive and not args.ci_mode:
+        mode = choose("ci-mode", f"CI 模式 · {team['repository']} → {team['branch']}", [
+            dict(id="configured", name="B · 检查 PR 的全部实际任务，并核对预期检查名"),
+            dict(id="strict", name="A · 要求严格分支保护和必需检查"),
+            dict(id="verify-only", name="C · 只需 Verify 本地验收，仍遵守 GitHub 限制"),
+        ], "name", preferred=mode, interactive=True, preferred_label="默认")["id"]
+    if mode == "configured" and checks is None:
+        checks = previous.get("ci_checks", [])
+        if interactive:
+            print("预期检查名（每行一个，空行结束）", "回车沿用 " + repr(checks) if checks else "")
+            entered = []
+            while name := input("检查名 > ").strip():
+                entered.append(name)
+            checks = entered or checks
+        if not checks:
+            print('configured 模式需要 PR Checks 页的准确检查名。请传 --ci-check "检查名"，多项时重复传入。')
+            raise ChoiceRequired
+    return ci_settings(mode, checks or [])
+
+
+def select_admin_options(args, team, owner, old, interactive=False, transfer=None):
+    args.scan_publish = select_scan_publish(args, team, owner, old, interactive)
+    policy = merge_policy(old, args.merge_policy, transfer)
+    if interactive and args.merge_policy is None:
+        policy = choose("merge-policy", f"PR 合并策略 · {team['repository']} → {team['branch']}", [
+            dict(id="auto", name="由已获合并授权的 Verify 在 CI 核对通过后合并，无授权则等待人工"),
+            dict(id="manual", name="等待人工合并"),
+        ], "name", preferred=policy, interactive=True, preferred_label="默认")["id"]
+    args.merge_policy = policy
+    ci = select_ci(args, team, old, interactive, transfer)
+    args.ci_mode, args.ci_checks = ci["ci_mode"], ci["ci_checks"]
+
+
+def select_verify_git(args, old, scope, interactive=False):
+    """Only an explicit decision by this installation's owner can authorize delivery."""
+    saved = old.get("verify_git_authorization")
+    if not isinstance(saved, dict) or saved.get("scope") != scope:
+        saved = {}
+    actions = {"commit": "在本单 mtw/issue-UUID 分支提交修复",
+               "push": "普通推送到同仓库 fix/issue-UUID 分支并创建或更新 PR",
+               "merge": "仅在项目自动模式下，核实 CI 策略后合并本套已验收的 PR"}
+    result = {"scope": scope}
+    print(f"本套 Verify 的 QA Bug 授权 · {scope['repository']} → {scope['branch']} · "
+          "含对应 after-PR 回归分支，直至撤销。禁止强推、直推目标分支和绕过保护。")
+    missing = False
+    for key, title in actions.items():
+        value = getattr(args, "verify_" + key) or saved.get(key)
+        if value not in ("allow", "deny"):
+            if not interactive:
+                print(f"请选择 --verify-{key} allow 或 deny · {title}")
+                missing = True
+                continue
+            value = choose("verify-" + key, title, [
+                dict(id="allow", name="授权"), dict(id="deny", name="不授权")
+            ], "name", interactive=True)["id"]
+        result[key] = value
+        print(title, "已授权" if value == "allow" else "未授权")
+    if missing:
+        raise ChoiceRequired
+    if result["commit"] != "allow" or result["push"] != "allow":
+        print("Verify 自动交付需要提交和推送两项授权，缺项时将在开工检查转人工。")
+    if result["merge"] == "deny":
+        print("本套 Verify 不自动合并 PR，提交和推送选择不受影响。")
+    return result
+
+
 def write_json(path, obj):
     if path.resolve() != path or path.is_symlink():
         raise ValueError("拒绝写入重定向配置路径")
@@ -517,7 +601,7 @@ def projected_agents(remote, config, owner, renames, removed, bindings=None):
     return simulated
 
 
-def preview_team(config, agents, previous, caller):
+def preview_team(config, agents, previous, caller, planned_labels=()):
     data = roster(config, agents, previous)
     by_id = {a["id"]: a["name"] for a in agents}
     for role in ROLES:
@@ -527,11 +611,16 @@ def preview_team(config, agents, previous, caller):
     if missing:
         print("提示：当前团队仍缺少角色：" + ", ".join(missing) + "，待其他成员注册后重试 --team。")
         return data
-    team(data, False, caller=caller, agents=agents)
+    team(data, False, caller=caller, agents=agents, planned_labels=planned_labels)
     return data
 
 
 def configure(args):
+    if args.switch_admin:
+        from admin_switch import switch_admin
+        return switch_admin(args, choose, local_runtimes, select_admin_options, sys.stdin.isatty() and not args.non_interactive)
+    if args.handoff or args.to_admin or args.to_node:
+        raise ValueError("Use --switch-admin for administrator transfers")
     args.engine_switches = parse_switches(args.switch_engine)
     if args.engine_switches and (not args.reuse or args.new_set or args.roles is not None or args.mode == "cleanup"):
         raise ValueError("--switch-engine requires --reuse and cannot be combined with --roles, --new-set or cleanup")
@@ -546,6 +635,8 @@ def configure(args):
         args, old, member, machine, nodes, interactive)
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     home = select_set(args,repo,choose,interactive)
+    if (home / "admin-switch.json").exists():
+        raise ValueError("请先用 --switch-admin 续接未完成的管理员切换")
     if home.resolve() != home:
         raise ValueError("不支持重定向的 .multica 目录")
     team_file = home / "team.json"
@@ -612,6 +703,8 @@ def configure(args):
     if select_project_mode(args, home, project_scope):
         previous = {}
         manifests = existing(repo, home)
+    if not args.team and (args.merge_policy or args.ci_mode or args.ci_checks):
+        raise ValueError("--merge-policy、--ci-mode 和 --ci-check 仅可由本项目的管理员套件设置")
     for saved_manifest in manifests:
         if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
             saved_manifest["project"], project, projects, "title"
@@ -681,6 +774,12 @@ def configure(args):
             lead["id"] if lead else None,
             interactive=interactive,
         )
+    args.issue_members = None
+    if args.team and (args.issue_private or args.allow_issue_member):
+        args.issue_members = sorted({
+            choose("allow-issue-member", "Issuebot 调用成员", members, "name", target,
+                   interactive=interactive)["id"] for target in args.allow_issue_member or []
+        })
     allow_dispatchers = old.get("allow_dispatchers")
     if args.private:
         allow_dispatchers = []
@@ -767,6 +866,13 @@ def configure(args):
         **{role + "_engines": ",".join(roles.get(role, {})) for role in ROLES},
     )
     options.previous = old
+    if roles.get("verify"):
+        options.verify_git_authorization = select_verify_git(
+            args, old, dict(workspace=space["id"], project=project["id"], owner=user["id"],
+                            repository=project_scope["repository"], branch=branch, member=member,
+                            set_id=args.set_id, profile=profile.get()), interactive)
+    elif args.verify_commit or args.verify_push or args.verify_merge:
+        raise ValueError("Git 授权只适用于本套已选择的 Verify 节点")
     options.managed_task_environment = selected_defaults(old)
     if options.managed_task_environment:
         print("Codex task environment defaults", json.dumps(options.managed_task_environment))
@@ -778,6 +884,26 @@ def configure(args):
         if n.get("working_directory")
     }
     config = install(options, preview=True)
+    # Explicit ACLs (including a saved --private) and recovered nodes take
+    # precedence. A pending automatic grant must still match on retry.
+    automatic = old.get("automatic_dispatcher") if not (args.private or args.allow_dispatcher) else None
+    if args.team and automatic is not None:
+        print("切换为管理员，撤销原成员模式的自动派单授权。")
+        automatic = None
+        allow_dispatchers = []
+    auto_grant = automatic is not None or (not old and allow_dispatchers is None)
+    if auto_grant and not args.team:
+        identity = discover_dispatcher(config, members, remote, cli)
+        if automatic and identity != automatic:
+            raise ValueError("派单身份与已保存的授权不一致，请核实后使用 --allow-dispatcher 或 --private")
+        automatic = identity
+        if automatic:
+            account = automatic["account"]
+            allow_dispatchers = [] if account == user["id"] else [account]
+            print("自动识别项目 Dispatch", automatic["agent_id"], "调度账号", account)
+        else:
+            allow_dispatchers = []
+            print("未发现可确认的原生派单入口，新节点仅本人可调用。")
     codex_ids = {engines["codex"] for engines in roles.values() if "codex" in engines}
     pins = [pin for r in rows if r["id"] in codex_ids and (pin := device_binding(r))]
     options.model_settings = select_settings(config["agents"], old,
@@ -846,10 +972,13 @@ def configure(args):
         retire(removed, config, user["id"], False, local_ids=local_ids)
     register(config, bindings, False, **registration)
     if args.team:
-        print("将同步团队队列、Workflow、标签和 QA 定时任务。")
+        print("将同步团队队列、Workflow、标签、Dispatch、Issuebot、Scanbot、两条派单自动化和每 30 分钟的功能扫描。")
         simulated = projected_agents(remote, config, user["id"], renames, removed, bindings)
-        planned = preview_team(config, simulated, previous, user["id"])
+        renaming = migrate_labels(home, dict(config, owner=user["id"]), cli)
+        planned_labels = {new for _, new in renaming.values()}
+        planned = preview_team(config, simulated, previous, user["id"], planned_labels)
         if all(planned[r] for r in ROLES):
+            select_admin_options(args, config, user["id"], native_state(home), interactive)
             provision_native(planned, home, user, member=member, rows=rows, args=args, agents=simulated, apply=False)
     if not args.apply and (not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"):
         print("仅预览，未修改项目或节点。")
@@ -857,8 +986,13 @@ def configure(args):
     if select_project_mode(args, home, project_scope):
         options.mode = "member"
         config["installation_mode"] = "member"
+    if auto_grant and not args.team:
+        current_members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
+        if discover_dispatcher(config, current_members, cli("agent", "list"), cli) != automatic:
+            raise ValueError("派单身份在预览后发生变化，请重新预览授权")
     if args.team:
         pause_native(home, dict(config, owner=user["id"]))
+        migrate_labels(home, dict(config, owner=user["id"]), cli, expected_plan=renaming)
     initialize_home(home)
     begin_set(home,args,config,user["id"])
     config = install(options, write_manifest=False)
@@ -867,6 +1001,8 @@ def configure(args):
         config["profile"] = profile.get()
     if allow_dispatchers is not None:
         config["allow_dispatchers"] = allow_dispatchers
+    if automatic:
+        config["automatic_dispatcher"] = automatic
     manifest = home / f"local-node-{member}.json"
     if renames:
         config["pending_renames"] = renames
@@ -913,7 +1049,23 @@ def main(argv=None):
     parser.add_argument("--node-postfix", action="append", help="Override one node's postfix: role.provider=SUFFIX (repeatable)")
     parser.add_argument("--mode", choices=("member", "admin", "cleanup"),
                         help="Installation mode; asked on first setup and saved for updates")
+    parser.add_argument("--switch-admin", choices=("release", "grant", "accept"),
+                        help="切换管理员。原管理员交出、其他节点所有者换权、新机器接管")
+    parser.add_argument("--to-admin", help="接管成员的名字或账号 ID")
+    parser.add_argument("--to-node", help="新机器上已入队的一个执行节点名称或 ID，用于确认设备")
+    parser.add_argument("--handoff", help="release 返回的切换校验码，用于 grant 或 accept")
     parser.add_argument("--dispatch-engine", help="Local runtime provider or UUID for the native coordinator (default: saved or Codex)")
+    parser.add_argument("--merge-policy", choices=("auto", "manual"),
+                        help="管理员设置团队 PR 合并策略。新安装默认 auto，更新沿用原策略")
+    parser.add_argument("--ci-mode", choices=CI_MODES,
+                        help="管理员设置 PR 检查模式。默认 configured，更新沿用原选择")
+    parser.add_argument("--ci-check", dest="ci_checks", action="append", metavar="NAME",
+                        help="configured 模式必须出现的检查名，可重复传入，更新时替换原名单")
+    parser.add_argument("--scan-publish", choices=("allow", "deny"),
+                        help="Admin: authorize Scanbot to commit only its feature catalog and push it to the target branch")
+    intake = parser.add_mutually_exclusive_group()
+    intake.add_argument("--allow-issue-member", action="append", help="Admin: set Issuebot's member allow-list (repeat for each name or ID)")
+    intake.add_argument("--issue-private", action="store_true", help="Admin: restrict Issuebot to its owner")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
     parser.add_argument("--dispatch-effort", help="Native coordinator effort; new Codex Dispatch defaults to medium, saved choices are preserved")
     parser.add_argument("--switch-engine", help="Explicitly change cached bots in place: 'codex=antigravity dev.claude=RUNTIME_UUID'; requires --reuse, preserves IDs and names")
@@ -948,6 +1100,10 @@ def main(argv=None):
         "--non-interactive", action="store_true", help="Print missing choices and exit 2"
     )
     parser.add_argument("--apply", action="store_true", help="Apply the selected settings")
+    parser.add_argument("--verify-commit", choices=("allow", "deny"), help="Authorize Verify commits on this set's Issue branches")
+    parser.add_argument("--verify-merge", choices=("allow", "deny"),
+                        help="单独授权或禁止本套 Verify 在项目 auto 模式下合并已验收且满足 CI 策略的 PR")
+    parser.add_argument("--verify-push", choices=("allow", "deny"), help="Authorize normal pushes to this repo's fix/issue branches and PR delivery")
     parser.add_argument(
         "--setup-cloud",
         action="store_true",

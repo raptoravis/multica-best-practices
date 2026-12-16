@@ -1,8 +1,16 @@
 # Multica 团队协作最佳实践
 
+更换管理员或管理机器时，使用[切换管理员](.agents/skills/multica-team-workflow/README.md#切换管理员)入口迁移 Dispatchbot、Scanbot、Issuebot 和三条自动化，保留成员节点与业务记录。
+
 本仓库提供 `multica-team-workflow` 技能，让团队成员在不同电脑上运行的 AI 助手协作修复 Bug。团队用 Multica 跟踪问题和分派任务，用 GitHub 的合并请求（PR）交付代码。
 
-**QA 发现问题 → Dev 修复 → Review 审查代码 → Verify 独立验收 → 调度器核实后关单**
+管理员可以随 Dispatchbot 一起安装 [Issuebot](.agents/skills/multica-team-workflow/README.md#用聊天创建-issue)。在 Multica 或飞书里私聊它，或在飞书群里 @ 它，就能把讨论整理成待分诊的 Issue。
+
+管理员安装的 [Scanbot](.agents/skills/multica-team-workflow/README.md#scanbot-功能列表) 每 30 分钟分析目标分支的提交历史。清单有变化时，它会按授权提交并推送到目标仓库的 `.mtw/features/`，让各台机器上的 QA 根据同一份功能列表安排测试。
+
+**QA 发现问题 → Dev 修复并暂存 → Review 审查 → Verify 独立验收、提交、推送并提 PR → CI → 自动或人工合并 → 快进直接关单，产生新提交则由 Verify 复验后关单**
+
+新安装默认检查 PR 上的全部实际任务（`--ci-mode configured`）。管理员用 `--ci-check` 指定至少一个必须出现的检查名。在项目自动模式下，获得 `--verify-merge allow` 授权的 Verifybot 会在预期检查齐全、所有结果均成功后合并已验收的 PR。没有获授权的同机节点时等待人工合并。Dispatchbot 只读核实 GitHub 结果并负责关单。也可选择严格 CI、仅本地验收或人工合并。详见[选择 CI 模式](.agents/skills/multica-team-workflow/README.md#选择-ci-模式)。
 
 调度器会把任务分给在线且空闲的节点。审查未通过时，任务退回开发环节。修复、审查和验收累计失败三次后，技术负责人接手。
 

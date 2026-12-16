@@ -21,7 +21,7 @@ def valid_oid(value):
     return bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value) and value.strip("0"))
 
 
-STAGES = {"verify:stage-1", "verify:stage-2"}
+STAGES = {"mtw:verify:stage-1", "mtw:verify:stage-2"}
 
 
 def verification_stage(item):

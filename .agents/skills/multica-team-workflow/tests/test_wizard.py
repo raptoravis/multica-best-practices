@@ -14,6 +14,7 @@ import wizard as w
 import model_settings
 import task_environment
 import node
+from native_autopilots import dispatch_specs, rule_specs
 from setup_workflow import WORKFLOW_VERSION, scope_marker, repository_id
 from setup_workflow import ROOT, bot_name, git, machine_name
 
@@ -34,10 +35,59 @@ def run_wizard(args):
             and not list(cache.glob("local-node-*.json*")) and not (cache / "native.json").exists()
             and "--node-postfix" not in args):
         args = [*args, "--postfix=-{machine}-{engine}"]
+    if "--roles" in args and "verify=" in option("--roles", "") and "--verify-commit" not in args:
+        args = [*args, "--verify-commit", "deny", "--verify-push", "deny", "--verify-merge", "deny"]
     return w.main(args)
 
 
 class Discovery(unittest.TestCase):
+    def test_admin_merge_choice_and_upgrade_defaults(self):
+        team = dict(repository="github.com/example/app", branch="main", workspace="ws", project="p")
+        def select(old, answer=None, requested=None, transfer=None):
+            args = argparse.Namespace(scan_publish="deny", merge_policy=requested, ci_mode="strict", ci_checks=None)
+            with patch("builtins.input", return_value=answer) as prompt:
+                w.select_admin_options(args, team, "owner", old, answer is not None, transfer)
+                if answer is None or requested:
+                    prompt.assert_not_called()
+            return args.merge_policy
+        self.assertEqual(select({}), "auto")
+        self.assertEqual(select({}, ""), "auto")
+        self.assertEqual(select({}, "2"), "manual")
+        self.assertEqual(select({"embedded": {"merge_policy": "manual"}}, ""), "manual")
+        self.assertEqual(select({"agents": []}), "manual")
+        self.assertEqual(select({}, transfer={}), "manual")
+        self.assertEqual(select({}, transfer={"merge_policy": "auto"}), "auto")
+        self.assertEqual(select({"merge_policy": "manual"}, "", "auto"), "auto")
+        with self.assertRaises(ValueError):
+            select({"merge_policy": "invalid"})
+
+    def test_verify_git_interactive_choice_and_scope_isolation(self):
+        args = argparse.Namespace(verify_commit=None, verify_push=None, verify_merge=None)
+        scope = dict(owner="me", member="alex", set_id="default", workspace="ws", project="p",
+                     profile=None, repository="github.com/example/app", branch="main")
+        with patch("builtins.input", side_effect=["", "1", "2", "1"]):
+            decision = w.select_verify_git(args, {}, scope, True)
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_verify_git(args, {"dev_git_authorization": dict(decision, push="allow")}, scope)
+        self.assertEqual((decision["commit"], decision["push"], decision["merge"]), ("allow", "deny", "allow"))
+        legacy = dict(decision)
+        del legacy["merge"]
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_verify_git(args, {"verify_git_authorization": legacy}, scope)
+        args.verify_merge = "deny"
+        self.assertEqual(w.select_verify_git(args, {"verify_git_authorization": legacy}, scope)["merge"], "deny")
+        args.verify_merge = None
+        for key in scope:
+            with self.subTest(field=key), self.assertRaises(w.ChoiceRequired):
+                w.select_verify_git(args, {"verify_git_authorization": decision}, dict(scope, **{key: "other"}))
+        with self.assertRaises(w.ChoiceRequired):
+            w.select_verify_git(args, {"verify_git_authorization": dict(decision, push=True)}, scope)
+
+    def test_verify_git_remote_instructions_must_match(self):
+        agent = dict(id="id", name="Dev-me", runtime_id="rt", owner_id="me", instructions="stale")
+        with patch.object(provision, "cli", return_value=agent), self.assertRaisesRegex(ValueError, "read-back"):
+            provision.verify_arguments("id", "Dev-me", "rt", None, "me", instructions="new")
+
     def test_postfix_requires_choice_and_does_not_silently_default(self):
         args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
         with self.assertRaises(w.ChoiceRequired):
@@ -165,7 +215,7 @@ class Discovery(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Multiple native dispatchers"):
                     w.select_project_mode(args, home, scope)
 
-    def test_renamed_native_rule_still_counts_and_member_mode_does_not_read_team_rules(self):
+    def test_renamed_native_rule_still_counts_and_member_skips_admin_ownership_check(self):
         scope = dict(workspace="ws", project="p", repository="github.com/org/repo",
                      repo_dir="repo", owner="me")
         rule = dict(id="existing", title="Renamed", project_id="p", description="MTW_NATIVE_DISPATCH digest pass")
@@ -389,6 +439,35 @@ class Discovery(unittest.TestCase):
         )
         self.assertEqual(provision.permission_args([], "me")[1], ["--permission-mode", "private"])
 
+    def test_invocation_targets_are_authoritative_and_typed(self):
+        grant = dict(target_type="member", target_id="leader")
+        shared = dict(target_type="workspace", target_id="ws")
+        agent = dict(owner_id="other", workspace_id="ws", permission_mode="public_to",
+                     invocation_targets=[grant], public_to_workspace=True, public_to_member_ids=["former"])
+        self.assertTrue(provision.can_invoke(agent, "leader"))
+        self.assertFalse(provision.can_invoke(agent, "former"))
+        self.assertFalse(provision.permissions_need_update(agent, ["leader"]))
+        self.assertFalse(provision.can_invoke(dict(agent, invocation_targets=[]), "leader"))
+        self.assertFalse(provision.can_invoke(dict(agent, permission_mode="private"), "leader"))
+        agent["invocation_targets"].append(dict(target_type="team", target_id="former"))
+        self.assertFalse(provision.can_invoke(agent, "former"))
+        self.assertTrue(provision.permissions_need_update(agent, ["leader"]))
+        agent["invocation_targets"].append(shared)
+        self.assertTrue(provision.can_invoke(agent, "former"))
+        self.assertTrue(provision.permissions_need_update(agent, ["leader"]))
+        with self.assertRaisesRegex(ValueError, "another workspace"):
+            provision.can_invoke(dict(agent, workspace_id="other"), "leader")
+
+    def test_recheck_and_verify_detect_changed_invocation_targets(self):
+        agent = dict(id="a", name="Dev", owner_id="me", runtime_id="r", custom_args=[],
+                     permission_mode="public_to", invocation_targets=[
+                         dict(target_type="member", target_id="lead")])
+        with patch.object(provision, "cli", return_value=dict(agent, invocation_targets=[])):
+            with self.assertRaisesRegex(ValueError, "invocation_targets"):
+                provision.refresh_agent(agent)
+            with self.assertRaisesRegex(ValueError, "permission read-back"):
+                provision.verify_arguments("a", "Dev", "r", [], "me", ["lead"])
+
     def test_restrict_existing_allowlist_on_remote(self):
         name = "Dev-alex-home-cd"
         instructions = f"节点 `{name}` Project `p`"
@@ -412,10 +491,11 @@ class Discovery(unittest.TestCase):
         runtime = dict(id="r", provider="codex", owner_id="me")
         with (
             patch.object(provision, "issues", return_value=[]),
-            patch.object(provision, "cli", side_effect=[[agent], [runtime], agent, agent, {}]) as call,
+            patch.object(provision, "cli", side_effect=[[agent], [runtime], agent, agent, {},
+                         dict(agent, public_to_workspace=False, public_to_member_ids=["leader"])]) as call,
         ):
             provision.register(config, {name: "r"}, True, owner="me", allow_members=["leader"])
-            flags = call.call_args.args
+            flags = call.call_args_list[-2].args
             self.assertEqual(flags[:3], ("agent", "update", "a"))
             self.assertIn("--public-to-workspace=false", flags)
             self.assertEqual(flags[flags.index("--public-to-member") + 1], "leader")
@@ -651,7 +731,7 @@ class Installation(unittest.TestCase):
                 )
             ] + getattr(self, "extra_runtimes", [])
         if a == ("agent", "list"):
-            return self.agents
+            return self.agents + getattr(self, "dispatch_agents", [])
         if a[:2] == ("agent", "get"):
             agent=next(agent for agent in self.agents if agent["id"] == a[2])
             return dict(agent, custom_args=agent.get("custom_args", []))
@@ -665,6 +745,9 @@ class Installation(unittest.TestCase):
             return {}
         if a == ("autopilot", "list"):
             return {"autopilots": getattr(self, "autopilots", [])}
+        if a[:2] == ("autopilot", "get"):
+            rule = next(r for r in self.autopilots if r["id"] == a[2])
+            return dict(autopilot=rule, triggers=[dict(kind="schedule", id="schedule-" + a[2])])
         if a[:2] == ("agent", "create"):
             self.writes.append("create")
             self.agents.append(
@@ -708,6 +791,131 @@ class Installation(unittest.TestCase):
                 ]
             return {}
         raise AssertionError(a)
+
+    def project_dispatch(self):
+        config = dict(workspace="ws", project="p", repository=repository_id(self.repo),
+                      branch=w.base_branch(self.repo), workflow_version=WORKFLOW_VERSION)
+        self.dispatch_agents = [dict(id="dispatch", name="Dispatch-lead", owner_id="lead", runtime_id="other",
+                                     instructions=scope_marker(config, "Dispatch-lead", "dispatch"))]
+        self.autopilots = [
+            dict(id=lane, title=spec["title"], description=spec["prompt"], project_id="p",
+                 workspace_id="ws", execution_mode="run_only", status="paused",
+                 assignee_type="agent", assignee_id="dispatch", created_by_type="member",
+                 created_by_id="lead") for lane, spec in dispatch_specs(config).items()]
+        return ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws",
+                "--project", "p", "--tech-lead", "Alex", "--roles", "qa=codex dev=codex"]
+
+    def test_member_grants_only_the_dispatch_account_and_can_revoke(self):
+        args = self.project_dispatch()
+        scan = rule_specs(dict(workspace="ws", project="p", repository=repository_id(self.repo),
+                               branch=w.base_branch(self.repo)))["scan"]
+        self.autopilots.append(dict(self.autopilots[0], id="scan", title=scan["title"],
+                                     description=scan["prompt"], assignee_id="scanner"))
+        self.autopilots.append(dict(self.autopilots[0], project_id="q", created_by_id="other"))
+        run_wizard(args)
+        self.assertEqual(self.writes, [])
+        run_wizard(args + ["--apply"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        self.assertEqual(api.load(manifest)["tech_lead"], "me")
+        self.assertEqual(api.load(manifest)["allow_dispatchers"], ["lead"])
+        for agent in self.agents:
+            self.assertEqual(agent.pop("public_to_member_ids"), ["lead"])
+            agent["invocation_targets"] = [dict(target_type="member", target_id="lead")]
+            self.assertTrue(provision.can_invoke(agent, "lead"))
+            self.assertFalse(provision.can_invoke(agent, "someone-else"))
+        run_wizard(args + ["--apply"])
+        self.assertEqual(self.writes, ["create", "create"])
+        for rule in self.autopilots[:2]:
+            rule["created_by_id"] = "me"
+        with self.assertRaises(SystemExit):
+            run_wizard(args + ["--apply"])
+        self.assertEqual(self.writes, ["create", "create"])
+        run_wizard(args + ["--apply", "--private"])
+        self.assertNotIn("automatic_dispatcher", api.load(manifest))
+        run_wizard(args + ["--apply"])
+        self.assertEqual(api.load(manifest)["allow_dispatchers"], [])
+        self.assertTrue(all(a["permission_mode"] == "private" for a in self.agents))
+
+    def test_downgraded_admin_joins_with_automatic_grant(self):
+        args = self.project_dispatch()
+        with self.assertRaises(SystemExit):
+            run_wizard(args + ["--mode", "admin", "--merge-policy", "auto", "--apply"])
+        self.assertFalse(self.writes)
+        with self.assertRaises(SystemExit):
+            run_wizard(args + ["--mode", "admin", "--ci-mode", "verify-only", "--apply"])
+        self.assertFalse(self.writes)
+        run_wizard(args + ["--mode", "admin", "--apply"])
+        self.assertTrue(all(provision.can_invoke(a, "lead") for a in self.agents))
+        w.provision_native.assert_not_called()
+
+    def test_promotion_revokes_automatic_grant_for_existing_and_new_workers(self):
+        args = self.project_dispatch()
+        run_wizard(args + ["--apply"])
+        self.assertTrue(all(provision.can_invoke(a, "lead") for a in self.agents))
+        self.autopilots = []
+        self.dispatch_agents = []
+        w.write_json(self.repo / ".multica/checks.json", dict(executor="host", commands=[["python", "-m", "unittest"]]))
+        with patch.object(w, "team"):
+            run_wizard([*args[:-1], args[-1] + " review=codex verify=codex", "--mode", "admin", "--scan-publish", "allow", "--ci-check", "Build", "--apply"])
+        manifest = api.load(self.repo / ".multica/local-node-alex.json")
+        self.assertNotIn("automatic_dispatcher", manifest)
+        self.assertEqual(manifest["allow_dispatchers"], [])
+        self.assertEqual(len(self.agents), 4)
+        self.assertTrue(all(a["permission_mode"] == "private" for a in self.agents))
+
+    def test_private_dispatch_requires_explicit_grant(self):
+        args = self.project_dispatch()
+        self.dispatch_agents = []
+        run_wizard(args + ["--apply"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        self.assertNotIn("automatic_dispatcher", api.load(manifest))
+        self.assertTrue(all(a["permission_mode"] == "private" for a in self.agents))
+        run_wizard(args + ["--allow-dispatcher", "lead", "--apply"])
+        self.assertTrue(all(provision.can_invoke(a, "lead") for a in self.agents))
+
+    def test_matching_rules_and_agent_do_not_prove_admin_identity(self):
+        args = self.project_dispatch()
+        original = self.remote
+        def no_lead(*a, **kwargs):
+            rows = original(*a, **kwargs)
+            if a == ("project", "list"):
+                rows[0].pop("lead_id")
+            return rows
+        with patch.object(w, "cli", side_effect=no_lead):
+            run_wizard(args + ["--apply"])
+        self.assertTrue(all(a["permission_mode"] == "private" for a in self.agents))
+        self.assertNotIn("automatic_dispatcher", api.load(self.repo / ".multica/local-node-alex.json"))
+
+    def test_dispatch_disappearing_after_preview_aborts_grant(self):
+        args = self.project_dispatch()
+        with patch.object(w, "register", side_effect=lambda *a, **kw: self.dispatch_agents.clear()), \
+                self.assertRaises(SystemExit):
+            run_wizard(args + ["--apply"])
+        self.assertFalse(self.writes)
+        self.assertFalse((self.repo / ".multica").exists())
+
+    def test_unsafe_dispatch_identity_never_grants(self):
+        args = self.project_dispatch()
+        dev, qa = self.autopilots
+        for rules in ([dev], [dev, qa, dict(qa, id="copy")], [dev, dict(qa, assignee_id="other")],
+                      [dev, dict(qa, created_by_id="me")], [dev, dict(qa, description="wrong scope")],
+                      [dict(dev, created_by_id="former"), dict(qa, created_by_id="former")]):
+            self.autopilots = rules
+            with self.subTest(rules=rules), self.assertRaises(SystemExit):
+                run_wizard(args + ["--apply"])
+            self.assertEqual(self.writes, [])
+        run_wizard(args + ["--allow-dispatcher", "Alex", "--apply"])
+        self.assertTrue(all(a["permission_mode"] == "private" for a in self.agents))
+
+    def test_dispatch_change_between_preview_and_apply_aborts(self):
+        args = self.project_dispatch()
+        def change(*args, **kwargs):
+            for rule in self.autopilots:
+                rule["created_by_id"] = "me"
+        with patch.object(w, "register", side_effect=change), self.assertRaises(SystemExit):
+            run_wizard(args + ["--apply"])
+        self.assertFalse((self.repo / ".multica").exists())
+        self.assertEqual(self.writes, [])
 
     def test_later_admin_installs_member_without_modifying_team_resources(self):
         self.autopilots = [dict(id="original", title="Native dispatch p", project_id="p", status="paused")]
@@ -788,6 +996,64 @@ class Installation(unittest.TestCase):
         self.assertFalse((self.repo / ".multica").exists())
         w.main(args + ["--postfix="])
         self.assertEqual(self.agents[0]["name"], "Dev-alex")
+
+    def test_verify_git_requires_three_decisions_and_reuses_only_the_same_scope(self):
+        base = ["--repo-dir", str(self.repo), "--non-interactive", "--mode", "member",
+                "--workspace", "ws", "--project", "p", "--apply"]
+        first = base + ["--roles", "qa=codex dev=codex verify=codex", "--postfix="]
+        for flags in ([], ["--verify-commit", "allow"], ["--verify-push", "allow"],
+                      ["--verify-commit", "allow", "--verify-push", "allow"]):
+            with self.assertRaises(SystemExit) as error:
+                w.main(first + flags)
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(self.writes)
+            self.assertFalse((self.repo / ".multica").exists())
+        w.write_json(self.repo / ".multica/checks.json", dict(executor="host", commands=[["python", "-m", "unittest"]]))
+        w.main(first + ["--verify-commit", "allow", "--verify-push", "allow", "--verify-merge", "allow"])
+        manifest = self.repo / ".multica/local-node-alex.json"
+        saved = api.load(manifest)["verify_git_authorization"]
+        self.assertEqual(saved["scope"]["owner"], "me")
+        self.assertEqual((saved["commit"], saved["push"]), ("allow", "allow"))
+        dev = next(a for a in self.agents if a["name"] == "Dev-alex")
+        qa = next(a for a in self.agents if a["name"] == "QA-alex")
+        verify = next(a for a in self.agents if a["name"] == "Verify-alex")
+        self.assertNotIn("明确长期指令", dev["instructions"])
+        self.assertIn("MTW_VERIFY_DELIVERY allow", verify["instructions"])
+        self.assertEqual(saved["merge"], "allow")
+        self.assertIn("MTW_VERIFY_MERGE allow", verify["instructions"])
+        self.assertIn("gh pr merge PR --repo OWNER/REPO --merge --match-head-commit COMMIT", verify["instructions"])
+        for guard in ("mtw_native_merge_policy", "mtw_merge_request", "merge_role=verify",
+                      "Head=COMMIT", "SHA=BASE", "禁止 --admin", "不能重发"):
+            self.assertIn(guard, verify["instructions"])
+        self.assertNotIn("gh pr merge", dev["instructions"])
+        self.assertNotIn("gh pr merge", qa["instructions"])
+        self.assertIn("授权在本单共享工作区", verify["instructions"])
+        self.assertIn("授权将该提交普通推送", verify["instructions"])
+        self.assertNotIn("明确长期指令", qa["instructions"])
+        self.writes.clear()
+        reuse = base + ["--reuse", "--set", "default"]
+        w.main(reuse)
+        self.assertFalse(self.writes)
+        for flags in (reuse + ["--branch", "release"], first + ["--new-set", "--set", "other"]):
+            with self.assertRaises(SystemExit) as error:
+                w.main(flags)
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.writes)
+        w.main(reuse + ["--verify-merge", "deny"])
+        self.assertEqual(self.writes, ["update"])
+        self.assertIn("MTW_VERIFY_MERGE deny", verify["instructions"])
+        self.assertIn("MTW_VERIFY_DELIVERY allow", verify["instructions"])
+        self.assertNotIn("gh pr merge", verify["instructions"])
+        self.assertEqual(api.load(manifest)["verify_git_authorization"]["merge"], "deny")
+        self.writes.clear()
+        w.main(reuse + ["--verify-push", "deny"])
+        self.assertEqual(self.writes, ["update"])
+        self.assertIn("不授权将该提交普通推送", verify["instructions"])
+        self.assertEqual(api.load(manifest)["verify_git_authorization"]["commit"], "allow")
+        self.assertEqual(api.load(manifest)["verify_git_authorization"]["push"], "deny")
+        self.writes.clear()
+        w.main(reuse)
+        self.assertFalse(self.writes)
 
     def test_new_set_requires_its_own_postfix_choice(self):
         common = ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws", "--project", "p"]
@@ -1146,7 +1412,8 @@ class Installation(unittest.TestCase):
             w.main(args)
         self.assertEqual(error.exception.code, 2)
         login.assert_not_called()
-        args += ["--mode", "admin", "--roles", "dev=codex", "--postfix=-new"]
+        args += ["--mode", "admin", "--roles", "dev=codex", "--postfix=-new", "--scan-publish", "allow",
+                 "--ci-check", "Build"]
         for flags, expected in (([], "scheduler"), (["--profile", "explicit"], "explicit")):
             api.profile.set(None)
             with (
@@ -1276,7 +1543,8 @@ class Installation(unittest.TestCase):
                 ],
             ),
         )
-        run_wizard(["--repo-dir", str(self.repo), "--non-interactive", "--apply", "--reuse"])
+        args = ["--repo-dir", str(self.repo), "--non-interactive", "--apply", "--reuse"]
+        run_wizard(args)
         result = api.load(manifest)
         self.assertEqual((result["workspace"], result["project"]), ("ws", "p"))
         self.assertEqual(result["agents"][0]["working_directory"], str(legacy))
@@ -1468,8 +1736,14 @@ class Installation(unittest.TestCase):
             self.assertEqual(manifest["allow_dispatchers"], ["lead"])
             self.assertTrue(all(a.get("agent_id") for a in manifest["agents"]))
 
-            common = ["--repo-dir", str(self.repo), "--non-interactive", "--team", "--reuse"]
-            run_wizard(common)
+            common = ["--repo-dir", str(self.repo), "--non-interactive", "--team", "--reuse", "--scan-publish", "allow", "--ci-check", "Build"]
+            run_wizard(common + ["--allow-issue-member", "Leader"])
+            self.assertEqual(w.provision_native.call_args.kwargs["args"].issue_members, ["lead"])
+            self.assertEqual(w.provision_native.call_args.kwargs["args"].merge_policy, "auto")
+            self.assertEqual(w.provision_native.call_args.kwargs["args"].ci_mode, "configured")
+            self.assertEqual(w.provision_native.call_args.kwargs["args"].ci_checks, ["Build"])
+            run_wizard(common + ["--merge-policy", "manual"])
+            self.assertEqual(w.provision_native.call_args.kwargs["args"].merge_policy, "manual")
             self.assertFalse((self.repo / ".multica/team.json").exists())
             run_wizard(common + ["--apply"])
             team_cfg = api.load(self.repo / ".multica/team.json")

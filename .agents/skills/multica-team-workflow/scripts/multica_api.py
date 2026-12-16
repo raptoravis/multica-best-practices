@@ -125,12 +125,12 @@ def put(issue, key, value):
 
 def enqueue(project, qa, title, description):
     catalog = labels()
-    kind = "type:qa-session" if qa else "type:bug"
+    kind = "mtw:type:qa-session" if qa else "mtw:type:bug"
     if qa:
         queue = list(issues(project, "backlog,todo,in_progress,in_review,blocked"))
-        if any(kind in tags(i) for i in queue) or sum("type:bug" in tags(i) for i in queue) >= 15:
+        if any(kind in tags(i) for i in queue) or sum("mtw:type:bug" in tags(i) for i in queue) >= 15:
             return
-    required = [kind] if qa else ["attempt:0", kind]
+    required = [kind] if qa else ["mtw:attempt:0", kind]
     ids = [catalog[x] for x in required]
     item = cli(
         "issue",

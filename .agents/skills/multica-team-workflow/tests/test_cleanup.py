@@ -40,11 +40,11 @@ class Cleanup(unittest.TestCase):
         self.remote = [dict(id="agent", name=self.node["agent_name"], owner_id="owner", runtime_id="runtime",
                             instructions=Path(self.node["instructions"]).read_text(encoding="utf-8"),
                             status="idle", permission_mode="private", archived_at=None)]
-        self.labels = {"label": dict(id="label", name="type:bug")}
+        self.labels = {"label": dict(id="label", name="mtw:type:bug")}
         self.autos = {"auto": dict(id="auto", title="QA intake p", project_id="p", description="owned intake",
                                   assignee_id="agent", execution_mode="run_only")}
         self.ledger = Ledger(self.home, self.config)
-        self.ledger.record("label", "label", "type:bug")
+        self.ledger.record("label", "label", "mtw:type:bug")
         self.ledger.record("autopilot", "auto", "QA intake p", description="owned intake", assignee_id="agent", execution_mode="run_only")
         (self.home / "team.json").write_text(json.dumps(self.config), encoding="utf-8")
         self.calls = []

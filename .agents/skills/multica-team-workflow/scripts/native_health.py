@@ -2,11 +2,13 @@
 
 import argparse
 import json
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 from multica_api import check_scope, cli
-from native import native_state
+from native import native_agents, native_state
+from feature_catalog import catalog_summary
 from native_autopilots import plan_rules
 from native_contract import canonical_text, scope_digest
 from resources import save
@@ -22,7 +24,7 @@ def quota_failure(reason):
 def health_summary(state, plans, histories, metadata, now=None):
     now = now or datetime.now(timezone.utc)
     result = dict(observed_at=now.isoformat(), operator_hold=state.get("operator_hold") or metadata.get("mtw_native_operator_hold"), lanes={})
-    pending = 0
+    pending = dispatch_pending = 0
     blockers = []
     for lane, plan in plans.items():
         ap = plan["data"]["autopilot"]
@@ -33,23 +35,34 @@ def health_summary(state, plans, histories, metadata, now=None):
         settled = max(terminal, key=lambda row: (row["created_at"], row["id"])) if terminal else None
         outstanding = sum(row["status"] not in TERMINAL for row in rows)
         pending += outstanding
-        heartbeat = metadata.get("mtw_native_qa_heartbeat" if lane == "qa" else "mtw_native_heartbeat")
+        if lane != "scan":
+            dispatch_pending += outstanding
+        heartbeat = metadata.get("mtw_native_heartbeat" if lane == "dev" else f"mtw_native_{lane}_heartbeat")
+        # CONTROL survives handover. Only runs of this exact rule can establish
+        # when its own heartbeats could have started.
+        first_completed = min((row["created_at"] for row in terminal if row["status"] == "completed"), default=None)
         age = None
-        if heartbeat:
+        if isinstance(heartbeat, str) and first_completed:
             try:
-                age = max(0, (now - datetime.fromisoformat(heartbeat.replace("Z", "+00:00"))).total_seconds())
+                stamp = datetime.fromisoformat(heartbeat.replace("Z", "+00:00"))
+                start = datetime.fromisoformat(first_completed.replace("Z", "+00:00"))
+                if start <= stamp <= now:
+                    age = (now - stamp).total_seconds()
             except (ValueError, TypeError):
                 pass
         error = settled.get("failure_reason") if settled and settled["status"] == "failed" else None
         if error:
             blockers.append("provider_quota:" + lane if quota_failure(error) else "latest_run_failed:" + lane)
-        if ap["status"] == "active" and (age is None or age > (5400 if lane == "qa" else 900)):
+        read_only = lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny"
+        if ap["status"] == "active" and not first_completed:
+            blockers.append("awaiting_completed_run:" + lane)
+        if ap["status"] == "active" and not read_only and (age is None or age > (900 if lane == "dev" else 5400)):
             blockers.append("missing_or_stale_heartbeat:" + lane)
         result["lanes"][lane] = dict(status=ap["status"], runs=len(rows), pending_or_running=outstanding,
             latest_status=latest["status"] if latest else None, latest_error=error,
             latest_terminal_status=settled["status"] if settled else None,
             latest_run_id=latest["id"] if latest else None, heartbeat=heartbeat, heartbeat_age_seconds=age)
-    if pending > 2:
+    if dispatch_pending > 2:
         blockers.append("dispatch_backlog")
     result.update(pending_or_running=pending, blockers=blockers,
         status="paused" if all(p["data"]["autopilot"]["status"] == "paused" for p in plans.values()) else "degraded" if blockers or result["operator_hold"] else "active")
@@ -58,6 +71,8 @@ def health_summary(state, plans, histories, metadata, now=None):
 
 def inspect(home, *, hold=False, protect=False, apply=False):
     home = Path(home).expanduser().resolve()
+    if apply and (home / "admin-switch.json").exists():
+        raise ValueError("管理员切换中，不能修改自动化")
     if (home / "cleanup-state.json").exists():
         raise ValueError("Cleanup is in progress")
     state = native_state(home)
@@ -65,7 +80,9 @@ def inspect(home, *, hold=False, protect=False, apply=False):
     user = cli("user", "profile", "get")
     if user["id"] != state.get("owner"):
         raise ValueError("Use the original administrator's native cache and account")
-    node = state["agents"][0]
+    nodes = native_agents(state)
+    node = nodes[0]
+    scan = next((n for n in nodes if n.get("role") == "Scanbot"), None)
 
     def identity():
         agent = cli("agent", "get", node["agent_id"])
@@ -73,6 +90,12 @@ def inspect(home, *, hold=False, protect=False, apply=False):
                 or agent.get("owner_id") != user["id"] or agent.get("runtime_id") != state["bindings"][node["agent_name"]]
                 or not matches_scope(state, agent, "dispatch")):
             raise ValueError("Native Dispatch identity changed")
+        if scan:
+            current = cli("agent", "get", scan["agent_id"])
+            if (current.get("id") != scan["agent_id"] or current.get("name") != scan["agent_name"]
+                    or current.get("owner_id") != user["id"] or current.get("runtime_id") != state["bindings"][scan["agent_name"]]
+                    or not matches_scope(state, current, "scan")):
+                raise ValueError("Native Scanbot identity changed")
         item = cli("issue", "get", state["control_issue"])
         metadata = item.get("metadata") or {}
         description = "MTW_NATIVE_CONTROL " + scope_digest(state) + "\nMultica native dispatch state; not a business Bug. Managed by this installation."
@@ -86,10 +109,12 @@ def inspect(home, *, hold=False, protect=False, apply=False):
     dispatch = cli("agent", "get", node["agent_id"])
     runtime_guard = "MTW_NATIVE_DISPATCH_GUARDS 1" in (dispatch.get("instructions") or "").splitlines()
     plans = plan_rules(home, state, state, cli)
+    if not scan and not plans["scan"]["id"]:
+        del plans["scan"]  # Preserve read-only inspection and holds for older installations.
     histories = {}
     for lane, plan in plans.items():
         if not plan["data"]:
-            raise ValueError("Both native automations must exist")
+            raise ValueError(f"Missing native automation: {lane}")
         rows = []
         while True:
             page = cli("autopilot", "runs", plan["id"], "--limit", "100", "--offset", str(len(rows)))
@@ -104,6 +129,17 @@ def inspect(home, *, hold=False, protect=False, apply=False):
                 break
         histories[lane] = rows
     summary = health_summary(state, plans, histories, metadata)
+    if scan:
+        try:
+            catalog = catalog_summary(state)
+        except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired):
+            catalog = dict(status="unverified")
+        lane = summary["lanes"]["scan"]
+        lane["catalog"] = catalog
+        lane["publish"] = state.get("scan_git_authorization", {}).get("publish")
+        if catalog["status"] != "valid" and lane["status"] == "active" and lane["publish"] != "deny":
+            summary["blockers"].append("scan_catalog:" + catalog["status"])
+            summary["status"] = "degraded"
     summary.update(runtime_guard_installed=runtime_guard,
                    queue_protection="read_on_next_guarded_run" if runtime_guard else "requires_dispatch_instruction_upgrade")
     reasons = [b for b in summary["blockers"] if b.startswith("provider_quota:") or b == "dispatch_backlog"]
@@ -133,6 +169,8 @@ def inspect(home, *, hold=False, protect=False, apply=False):
         if activation["status"] == "quota_blocked":
             if plans["dev"]["id"] in paused_here:
                 activation["paused_dispatch_autopilot_id"] = plans["dev"]["id"]
+            if scan and plans["scan"]["id"] in paused_here:
+                activation["paused_scan_autopilot_id"] = plans["scan"]["id"]
             activation["paused_qa_autopilot_ids"] = sorted(set(activation.get("paused_qa_autopilot_ids", [])) | {p for p in paused_here if p == plans["qa"]["id"]})
         state["activation"] = activation
         state.pop("paused_for_update_ids", None)
@@ -149,8 +187,8 @@ def inspect(home, *, hold=False, protect=False, apply=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True)
-    parser.add_argument("--hold", action="store_true", help="Keep both automations paused for optimization")
-    parser.add_argument("--protect", action="store_true", help="Pause both on observed quota failures or >2 outstanding dispatch runs")
+    parser.add_argument("--hold", action="store_true", help="Keep managed automations paused for optimization")
+    parser.add_argument("--protect", action="store_true", help="Pause managed rules on observed quota failures or >2 outstanding dispatch runs")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:

@@ -11,7 +11,7 @@ from setup_workflow import ROOT
 class QaBugSource(unittest.TestCase):
     def setUp(self):
         self.issue = dict(project_id="p", creator_type="agent", creator_id="qa1",
-                          labels=[dict(name="type:bug"), dict(name=QA_BUG_SOURCE_LABEL)],
+                          labels=[dict(name="mtw:type:bug"), dict(name=QA_BUG_SOURCE_LABEL)],
                           metadata=dict(mtw_native_scope="scope"))
 
     def valid(self, issue):
@@ -19,8 +19,14 @@ class QaBugSource(unittest.TestCase):
 
     def test_real_qa_source_requires_label_and_scope(self):
         self.assertTrue(self.valid(self.issue))
+        for name in ("type:bug", "source:qabot"):
+            unscoped = copy.deepcopy(self.issue)
+            for label in unscoped["labels"]:
+                if label["name"] == "mtw:" + name:
+                    label["name"] = name
+            self.assertFalse(self.valid(unscoped))
         self.assertTrue(self.valid(dict(self.issue, creator_id="retired-qa")))
-        for labels in ([dict(name="type:bug")], [dict(name=QA_BUG_SOURCE_LABEL)], []):
+        for labels in ([dict(name="mtw:type:bug")], [dict(name=QA_BUG_SOURCE_LABEL)], []):
             with self.subTest(labels=labels):
                 self.assertFalse(self.valid(dict(self.issue, labels=labels)))
 
@@ -35,10 +41,23 @@ class QaBugSource(unittest.TestCase):
             with self.subTest(metadata=metadata):
                 self.assertFalse(self.valid(dict(self.issue, metadata=metadata)))
         changed = copy.deepcopy(self.issue)
-        changed["labels"].append(dict(name="type:qa-session"))
+        changed["labels"].append(dict(name="mtw:type:qa-session"))
         self.assertFalse(self.valid(changed))
-        changed["labels"] = "type:bug source:qabot"
+        changed["labels"] = "mtw:type:bug mtw:source:qabot"
         self.assertFalse(self.valid(changed))
+
+    def test_qa_reads_current_deployed_head_without_mutating_checkout(self):
+        qa = (ROOT / "templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("MTW_NATIVE_QA_READ_ONLY 1", qa.splitlines())
+        self.assertIn("git ls-remote --exit-code origin refs/heads/__BRANCH__", qa)
+        self.assertIn("/api/deploy-info", qa)
+        self.assertIn("重新复现和取证", qa)
+        self.assertIn("所有仓库之外", qa)
+        self.assertIn("发布新 Bug 或追加证据前", qa)
+        self.assertNotIn("fetch 目标分支后检出", qa)
+        for required in (".mtw/features/__NATIVE_SCOPE__.json", "git show <测试SHA>", "gh api",
+                         ":(exclude).mtw/features/**", "优先验证", "继续常规关键路径探索"):
+            self.assertIn(required, qa)
 
     def test_native_instructions_enforce_publication_and_execution_gates(self):
         qa=(ROOT/"templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")

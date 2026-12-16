@@ -7,23 +7,11 @@ from tempfile import TemporaryDirectory
 
 from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
-from native_contract import QA_BUG_SOURCE_LABEL
+from native_contract import WORKFLOW_LABELS
 from task_environment import configure_environment
 from codex_binding import check_account
 
-LABELS = {
-    QA_BUG_SOURCE_LABEL,
-    "type:dispatch-control",
-    "type:bug",
-    "type:qa-session",
-    "regression",
-    "need-human",
-    "quota-retry",
-    "review:pending",
-    "verify:stage-1",
-    "verify:stage-2",
-    *(f"attempt:{n}" for n in range(4)),
-}
+LABELS = WORKFLOW_LABELS
 
 # Same managed execution defaults as best-practices:scripts/multica-sync/agent_args.py.
 CODEX_ARGS = ["-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"']
@@ -37,6 +25,12 @@ def arguments(value):
 
 def runtime_arguments(node, current, runtime_id):
     existing = arguments((current or {}).get("custom_args"))
+    # Chat input can come from a group. Do not grant the coding workers'
+    # full-access Codex defaults to the intake agent.
+    if node.get("role") == "Issuebot":
+        if current and current.get("runtime_id") != runtime_id and existing:
+            raise ValueError("Check Issuebot custom_args before switching Runtime")
+        return existing
     if node.get("engine_switch_source") and node["engine"] != "codex" and existing == CODEX_ARGS:
         return []  # Retry an incomplete runtime switch even after runtime_id changed.
     switching = bool(current and node.get("engine_switch_source") and current.get("runtime_id") != runtime_id)
@@ -59,25 +53,27 @@ def refresh_agent(snapshot):
         value = record.get(key)
         if key in ("model", "thinking_level"):
             return value or ""
-        if key == "public_to_workspace":
-            return bool(value)
-        if key == "public_to_member_ids":
-            return set(value or [])
+        if key == "invocation_targets":
+            return permission_targets(record)
         if key == "permission_mode":
             return value or record.get("visibility")
         return value
-    for key in ("model", "thinking_level", "instructions", "max_concurrent_tasks", "permission_mode", "public_to_workspace", "public_to_member_ids"):
+    for key in ("model", "thinking_level", "instructions", "max_concurrent_tasks", "permission_mode", "invocation_targets"):
         if setting(fresh, key) != setting(snapshot, key):
             raise ValueError("Agent settings changed after preview: " + key)
     return fresh
 
 
-def verify_arguments(id_, name, runtime_id, expected, owner=None):
+def verify_arguments(id_, name, runtime_id, expected, owner=None, allowed=None, *, instructions=None):
     saved = cli("agent", "get", id_)
     if (saved.get("id") != id_ or saved.get("name") != name or saved.get("runtime_id") != runtime_id
-            or (owner and saved.get("owner_id") != owner) or "custom_args" not in saved
-            or arguments(saved["custom_args"]) != expected):
+            or (owner and saved.get("owner_id") != owner)
+            or (expected is not None and ("custom_args" not in saved or arguments(saved["custom_args"]) != expected))):
         raise ValueError("Agent custom_args read-back verification failed: " + name)
+    if permissions_need_update(saved, allowed):
+        raise ValueError("Agent invocation permission read-back verification failed: " + name)
+    if instructions is not None and (saved.get("instructions") or "").strip() != instructions.strip():
+        raise ValueError("Agent instructions read-back failed: " + name)
 
 
 def unique(rows, key, value):
@@ -98,23 +94,48 @@ def permission_args(allow_members, owner=None):
 
 
 def permission_targets(agent):
+    """Normalize grants for access checks, exact reconciliation and stale reads."""
+    if "invocation_targets" in agent:
+        rows = agent["invocation_targets"]
+        if not isinstance(rows, list):
+            raise ValueError("Invalid agent invocation_targets")
+        targets = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid agent invocation target")
+            kind, target = row.get("target_type"), row.get("target_id")
+            if not isinstance(kind, str) or not isinstance(target, str) or not target:
+                raise ValueError("Invalid agent invocation target")
+            if kind == "workspace":
+                if agent.get("workspace_id") and target != agent["workspace_id"]:
+                    raise ValueError("Agent invocation target belongs to another workspace")
+                target = None
+            targets.add((kind, target))
+        return targets
+    targets = set()
+    if agent.get("public_to_workspace") or (
+        "public_to_workspace" not in agent and agent.get("visibility") == "workspace"
+    ):
+        targets.add(("workspace", None))
     for field in ("public_to_member_ids", "allowed_member_ids", "permission_member_ids"):
         if isinstance(agent.get(field), list):
-            return set(agent[field])
-    return None
+            targets.update(("member", member) for member in agent[field])
+            break
+    return targets
 
 
 def can_invoke(agent, caller):
-    if not caller or agent.get("owner_id") == caller:
+    if not caller:
+        return False
+    if agent.get("owner_id") == caller:
         return True
     mode = agent.get("permission_mode") or agent.get("visibility")
     if mode == "workspace":
         return True
     if mode != "public_to":
         return False
-    if agent.get("public_to_workspace"):
-        return True
-    return caller in (permission_targets(agent) or set())
+    targets = permission_targets(agent)
+    return ("workspace", None) in targets or ("member", caller) in targets
 
 
 def permissions_need_update(current, allowed):
@@ -123,12 +144,7 @@ def permissions_need_update(current, allowed):
     mode = current.get("permission_mode") or current.get("visibility")
     if not allowed:
         return mode != "private"
-    return (
-        mode != "public_to"
-        or bool(current.get("public_to_workspace"))
-        or (current.get("visibility") == "workspace" and "public_to_workspace" not in current)
-        or permission_targets(current) != set(allowed)
-    )
+    return mode != "public_to" or permission_targets(current) != {("member", m) for m in allowed}
 
 
 def ensure_released(project, agents):
@@ -157,11 +173,13 @@ def register(
 ):
     existing = cli("agent", "list")
     runtimes = cli("runtime", "list")
-    allowed, perm_flags = permission_args(allow_members, owner)
     # Check the whole batch before the first write, including direct CLI
     # registrations and Dispatch. An unrelated edit needs no model quota.
     checked = set()
     for node in config["agents"]:
+        if node.get("role") in {"Issuebot", "Scanbot"} and (
+                config.get("installation_mode") != "admin" or not owner or owner != config.get("owner")):
+            raise ValueError(node["role"] + " requires the installation administrator")
         name = node["agent_name"]
         target = bindings[name]
         if node["engine"].lower() != "codex" or target in checked:
@@ -184,6 +202,14 @@ def register(
         instructions = node.get("preview_instructions") or Path(node["instructions"]).read_text(
             encoding="utf-8"
         )
+        intake = node.get("role") == "Issuebot"
+        scanner = node.get("role") == "Scanbot"
+        members = [] if scanner else config.get("issue_members") if intake else allow_members
+        allowed, perm_flags = permission_args(members, owner)
+        desired_permissions = allowed if members is not None else None
+        verify_text = instructions if node.get("role") in (
+            "Issuebot", "Scanbot", "Dispatchbot", "Devbot", "Verifybot"
+        ) else None
         model_flags = []
         for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):
             if field in node:
@@ -227,7 +253,7 @@ def register(
                 or previous.strip() != instructions.strip()
                 or current["max_concurrent_tasks"] != 1
                 or any((current.get(k) or "") != (node[k] or "") for k in ("model", "thinking_level") if k in node)
-                or permissions_need_update(current, allowed if allow_members is not None else None)
+                or permissions_need_update(current, desired_permissions)
                 or args_changed
             ):
                 if not owner or current["status"] != "idle":
@@ -257,8 +283,10 @@ def register(
                         *arg_flags,
                         *perm_flags,
                     )
-                    if arg_flags:
-                        verify_arguments(current["id"], name, runtime["id"], desired_args, owner)
+                    if arg_flags or perm_flags or verify_text:
+                        verify_arguments(current["id"], name, runtime["id"],
+                                         desired_args if arg_flags else None, owner, desired_permissions,
+                                         instructions=verify_text)
             else:
                 print("Unchanged", name)
             if current.get("id"):
@@ -300,8 +328,10 @@ def register(
                 ids[name] = confirmed["id"]
             if checkpoint and name in ids:
                 checkpoint(node, ids[name])
-            if arg_flags and name in ids:
-                verify_arguments(ids[name], name, runtime["id"], desired_args, owner)
+            if (arg_flags or perm_flags or verify_text) and name in ids:
+                verify_arguments(ids[name], name, runtime["id"],
+                                 desired_args if arg_flags else None, owner, desired_permissions,
+                                 instructions=verify_text)
             if name in ids:
                 configure_environment(config, node, ids[name], runtime["id"], owner, True, cli)
     return ids
@@ -400,7 +430,7 @@ def workflow(project, apply, *, resource_log=None, resource_begin=None):
             cli(*cmd)
 
 
-def team(config, apply, *, caller=None, agents=None, resource_log=None, resource_begin=None):
+def team(config, apply, *, caller=None, agents=None, resource_log=None, resource_begin=None, planned_labels=()):
     project = config["project"]
     if not unique(cli("workspace", "member", "list"), "user_id", config["tech_lead"]):
         raise ValueError("Use the human lead's user_id")
@@ -427,7 +457,7 @@ def team(config, apply, *, caller=None, agents=None, resource_log=None, resource
                 )
             selected.append(id_)
     workflow(project, apply, resource_log=resource_log, resource_begin=resource_begin)
-    for name in sorted(LABELS - labels().keys()):
+    for name in sorted(LABELS - labels().keys() - set(planned_labels)):
         print("Create label", name)
         if apply:
             if resource_begin:

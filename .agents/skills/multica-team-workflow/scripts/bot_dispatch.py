@@ -4,19 +4,20 @@ import argparse
 from pathlib import Path
 
 from multica_api import check_scope, cli
-from native import native_state
+from native import native_agents, native_state
 from native_contract import BOT_PAUSE_MARKER, BOT_PAUSE_PREFIX, canonical_text, scope_digest
 from setup_workflow import ROLES, matches_scope
 
 
 def manage(home, *, pause=(), resume=(), apply=False):
     home = Path(home).expanduser().resolve()
+    if apply and (home / "admin-switch.json").exists():
+        raise ValueError("管理员切换中，不能修改派发权限")
     if (home / "cleanup-state.json").exists():
         raise ValueError("Cleanup is in progress")
     state = native_state(home)
-    agents = state.get("agents")
-    if (not state.get("control_issue") or not isinstance(agents, list) or len(agents) != 1
-            or not isinstance(agents[0], dict)):
+    agents = native_agents(state)
+    if not state.get("control_issue") or not agents:
         raise ValueError("Select the original administrator's native installation cache")
     check_scope(state)
     user = cli("user", "profile", "get")

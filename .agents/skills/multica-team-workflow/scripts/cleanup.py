@@ -29,6 +29,8 @@ TEST_LOGS = {
 
 def safe_home(home, repo):
     home = Path(home).absolute()
+    if (home / "admin-switch.json").exists():
+        raise ValueError("管理员切换未完成，禁止清理套件")
     structured = home.name == ".multica" or bool(re.fullmatch(r"\.multica--[A-Za-z0-9_-]+",home.name)) or (home.parent.name == "cache" and home.parent.parent.name == ".multica")
     if (not structured or home.resolve() != home or home.is_symlink()
             or home == repo or repo.is_relative_to(home) or ROOT.is_relative_to(home)
@@ -125,6 +127,12 @@ def local_paths(config, nodes):
         raise ValueError("Redirected Issue worktree root; preserve it")
     if issue_root.exists() and any(issue_root.iterdir()):
         raise ValueError("Shared per-Issue worktrees remain; preserve them and verify an explicit cleanup plan before uninstalling")
+    return node_paths(config, nodes)
+
+
+def node_paths(config, nodes):
+    """Validate only the named nodes' bootstrap worktrees and branches."""
+    repo = Path(config["repo_dir"])
     key = hashlib.sha256(f"{common(repo)}|{config['workspace']}|{config['project']}".encode()).hexdigest()[:12]
     registered = {Path(line[9:]).resolve() for line in git(repo, "worktree", "list", "--porcelain").splitlines()
                   if line.startswith("worktree ")}
@@ -141,6 +149,11 @@ def local_paths(config, nodes):
                 raise ValueError(f"Worktree is no longer owned by the target repository: {path}")
             if git(path, "status", "--porcelain", "--untracked-files=all"):
                 raise ValueError(f"Uncommitted work; preserve it: {path}")
+            if node.get("role") == "Scanbot":
+                try:
+                    git(path, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/" + config["branch"])
+                except RuntimeError:
+                    raise ValueError(f"Unpublished Scanbot commit; preserve the worktree: {path}") from None
         if path in registered or path.exists():
             paths.add(path)
         for branch in git(repo, "for-each-ref", "--format=%(refname:short)", f"refs/heads/mtw/{local}/").splitlines():

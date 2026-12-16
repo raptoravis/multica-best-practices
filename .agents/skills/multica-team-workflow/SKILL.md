@@ -5,13 +5,13 @@ description: 安装、更新或 cleanup 清理 Multica 原生 Agent 与 Autopilo
 
 # Multica 团队工作流
 
-用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器，也不能把调用外部派单脚本的自动化称为原生调度。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Dispatch Agent、原生状态工单、QA 派发与开发派发 Autopilot。Python 仅用于安装、更新、测试与清理；派单和节点交接运行时只使用 Multica 原生命令，禁止调用 node.py/gate.py 或其他自编排程序。必须回读原生 Run 与 heartbeat 后才报告上线。
+用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器，也不能把调用外部派单脚本的自动化称为原生调度。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Issuebot、Scanbot、Dispatch Agent、原生状态工单、QA 派发、开发派发与功能扫描 Autopilot。Python 仅用于安装、更新、测试与清理；派单和节点交接运行时只使用 Multica 原生命令，禁止调用 node.py/gate.py 或其他自编排程序。必须回读原生 Run 与 heartbeat 后才报告上线。
 
 成员说“安装”“加入项目”“修改设置”“更新配置”“cleanup”或“卸载清理”时，由技能操作终端并在对话里提供选择。能读取的信息一律先自行读取，不要求成员查找 ID、复制 Token、编写 JSON、手动执行命令或从后台抄配置。仅评审代码时不要登录或部署。遵守目标仓库的 Git 授权规则。
 
 ## 默认入口
 
-从调用技能的当前项目执行，SKILL_DIR 使用本技能的可信绝对路径。先定位目标代码仓库和 origin，检查本机 Python 3.10+、Git、Multica CLI（按 0.15.0 编写），开发、审查和验收节点同时检查 gh。优先使用已安装的可执行文件。配置缓存保存在当前项目的 `.multica/cache/<目标仓库代号>/`，不要写入目标代码仓库；由技能确定绝对 CACHE_DIR，并在每次安装、预览和更新中显式传入 `--state-dir`。不同目标使用不同缓存目录，缓存中的 repo_dir 明确记录目标仓库路径，避免按缓存目录位置推断仓库。
+从调用技能的当前项目执行，SKILL_DIR 使用本技能的可信绝对路径。先定位目标代码仓库和 origin，检查本机 Python 3.10+、Git、Multica CLI（按 0.15.0 编写），开发、审查、验收和派单节点同时检查 gh。优先使用已安装的可执行文件。配置缓存保存在当前项目的 `.multica/cache/<目标仓库代号>/`，不要写入目标代码仓库；由技能确定绝对 CACHE_DIR，并在每次安装、预览和更新中显式传入 `--state-dir`。不同目标使用不同缓存目录，缓存中的 repo_dir 明确记录目标仓库路径，避免按缓存目录位置推断仓库。
 
 ```text
 python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代码仓库>" --state-dir "<CACHE_DIR>"
@@ -26,11 +26,13 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 | 设置 | 后续运行规则 |
 | --- | --- |
 | 管理员／成员 | 项目已有管理员时后来者加入为 member；不提供仅调度模式 |
-| QA、Dev、Review、Verify、Dispatch | 沿用本套完整角色集合及各自 engine、Runtime、model、effort、名字、空或自定义 postfix 和 Agent ID |
-| 两个原生自动化 | `派发QAbot自动化` 每 30 分钟，`派发Devbot自动化` 每 5 分钟，Asia/Shanghai；均由 Dispatch 挑选合适 worker |
-| QA 来源门禁 | QA 最后贴 `source:qabot`；开发链只处理同时符合 QA 创建者身份与 scope 的 Bug |
-| Codex custom_args | 使用下文 best-practices 受管默认，已有非空自定义值保留 |
+| QA、Dev、Review、Verify、Dispatch、Issuebot、Scanbot | 沿用本套完整角色集合及各自 engine、Runtime、model、effort、名字、空或自定义 postfix 和 Agent ID |
+| 浏览器优先级 | 除不访问网页的 Issuebot 外，其他角色需要操作网页时优先使用 `ego-browser`，先运行 `ego-browser skill`。更新后回读各节点 instructions，实际使用情况以 Run 的工具记录为准。派单仍只用原生 CLI |
+| 三个原生自动化 | `派发QAbot自动化` 每 30 分钟，`派发Devbot自动化` 每 5 分钟，均由 Dispatch 挑选 worker。`Scanbot功能扫描自动化` 每 30 分钟直达 Scanbot。时区均为 Asia/Shanghai |
+| QA 来源门禁 | QA 最后贴 `mtw:source:qabot`；开发链只处理同时符合 QA 创建者身份与 scope 的 Bug |
+| Codex custom_args | 除 Issuebot 外使用下文 best-practices 受管默认，已有非空自定义值保留 |
 | 任务网络兼容项 | 保存并复用 `managed_task_environment`，仅给目标 Codex 的缺失/空环境项补齐，保留非空自定义值 |
+| Verify 交付授权 | 安装成员分别决定提交、普通推送和 PR 合并，在本套 local-node 清单中保存 `verify_git_authorization`。只写入本人本套 Verify 的原生指令，禁止代其他成员授权 |
 | Runtime 认证来源 | 同一 Runtime 保留 `auth_context.expected_runtime`，实际 Run 的历史核对另存，不按当前会话静默改绑 |
 | 暂停和额度恢复 | 保留每条规则原状态，历史 quota_blocked 不因更新自动恢复 |
 
@@ -38,9 +40,9 @@ Codex 派发节点首次配置默认使用快速模型 `gpt-6.2-sol`、effort `m
 
 应用后逐项回读并重跑只读预览；只有需变更的设置才应出现 Update/Register。维护记录不能冒充当前 Run 验证；保存期望账户来源不代表 daemon 启动环境已永久改变。
 
-首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置团队队列与 QA 自动化；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。不提供仅调度模式，旧的 `--mode dispatcher` 和 `--team-only` 参数在读取或修改安装前拒绝。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段，或保存的是已移除的 dispatcher 模式时，先选择支持的模式；迁移沿用原 Workspace、Project、Profile、分支和准确资源 ID，选择 admin 后须选择本机职责。--team 兼容 admin，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
+首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置 Issuebot、Scanbot、团队队列与三条自动化；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。不提供仅调度模式，旧的 `--mode dispatcher` 和 `--team-only` 参数在读取或修改安装前拒绝。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段，或保存的是已移除的 dispatcher 模式时，先选择支持的模式；迁移沿用原 Workspace、Project、Profile、分支和准确资源 ID，选择 admin 后须选择本机职责。--team 兼容 admin，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
 
-选定 Workspace 和 Project 后先读取该项目的原生派单入口，包括暂停中的规则。项目已有管理员时，后加入的人按普通成员接入；即使选择 admin 或兼容的 --team，也说明原因并改为 member，只配置本机执行节点，把最终模式保存为 member，不修改现有 Dispatch、QA 自动化、Workflow、标签或团队队列。节点仍按原规则授权，由原管理员同步队列。原管理员沿用具有准确资源 ID、账号和项目归属的缓存时允许更新；同账号在另一套缓存安装也不能按名称接管。多个派单入口、原记录身份变化、未完成迁移或无法读取规则时停止核实。应用前再次读取规则，发现新管理员时取消团队变更。客户端检查不提供服务端原子唯一约束，两人同时首次安装仍需避免并发初始化。
+选定 Workspace 和 Project 后先读取该项目的原生派单入口，包括暂停中的规则。项目已有管理员时，后加入的人按普通成员接入；即使选择 admin 或兼容的 --team，也说明原因并改为 member，只配置本机执行节点，把最终模式保存为 member，不修改现有 Dispatch、Issuebot、Scanbot、自动化、Workflow、标签或团队队列。节点仍按原规则授权，由原管理员同步队列。原管理员沿用具有准确资源 ID、账号和项目归属的缓存时允许更新；同账号在另一套缓存安装也不能按名称接管。多个派单入口、原记录身份变化、未完成迁移或无法读取规则时停止核实。应用前再次读取规则，发现新管理员时取消团队变更。客户端检查不提供服务端原子唯一约束，两人同时首次安装仍需避免并发初始化。
 
 1. 向导先尝试读取可访问的 Workspace。已有服务器配置但缺少登录态或凭据过期时自动执行 `multica login`。空白配置在非交互模式下不会静默连 Cloud，确认使用 Cloud 后传 `--setup-cloud`（或先运行 `multica setup`）完成登录和 daemon 初始化；自托管部署请先运行 `multica setup self-host`，不要误连 Cloud。多环境隔离可统一传 `--profile`。成员仅需完成浏览器授权，等待登录完成后继续。Token 由 CLI 自行保存使用，禁止打印、复制、索取或写入项目。不要把网络故障当成需要重新登录。
 2. 退出码 2 代表需要选择。将返回的候选名称以编号或选择按钮展示给成员，保留 ID 映射，不展示整段 CLI 数据。每次带上已经选择的参数重跑。已有明确选择则直接匹配，无须重复询问。
@@ -53,6 +55,33 @@ Codex 派发节点首次配置默认使用快速模型 `gpt-6.2-sol`、effort `m
 4. 完成后检查本机清单、worktree 和远端 Agent 配置，重跑预览确认 Unchanged。汇报变更、剩余阻塞与验证范围，不把节点注册等同于全队上线。
 
 工作流版本 3 将验收阶段和实际测试的提交写入验收记录。所有节点与团队清单必须使用相同的仓库、目标分支和版本。升级时先完成在途交接，逐台更新节点，再同步团队清单并重启调度器。详见[版本升级步骤](references/automations-checklist.md#升级到工作流版本-3)。
+
+## 安装时确认 Verify 的 Git 授权
+
+首次选择 Verify 时，把下面三项与角色、名字一起展示。管理员和普通成员都要选择，旧套件没有记录时也要补选。成员已明确授权的项目直接匹配，不重复询问。只安装 QA、Dev、Review 时跳过。旧版 dev_git_authorization 不授予 Verify 任何权限，首次升级要由成员重新选择。展示实际仓库、目标分支和套件，说明授权持续到撤销，适用于本套 Verify 处理的所有通过来源校验的 QA Bug 及对应回归。
+
+1. 是否授权 Verify 在该单共享工作区的 `mtw/issue-完整UUID` 本地分支提交本单修复？用 `--verify-commit allow` 或 `--verify-commit deny`。
+2. 是否授权 Verify 将该提交普通推送到同仓库的 `fix/issue-完整UUID` 并创建或更新指向目标分支的 PR？用 `--verify-push allow` 或 `--verify-push deny`。
+
+3. 是否授权本套 Verify 在项目 auto 模式下，按指定 CI 策略核实后合并已验收的 PR？用 `--verify-merge allow` 或 `--verify-merge deny`。旧套件只有 commit 和 push 时保留这两项，单独补选 merge。管理员的项目选择不能代成员授权。
+
+三项均包含对应的 `-after-PR编号` 分支。禁止直推目标分支、强推或绕过保护。提交或推送未授权时，自动交付在开工检查转人工。拒绝合并不影响已授权的提交与推送。安装、派单、GitHub 登录成功均不隐含授权。不得自行填入 allow。未选齐时非交互向导返回 2，带上已确认的选项继续。选择与预览要在写入节点和启用自动化之前完成。
+
+使用 `--reuse --set <套件ID>` 更新时，在相同成员、账号、Profile、Workspace、Project、仓库、目标分支和套件范围内沿用原选择。可单独用 `--verify-merge deny` 撤销合并授权，全部撤销用 `--verify-commit deny --verify-push deny --verify-merge deny`。更换范围、新建套件或移除全部 Verify 后重新加入须重新选择。应用后核对原生 Verify 指令和本机清单，重跑预览确认 Unchanged。授权不改变平台的工作区策略。项目资源若限定只能在私有分支交付，与共享工作区冲突时单独报告，不自动切换项目资源、重派人工单或绕过仓库规则。
+
+## 管理员选择 CI 模式
+
+安装或接管管理员套件时展示 A 严格（`--ci-mode strict`）、B 全部实际检查（`--ci-mode configured`，默认）和 C 仅本地验收（`--ci-mode verify-only`）。独立选择合并方式。旧安装无记录时默认 B，更新、重试和接管沿用已保存模式和检查名。普通成员安装 Verify 时不选项目模式。不得为消除阻塞自行改成 C。
+
+B 至少要有一个预期检查名。通过 gh 只读查询同仓库、同目标分支的代表性 PR，核对工作流及实际 `gh pr checks PR --repo OWNER/REPO --json name,workflow,event,state` 的 name 字段。向用户展示可核实的准确名称并纳入预览，不要硬编码某个项目。名称无法确认时让管理员选择。每项传一个 `--ci-check "完整名称"`，替换时传入完整名单。预期名称全部出现且所有实际任务成功才放行。A 要求严格分支保护和非空必需检查。C 仍核对 PR 和验收版本，不能伪造 CI 通过。所有模式遵守 GitHub 强制要求。
+
+迁移前暂停派单并完成旧交接，先逐机更新执行节点。Verify 必须有唯一的 `MTW_NATIVE_CI_POLICY 1` 和 `MTW_VERIFY_MERGE allow` 或 `MTW_VERIFY_MERGE deny`。再由原管理员更新 Dispatch、核对 CONTROL 合并策略与 Verify 授权标记，确认 Dispatch 无合并命令后才恢复原状态。核对 team.json、native.json 与 Dispatch 的 ci_mode、ci_checks，一并回读真实 Verify 指令。CI 和复验票据从 Dispatch 取得项目策略，Dispatch 独立复查结果，运行时不得使用本机缓存代替原生配置。详见[选择 CI 模式](README.md#选择-ci-模式)。
+
+## 管理员选择 PR 合并方式
+
+安装管理员套件时展示目标仓库、分支和两项选择。新安装默认 `--merge-policy auto`，由获授权的 Verify 在 CI 票据内确认所选策略满足后合并精确版本。无获授权的同机 Verify 时等待人工合并。选择 `--merge-policy manual` 等待人工合并。交互向导回车接受显示的默认值，非交互预览和应用省略参数使用相同默认值。更新或管理员接管时沿用原策略，旧安装没有记录按 manual 处理。切换时显式传参，普通成员不能更改。应用前在预览中说明影响，应用后核对 team.json、native.json、embedded.merge_policy 和远端 Dispatch 指令。
+
+合并授权仅限本套 QA Bug 的同仓库 PR，独立于 Verify 的提交、推送授权。Dispatch 对 GitHub 只读，只能在正常开发入口给唯一 Verify 的 CI 票据填写 merge_agent。Verify 必须核对本人授权、服务器 CONTROL 的 mtw_native_merge_policy 与票据、批准版本、目标基准、CI 策略和实际生效的分支保护。不得绕过人工审批、在维护期间合并或对旧票据补授权。快进到已验收的原提交时核实证据后直接关单。产生新提交时须复验通过才能关单。
 
 ## 修改已有 bot 的 coding agent、model 和 effort
 
@@ -82,7 +111,7 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 
 MODEL 是由技能从目标引擎实时目录发现并与成员选择匹配的实际 model ID，不把示例占位符写入配置。不猜测 Antigravity 的模型名称或其推理控制能力；有 effort 控制时选择该模型支持的级别，无此控制时用 `none` 明确清除旧 provider 的 effort。`default` 同样表示清除非 Codex 引擎的显式 effort；Codex 则按模型目录重新选择受支持的职责默认值。切换 provider 必须选择新 provider 的明确模型，不继承 Codex 的 model/effort。
 
-只切换一个角色可用 `--switch-engine "dev.codex=antigravity"`，目标也接受该设备的 Runtime UUID；多个切换以空格分隔，`role.provider` 优先于 `provider`。角色包括 qa、dev、review、verify、dispatch。保留未指定的节点和角色；同角色多 bot 切到同一 provider 会阻止操作，不能暗中覆盖。此参数必须带 `--reuse`，不能与 `--roles`、`--new-set` 或 cleanup 混用。只更新 Dispatch 也可沿用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`；不要同时为 Dispatch 指定两种切换入口。
+只切换一个角色可用 `--switch-engine "dev.codex=antigravity"`，目标也接受该设备的 Runtime UUID；多个切换以空格分隔，`role.provider` 优先于 `provider`。角色包括 qa、dev、review、verify、dispatch。保留未指定的节点和角色；同角色多 bot 切到同一 provider 会阻止操作，不能暗中覆盖。此参数必须带 `--reuse`，不能与 `--roles`、`--new-set` 或 cleanup 混用。更新 Dispatch 和共用其配置的 Issuebot、Scanbot 也可沿用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`；不要同时为 Dispatch 指定两种切换入口。
 
 切换保留 Agent ID、展示名、local_name、worktree、分支、调用授权和资源账本；名字中的旧引擎缩写不自动改写。需要改名时显式传 postfix。应用前核对节点归属和精确 ID、目标 Runtime 属于当前设备且在线、节点空闲且没有未完成交接。预览与重试使用相同参数，完成后回读 Runtime/model/effort 并再次预览确认 Unchanged。
 
@@ -94,7 +123,7 @@ MODEL 是由技能从目标引擎实时目录发现并与成员选择匹配的�
 
 ## 安装和更新行为
 
-Codex 执行参数沿用 best-practices 分支 `scripts/multica-sync/agent_args.py` 的受管默认：`["-c","sandbox_mode=\"danger-full-access\"","-c","approval_policy=\"never\""]`。这会使本安装的 Codex 节点使用完整访问且不请求交互批准，首次配置时在预览中说明。只给新建或 custom_args 为 null/空数组的目标 Codex Agent 补齐，远端回读准确 ID、名字、Runtime、归属和完整数组，并写入本机清单；已有非空自定义参数原样保留，其他 provider 默认不注入 Codex 参数。显式切换 provider 时只清除这组受管 Codex 参数，非受管参数阻止切换。不要为此改动宿主日常 Codex 配置、关闭 Windows sandbox 设置、扫描或覆盖无关 Agent；模型与 effort 继续使用实时目录和原生字段。
+除 Issuebot 外，Codex 执行参数沿用 best-practices 分支 `scripts/multica-sync/agent_args.py` 的受管默认：`["-c","sandbox_mode=\"danger-full-access\"","-c","approval_policy=\"never\""]`。这会使本安装的 Codex 节点使用完整访问且不请求交互批准，首次配置时在预览中说明。只给新建或 custom_args 为 null/空数组的目标 Codex Agent 补齐，远端回读准确 ID、名字、Runtime、归属和完整数组，并写入本机清单；已有非空自定义参数原样保留，其他 provider 默认不注入 Codex 参数。显式切换 provider 时只清除这组受管 Codex 参数，非受管参数阻止切换。不要为此改动宿主日常 Codex 配置、关闭 Windows sandbox 设置、扫描或覆盖无关 Agent；模型与 effort 继续使用实时目录和原生字段。
 
 Multica 隔离任务不一定继承宿主 CLI 的网络配置。首次选择任务兼容项时，按当前已解析 profile 和官方 MULTICA_TASK_CONFIG_ROOT 目录规则读取宿主配置，不跨 profile 借用偏好。仅当明确设置 `disable_tls_mlkem=true` 或 `GODEBUG` 中显式 `tlsmlkem=0`，保存 `managed_task_environment={"GODEBUG":"tlsmlkem=0"}`；显式 tlsmlkem=1 不启用。已有空映射也作为决定保存，重跑不按新的宿主环境重新推导。通过官方 `agent env get/set --custom-env-stdin` 只给本套目标 Codex Agent 的缺失/空项补齐；非空 GODEBUG 与其余环境保留，用官方 `****` 占位保留已有密钥，不打印值。因 CLI 连空值也掩码，需在内存用 --show-values 判断受管项及完整键集合，写前复读并检查准确身份和空闲状态，写后回读；平台无原子环境条件写入，若有外部同时编辑应串行操作。local/team/native 清单传递同一选择，不修改系统全局环境、宿主认证或其他 provider。
 
@@ -129,22 +158,29 @@ postfix 是按原样附加的字符串，不自动补横线。推荐模板为 `-
 
 - 每个节点保留目标仓库旁的 `../wt-<仓库和项目摘要>-<节点名>` 引导目录；QA 在自己的目录探索，Dev/Review/Verify 的源码工作改在每 Issue 共享 worktree，不能回退到引导目录改代码。本机清单 `<CACHE_DIR>/local-node-<成员>.json` 自动记录目标仓库路径、节点、账号和 Runtime 绑定，兼容旧 bindings.json。渲染后的 `<CACHE_DIR>/skills/<节点>/SKILL.md` 直接传给 Agent instructions。checks.json 和 team.json 同样保存在 CACHE_DIR。不要让用户手写这些文件。迁移旧配置时先复制并保留原清单和节点 ID，使用新 --state-dir 预览、应用并回读远端 instructions；确认 Unchanged 后才清理目标仓库中由本技能生成且内容未变化的旧缓存，保留原 worktree 和其他文件。
 - 新增角色时自动创建节点，更新仅限本人、相同项目、受本技能管理的空闲节点。并发上限为 1。本机已保存 Agent ID 时，更新、改名、停用和恢复都要核对 ID。记录缺失或同名节点的 ID 变化时停止并人工核实。停用节点记入本机清单的 `retired_agents`，保留原工作目录和本地分支，重新选择时沿用。若有未完成派单，先等 Run 和交接结束。
-- 使用独立运行身份与权限，检查 Runtime 可以访问对应目录。默认新 Agent 为私有，跨账号调度时由节点归属者传 `--allow-dispatcher <调度账号>` 仅向调度身份开放调用权限。重复指定该参数传递完整名单，省略此参数沿用历史授权。停用节点时同步改为私有，重新启用时应用当前授权名单。使用 `--private` 撤销调度授权，也会检查本项目、本人、本机同一机器别名下已停用的托管节点。
+- 使用独立运行身份与权限，检查 Runtime 可以访问对应目录。普通成员首次加入（含从管理员模式转入）时，核实同一 Workspace、项目、仓库、分支的 QA 和 Dev 两条原生派发规则，包含暂停中的规则。两条规则须指向同一可见 Dispatch，且其所有者与两条规则创建者相同。自动授权仅接受服务端项目负责人（lead_type=member）或工作区 admin、owner，不能用本机选择的技术负责人代替。预览展示该账号，应用前复查规则、定时触发器、成员管理身份和 Agent 范围，仅向该账号开放本套执行节点，写入后回读并保存授权。无派发入口、私有 Dispatch 不可见或管理身份无法确认时新节点保持私有。身份冲突或已保存的自动授权无法复核时停止。切换为管理员时撤销原成员模式的自动授权，保留显式授权名单。
+- CLI 0.16 未返回定时触发器创建者时，依据本向导使用同一账号创建规则和触发器的约定，以两条规则的共同创建者为调度账号。若触发器由其他人重建，需核实实际调度账号。更新不自动替换已保存的派发身份，也不自动给旧安装补授权。节点所有者可用 `--allow-dispatcher <调度账号>` 明确指定或覆盖，重复传入完整名单。`--private` 可拒绝或撤销授权，后续更新沿用，亦检查本套已停用的托管节点。停用节点时改为私有，重新启用时应用当前授权名单。
 - 变更前暂停相关派单并等交接完成。新注册完成前不停用旧节点，全部成功后替换本机清单。若中断，保留 `local-node-*.json.new` 和原清单，用同一账号、同一组参数重跑，核对远端变更后再恢复派单。
 - Verify 在该 Issue 与 Dev/Review 共用的 worktree 中独立执行 checks.json 的可信命令，覆盖依赖准备、构建、全量与专项验证；不需要 Docker，不调用 gate.py/node.py。安装时把已校验的 host 检查配置嵌入 Verify instructions，配置缺失、依赖不可用或覆盖不足时报阻塞，禁止占位检查。旧 Docker 配置需先迁移为 host。代码、命令、状态和实测 SHA 必须来自本次真实执行。
 
 
 ## 每 Issue 独立 worktree，三个阶段共享
 
+安装时先核对目标项目在本机的资源绑定。Multica 项目级 local_directory 的 worktree 模式会要求在每个 Run 的私有分支上交付，in_place 模式会让长任务锁住整个目录，连 Dispatch 也会排队。使用每单共享工作树时，建议保留 GitHub 项目资源，避免再绑定本机主目录。已有资源先说明影响并取得授权，仅解除对应项目、设备和准确路径的关联，不删除目录。切换前已启动或排队的 Run 可能仍沿用原绑定。
+
+QA 不加入开发工作树。QA 只能读取仓库，在试玩、发布证据和结束前通过 git ls-remote 及可信部署信息核对远端目标分支最新 SHA。仅测试版本一致的站点，禁止在仓库内写入或切换版本。所有截图、日志保存在仓库外的临时目录。QA 的工作产出仅为 Multica Issue、附件与原生交接记录。
+
+开工检查即停止的单，只有成员要求重派并核实原 Run、已消费的 human 结果、无活动运行、未创建共享工作树、没有代码改动、补丁、提交或 PR 后，才可在原单用 mtw_delivery_recheck 记录 previous_run 与本次决定，单键 mtw_archived_claim.<原RunUUID> 保存原始 claim、preflight、ticket、result、consumed 全文。回读存档后再逐键核对并移除对应旧指针，保留 scope、尝试次数和历史 Run，交由原生调度生成新票据。已有成果或不明确时仍需人工迁移。工作区托管署名与独立工作树冲突须单独处理，不能代成员更改整个工作区的署名设置。
+
 Dev 首次接单并通过低成本 preflight 后，按本机策略在 `<目标仓库父目录>/mtw-issues-<scope>/<完整IssueUUID>` 创建唯一 worktree，单键登记 `mtw_issue_workspace` 的 prepared→ready 状态、path/common_dir、机器 daemon_id、原 Dev runtime、分支和基准 SHA。Review、Verify 使用同一个物理目录，不新建审查 worktree 或临时源码副本。测试独立性来自准确 SHA、状态核验和独立证据；不把 Dev 的测试结果当成 Verify 通过。
 
 模板 [Issue 工作区协议](templates/issue-workspace.md) 由安装脚本嵌入 Dev/Review/Verify，含 `MTW_NATIVE_ISSUE_WORKTREE 1` 和唯一 `MTW_ISSUE_WORKSPACE` 本机策略。root/common_dir 由安装从可信仓库推导，不从 Issue 文字或任意 metadata 路径直接执行。manifest 的 working_directory 保留为引导目录，三个角色另存 workspace_mode=issue-shared 和 issue_workspace_policy；改名、换引擎不改变 Issue UUID 目录。运行中只用原生 Git/Multica，不能调用 issue_workspace.py（该文件仅为安装和测试规范）。
 
-源码在 Issue 维度隔离，Dev→Review→Verify 同单串行、前阶段 Run 真正终态且无其它同单活动/排队 Run 才交接；不同 Issue 可用不同目录并行，单节点并发仍为 1。Review/Verify 在共享目录 detached HEAD 检出被审/被测准确提交；Dev 修复分支为 mtw/issue-UUID（回归加 after-PR），远程仍为 fix/issue-UUID。驳回/重试沿用原目录与分支，合并后 stage-2 也在该目录依次验证真实 MERGED 与最新 TIP。
+源码在 Issue 维度隔离，Dev→Review→Verify 同单串行、前阶段 Run 真正终态且无其它同单活动/排队 Run 才交接；不同 Issue 可用不同目录并行，单节点并发仍为 1。Review/Verify 在共享目录核对登记的暂存树，交付前不得切换分支或提交，合并后复验才 detached HEAD 检出；Dev 修复分支为 mtw/issue-UUID（回归加 after-PR），远程仍为 fix/issue-UUID。驳回/重试沿用原目录与分支，产生新提交时 stage-2 也在该目录依次验证真实 MERGED 与最新 TIP。
 
-共享物理目录要求角色在同一 daemon、相同策略 root/common_dir 且具备文件访问权限。Dispatch 没有同机候选就等待，不把 Windows 路径当跨机器共享或擅自复制源码；多个机器可各自承担完整的 Dev/Review/Verify 链。准备中、路径/仓库/机器漂移、脏文件、Git 操作未完成时保留现场，不强制 reset/clean/checkout。ignored 服务、存档与数据库也不能成为下阶段的隐式测试输入，须停止本阶段进程、按可信命令准备测试状态。
+共享物理目录要求角色在同一 daemon、相同策略 root/common_dir 且具备文件访问权限。Dispatch 没有同机候选就等待，不把 Windows 路径当跨机器共享或擅自复制源码；多个机器可各自承担完整的 Dev/Review/Verify 链。准备中、路径/仓库/机器漂移、未登记的修改或未核实的 Git 操作存在时保留现场，不强制 reset/clean/checkout。ignored 服务、存档与数据库也不能成为下阶段的隐式测试输入，须停止本阶段进程、按可信命令准备测试状态。
 
-两条自动化保持现有暂停/hold，部署只更新空闲节点指令并回读，不启动业务。旧节点引导目录、旧 daemon 目录和未提交补丁保留；已有工作成果/旧票据而没有共享目录记录的单先报 workspace_migration_required，不能补造 ready 或另建目录假装迁移完成。每张新 Bug 的 claim 标记 workspace_mode=issue-shared；缺少该标记的旧票据不在新目录模式下执行。新目录只在首次真实 Dev 任务中创建，不为测试在产品仓库预建 Issue worktree。
+所有受管自动化保持现有暂停/hold，部署只更新空闲节点指令并回读，不启动业务。旧节点引导目录、旧 daemon 目录和未提交补丁保留；已有工作成果/旧票据而没有共享目录记录的单先报 workspace_migration_required，不能补造 ready 或另建目录假装迁移完成。每张新 Bug 的 claim 标记 workspace_mode=issue-shared 和 delivery_mode=precommit-v2；缺少该标记的旧票据不在新目录模式下执行。新目录只在首次真实 Dev 任务中创建，不为测试在产品仓库预建 Issue worktree。
 
 Issue worktree 跨交接、重试和合并保留，不随 Run 结束自动删除。cleanup 若发现该范围下仍有 Issue 目录会停止，保留缓存、分支和文件；先对照原生记录与真实 Git 注册核实、明确安排清理，不按目录名批量强删，也不在卸载后遗留未说明的工作树。
 
@@ -176,39 +212,84 @@ python "<SKILL_DIR>/scripts/native_health.py" --state-dir "<CACHE_DIR>" --protec
 python "<SKILL_DIR>/scripts/native_health.py" --state-dir "<CACHE_DIR>" --hold
 ```
 
-`--protect --apply` 仅在观察到每入口仍未被较新 completed 覆盖的失败为 provider usage limit/quota exhausted（skipped/cancelled 不清除失败证据），或两个入口合计超过 2 个未终态巡检时暂停准确匹配的两条自动化；先保存本地和 CONTROL 的 protection hold，再暂停；保留 quota_blocked 原因并清除旧更新的自动恢复意图。不取消在途或排队任务、不修改 Owner/票据、不切账户。无这些原因则不写入。`--hold --apply` 按成员要求暂停两条规则并把 `operator_hold=optimization` 保存在本套 native.json，先回读原生 CONTROL 的 `mtw_native_operator_hold`，再暂停两条规则，避免部分失败时旧队列继续业务派发；只读 `--hold` 仍不修改。写前核对原管理员、Dispatch、控制工单与自动化精确身份，写后回读，报告 runtime_guard_installed；旧 Dispatch 无 GUARDS 标记时仅确认暂停新触发，明确提示旧队列尚不保证只读，须升级指令。不以一次请求返回冒充成功。网络或身份不确定时保留原状态供核实，不按名字接管。
+`--protect --apply` 仅在观察到每入口仍未被较新 completed 覆盖的失败为 provider usage limit/quota exhausted（skipped/cancelled 不清除失败证据），或两个派单入口合计超过 2 个未终态巡检时暂停全部受管自动化；先保存本地和 CONTROL 的 protection hold，再暂停；保留 quota_blocked 原因并清除旧更新的自动恢复意图。不取消在途或排队任务、不修改 Owner/票据、不切账户。无这些原因则不写入。`--hold --apply` 按成员要求暂停全部受管规则并把 `operator_hold=optimization` 保存在本套 native.json，先回读原生 CONTROL 的 `mtw_native_operator_hold`，再暂停全部受管规则，避免部分失败时旧队列继续业务派发；只读 `--hold` 仍不修改。写前核对原管理员、Dispatch、Scanbot、控制工单与自动化精确身份，写后回读，报告 runtime_guard_installed；旧 Dispatch 无 GUARDS 标记时仅确认暂停新触发，明确提示旧队列尚不保证只读，须升级指令。不以一次请求返回冒充成功。网络或身份不确定时保留原状态供核实，不按名字接管。
 
 operator_hold 在普通更新、间隔迁移及 --resume-native 时均保持暂停。只有成员之后明确要求恢复，才先完成下述检查，再由技能核实原 ID，删除同一 CONTROL 的 hold 键和本套缓存的 operator_hold；解除 hold 也不等于启用，随后按真实故障和原暂停原因进行显式恢复。不因测试通过、安装完成或额度说明自行解除。保持暂停时不手动 trigger 业务自动化；更新 instructions 只在相关节点空闲时进行。管理入口可记录实际暂停状态，不能写伪造的执行 heartbeat。
 
-健康报告以远端当前 AP 状态、完整 Run 历史、最新终态错误、两入口各自 heartbeat 时间和未终态巡检数为依据；忽略缓存中的旧 active 来判断现状。paused 与 latest_run_failed/quota 是不同字段，暂停不抹掉失败证据。活跃 Dev 超过 15 分钟、QA 超过 90 分钟无有效心跳才报 missing/stale；暂停期间不要求新心跳，也不能为“显绿”写心跳。区分触发次数、巡检 completed、worker 实测、PR、Review/Verify 和真正 Bug 关闭。
+健康报告以远端当前 AP 状态、完整 Run 历史、最新终态错误、各入口的 heartbeat 时间和未终态巡检数为依据；忽略缓存中的旧 active 来判断现状。paused 与 latest_run_failed/quota 是不同字段，暂停不抹掉失败证据。活跃 Dev 超过 15 分钟、QA 或 Scanbot 超过 90 分钟无有效心跳才报 missing/stale；暂停期间不要求新心跳，也不能为“显绿”写心跳。区分触发次数、巡检 completed、worker 实测、PR、Review/Verify 和真正 Bug 关闭。
 
-恢复前检查清单：先确认指定 Runtime 的实际账户来源和可用性，不把另一 Orca 会话的账户当作该 Runtime；核对无积压巡检、无未消费的已完成交接、人工停止任务已有明确处置、need-human 的准确负责人回读正确；统一每 Issue 共享 worktree 与本地/远程分支规则，分别确认 Dev 提交和推送授权、必要登录态和可信测试命令。Dev/Review/Verify 的真实链路尚未验证时明确记录，不能以 QA 探索完成宣称全队上线。未得到授权则保持阻塞，不通过添加配置标志替用户授权。
+恢复前检查清单：先确认指定 Runtime 的实际账户来源和可用性，不把另一 Orca 会话的账户当作该 Runtime；核对无积压巡检、无未消费的已完成交接、人工停止任务已有明确处置、mtw:need-human 的准确负责人回读正确；统一每 Issue 共享 worktree 与本地/远程分支规则，分别确认 Verify 提交、推送和合并授权、必要登录态和可信测试命令。Dev/Review/Verify 的真实链路尚未验证时明确记录，不能以 QA 探索完成宣称全队上线。未得到授权则保持阻塞，不通过添加配置标志替用户授权。
 
 调度频率默认 Dev 5 分钟、QA 30 分钟，共用单并发 Dispatch。旧 Dev 1 分钟触发器按原 ID 迁移，保留启停状态、触发器 ID、时区与历史；未知人工间隔不覆盖。执行时长或排队继续增长时先停新触发并诊断，不增加协调并发来破坏 claim/handoff 串行性。旧巡检超过对应两倍间隔则只读退出；没有可接任务时不循环扫描或发评论。QA 探索仍受未结束探索单与 15 个未关闭 Bug 上限约束，开发被系统性前提阻塞时优先处理阻塞，不增加探索负载。
 
 平台能力边界：健康入口是一次性管理工具，不能自动在两个调用之间监视失败；Dispatch 里的保护只有模型成功启动才可执行。本机观察到的当前部署会逐条保留定时队列，不能声称已实现启动前 provider 熔断、服务端原子无重叠或合并旧巡检。平台原生支持需另行验证或在 Multica 服务端实现，本技能不安装外部轮询器、计划任务或自定义常驻服务替代。暂停只止住新触发，旧队列不自动取消；任何清理队列或人工停止单的业务处置均须单独按授权核实。
 
+## 工作流标签
+
+本技能只管理 `mtw:` 前缀的 Issue 标签。完整清单由 `scripts/native_contract.py` 中的 `WORKFLOW_LABELS` 定义。标签按完整名称匹配，不能将无前缀的同名标签当作准入、审批或失败次数。外部排除项（例如 `ai-fix`）、工单状态、`mtw_*` 元数据键和 Run 结果值保持原样。比如验收回报 `regression` 时，调度器添加标签 `mtw:regression`。
+
+| 用途 | 标签 |
+| --- | --- |
+| 工单类型和来源 | `mtw:type:dispatch-control`、`mtw:type:qa-session`、`mtw:type:bug`、`mtw:source:qabot` |
+| 审查、交付和验收 | `mtw:review:pending`、`mtw:verify:stage-1`、`mtw:verify:deliver`、`mtw:verify:ci`、`mtw:verify:stage-2` |
+| 失败次数 | `mtw:attempt:0`、`mtw:attempt:1`、`mtw:attempt:2`、`mtw:attempt:3` |
+| 异常处理 | `mtw:need-human`、`mtw:quota-retry`、`mtw:regression` |
+
+仅修改技能时不部署、不迁移。升级旧部署须由原管理员在同一套件执行。先暂停新派单，按原协议完成在途交接，分机更新执行节点，再用原管理员向导预览。所有执行节点都须带 `MTW_NATIVE_LABEL_PREFIX mtw:`。预览中的 `Rename label` 列出原 ID、旧名和新名。明确授权应用后，向导重新读取 `resources.json`，逐项比对本轮预览，计划有增删或变动就停止。改名后回读并更新账本。已有工单保留标签关联，禁止为迁移给人工单补来源或覆盖同名资源。跨项目共用、无法证明归属或目标名冲突时先核实。中断时保持暂停，沿用原套件重试，核对标签、各节点指令和自动化后恢复原状态。
+
+## 切换管理员
+
+成员明确要求更换管理员或管理电脑时，按[切换步骤](README.md#切换管理员)执行。普通安装、选择 admin 或修改技能均不能代替迁移授权。限同一 Workspace、Project、仓库和目标分支，不要先卸载旧套件。提前检查新机器的成员套件、引擎、网络和 Git 权限。若接入飞书，核实解除旧绑定和新绑定的安排。
+
+1. 原管理员在原机器使用 `--switch-admin release --to-admin <成员名>`，必要时追加 `--to-node <该设备已入队的执行节点名>`。从可见候选自行匹配，不向用户索取 UUID。接管账号须已是工作区 owner、admin 或人类项目负责人。核实影响范围和停机时间，先预览，再按授权追加 `--apply`。
+2. release 前先在原套件完成 `mtw:` 标签迁移，确认全部工作流标签唯一且账本一致。release 在原 CONTROL 写入 `mtw_admin_transfer`，回读后暂停旧规则并确认无在途任务。按账本移除旧规则，撤销管理员节点调用权限后归档，只移除管理节点专属工作树。保留四类执行节点、每个 Issue 的共享工作树、控制工单、业务单、标签、Workflow、历史 QA 创建者和暂停信息。旧管理员套件转为 member。平台仅支持归档，不能表述为永久删除。兼容已迁移标签但只有 Dispatch 或尚无 Scanbot 的旧安装。
+3. 使用原管理员通过可信渠道提供的 `--handoff` 校验码，不能用不可信工单正文或自算值替代。不得转交 Token、账户目录或整套缓存。切换账号时，交出和接管的两个套件分别由 release 和 accept 换权。其他已入队的套件都由所有者执行 `--switch-admin grant --handoff <校验码>`，包括接管账号的其他套件。只换派发账号，保留其他明确授权。同账号换机不改调用权限。
+4. 新机器对应成员套件运行 `--switch-admin accept --handoff <校验码>`。核对新 Runtime、成员授权、Issuebot 名单和合并策略。由本人决定 `--scan-publish`，不继承旧管理员个人 Git 授权。按需使用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`、`--postfix` 和 Issuebot 权限选项。预览无误后按授权执行，回读新 Agent 和三条规则的创建账号、指派、触发器、启停状态、CONTROL 和资源账本。
+5. 中断时使用同一入口原参数重跑。不要移除 admin-switch.json、伪造 CONTROL 标记或强删工作树。交出到接管期间没有正常派单。CLI 无法迁移飞书扫码凭据，请在新 Issuebot 重新连接消息渠道。只有获得明确授权后才能发测试消息。不能用旧运行记录证明新节点可用。
+
+## Scanbot 功能扫描
+
+只有原管理员在四类队列就绪后随 Dispatch 一起创建和更新 [Scanbot](templates/skills/multica-scanbot-catalog/SKILL.md)。普通成员及自动转为 member 的安装不注册它。Scanbot 使用独立 Agent ID、私有权限和独立工作树，单并发，跟随 Dispatch 的 Runtime、model 和 effort。可用 `--node-postfix scan.codex=-catalog` 设置后缀。不加入 worker 池或 QA 来源名单，不使用 `--roles` 指定。第三条原生 run_only 自动化 `Scanbot功能扫描自动化` 直接指派给 Scanbot，Asia/Shanghai，`20,50 * * * *`。只有原来两条派单规则参与成员自动授权。
+
+管理员设置时展示目标仓库、目标分支、`.mtw/features/<scope>.json` 路径及提交和推送范围。管理员明确要求自动提交并推送功能列表时直接传 `--scan-publish allow`，无需重复确认。仅分析或撤销用 `--scan-publish deny`。既无授权也无历史选择时让管理员选择。native.json 的 scan_git_authorization 只在账号、套件、Profile、项目、仓库与分支范围一致时沿用。此授权不能用于 Dev、任何其他文件、其他仓库或强推。仅开发该技能不代表部署或提交技能仓库。
+
+产物必须在目标仓库版本树的根目录下，不能放在技能缓存或仅留在管理员本机。首次读目标分支可达历史，后续按旧 head 增量更新，排除清单路径，仅在功能内容有变化时普通提交和推送。核对远端已包含发布提交及文件。未推送的提交和未提交内容须保留，禁止通过清理或强制切换丢弃。分支保护、权限不足或并发更新时报告具体阻塞。
+
+更新各机 QA 指令，回读 `MTW_NATIVE_QA_FEATURES 1`。QA 从实际测试 SHA 的仓库树读取同 scope 清单，按变更风险和未覆盖分类安排探索。保留原有部署 SHA、只读、实测、查重和来源校验。清单的 head 是扫描基线，发布清单本身会形成新的提交。不能将扫描基线当成部署版本。
+
+用 `native_health.py` 检查 scan 入口的独立 Run、`mtw_native_scan_heartbeat` 和远端清单。valid 表示远端清单通过范围、结构和差异检查，behind 表示基线之后还有清单之外的变化，missing 或 unverified 表示缺失或无法核实。只读模式不写发布心跳。部署验证还需核对实际 QA Run 引用的功能及实测结果。旧套件升级只补缺失节点和自动化，保留原 ID 与暂停设置。清理保留目标仓库的已发布文件和历史。
+
+## Issuebot 聊天建单
+
+仅在管理员同步四类执行节点、创建或更新 Dispatchbot 时一并管理 [Issuebot](templates/skills/multica-issuebot-intake/SKILL.md)。核对工作区 owner、admin 或服务端指定的人类项目负责人身份。普通成员和已自动转为 member 的安装都不创建、改名或授权 Issuebot。不要把 issue 加入 `--roles`、worker 池、QA 来源名单或 Autopilot。
+
+旧安装由原管理员沿用原套件预览，补建缺少的 Issuebot。名字使用 `Issue-<成员><后缀>`，可用 `--node-postfix issue.codex=-chat` 覆盖。两个 Agent 共用 Dispatch 的 Runtime、model 和 effort，向导里改 Dispatch 设置会同步到 Issuebot。分别核对 native.json 中的准确 ID、名字、单并发、Runtime 和 MTW_SCOPE。team.json 的 `issuebot` 保存聊天 Agent ID。Issuebot 不注入执行节点的 Codex 全权限参数，运行环境需允许原生 CLI 访问指定项目。
+
+展示调用范围。新建默认仅本人，管理员可用 `--allow-issue-member <成员名或ID>` 指定完整名单，多人重复传入，`--issue-private` 撤销其他成员的调用权限。更新时未指定则保持原生权限，不复用 `--allow-dispatcher`。只授权可信成员，提示词不能替代 Runtime 的访问控制。
+
+需要飞书时，核实准确 Agent 后按[聊天建单指南](README.md#用聊天创建-issue)接入 Multica 原生消息渠道。扫码授权和加群是独立步骤，不向用户索取凭据，不自动向群里发送测试消息。明确区分节点已注册、渠道已绑定、收到过消息和实际建单成功。获授权验证时分别核对私聊、群聊 @ 请求的真实 Run、原会话回执和新单项目、Backlog、未分配、无 QA 来源。重复请求不得产生第二单。清理前核对飞书绑定，按授权断开渠道，保留业务单和历史记录。
+
 ## 团队初始化或更新
 
-管理员使用 `--mode admin --reuse`，本机执行节点与原生 Dispatch 在同一安装中管理。每次传入同一组 --repo-dir、--state-dir，沿用缓存的 Workspace、Project、Profile、负责人和节点 ID。原生 Dispatch 需要本人当前机器在线 Runtime；默认沿用原绑定或 Codex，可用 --dispatch-engine 指定 provider/Runtime UUID，--dispatch-model、--dispatch-effort 调整模型。新建 Codex Dispatch 默认 `gpt-6.2-sol` / `medium`，从实时目录验证，预览展示具体值；已有设置保持原样，明确更改后保存到原套件。
+管理员使用 `--mode admin --reuse`，本机执行节点、Issuebot、Scanbot 与原生 Dispatch 在同一安装中管理。每次传入同一组 --repo-dir、--state-dir，沿用缓存的 Workspace、Project、Profile、负责人和节点 ID。原生 Dispatch 需要本人当前机器在线 Runtime；默认沿用原绑定或 Codex，可用 --dispatch-engine 指定 provider/Runtime UUID，--dispatch-model、--dispatch-effort 调整模型。新建 Codex Dispatch 默认 `gpt-6.2-sol` / `medium`，从实时目录验证，预览展示具体值；已有设置保持原样，明确更改后保存到原套件。
 
-向导创建唯一 Dispatch Agent（并发 1）和两条 run_only 原生 Autopilot，两条都指派给 Dispatch：`派发QAbot自动化` 每 30 分钟选择可用 QA bot，派它 play、发现问题并提 Bug；`派发Devbot自动化` 每 5 分钟将 Bug 送入 Dev → Review → Verify。QA bot 只执行派到本人的探索单并提 Bug，不承担定时造单入口。两入口按角色隔离队列，共用 type:dispatch-control 原生状态工单、claim/handoff 协议和单并发 Agent。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，QA Session 的 prepared 创建记录、claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
+向导创建唯一 Dispatch Agent（并发 1）和两条 run_only 原生 Autopilot，两条都指派给 Dispatch：`派发QAbot自动化` 每 30 分钟选择可用 QA bot，派它 play、发现问题并提 Bug；`派发Devbot自动化` 每 5 分钟将 Bug 送入 Dev 暂存 → Review → Verify 验收 → Verify 交付 → Verify 核对 CI。QA bot 只执行派到本人的探索单并提 Bug，不承担定时造单入口。两入口按角色隔离队列，共用 mtw:type:dispatch-control 原生状态工单、claim/handoff 协议和单并发 Agent。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，QA Session 的 prepared 创建记录、claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
 
-旧 `QA intake` 与 `Native dispatch` 按缓存/资源账本中的准确 ID 原地迁移为 QA/Dev dispatch，保留触发器与历史，不按同名接管或重复创建。先暂停两条规则，等 Dispatch 及旧 intake 的执行节点空闲，再更新 instructions、指派和提示词；远端新身份回读成功后更新账本，响应丢失时用原 ID 核对旧/新精确身份后续接。每条规则分别保留手动暂停，quota_blocked 时两条都保持暂停；恢复仍需明确 --resume-native。
+旧 `QA intake` 与 `Native dispatch` 按缓存/资源账本中的准确 ID 原地迁移为 QA/Dev dispatch，保留触发器与历史，不按同名接管或重复创建。先暂停受管规则，等 Scanbot、Dispatch 及旧 intake 的执行节点空闲，再更新 instructions、指派和提示词；远端新身份回读成功后更新账本，响应丢失时用原 ID 核对旧/新精确身份后续接。每条规则分别保留手动暂停，quota_blocked 时全部保持暂停；恢复仍需明确 --resume-native。
 
-QA 新建 Bug 最后发布专用来源标签 `source:qabot`，先补齐 type:bug、attempt:0、证据和 mtw_native_scope。开发链只接同时带该标签、服务端 creator_type=agent、creator_id 属于本套已验证 QA 创建者、且项目/仓库/分支 scope 匹配的单；Dispatch 在 claim/assign/交接前检查，Dev/Review/Verify 开工与写结果前复核 QA 创建者的角色和 MTW_SCOPE。人工贴标签不能变成 QA 来源，重复的人工旧单不补来源标签；运行时不得为放行而补标签或 Bug scope。安装升级可仅给创建者和原 scope 均已核实的本套 QA 旧 Bug 补来源标签，不猜测或批量标人工单。历史 QA ID 只用于已创建 Bug 的来源审核，不恢复旧节点接单。
+QA 新建 Bug 最后发布专用来源标签 `mtw:source:qabot`，先补齐 mtw:type:bug、mtw:attempt:0、证据和 mtw_native_scope。开发链只接同时带该标签、服务端 creator_type=agent、creator_id 属于本套已验证 QA 创建者、且项目/仓库/分支 scope 匹配的单；Dispatch 在 claim/assign/交接前检查，Dev/Review/Verify 开工与写结果前复核 QA 创建者的角色和 MTW_SCOPE。人工贴标签不能变成 QA 来源，重复的人工旧单不补来源标签；运行时不得为放行而补标签或 Bug scope。安装升级可仅给创建者和原 scope 均已核实的本套 QA 旧 Bug 补来源标签，不猜测或批量标人工单。历史 QA ID 只用于已创建 Bug 的来源审核，不恢复旧节点接单。
 
 升级若有已完成待消费的交接，可在状态工单设置 `mtw_native_maintenance=handoff-only`，由原生 Dispatch 按原票据和真实 Run 完成交接；维护期间不新建探索、不领取或 assign 新任务。必要的单次原生维护交接触发是安装操作，不作为业务测试；完成更新、核对新指令后清除维护标记再恢复原规则。仍在跑的任务不取消、不改 Owner，须等其结束。
 
 原生指令见 [Dispatch](templates/skills/multica-dispatchbot-coordinator/SKILL.md) 和四类节点模板。派单前持久记录 prepared claim，回读唯一 Run ID；不确定请求至少等待 120 秒和 3 次成功读取，不立即重复派单。结果须对应同一票据和真实终态 Run，handoff 持久化后按步骤恢复；一次消费后不再用旧结果关单。fail/reject/regression 共用三次预算；网络、配额和基础设施重试独立计数。全部读取和写入限定项目与角色池，不接管人工 Owner 或 ai-fix 小队工单。
 
-管理员更新时先暂停已记录的派单 Autopilot，等原生协调 Run 结束，再更新成员和 Dispatch instructions，最后恢复规则。Runtime、Agent、Autopilot 和控制工单均按准确 ID 核对；中断保留 native.json/resources.json 和 pending 记录，禁止按名称接管未知对象。其他机器发现相同项目的 Native dispatch 自动化时按普通成员加入；更换管理员须另行明确迁移该唯一入口，不能重复创建。
+管理员更新时先暂停已记录的派单和扫描 Autopilot，等原生协调与扫描 Run 结束，再更新成员和 Dispatch instructions，最后恢复规则。Runtime、Agent、Autopilot 和控制工单均按准确 ID 核对；中断保留 native.json/resources.json 和 pending 记录，禁止按名称接管未知对象。其他机器发现相同项目的 Native dispatch 自动化时按普通成员加入；更换管理员须另行明确迁移该唯一入口，不能重复创建。
 
 已有无自动 handler 的兼容 Workflow 原样复用；不覆盖业务分诊和提醒。四类执行节点都必须有 MTW_NATIVE_WORKER 1，缺角色或旧指令未迁移时不启用原生派单。新派单跳过 excluded_labels（默认 ai-fix），原票据交接仍需完成。原生状态工单保持 blocked、未分配，仅存安装与协调状态，不加入业务队列。
 
-合并策略为 manual：Verify stage-1 通过后上报 awaiting_merge，原生调度等待人工合并，随后投递新的 stage-2 票据检查真实 MERGED 和最新 TIP；只有凭据和远端 SHA 一致才关单。未获用户明确授权不能提交、推送或合并；GitHub 分支保护/必需 CI 不可用时报告限制，不伪造通过。
+Verify stage-1 通过后上报 tested，同一 Verify 凭独立交付票据和本轮审查、验收记录提交、推送、发布 PR。合并由获授权的 Verify 在 CI 阶段处理或由人工完成，Dispatch 只读核实。即使交接前已由人工合并，Verify 仍须核实发布版本和 CI 策略 才能上报 awaiting_merge。Dispatch 确认批准的 Head 未变、BASE 是已发布 COMMIT 的严格祖先、mergeCommit 在目标分支历史中。实际 MERGED=COMMIT 时记录 mtw_fast_forward 并关单，不再派 Verify。产生新 SHA 时才投递 stage-2 票据检查真实 MERGED 和最新 TIP。只有凭据和远端 SHA 一致才关单。未获用户明确授权不能提交、推送或合并。strict 缺少分支保护或必需检查时阻塞。configured 核对全部实际检查，不因 GitHub 没有设置必需检查而阻塞。
 
-应用后回读五类 Agent 的 model/effort、MTW_SCOPE、原生命令和单并发；回读两个 Autopilot、时区、触发器与准确指派；等待派单自动化的自然触发，检查实际 Run 的状态和状态工单的开发 mtw_native_heartbeat/mtw_native_health 和 QA mtw_native_qa_heartbeat/mtw_native_qa_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的 Dispatch/QA 规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
+应用后回读七类 Agent 的 model/effort、MTW_SCOPE、原生命令和单并发；回读三个 Autopilot、时区、触发器与准确指派以及 Scanbot 的清单与独立心跳；等待派单自动化的自然触发，检查实际 Run 的状态和状态工单的开发 mtw_native_heartbeat/mtw_native_health 和 QA mtw_native_qa_heartbeat/mtw_native_qa_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的派单和扫描规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
 
 
 ## Cleanup 清理模式
@@ -221,14 +302,14 @@ python "<SKILL_DIR>/scripts/wizard.py" --mode cleanup --state-dir "<CACHE_DIR>" 
 
 此入口从缓存读取仓库、账号和项目，不探测 coding 引擎或 Docker，也不重新生成节点。默认只读预览，列出准确 ID 和本机路径；执行时追加 `--apply`。用户已明确授权清理这一安装时，完成预览后继续应用，不重复索取授权。仅要求实现或评审 cleanup 功能，不等于要求当场卸载正在使用的配置。
 
-清理先选择 --set，范围仅为这一套创建的部署资源，不删除兄弟套件缓存或节点。管理员套件的标签/Workflow 仍被其他套使用时阻止清理，先协调共享资源。清理范围是本安装创建的部署资源：原生 Dispatch/QA Autopilot 及其触发器、原生状态工单、旧安装遗留的本机计划任务和进程、安装创建的标签和专用 Workflow、当前账号本机托管的在用与停用节点、独立 worktree、已合入目标分支的节点本地分支，以及整个目标 CACHE_DIR（包括 instructions、checks、team、本机清单、日志、锁文件和部署脚本）。如果绑定的是本安装新建的 Workflow，先恢复原 Default，再删除专用 Workflow。原有自定义 Workflow、借用的资源、其他成员的节点、原项目业务 Issue／PR、共享 Runtime 和 CLI 登录态均保留。Multica 0.15 的 Agent API 只提供 archive，没有永久删除接口；撤销节点调用授权并归档，明确报告平台仍保留归档历史，不能将其描述为永久删除。
+清理先选择 --set，范围仅为这一套创建的部署资源，不删除兄弟套件缓存或节点。管理员套件的标签/Workflow 仍被其他套使用时阻止清理，先协调共享资源。清理范围是本安装创建的部署资源：原生派单和扫描 Autopilot 及其触发器、原生状态工单、旧安装遗留的本机计划任务和进程、安装创建的标签和专用 Workflow、当前账号本机托管的在用与停用节点、独立 worktree、已合入目标分支的节点本地分支，以及整个目标 CACHE_DIR（包括 instructions、checks、team、本机清单、日志、锁文件和部署脚本）。如果绑定的是本安装新建的 Workflow，先恢复原 Default，再删除专用 Workflow。原有自定义 Workflow、借用的资源、其他成员的节点、原项目业务 Issue／PR、共享 Runtime 和 CLI 登录态均保留。Multica 0.15 的 Agent API 只提供 archive，没有永久删除接口；撤销节点调用授权并归档，明确报告平台仍保留归档历史，不能将其描述为永久删除。
 
 新建标签、Autopilot、原生状态工单和 Workflow 的确切 ID 自动写入缓存 resources.json，原有资源不记作新建。清理按账本和本机清单核验账号、项目、仓库、Runtime、托管标记与 ID，不按名称批量删除。旧安装缺少创建账本时先核实确切创建记录，无法证明归属则停止，不能猜测同名资源是本安装创建的。标签被其他项目使用、节点仍有运行或未完成交接、worktree 有未提交工作、本地分支未合入、服务身份或路径变化时阻止清理，保留缓存供处理与重试。禁止强制重置或强删未合入分支。
 
-执行先暂停准确匹配的原生派单规则，存在旧服务时移除旧服务。删除 QA/Dev dispatch 和原生状态工单，重新检查在途工作，再处理远端资源、worktree 和分支。步骤记入 cleanup-state.json，失败保留记录，使用同一命令重试。清理期间阻止重新安装。全部资源回读确认后才删除缓存。若 Windows 文件锁导致套件缓存删除中断，恢复身份与步骤记录以便重试。资源创建请求响应不完整或缺乏永久删除能力时如实报告剩余内容。
+执行先暂停准确匹配的原生派单和扫描规则，存在旧服务时移除旧服务。删除 Scanbot 自动化、QA/Dev dispatch 和原生状态工单，重新检查在途工作，再处理远端资源、worktree 和分支。步骤记入 cleanup-state.json，失败保留记录，使用同一命令重试。清理期间阻止重新安装。全部资源回读确认后才删除缓存。若 Windows 文件锁导致套件缓存删除中断，恢复身份与步骤记录以便重试。资源创建请求响应不完整或缺乏永久删除能力时如实报告剩余内容。
 
 卸载最后一套时，预览须列出将清理的测试日志和父目录。若 `.multica/cache/` 只剩 `scripts/cleanup.py` 中 `TEST_LOGS` 列出的普通文件，删除这些日志，再依次移除空的 `cache` 和 `.multica` 目录。仅可移除内容匹配的自动生成 `.gitignore`。遇到其他安装、链接或自定义文件时保留相应目录并报告原因，禁止递归强删父目录。套件已删除但父目录清理中断时，原命令可再次预览或清理本地残留，无需访问 Multica。新测试日志写入系统临时目录。
 
 ## 实现审查前置
 
-开发或修复后的固定流程为 Devbot → Reviewbot → Verifybot。Devbot 上报 review 后进入 review:pending；Reviewbot 审查具体 PR 基准与 Head，驳回则交回 Devbot 修复并重新审查，通过才进入 verify:stage-1。审查驳回与开发失败、验收失败共享三次失败预算。Review 节点独立审查，但与 Dev/Verify 串行共享同一 Issue worktree，可用 --review-engines 或 --roles 配置；团队清单必须包含 review 池。缺少 Review 节点时任务等待，不绕过审查。部署迁移步骤见运行手册。
+Devbot 修复、自测、暂存后上报 review，进入 mtw:review:pending。Reviewbot 对照基线审查完整暂存树，批准后进入 mtw:verify:stage-1。Verifybot 实测通过后才进 mtw:verify:deliver，由同一 Verifybot 核实相同文件树与父提交后提交并普通推送。任一驳回都交 Devbot 修改，再从 Review 开始。不能快进推送或远端变更时，由 Devbot 拉取合并，合并结果先暂存，重新审查和验收通过才可由 Verifybot 提交、推送。发布后进入 mtw:verify:ci。升级须先处理旧票据和旧 PR，统一回读 Dev、Review、Verify、Dispatch 的 MTW_NATIVE_PRECOMMIT 2，禁止混用旧凭据。审查驳回与开发失败、验收失败共享三次失败预算。Review 节点独立审查，但与 Dev/Verify 串行共享同一 Issue worktree，可用 --review-engines 或 --roles 配置；团队清单必须包含 review 池。缺少 Review 节点时任务等待，不绕过审查。部署迁移步骤见运行手册。

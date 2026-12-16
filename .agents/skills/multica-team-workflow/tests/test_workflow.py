@@ -63,6 +63,9 @@ class Isolation(unittest.TestCase):
             instructions = Path(agent["instructions"]).read_text(encoding="utf-8")
             self.assertIn(agent["working_directory"], instructions)
             self.assertNotIn("__TECH_LEAD__", instructions)
+            self.assertIn("优先使用 `ego-browser`", instructions)
+            self.assertIn("`ego-browser skill`", instructions)
+            self.assertIn("记录具体原因和实际工具", instructions)
         _, dev, _, review, verify = paths
         self.assertEqual(git(review, "branch", "--show-current"), "")
         gate.prepare(dev, self.branch, "fix/sample", "Dev1")
@@ -96,7 +99,7 @@ class Isolation(unittest.TestCase):
             self.assertIn(rule, before_create)
         self.assertIn("禁止使用 `--allow-duplicate`", after_create)
         self.assertIn("重复项不计入新建数", after_create)
-        self.assertIn("最后添加专用来源标签 `source:qabot`", after_create)
+        self.assertIn("最后添加专用来源标签 `mtw:source:qabot`", after_create)
 
     def test_empty_suffix_with_multiple_engines_requires_unique_node_overrides(self):
         self.args.qa_engines=self.args.review_engines=self.args.verify_engines=""
@@ -170,12 +173,20 @@ def issue(status="in_progress", owner="dev", count=0):
         status=status,
         updated_at="1970-01-01T00:01:40Z",
         created_at="1970-01-01T00:00:00Z",
-        labels=[{"name": "type:bug"}, {"name": f"attempt:{count}"}],
+        labels=[{"name": "mtw:type:bug"}, {"name": f"mtw:attempt:{count}"}],
         metadata={"mtw_ticket": "100.nonce.dev"},
     )
 
 
 class Policy(unittest.TestCase):
+    def test_external_labels_do_not_affect_budget_or_type(self):
+        item = issue(count=1)
+        item["labels"].extend({"name": label} for label in ("attempt:3", "review:pending", "type:qa-session"))
+        self.assertEqual(d.attempts(item), 1)
+        self.assertEqual(d.role_of(item), "dev")
+        self.assertIsNone(d.role_of({"labels": [{"name": "type:bug"}]}))
+        self.assertIn("mtw:regression", d.transition(item, "verify", "regression")["add"])
+
     def test_missing_issue_needs_resource_specific_diagnostic(self):
         for message in (
             "404",
@@ -198,15 +209,15 @@ class Policy(unittest.TestCase):
             ("verify", "reject"),
             ("verify", "regression"),
         ]:
-            self.assertIn("need-human", d.transition(issue(count=2), role, reason)["add"])
+            self.assertIn("mtw:need-human", d.transition(issue(count=2), role, reason)["add"])
             plan = d.transition(issue(count=1), role, reason)
-            self.assertIn("attempt:2", plan["add"])
+            self.assertIn("mtw:attempt:2", plan["add"])
             self.assertEqual(plan["status"], "todo")
-        self.assertIn("attempt:2", d.transition(issue(count=2), "dev", "quota")["add"])
+        self.assertIn("mtw:attempt:2", d.transition(issue(count=2), "dev", "quota")["add"])
         outdated = d.transition(issue(count=2), "verify", "outdated")
         self.assertEqual(outdated["status"], "todo")
-        self.assertIn("attempt:2", outdated["add"])
-        self.assertNotIn("need-human", outdated["add"])
+        self.assertIn("mtw:attempt:2", outdated["add"])
+        self.assertNotIn("mtw:need-human", outdated["add"])
 
     def test_quota_and_stale(self):
         item = issue()
@@ -247,7 +258,7 @@ class Policy(unittest.TestCase):
     def test_enqueue_uses_stdin(self):
         with (
             patch.object(api, "cli", side_effect=[{"id": "iss"}, None, None]) as call,
-            patch.object(api, "labels", return_value={"attempt:0": "l0", "type:bug": "lb"}),
+            patch.object(api, "labels", return_value={"mtw:attempt:0": "l0", "mtw:type:bug": "lb"}),
         ):
             api.enqueue("project", False, "bug", "line1\nline2")
             first = call.call_args_list[0]
@@ -474,7 +485,7 @@ class Queue(unittest.TestCase):
     def verification(self):
         item = issue("in_review", None)
         self.items = [item]
-        item["labels"].append({"name": "verify:stage-1"})
+        item["labels"].append({"name": "mtw:verify:stage-1"})
         approve(item)
         self.tick()
         self.assertEqual(item["assignee_id"], "verify")
@@ -561,7 +572,7 @@ class Queue(unittest.TestCase):
             self.tick()  # Branch advanced after the verifier reported.
             self.tick()  # Release the old assignment.
             self.tick()  # Reassign the same merged PR for stage 2.
-            self.assertIn("verify:stage-2", api.tags(item))
+            self.assertIn("mtw:verify:stage-2", api.tags(item))
             with patch.object(sys, "argv", args):
                 node.main()
             self.tick()
@@ -957,7 +968,7 @@ class Queue(unittest.TestCase):
             self.tick()
             self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertEqual(d.attempts(item), 0)
         self.assertFalse(api.load(self.path)["claims"])
 
@@ -972,7 +983,7 @@ class Queue(unittest.TestCase):
             self.tick()
             self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertFalse(api.load(self.path)["seen_runs"])
 
     def test_failed_replacement_metadata_preserves_prior_cursor(self):
@@ -1025,7 +1036,7 @@ class Queue(unittest.TestCase):
             self.tick()
             self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
 
     def test_late_claim_never_takes_over_external_assignment(self):
         self.add_spare()
@@ -1069,7 +1080,7 @@ class Queue(unittest.TestCase):
         self.agents.append(dict(id="spare", status="idle", runtime_id="r", max_concurrent_tasks=1))
         self.items = [issue("in_review", None), dict(issue("in_review", None), id="other")]
         for item in self.items:
-            item["labels"].append({"name": "verify:stage-1"})
+            item["labels"].append({"name": "mtw:verify:stage-1"})
             approve(item)
         self.tick()
         self.assertEqual(self.items[0]["assignee_id"], "verify")
@@ -1087,7 +1098,7 @@ class Queue(unittest.TestCase):
         self.cfg["verify"].append("spare")
         self.agents.append(dict(id="spare", status="idle", runtime_id="r", max_concurrent_tasks=1))
         other = dict(issue("in_review", None), id="another")
-        other["labels"].append({"name": "verify:stage-1"})
+        other["labels"].append({"name": "mtw:verify:stage-1"})
         approve(other)
         self.items.append(other)
         return other
@@ -1143,7 +1154,7 @@ class Queue(unittest.TestCase):
         for _ in range(3):
             self.tick()
         self.assertNotIn(item["id"], api.load(self.path)["pending"])
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertEqual(item["assignee_id"], "lead")
         self.assertIsNotNone(other["assignee_id"])
 
@@ -1156,7 +1167,7 @@ class Queue(unittest.TestCase):
         self.active = []
         self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.target_tip.assert_not_called()
 
     def test_reopened_success_does_not_keep_a_verification_slot(self):
@@ -1220,7 +1231,7 @@ class Queue(unittest.TestCase):
             self.tick()
             self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
 
     def test_failed_reservation_read_cannot_release_slot(self):
         item = self.verification()
@@ -1243,14 +1254,14 @@ class Queue(unittest.TestCase):
         item = self.verification()
 
         def relabel(*args):
-            item["labels"].append({"name": "verify:stage-2"})
+            item["labels"].append({"name": "mtw:verify:stage-2"})
             return MERGED
 
         self.target_tip.side_effect = relabel
         self.report("passed")
         self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertNotIn("done", [arg for call in self.calls for arg in call])
 
     def test_gateway_404_does_not_delete_pending_completion(self):
@@ -1345,7 +1356,7 @@ class Queue(unittest.TestCase):
         item["metadata"]["mtw_pr"] = "43"
         self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.target_tip.assert_not_called()
 
     def test_changed_proof_while_settling_escalates_instead_of_closing(self):
@@ -1360,7 +1371,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(item["status"], "in_review")
         self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertFalse(any("done" in call for call in self.calls))
 
     def test_legacy_success_plan_without_snapshot_requires_manual_review(self):
@@ -1376,14 +1387,14 @@ class Queue(unittest.TestCase):
         self.tick()
         self.tick()
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.assertFalse(any("done" in call for call in self.calls))
         self.target_tip.assert_not_called()
 
     def test_conflicting_stages_cannot_bypass_tree_check(self):
         item = self.verification()
         item["metadata"]["mtw_tested"] = f"42:{BASE}:{HEAD}:{OTHER}"
-        item["labels"].append({"name": "verify:stage-2"})
+        item["labels"].append({"name": "mtw:verify:stage-2"})
         self.report("passed")
         self.assertEqual(item["assignee_id"], "lead")
         self.assertNotEqual(item["status"], "done")
@@ -1391,16 +1402,16 @@ class Queue(unittest.TestCase):
     def test_relabelled_stage_one_cannot_skip_tested_tree(self):
         item = self.verification()
         del item["metadata"]["mtw_tested"]
-        item["labels"].remove({"name": "verify:stage-1"})
-        item["labels"].append({"name": "verify:stage-2"})
+        item["labels"].remove({"name": "mtw:verify:stage-1"})
+        item["labels"].append({"name": "mtw:verify:stage-2"})
         self.report("passed")
-        self.assertIn("need-human", api.tags(item))
+        self.assertIn("mtw:need-human", api.tags(item))
         self.target_tip.assert_not_called()
 
     def test_recovery_requires_evidence_of_each_tested_revision(self):
         item = self.verification()
-        item["labels"].remove({"name": "verify:stage-1"})
-        item["labels"].append({"name": "verify:stage-2"})
+        item["labels"].remove({"name": "mtw:verify:stage-1"})
+        item["labels"].append({"name": "mtw:verify:stage-2"})
         ticket = api.meta(item, "ticket")
         item["metadata"]["mtw_result"] = ticket + ":passed"
         verify(item, tip=TIP)
@@ -1416,7 +1427,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(item["status"], "in_review")
         self.tick()
         self.assertIsNone(item["assignee_id"])
-        self.assertIn("verify:stage-2", api.tags(item))
+        self.assertIn("mtw:verify:stage-2", api.tags(item))
         self.assertEqual(d.attempts(item), 0)
         self.tick()
         self.assertEqual(item["assignee_id"], "verify")
@@ -1467,7 +1478,7 @@ class Queue(unittest.TestCase):
         item["metadata"]["mtw_reviewed"] = api.meta(item, "ticket") + ":"
         self.report("approved")
         self.assertEqual(item["assignee_id"], "lead")
-        self.assertNotIn("verify:stage-1", api.tags(item))
+        self.assertNotIn("mtw:verify:stage-1", api.tags(item))
 
     def test_unsigned_approval(self):
         self.tick()
@@ -1484,8 +1495,8 @@ class Queue(unittest.TestCase):
         for result in ("retry", "quota"):
             plan = d.transition(item, "review", result)
             self.assertEqual(plan["status"], "in_review")
-            self.assertIn("review:pending", plan["add"])
-            self.assertNotIn("verify:stage-1", plan["add"])
+            self.assertIn("mtw:review:pending", plan["add"])
+            self.assertNotIn("mtw:verify:stage-1", plan["add"])
         self.cfg["review"].append("spare")
         self.agents.append(dict(id="spare", status="idle", runtime_id="r", max_concurrent_tasks=1))
         self.report("quota")
@@ -1502,7 +1513,7 @@ class Queue(unittest.TestCase):
 
     def test_legacy_unreviewed_pr_enters_review(self):
         self.items = [issue("in_review", None)]
-        self.items[0]["labels"].append({"name": "verify:stage-1"})
+        self.items[0]["labels"].append({"name": "mtw:verify:stage-1"})
         self.tick()
         self.assertEqual(self.items[0]["assignee_id"], "review")
 
@@ -1542,7 +1553,7 @@ class Queue(unittest.TestCase):
         self.tick()
         self.assertEqual(d.attempts(self.items[0]), 3)
         self.assertEqual(self.items[0]["assignee_id"], "lead")
-        self.assertIn("need-human", api.tags(self.items[0]))
+        self.assertIn("mtw:need-human", api.tags(self.items[0]))
 
     def test_failed_run_releases_without_self_report(self):
         self.items = [issue()]
@@ -1566,7 +1577,7 @@ class Queue(unittest.TestCase):
 
     def test_no_reclaim(self):
         self.items = [issue(owner="lead"), dict(issue(), id="other")]
-        self.items[1]["labels"].append({"name": "need-human"})
+        self.items[1]["labels"].append({"name": "mtw:need-human"})
         self.tick()
         self.assertFalse(any(call[0] == "issue" for call in self.calls))
 
@@ -1587,10 +1598,10 @@ class Queue(unittest.TestCase):
         disp = d.Dispatcher(self.cfg, self.path, True)
         disp.pending[self.items[0]["id"]] = d.transition(self.items[0], "dev", "fail")
         disp.save()
-        self.items[0]["labels"].append({"name": "attempt:2"})
+        self.items[0]["labels"].append({"name": "mtw:attempt:2"})
         self.tick()
         self.assertEqual(d.attempts(self.items[0]), 2)
-        self.assertNotIn("attempt:1", api.tags(self.items[0]))
+        self.assertNotIn("mtw:attempt:1", api.tags(self.items[0]))
 
     def test_cooldown_merge_and_retry_reset(self):
         item = issue()

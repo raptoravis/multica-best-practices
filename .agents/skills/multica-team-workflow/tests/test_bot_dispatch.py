@@ -73,6 +73,14 @@ class BotDispatch(unittest.TestCase):
         self.assertIn("accepting", self.manage())
         self.assertEqual(self.writes, [])
 
+    def test_issuebot_keeps_dispatch_controls_available_but_is_not_a_worker(self):
+        self.state["agents"].append(dict(role="Issuebot", agent_id="issue", agent_name="Issue-alice"))
+        save(self.home / "native.json", self.state)
+        self.assertIn("Pause new dispatch Qa-alice", self.manage(pause=["qa"]))
+        with self.assertRaises(ValueError):
+            self.manage(pause=["issue"], apply=True)
+        self.assertFalse(self.writes)
+
     def test_pause_and_resume_are_idempotent_for_working_nodes_and_survive_rerun(self):
         before_file = (self.home/"native.json").read_bytes()
         before_agents = copy.deepcopy(self.agents)

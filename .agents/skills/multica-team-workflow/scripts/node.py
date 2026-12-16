@@ -23,7 +23,7 @@ def owned(key, config, role, agent, ticket=None):
         or item.get("blocked_count")
         or meta(item, "consumed") == actual
         or (ticket and ticket != actual)
-        or "need-human" in tags(item)
+        or "mtw:need-human" in tags(item)
         or role_of(item) != role
         or item["status"] != ("in_review" if role in {"review", "verify"} else "in_progress")
         or meta(item, "result").startswith(actual + ":")

@@ -16,7 +16,7 @@ class Gate(unittest.TestCase):
         self.item = dict(
             id="key",
             metadata={"mtw_ticket": "101.nonce.verify.checker"},
-            labels=[{"name": "verify:stage-1"}],
+            labels=[{"name": "mtw:verify:stage-1"}],
         )
         approve(self.item)
         self.open = dict(state="OPEN", headRefOid=HEAD, mergeCommit=None)
@@ -30,7 +30,7 @@ class Gate(unittest.TestCase):
         self.view.side_effect = [self.open, self.open, self.merged]
         self.github.return_value = '[{"bucket":"pass"}]'
         self.test_revision.return_value = TREE
-        self.labels.return_value = {"verify:stage-1": "l1", "verify:stage-2": "l2"}
+        self.labels.return_value = {"mtw:verify:stage-1": "l1", "mtw:verify:stage-2": "l2"}
 
     def check(self, merge=True):
         return gate.verify("repo", "main", self.item, "fix", [], lambda: None, merge)
@@ -90,7 +90,7 @@ class Gate(unittest.TestCase):
 
     def test_blocker_added_after_stage_one_stops_merge(self):
         self.item.update(project_id="p", status="in_review", assignee_id="checker")
-        self.item["labels"].append({"name": "type:bug"})
+        self.item["labels"].append({"name": "mtw:type:bug"})
         ticket = self.item["metadata"]["mtw_ticket"]
 
         def block(key, field, value):
@@ -129,7 +129,7 @@ class Gate(unittest.TestCase):
         )
 
     def test_missing_or_conflicting_stage_stops_verification_before_checks(self):
-        for labels in ([], [{"name": "verify:stage-1"}, {"name": "verify:stage-2"}]):
+        for labels in ([], [{"name": "mtw:verify:stage-1"}, {"name": "mtw:verify:stage-2"}]):
             self.item["labels"] = labels
             with self.assertRaisesRegex(ValueError, "stage"):
                 self.check()

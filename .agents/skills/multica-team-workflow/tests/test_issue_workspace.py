@@ -30,8 +30,10 @@ class IssueWorkspace(unittest.TestCase):
                     common_dir=self.policy['common_dir'],daemon_id='machine',dev_runtime_id='dev-runtime',
                     branch='mtw/issue-'+issue,base_sha=setup.git(self.repo,'rev-parse','HEAD'),state='prepared')
 
-    def create(self, issue=ISSUE):
+    def create(self, issue=ISSUE, base=None):
         record=self.record(issue)
+        if base is not None:
+            record["base_sha"] = base
         path=issue_path(self.policy,issue)
         path.parent.mkdir(parents=True,exist_ok=True)
         setup.git(self.repo,'worktree','add','-b',record['branch'],str(path),record['base_sha'])
@@ -45,6 +47,24 @@ class IssueWorkspace(unittest.TestCase):
                 self.assertNotIn(MARKER,text.splitlines())
                 continue
             self.assertIn(MARKER,text.splitlines())
+            self.assertEqual(text.splitlines().count("MTW_NATIVE_PRECOMMIT 2"), 1)
+            self.assertIn("git write-tree", text)
+            self.assertIn("mtw_candidate=D:BASE:HEAD:MERGE:REMOTE:TREE", text)
+            if node["role"] == "Devbot":
+                self.assertIn("git merge --no-ff --no-commit", text)
+                self.assertNotIn("mtw_result=TICKET:published", text)
+                self.assertNotIn("git commit", text)
+            if node["role"] == "Reviewbot":
+                self.assertIn("git diff --cached BASE", text)
+                self.assertNotIn("确认PR 为非草稿", text)
+            if node["role"] == "Verifybot":
+                self.assertIn("MTW_NATIVE_CI_POLICY 1", text.splitlines())
+                self.assertIn("gh pr checks PR --repo OWNER/REPO", text)
+                self.assertIn("mtw_result=TICKET:tested", text)
+                self.assertIn("mtw:verify:deliver", text)
+                self.assertIn("mtw_result=TICKET:published", text)
+                self.assertIn("git commit", text)
+                self.assertIn("mtw:verify:ci", text)
             self.assertEqual(node['workspace_mode'],'issue-shared')
             policy=json.loads(next(x.removeprefix('MTW_ISSUE_WORKSPACE ') for x in text.splitlines() if x.startswith('MTW_ISSUE_WORKSPACE ')))
             self.assertEqual(policy,node['issue_workspace_policy'])
@@ -64,24 +84,63 @@ class IssueWorkspace(unittest.TestCase):
         (path/'private-draft.txt').write_text('one issue only',encoding='utf-8')
         self.assertFalse((other/'private-draft.txt').exists())
 
-    def test_review_and_verify_reuse_dev_worktree_and_dev_can_return_to_its_branch(self):
-        record,path=self.create()
+    def test_review_and_verify_see_same_uncommitted_tree_and_detect_changes(self):
+        record, path = self.create()
+        record["state"] = "ready"
+        fix = path / "candidate.txt"
+        fix.write_text("v1", encoding="utf-8")
+        setup.git(path, "add", "--", fix.name)
+        tree = setup.git(path, "write-tree")
+        for role in ("review", "verify", "deliver"):
+            with self.subTest(role=role):
+                shared = validate_record(record, self.policy, ISSUE, "machine")
+                self.assertEqual(setup.git(shared, "rev-parse", "HEAD"), record["base_sha"])
+                self.assertEqual(setup.git(shared, "write-tree"), tree)
+                self.assertEqual(setup.git(shared, "diff", "--cached", "--name-only", record["base_sha"]), fix.name)
+                self.assertEqual(setup.git(shared, "diff", "--exit-code"), "")
+        fix.write_text("v2", encoding="utf-8")
+        self.assertEqual(setup.git(path, "write-tree"), tree)
+        with self.assertRaises(RuntimeError):
+            setup.git(path, "diff", "--exit-code")
+        setup.git(path, "add", "--", fix.name)
+        self.assertNotEqual(setup.git(path, "write-tree"), tree)
+
+    def test_divergent_merge_stays_uncommitted_through_review_and_verify(self):
+        upstream = setup.git(self.repo, "rev-parse", "HEAD")
+        record,path=self.create(base=setup.git(self.repo, "rev-parse", "HEAD^"))
         (path/'issue-fix.txt').write_text('fixed',encoding='utf-8')
         setup.git(path,'add','issue-fix.txt')
         setup.git(path,'-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-m','fixture fix')
         head=setup.git(path,'rev-parse','HEAD')
         record['state']='ready'
         before=setup.git(self.repo,'worktree','list','--porcelain')
-        review=validate_record(record,self.policy,ISSUE,'machine')
-        setup.git(review,'checkout','--detach',head)
-        verify=validate_record(record,self.policy,ISSUE,'machine')
-        self.assertEqual(review,verify)
-        self.assertEqual(setup.git(verify,'status','--porcelain'),'')
-        self.assertEqual((verify/'issue-fix.txt').read_text(encoding='utf-8'),'fixed')
-        setup.git(verify,'checkout','--detach',record['base_sha'])
-        setup.git(path,'switch',record['branch'])
-        self.assertEqual(setup.git(path,'rev-parse','HEAD'),head)
+        with self.assertRaises(RuntimeError):
+            setup.git(path, "merge-base", "--is-ancestor", upstream, head)
+        setup.git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                  "merge", "--no-ff", "--no-commit", upstream)
+        merged_tree = setup.git(path, "write-tree")
+        self.assertNotEqual(merged_tree, setup.git(path, "rev-parse", "MERGE_HEAD^{tree}"))
+        for role in ("review", "verify"):
+            with self.subTest(role=role):
+                shared = validate_record(record, self.policy, ISSUE, "machine")
+                self.assertEqual(setup.git(shared, "branch", "--show-current"), record["branch"])
+                self.assertEqual(setup.git(shared, "rev-parse", "HEAD"), head)
+                self.assertEqual(setup.git(shared, "rev-parse", "MERGE_HEAD"), upstream)
+                self.assertEqual(setup.git(shared, "diff", "--cached", "--name-only", upstream), "issue-fix.txt")
+                self.assertEqual(setup.git(shared, "write-tree"), merged_tree)
+                self.assertEqual(setup.git(shared, "diff", "--exit-code"), "")
+                self.assertEqual(setup.git(shared, "ls-files", "-u"), "")
         self.assertEqual(setup.git(self.repo,'worktree','list','--porcelain'),before)
+
+    def test_post_merge_can_detach_and_return_to_clean_issue_branch(self):
+        record, path = self.create()
+        record["state"] = "ready"
+        verify = validate_record(record, self.policy, ISSUE, "machine")
+        for rev in ("HEAD^", record["base_sha"]):
+            setup.git(verify, "checkout", "--detach", rev)
+            self.assertEqual(setup.git(verify, "status", "--porcelain"), "")
+        setup.git(path, "switch", record["branch"])
+        self.assertEqual(setup.git(path, "rev-parse", "HEAD"), record["base_sha"])
 
     def test_record_drift_wrong_machine_and_path_injection_are_rejected(self):
         record=self.record()
