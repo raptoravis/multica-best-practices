@@ -35,7 +35,7 @@ class NativeInstallation(unittest.TestCase):
                          installation_mode="admin",excluded_labels=["ai-fix"],**{r:[r] for r in setup.ROLES})
         self.workers = [dict(id=r,name=setup.bot_name(r,"alice","home","codex"),owner_id="owner",runtime_id="runtime",
                              max_concurrent_tasks=1,status="idle",permission_mode="private",
-                             instructions="MTW_NATIVE_WORKER 1\n"+setup.scope_marker(self.team,setup.bot_name(r,"alice","home","codex"),r))
+                             instructions="MTW_NATIVE_WORKER 1\nMTW_NATIVE_ISSUE_WORKTREE 1\n"+setup.scope_marker(self.team,setup.bot_name(r,"alice","home","codex"),r))
                         for r in setup.ROLES]
         self.agents = copy.deepcopy(self.workers)
         self.rows = [dict(id="runtime",provider="codex",owner_id="owner",status="online")]
@@ -46,7 +46,8 @@ class NativeInstallation(unittest.TestCase):
             mock=patch.object(mod,"cli",side_effect=self.remote)
             mock.start(); self.addCleanup(mock.stop)
         for target,name,value in ((provision,"issues",lambda *a:[]),
-                                  (model_settings,"codex_catalog",lambda:[dict(slug="native-model",priority=1,visibility="list",supported_reasoning_levels=[{"effort":"high"}])])):
+                                  (model_settings,"codex_catalog",lambda:[dict(slug="native-model",priority=1,visibility="list",supported_reasoning_levels=[{"effort":"high"}]),
+                                      dict(slug="gpt-6.2-sol",priority=3,visibility="list",supported_reasoning_levels=[{"effort":"medium"},{"effort":"high"}])])):
             mock=patch.object(target,name,side_effect=value)
             mock.start(); self.addCleanup(mock.stop)
 
@@ -145,7 +146,7 @@ class NativeInstallation(unittest.TestCase):
         team=self.install()
         self.assertEqual(team["dispatch"],"dispatch")
         self.assertEqual(len(self.agents),5)
-        self.assertEqual(self.triggers["native-ap"][0]["cron_expression"],"* * * * *")
+        self.assertEqual(self.triggers["native-ap"][0]["cron_expression"],"*/5 * * * *")
         self.assertEqual(self.triggers["qa-ap"][0]["cron_expression"],"*/30 * * * *")
         self.assertEqual(len(self.autos),2)
         self.assertEqual({a["assignee_id"] for a in self.autos.values()},{"dispatch"})
@@ -155,10 +156,12 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(state["embedded"]["control_issue"],"control")
         self.assertEqual(state["embedded"]["qa_bug_source_label"],"source:qabot")
         self.assertEqual(state["embedded"]["qa_origin_agent_ids"],["qa"])
-        self.assertEqual(state["agents"][0]["thinking_level"],"high")
+        self.assertEqual(state["agents"][0]["model"],"gpt-6.2-sol")
+        self.assertEqual(state["agents"][0]["thinking_level"],"medium")
         self.assertEqual(state["agents"][0]["custom_args"],provision.CODEX_ARGS)
         instructions=self.agents[-1]["instructions"]
         self.assertIn("MTW_NATIVE_DISPATCHER 1",instructions)
+        self.assertIn("MTW_NATIVE_BOT_PAUSE 1",instructions.splitlines())
         self.assertNotIn("__CONFIG__",instructions)
         blocks=re.findall(r"```(?:text|json)?\n(.*?)```",instructions,re.S)
         self.assertFalse(any(re.search(r"\b(?:python|node)\s+.*\.py",b) for b in blocks))
@@ -167,6 +170,17 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertFalse(any(a[1] in {"create","update","trigger-add"} for a in self.calls[count:]))
         self.assertEqual(self.issues["control"]["metadata"]["mtw_native_scope"],scope_digest(self.team))
+
+    def test_update_preserves_server_bot_pause_flags_and_pool_members(self):
+        self.install()
+        self.issues["control"]["metadata"].update({"mtw_dispatch_pause.qa":"paused", "mtw_dispatch_pause.dev":"paused"})
+        before = copy.deepcopy(self.issues["control"]["metadata"])
+        state = json.loads((self.home/"native.json").read_text(encoding="utf-8"))
+        self.install()
+        after = json.loads((self.home/"native.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.issues["control"]["metadata"], before)
+        self.assertEqual(after["embedded"]["pools"], state["embedded"]["pools"])
+        self.assertEqual(after["embedded"]["qa_origin_agent_ids"], state["embedded"]["qa_origin_agent_ids"])
 
     def test_existing_native_rule_is_not_taken_over_by_name(self):
         self.autos["other"]={"id":"other","title":"Native dispatch project","project_id":"project"}
@@ -185,6 +199,31 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.triggers['qa-ap'][0]['cron_expression'],'*/30 * * * *')
         self.assertEqual(self.triggers['native-ap'],before['native-ap'])
         self.assertFalse(any(a[:2] in [('autopilot','create'),('autopilot','trigger-add')] for a in self.calls[calls:]))
+
+    def test_dev_interval_migrates_in_place_while_both_rules_remain_paused(self):
+        self.install()
+        self.triggers['native-ap'][0]['cron_expression']='* * * * *'
+        for ap in self.autos.values(): ap['status']='paused'
+        before=copy.deepcopy(self.triggers)
+        calls=len(self.calls)
+        self.install()
+        self.assertEqual(self.triggers['native-ap'][0]['id'],before['native-ap'][0]['id'])
+        self.assertEqual(self.triggers['native-ap'][0]['cron_expression'],'*/5 * * * *')
+        self.assertEqual(self.triggers['qa-ap'],before['qa-ap'])
+        self.assertEqual({a['status'] for a in self.autos.values()},{'paused'})
+        self.assertFalse(any(a[:2] in [('autopilot','create'),('autopilot','trigger-add')] for a in self.calls[calls:]))
+
+    def test_operator_hold_survives_update_and_blocks_quota_resume(self):
+        self.install()
+        state=native.native_state(self.home)
+        state['activation']={'status':'quota_blocked','paused_qa_autopilot_ids':['qa-ap']}
+        save(self.home/'native.json',state)
+        self.issues['control']['metadata']['mtw_native_operator_hold']='optimization'
+        self.args.resume_native=True
+        self.install()
+        self.assertEqual(native.native_state(self.home)['operator_hold'],'optimization')
+        self.assertEqual({a['status'] for a in self.autos.values()},{'paused'})
+        self.assertEqual(native.activation_decision({'operator_hold':'optimization'},'active',True),('paused',False))
 
     def test_non_native_worker_and_wrong_runtime_are_blocked(self):
         self.agents[0]["instructions"]="old worker"

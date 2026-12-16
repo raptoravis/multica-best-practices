@@ -1,10 +1,13 @@
 """Choose explicit per-node model settings from the installed engine catalog."""
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
 from runtime_auth import auth_context_message, codex_auth_context
+
+CODEX_DISPATCH_MODEL = "gpt-6.2-sol"
 
 
 def assignments(raw):
@@ -17,16 +20,17 @@ def assignments(raw):
     return result
 
 
-def codex_catalog():
+def codex_catalog(home=None):
     executable = shutil.which("codex")
     if not executable:
         raise ValueError("Codex executable not found")
     result = subprocess.run([executable, "debug", "models"], capture_output=True,
+                            env=dict(os.environ, CODEX_HOME=home) if home else None,
                             encoding="utf-8", errors="replace", timeout=60, check=True)
     return json.loads(result.stdout)["models"]
 
 
-def select_settings(nodes, previous, models=None, efforts=None):
+def select_settings(nodes, previous, models=None, efforts=None, *, codex_home=None):
     model_overrides, effort_overrides = assignments(models), assignments(efforts)
     keys = {key for n in nodes for key in
             (n["engine"], n["role"][:-3].lower(), n["role"][:-3].lower() + "." + n["engine"])}
@@ -47,11 +51,19 @@ def select_settings(nodes, previous, models=None, efforts=None):
         clear_effort = effort in ("none", "default", "")
         if engine == "codex":
             if catalog is None:
-                print(auth_context_message(codex_auth_context()))
-                catalog = codex_catalog()
+                if codex_home:
+                    print("使用本机固定账户读取 Codex 模型目录", codex_home)
+                    catalog = codex_catalog(codex_home)
+                else:
+                    print(auth_context_message(codex_auth_context()))
+                    catalog = codex_catalog()
             available = [m for m in catalog if m.get("visibility") != "hide"]
             if not available:
                 raise ValueError("Codex returned no visible models")
+            if role == "dispatch" and not model:
+                if not any(m["slug"] == CODEX_DISPATCH_MODEL for m in available):
+                    raise ValueError("Fast Dispatch model is not visible in the installed catalog; select --dispatch-model explicitly")
+                model = CODEX_DISPATCH_MODEL
             selected = (next((m for m in catalog if m["slug"] == model), None) if model else
                         min(available, key=lambda m: m.get("priority", 999)))
             if not selected:
@@ -59,7 +71,9 @@ def select_settings(nodes, previous, models=None, efforts=None):
             model = selected["slug"]
             supported = {v["effort"] for v in selected.get("supported_reasoning_levels", [])}
             if not effort or clear_effort:
-                preferred = "xhigh" if role in ("dev", "review") else "high"
+                preferred = "medium" if role == "dispatch" else "xhigh" if role in ("dev", "review") else "high"
+                if role == "dispatch" and model == CODEX_DISPATCH_MODEL and preferred not in supported:
+                    raise ValueError(f"{model} does not support effort {preferred}")
                 effort = preferred if preferred in supported else selected.get("default_reasoning_level")
             if effort not in supported:
                 raise ValueError(f"{model} does not support effort {effort}")

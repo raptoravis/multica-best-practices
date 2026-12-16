@@ -43,6 +43,35 @@ class ModelSettings(unittest.TestCase):
             self.assertEqual(models.codex_catalog(), self.catalog)
             self.assertEqual(run.call_args.args[0][0], "C:/tools/codex.cmd")
 
+    def test_dispatch_defaults_to_fast_model_and_reuses_saved_or_explicit_choice(self):
+        node = dict(agent_name="Dispatch", role="Dispatchbot", engine="codex")
+        catalog = [*self.catalog, dict(slug="gpt-6.2-sol", priority=3, visibility="list",
+                    supported_reasoning_levels=[dict(effort=e) for e in ("low", "medium", "high")])]
+        with patch.object(models, "codex_catalog", return_value=catalog):
+            fresh = models.select_settings([dict(node)], {})
+            self.assertEqual(fresh["Dispatch"], dict(model="gpt-6.2-sol", thinking_level="medium"))
+            previous = dict(agents=[dict(node, **fresh["Dispatch"])])
+            self.assertEqual(models.select_settings([dict(node)], previous), fresh)
+            old = dict(agents=[dict(node, model="current", thinking_level="high")])
+            self.assertEqual(models.select_settings([dict(node)], old)["Dispatch"], dict(model="current", thinking_level="high"))
+            override = models.select_settings([dict(node)], previous, "dispatch=older", "dispatch=high")
+            self.assertEqual(override["Dispatch"], dict(model="older", thinking_level="high"))
+
+    def test_missing_fast_dispatch_model_requires_selection_and_worker_defaults_are_unchanged(self):
+        node = dict(agent_name="Dispatch", role="Dispatchbot", engine="codex")
+        for catalog in (self.catalog, [*self.catalog, dict(slug="gpt-6.2-sol", visibility="hide")]):
+            with patch.object(models, "codex_catalog", return_value=catalog):
+                with self.assertRaisesRegex(ValueError, "select --dispatch-model"):
+                    models.select_settings([dict(node)], {})
+                result = models.select_settings(self.nodes, {})
+                self.assertEqual(result["Dev"], dict(model="current", thinking_level="xhigh"))
+                self.assertEqual(result["QA"], dict(model="current", thinking_level="high"))
+        unsupported = dict(slug="gpt-6.2-sol", visibility="list", default_reasoning_level="high",
+                           supported_reasoning_levels=[dict(effort="high")])
+        with patch.object(models, "codex_catalog", return_value=[*self.catalog, unsupported]):
+            with self.assertRaisesRegex(ValueError, "does not support effort medium"):
+                models.select_settings([dict(node)], {})
+
     def test_clear_effort_for_provider_without_reasoning_control(self):
         nodes = [dict(agent_name="Dev", role="Devbot", engine="antigravity")]
         settings = models.select_settings(nodes, {}, "antigravity=gemini-test", "dev=none")

@@ -5,6 +5,8 @@ import json
 
 PROTOCOL = 1
 QA_BUG_SOURCE_LABEL = "source:qabot"
+BOT_PAUSE_MARKER = "MTW_NATIVE_BOT_PAUSE 1"
+BOT_PAUSE_PREFIX = "mtw_dispatch_pause."
 POLICY = {
     "qa_bug_source_label": QA_BUG_SOURCE_LABEL,
     "failure_budget": 3, "infrastructure_retry_budget": 3,

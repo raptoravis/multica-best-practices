@@ -12,7 +12,7 @@ def rule_specs(config):
     return {
         "dev": dict(title="派发Devbot自动化", legacy="Native dispatch " + project, aliases=["Dev dispatch " + project],
                     prompt="MTW_NATIVE_DISPATCH " + scope + " Execute one bounded native pass using your installed instructions.",
-                    cron="* * * * *", state_key="autopilot_id"),
+                    cron="*/5 * * * *", legacy_cron="* * * * *", state_key="autopilot_id"),
         "qa": dict(title="派发QAbot自动化", legacy="QA intake " + project, aliases=["QA dispatch " + project],
                    prompt="MTW_NATIVE_QA_DISPATCH " + scope + " Select an available QA bot, dispatch one play session, and follow its reports using your installed instructions.",
                    cron="*/30 * * * *", legacy_cron="0 */2 * * *", state_key="qa_autopilot_id"),
@@ -134,7 +134,7 @@ def install_rules(home, state, old, plans, dispatcher, ledger, api, *, quota_blo
         if not triggers:
             api("autopilot", "trigger-add", ap_id, "--kind", "schedule", "--cron", spec["cron"], "--timezone", "Asia/Shanghai")
             triggers = api("autopilot", "get", ap_id)["triggers"]
-        elif (lane == "qa" and len(triggers) == 1 and triggers[0]["enabled"]
+        elif (len(triggers) == 1 and triggers[0]["enabled"]
               and triggers[0]["timezone"] == "Asia/Shanghai"
               and triggers[0]["cron_expression"] == spec.get("legacy_cron")):
             api("autopilot", "trigger-update", ap_id, triggers[0]["id"], "--cron", spec["cron"])
@@ -145,7 +145,7 @@ def install_rules(home, state, old, plans, dispatcher, ledger, api, *, quota_blo
         update_pauses = set(old.get("paused_for_update_ids", []))
         if old.get("paused_for_update"):
             update_pauses.add(old.get("autopilot_id"))
-        enable = not quota_blocked and ((resume and ap_id in resume_ids)
+        enable = not quota_blocked and not old.get("operator_hold") and ((resume and ap_id in resume_ids)
                                        or initial in (None, "active") or ap_id in update_pauses)
         prepared.append((ap_id, enable, dict(desired, title=spec["title"], project_id=state["project"])))
     def matches(ap_id, current, expected):

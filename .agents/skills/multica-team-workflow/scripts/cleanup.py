@@ -107,6 +107,12 @@ def validate_nodes(config, nodes, remote):
 
 def local_paths(config, nodes):
     repo = Path(config["repo_dir"])
+    from issue_workspace import workspace_policy
+    issue_root = Path(workspace_policy(repo, config, common(repo))["root"])
+    if issue_root.is_symlink() or issue_root.resolve() != issue_root:
+        raise ValueError("Redirected Issue worktree root; preserve it")
+    if issue_root.exists() and any(issue_root.iterdir()):
+        raise ValueError("Shared per-Issue worktrees remain; preserve them and verify an explicit cleanup plan before uninstalling")
     key = hashlib.sha256(f"{common(repo)}|{config['workspace']}|{config['project']}".encode()).hexdigest()[:12]
     registered = {Path(line[9:]).resolve() for line in git(repo, "worktree", "list", "--porcelain").splitlines()
                   if line.startswith("worktree ")}

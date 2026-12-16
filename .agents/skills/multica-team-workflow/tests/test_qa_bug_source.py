@@ -45,6 +45,8 @@ class QaBugSource(unittest.TestCase):
         dispatch=(ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
         dev=(ROOT/"templates/skills/multica-devbot-fixer/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("最后添加专用来源标签",qa)
+        self.assertIn("提单前分页查重本项目所有未关闭 Issue", dispatch)
+        self.assertIn("查重不完整时不新建 Bug", dispatch)
         self.assertIn("creator_id 位于配置 qa_origin_agent_ids",dispatch)
         self.assertIn("实际 assign 前再次检查",dispatch)
         self.assertIn("不能补 scope 来放行",dispatch)

@@ -9,6 +9,7 @@ from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
 from native_contract import QA_BUG_SOURCE_LABEL
 from task_environment import configure_environment
+from codex_binding import check_account
 
 LABELS = {
     QA_BUG_SOURCE_LABEL,
@@ -157,6 +158,21 @@ def register(
     existing = cli("agent", "list")
     runtimes = cli("runtime", "list")
     allowed, perm_flags = permission_args(allow_members, owner)
+    # Check the whole batch before the first write, including direct CLI
+    # registrations and Dispatch. An unrelated edit needs no model quota.
+    checked = set()
+    for node in config["agents"]:
+        name = node["agent_name"]
+        target = bindings[name]
+        if node["engine"].lower() != "codex" or target in checked:
+            continue
+        current = unique(existing, "name", (renames or {}).get(name, name))
+        if current and current.get("runtime_id") == target:
+            continue
+        runtime = unique(runtimes, "id", target)
+        if runtime and (not owner or runtime["owner_id"] == owner):
+            check_account(runtime)
+            checked.add(target)
     ids = {}
     for node in config["agents"]:
         name = node["agent_name"]

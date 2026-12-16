@@ -6,11 +6,13 @@ import re
 from pathlib import Path
 
 from model_settings import select_settings
+from codex_binding import device_binding
 from engine_switch import switch_target
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
 from native_contract import POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
 from native_autopilots import plan_rules, rule_specs, install_rules
+from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from naming import chosen_name, local_name, naming_options
 from provision import can_invoke, register
 from resources import Ledger, save
@@ -70,6 +72,8 @@ def render_dispatch(config, name, native_config):
 
 
 def activation_decision(old, ap_status, resume=False, recovered=False):
+    if old.get("operator_hold"):
+        return "paused", False
     if old.get("activation", {}).get("status") == "quota_blocked" and not resume and not recovered:
         return "quota_blocked", False
     if old.get("autopilot_id") and ap_status == "paused" and not old.get("paused_for_update") and not resume:
@@ -93,6 +97,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         for id_ in team[role]:
             a = workers.get(id_)
             if (not a or "MTW_NATIVE_WORKER 1" not in (a.get("instructions") or "")
+                    or (role in ("dev", "review", "verify") and ISSUE_WORKSPACE_MARKER not in (a.get("instructions") or "").splitlines())
                     or not matches_scope(team, a, role) or not can_invoke(a, user["id"])):
                 raise ValueError(f"Upgrade/authorize native worker before enabling dispatch: {id_}")
     title = rule_specs(scope)["dev"]["title"]
@@ -107,8 +112,13 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                              switched or getattr(args, "dispatch_engine", None))
     engine = runtime["provider"].lower()
     auth_context = None
+    pinned = device_binding(runtime)
     if engine == "codex":
         auth_context = saved_auth_context(home, old.get("auth_context", {}), runtime["id"])
+        if pinned:
+            if auth_context.get("expected_runtime", pinned) != pinned:
+                raise ValueError("本机固定的 Codex 账户与套件期望账户不符")
+            auth_context["expected_runtime"] = pinned
         print(auth_context_message(auth_context))
     prior = old.get("agents", [{}])[0]
     naming_cache=old if old.get("agents") else team
@@ -141,7 +151,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     model = getattr(args, "dispatch_model", None)
     effort = getattr(args, "dispatch_effort", None)
     select_settings([node], old, f"dispatch={model}" if model else None,
-                    f"dispatch={effort}" if effort else None)
+                    f"dispatch={effort}" if effort else None,
+                    codex_home=pinned["codex_home"] if pinned else None)
     ledger = Ledger(home, scope) if apply else None
     if ledger:
         ledger.require_resolved()
@@ -167,6 +178,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if (metadata.get("mtw_native_scope") not in (None, scope_digest(scope))
                 or metadata.get("mtw_dispatcher_id") not in (None, node.get("agent_id"))):
             raise ValueError("Native control ownership metadata changed")
+        if metadata.get("mtw_native_operator_hold"):
+            old["operator_hold"] = metadata["mtw_native_operator_hold"]
     elif apply:
         control_title = "MTW native dispatch " + scope["project"]
         ledger.begin("control_issue", control_title, description=description)
@@ -185,6 +198,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             cli("issue", "label", "add", control, labels[0]["id"])
     embedded = {k:scope[k] for k in ("workspace", "project", "repository", "branch", "tech_lead")}
     embedded.update(protocol=PROTOCOL, native_scope=scope_digest(scope), control_issue=control,
+                    workspace_mode="issue-shared",
                     dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"), merge_policy="manual",
                     qa_bug_source_label=QA_BUG_SOURCE_LABEL,
                     qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
@@ -221,7 +235,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         state["auth_context"] = auth_context
     if old.get("activation"):
         state["activation"] = old["activation"]
-    for key in ("autopilot_id", "qa_autopilot_id", "paused_for_update", "paused_for_update_ids"):
+    for key in ("autopilot_id", "qa_autopilot_id", "paused_for_update", "paused_for_update_ids", "operator_hold"):
         if key in old:
             state[key] = old[key]
     node.pop("preview_instructions")

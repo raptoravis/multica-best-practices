@@ -81,6 +81,23 @@ class Isolation(unittest.TestCase):
             )
             self.assertFalse(runner.call_args.args[0].exists())
 
+    def test_qa_checks_all_project_issues_before_creating_a_bug(self):
+        self.args.dev_engines = self.args.review_engines = self.args.verify_engines = ""
+        qa, = setup.install(self.args, preview=True)["agents"]
+        instructions = qa["preview_instructions"]
+        before_create, after_create = instructions.split("`issue create`", 1)
+        query = next(line for line in before_create.splitlines() if line.startswith("multica issue list "))
+        self.assertIn("--workspace-id ws --project id ", query)
+        self.assertIn("--offset N", query)
+        self.assertIn("status_category,title,description", query)
+        self.assertNotRegex(query, r"--(status|assignee|metadata|label)\b")
+        for rule in ("has_more=true", "in_progress", "in_review", "blocked", "自定义非终态",
+                     "issue get", "不新建 Issue", "无新证据不留言", "查重不完整"):
+            self.assertIn(rule, before_create)
+        self.assertIn("禁止使用 `--allow-duplicate`", after_create)
+        self.assertIn("重复项不计入新建数", after_create)
+        self.assertIn("最后添加专用来源标签 `source:qabot`", after_create)
+
     def test_empty_suffix_with_multiple_engines_requires_unique_node_overrides(self):
         self.args.qa_engines=self.args.review_engines=self.args.verify_engines=""
         self.args.dev_engines="codex,claude"

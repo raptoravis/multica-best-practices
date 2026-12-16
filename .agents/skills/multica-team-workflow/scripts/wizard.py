@@ -19,6 +19,7 @@ from naming import naming_options
 from resources import Ledger
 from task_environment import selected_defaults
 from runtime_auth import saved_auth_context
+from codex_binding import device_binding
 from native import native_state, pause_native, provision_native
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
@@ -256,6 +257,11 @@ def local_runtimes(user, workspace, start=False, device=None, interactive=False,
     rows = read(allow_device=not start or bool(device))
     if start and not any(r["status"] == "online" for r in rows):
         binding = saved_binding
+        pinned = [pin for r in rows if (pin := device_binding(r))]
+        if pinned:
+            if len(pinned) != 1 or (binding and binding != pinned[0]):
+                raise ValueError("本机 Codex 账户绑定与套件设置冲突，未启动 daemon")
+            binding = pinned[0]
         if binding:
             if ((binding.get("daemon_profile") or "") != (profile.get() or "")
                     or not binding.get("daemon_id") or not binding.get("codex_home")
@@ -772,9 +778,12 @@ def configure(args):
         if n.get("working_directory")
     }
     config = install(options, preview=True)
+    codex_ids = {engines["codex"] for engines in roles.values() if "codex" in engines}
+    pins = [pin for r in rows if r["id"] in codex_ids and (pin := device_binding(r))]
     options.model_settings = select_settings(config["agents"], old,
                                              getattr(args, "models", None),
-                                             getattr(args, "efforts", None))
+                                             getattr(args, "efforts", None),
+                                             codex_home=pins[0]["codex_home"] if pins else None)
     if profile.get():
         config["profile"] = profile.get()
     bindings = {
@@ -906,7 +915,7 @@ def main(argv=None):
                         help="Installation mode; asked on first setup and saved for updates")
     parser.add_argument("--dispatch-engine", help="Local runtime provider or UUID for the native coordinator (default: saved or Codex)")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
-    parser.add_argument("--dispatch-effort", help="Native coordinator effort; defaults to high when supported")
+    parser.add_argument("--dispatch-effort", help="Native coordinator effort; new Codex Dispatch defaults to medium, saved choices are preserved")
     parser.add_argument("--switch-engine", help="Explicitly change cached bots in place: 'codex=antigravity dev.claude=RUNTIME_UUID'; requires --reuse, preserves IDs and names")
     parser.add_argument("--resume-native", action="store_true", help="Explicitly resume native/QA rules after a saved provider quota block is resolved")
     for name in (

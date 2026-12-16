@@ -892,7 +892,14 @@ class Installation(unittest.TestCase):
             self.assertTrue(Path(node_["instructions"]).resolve().is_relative_to(self.repo/".multica/skills"))
         dev=config["agents"][1]
         text=Path(dev["instructions"]).read_text(encoding="utf-8")
-        self.assertIn("mtw/"+dev["local_name"]+"/",text)
+        self.assertIn("mtw/issue-ISSUE_UUID",text)
+        self.assertEqual(dev["workspace_mode"],"issue-shared")
+        from issue_workspace import issue_path
+        issue_id="11111111-1111-4111-8111-111111111111"
+        path=issue_path(dev["issue_workspace_policy"],issue_id)
+        self.assertEqual(path.name,issue_id)
+        self.assertNotIn("[电脑 A]/../custom",str(path))
+        self.assertNotIn("mtw/"+dev["local_name"]+"/",text)
         self.assertNotIn("mtw/"+dev["agent_name"]+"/",text)
 
     def test_foreign_machine_set_cannot_be_rebound_in_place(self):

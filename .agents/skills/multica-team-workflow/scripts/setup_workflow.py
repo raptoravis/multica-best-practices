@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from checks import load_checks
 from native_contract import scope_digest, QA_BUG_SOURCE_LABEL
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
+from issue_workspace import workspace_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = {
@@ -237,6 +238,9 @@ def install(args, *, preview=False, write_manifest=True):
                 encoding="utf-8"
             )
             content += "\n" + (ROOT / "templates" / "native-worker.md").read_text(encoding="utf-8")
+            policy = workspace_policy(repo, scope, common(repo))
+            if role in ("dev", "review", "verify"):
+                content += "\n" + (ROOT / "templates" / "issue-workspace.md").read_text(encoding="utf-8")
             values = {
                 f"__{k}__": str(v)
                 for k, v in dict(
@@ -245,6 +249,7 @@ def install(args, *, preview=False, write_manifest=True):
                     NODE=name,
                     LOCAL_NODE=local,
                     DIRECTORY=path,
+                    ISSUE_WORKSPACE_POLICY=json.dumps(policy, ensure_ascii=False, separators=(",", ":")),
                     PROJECT=args.project,
                     WORKSPACE=args.workspace,
                     SCRIPTS=ROOT / "scripts",
@@ -280,6 +285,8 @@ def install(args, *, preview=False, write_manifest=True):
             if previous.get("engine_switch_source"):
                 agents[-1]["engine_switch_source"] = previous["engine_switch_source"]
             agents[-1].update(getattr(args, "model_settings", {}).get(name, {}))
+            if role in ("dev", "review", "verify"):
+                agents[-1].update(workspace_mode="issue-shared", issue_workspace_policy=policy)
             if preview:
                 agents[-1]["preview_instructions"] = content
     if not agents:

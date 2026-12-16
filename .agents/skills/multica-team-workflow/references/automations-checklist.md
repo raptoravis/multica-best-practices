@@ -11,16 +11,17 @@
 - 项目已有原生派单入口（含暂停规则）时，后加入者自动转为 member，预览说明原因，保存最终模式；不改已有团队资源。原管理员必须持有匹配账号、项目和准确 ID 的安装记录才可更新。应用前复查；重复入口或归属不明时停止，不按名字接管。客户端无法保证同时首次安装的原子唯一性，应避免并发初始化。
 - 当前账号必须能访问目标项目和调用队列中的节点。新 Agent 默认私有；跨账号由节点所有者用 --allow-dispatcher 指定完整调用名单，不公开整个工作区。
 - Bug 准入要求 type:bug + source:qabot、服务端 QA 创建者在已验证名单、且 scope 匹配；标签最后发布，人工旧单不补标冒充。Dispatch 与执行节点都复核来源。升级可用状态工单 handoff-only 维护标记，由原生协调完成真实终态交接，不启动新任务；已在跑的任务等结束，不取消。
+- Dev/Review/Verify 必须有 MTW_NATIVE_ISSUE_WORKTREE 1 和唯一 MTW_ISSUE_WORKSPACE 策略；同 Issue 三阶段同 daemon、同 root/common_dir，串行共享 Dev 创建的唯一目录。旧改动/票据无目录记录时保留并安排迁移，不能自动覆盖。
 - 所有节点与队列必须具有一致的 Workspace、Project、repository、branch、workflow_version；四类节点含 MTW_NATIVE_WORKER 1，协调节点含 MTW_NATIVE_DISPATCHER 1。混合旧指令不启用原生派单。
 - 复用兼容、没有自动 handler 的既有 Workflow，不替换业务流程。原有 Backlog 分诊/ai-fix 队伍保持独立，新派单跳过 excluded_labels，默认包括 ai-fix。其他业务提醒保持原样。
-- 每个项目一套两条派发 Autopilot：派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，派发Devbot自动化每分钟处理 Dev → Review → Verify；两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。QA 节点不承接造单入口；旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。不要手动 trigger 业务规则来冒充无副作用测试。
+- 每个项目一套两条派发 Autopilot：派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，派发Devbot自动化每 5 分钟处理 Dev → Review → Verify；两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。QA 节点不承接造单入口；旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。不要手动 trigger 业务规则来冒充无副作用测试。
 - Git 提交、推送、合并分别遵守用户授权。本安装 merge_policy=manual。分支保护/必需 CI 无法启用时报告阻塞，不绕过服务端权限或伪造通过。
 
 ## 名字与多套缓存
 
 已有 bot 切换 provider 使用 `--reuse --switch-engine "codex=antigravity"`，按角色切换使用 `dev.codex=antigravity`；同时从目标引擎目录选择新 model/effort。详见 [coding agent 设置](../SKILL.md#修改已有-bot-的-coding-agentmodel-和-effort)。切换保留 ID、展示名、worktree 和其他角色，不使用完整角色集合替换来冒充原节点更新。`none` 清除非 Codex 的显式 effort。配额暂停保持不变，明确恢复才使用 --resume-native。
 
-新名字为角色-成员[postfix]，postfix 原样附加，可为空。默认 -{machine}-{engine}，也可机器名加自定义文本、任意文本或带字面方括号。--node-postfix role.provider=SUFFIX 可区分同角色多个引擎。沿用缓存时保留名字和 ID，显式命名变更才重新计算；本地路径和 Git 分支使用稳定 local_name。
+新名字为角色-成员[postfix]，postfix 原样附加，可为空。默认 -{machine}-{engine}，也可机器名加自定义文本、任意文本或带字面方括号。--node-postfix role.provider=SUFFIX 可区分同角色多个引擎。沿用缓存时保留名字和 ID，显式命名变更才重新计算；引导目录和 instructions 使用稳定 local_name；Issue 源码目录和分支使用完整 Issue UUID，不受 bot 展示名或后缀影响。
 
 --set 指定已缓存套件，--new-set --set office 创建独立新套。无明确选择时提示沿用或新建，不默认覆盖。原目录是 default，新增使用同级 CACHE_DIR--office；set.json 保存账号、项目和真实主机，新电脑可以沿用项目上下文，但不能悄悄把旧套 Runtime 绑定搬到新机。重名（含大小写差异）不接管，另选 postfix。普通成员新套加入原生队列需要管理员同步，同项目不增加第二个派单入口。
 
@@ -58,7 +59,7 @@ metadata 只允许单键写入原始类型值，JSON 存为紧凑 string。每 I
 
 ## 原生验收与合并
 
-checks.json 使用 executor=host 和真实命令。向导把已验证的命令嵌入 Verify instructions；不需要 Docker、不执行 gate.py。测试在独立的精确 SHA 副本完成，依赖由可信命令准备，不复制主工作区 env，不覆盖其他工作。
+checks.json 使用 executor=host 和真实命令。向导把已验证的命令嵌入 Verify instructions；不需要 Docker、不执行 gate.py。测试在与 Dev/Review 串行共享的 Issue worktree 中对精确 SHA 完成，依赖由可信命令准备，不复制主工作区 env，不覆盖其他工作。
 
 Dev 复现、修复、自测并在获单独授权后提交/推送 PR，写 review 结果。Review 在 detached HEAD 审查确切 BASE/HEAD，批准必须与原始输入完全一致。拒绝回 Dev，修复后重新 Review，不直接进入验收。
 
