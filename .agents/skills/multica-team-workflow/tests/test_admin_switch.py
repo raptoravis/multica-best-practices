@@ -34,6 +34,7 @@ class AdministratorTransfer(unittest.TestCase):
             self.enterContext(patch.object(module, "cli", side_effect=self.api))
         self.enterContext(patch.object(switch, "check_scope"))
         self.enterContext(patch.object(switch, "team"))
+        self.enterContext(patch.object(switch, "ensure_local_tools", return_value={"ok": True, "tools": []}))
         self.enterContext(patch.object(wizard, "local_runtimes", side_effect=lambda user,*a,**kw:
                                        [r for r in case.rows if r["owner_id"] == user]))
         for owner, role in (("new", "qa"), ("third", "dev")):
@@ -399,3 +400,98 @@ class AdministratorTransfer(unittest.TestCase):
         self.assertEqual(state["activation"]["paused_scan_autopilot_id"], "new-scan-ap")
         self.assertEqual(len(self.case.autos), 4)
         self.assertEqual({a["status"] for a in self.case.autos.values()}, {"paused"})
+
+    def test_accept_preserves_local_root_and_remaps_held_rules(self):
+        path = self.homes["new"] / "local-node-new.json"
+        root = self.case.root / "custom"
+        config = dict(switch.load(path), worktree_root=str(root))
+        save(path, config)
+        state = native.native_state(self.case.home)
+        self.meta["mtw_native_operator_hold"] = "optimization"
+        state["pause_protection"] = {"paused_here": ["native-ap", "scan-ap", "ci-ap"]}
+        save(self.case.home / "native.json", state)
+        for rule in self.case.autos.values():
+            rule["status"] = "paused"
+        self.run_step("owner", "release")
+        self.run_step("third", "grant")
+        self.run_step("new", "accept")
+        state = native.native_state(self.homes["new"])
+        self.assertEqual(state["worktree_root"], str(root))
+        paths, _ = switch.node_paths(config, state["agents"])
+        self.assertEqual(len(paths), 3)
+        self.assertTrue(all(p.parent == root for p in paths))
+        self.assertEqual(set(state["pause_protection"]["paused_here"]), {"new-native-ap", "new-scan-ap", "new-ci-ap"})
+
+    def test_handover_detects_cancelled_control_and_accepts_legacy_blocked(self):
+        self.assertEqual(self.case.issues["control"]["status"], "cancelled")
+        self.run_step("owner", "release")
+        with self.assertRaisesRegex(ValueError, "--switch-admin accept"):
+            switch.check_available(self.case.team, self.api)
+        self.case.issues["stale-cancelled"] = dict(
+            id="stale-cancelled", project_id="project", status="cancelled", assignee_id="dev",
+            metadata={"mtw_native_scope": native.scope_digest(self.case.team), "mtw_native_handoff": "old"})
+        self.case.issues["stale-done"] = dict(
+            id="stale-done", project_id="project", status="done", assignee_id="dev",
+            metadata={"mtw_native_scope": native.scope_digest(self.case.team), "mtw_ticket": "1.n.dev.dev",
+                      "mtw_native_handoff": "old"})
+        self.run_step("third", "grant")
+        self.run_step("new", "accept")
+        self.assertEqual(self.case.issues["control"]["status"], "cancelled")
+        self.case.issues["control"]["status"] = "todo"
+        with self.assertRaisesRegex(ValueError, "CONTROL identity changed"):
+            switch.validate_control(self.case.issues["control"],
+                                    dict(control="control", project="project",
+                                         scope=native.scope_digest(self.case.team)),
+                                    self.case.issues["control"]["metadata"]["mtw_dispatcher_id"])
+
+    def test_accept_triggers_bootstrap_scan_after_clearing_transfer_when_authorized(self):
+        self.run_step("owner", "release")
+        self.run_step("third", "grant")
+        self.case.calls.clear()
+        self.run_step("new", "accept", "--scan-publish", "split")
+        triggers = [a for a in self.case.calls if a[:2] == ("autopilot", "trigger")]
+        self.assertEqual(triggers, [("autopilot", "trigger", "new-scan-ap")])
+        team_data = switch.load(self.homes["new"] / "team.json")
+        self.assertEqual(team_data["scan_bootstrap"]["action"], "triggered")
+        self.assertEqual(team_data["scan_bootstrap"]["autopilot_id"], "new-scan-ap")
+
+    def test_accept_resumes_deferred_scan_after_lost_marker_deletion_response(self):
+        self.run_step("owner", "release")
+        self.run_step("third", "grant")
+        self.case.calls.clear()
+        home = self.homes["new"]
+        def lost(*a, **kw):
+            result = self.api(*a, **kw)
+            if a[:3] == ("issue", "metadata", "delete"):
+                raise RuntimeError("lost marker deletion response")
+            return result
+        with patch.object(switch, "cli", side_effect=lost), self.assertRaises(SystemExit):
+            self.run_step("new", "accept", "--scan-publish", "split")
+        self.assertNotIn(switch.KEY, self.meta)
+        self.assertTrue((home / switch.JOURNAL).exists())
+        self.run_step("new", "accept", "--scan-publish", "split", apply=False)
+        self.assertFalse(any(a[:2] == ("autopilot", "trigger") for a in self.case.calls))
+        with patch.object(switch, "bootstrap_scan_if_needed", side_effect=RuntimeError("cannot read runs")), self.assertRaises(SystemExit):
+            self.run_step("new", "accept", "--scan-publish", "split")
+        self.assertTrue((home / switch.JOURNAL).exists())
+        self.run_step("new", "accept", "--scan-publish", "split")
+        self.assertFalse((home / switch.JOURNAL).exists())
+        self.assertEqual([a for a in self.case.calls if a[:2] == ("autopilot", "trigger")],
+                         [("autopilot", "trigger", "new-scan-ap")])
+        self.assertEqual(switch.load(home / "team.json")["scan_bootstrap"]["action"], "triggered")
+
+    def test_accept_requires_local_tools_while_release_and_grant_do_not(self):
+        with patch.object(switch, "ensure_local_tools", side_effect=AssertionError("release/grant must not require local tools")):
+            self.run_step("owner", "release")
+            self.run_step("third", "grant")
+        stderr = io.StringIO()
+        with (
+            patch.object(switch, "ensure_local_tools", side_effect=RuntimeError("缺少 ego-browser 和 cua-driver")) as check,
+            patch("sys.stderr", stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            self.run_step("new", "accept")
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("ego-browser", stderr.getvalue())
+        self.assertIn("cua-driver", stderr.getvalue())
+        check.assert_called_once()

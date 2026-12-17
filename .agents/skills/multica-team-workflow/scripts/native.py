@@ -8,14 +8,16 @@ from pathlib import Path
 from model_settings import select_settings
 from codex_binding import device_binding
 from engine_switch import switch_target
-from feature_catalog import catalog_path, part_patterns
+from feature_catalog import catalog_needs_bootstrap, catalog_path, legacy_catalog_path, part_patterns, parts_root
+from issue_workspace import installation_root
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import CONTROL_LABEL, DELIVERY_MARKER, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
+from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, scope_digest
+from native_contract import control_description, matches_control
 from native_contract import CI_MARKER, ci_settings, verify_merge_grant, worker_concurrency_matches
 from native_contract import BRANCH_CI_MARKER, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant
 from native_contract import DEFAULT_ISSUE_CONCURRENCY, valid_concurrency
-from native_autopilots import plan_rules, install_rules, new_ci_enabled
+from native_autopilots import TERMINAL, execution_history, plan_rules, install_rules, new_ci_enabled
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from naming import chosen_name, local_name, naming_options
 from provision import WORKSPACE_ACCESS, can_invoke, permissions_need_update, register
@@ -142,22 +144,87 @@ def check_admin(team, owner):
     raise ValueError("仅工作区管理员、所有者或项目负责人可安装 Dispatchbot、Issuebot 和 Scanbot")
 
 
+def bootstrap_scan_if_needed(state, api, *, control_metadata=None, apply=False, scan_active=None, transfer=None):
+    """Trigger Scanbot once when .mtw/features is missing or empty on the target branch."""
+    needs_scan, catalog = catalog_needs_bootstrap(state, allow_local_ref=True)
+    if not needs_scan:
+        action = "unverified" if catalog.get("status") == "unverified" else "ready"
+        return dict(action=action, catalog=catalog)
+    publish = (state.get("scan_git_authorization") or {}).get("publish")
+    if publish not in ("allow", "split"):
+        return dict(action="skipped_readonly", catalog=catalog)
+    meta = control_metadata
+    if meta is None and apply and state.get("control_issue"):
+        meta = (api("issue", "get", state["control_issue"]).get("metadata") or {})
+    meta = meta or {}
+    if state.get("operator_hold") or meta.get("mtw_native_operator_hold"):
+        return dict(action="skipped_hold", catalog=catalog)
+    if meta.get("mtw_native_maintenance"):
+        return dict(action="skipped_maintenance", catalog=catalog)
+    if state.get("activation", {}).get("status") == "quota_blocked":
+        return dict(action="skipped_quota_blocked", catalog=catalog)
+    if not apply:
+        return dict(action="would_trigger" if scan_active else "skipped_paused", catalog=catalog)
+    if transfer or meta.get("mtw_admin_transfer"):
+        return dict(action="deferred_transfer", catalog=catalog)
+    scan_ap_id = state.get("scan_autopilot_id")
+    scanner = next((n for n in native_agents(state) if n.get("role") == "Scanbot"), None)
+    if not scan_ap_id or not scanner or not scanner.get("agent_id"):
+        return dict(action="skipped_unconfigured", catalog=catalog)
+    ap = api("autopilot", "get", scan_ap_id)["autopilot"]
+    if (ap.get("id") != scan_ap_id or ap.get("project_id") != state["project"]
+            or ap.get("assignee_id") != scanner["agent_id"] or ap.get("execution_mode") != "run_only"):
+        raise ValueError("Native Scanbot Autopilot identity changed")
+    if ap.get("status") != "active":
+        return dict(action="skipped_paused", autopilot_id=scan_ap_id, catalog=catalog)
+    agent = api("agent", "get", scanner["agent_id"])
+    if agent.get("status") != "idle":
+        return dict(action="already_running", autopilot_id=scan_ap_id, catalog=catalog)
+    if any(r.get("status") not in TERMINAL for r in execution_history(api, scan_ap_id)):
+        return dict(action="already_running", autopilot_id=scan_ap_id, catalog=catalog)
+    triggered = api("autopilot", "trigger", scan_ap_id)
+    run_id = None
+    if isinstance(triggered, dict):
+        run_id = triggered.get("run_id") or triggered.get("id") or (triggered.get("run") or {}).get("id")
+    return dict(action="triggered", autopilot_id=scan_ap_id, run_id=run_id, catalog=catalog)
+
+
+def print_scan_bootstrap(result):
+    action = result["action"]
+    status = result["catalog"].get("status")
+    path = result["catalog"].get("path", ".mtw/features/index.json")
+    if action == "would_trigger":
+        print(f"目标仓库 {path} 不存在或无内容（{status}）；应用后将首先触发 Scanbot 扫描刷新功能清单。")
+    elif action == "triggered":
+        run = f" run={result['run_id']}" if result.get("run_id") else ""
+        print(f"目标仓库 {path} 不存在或无内容（{status}）；已触发 Scanbot 首次扫描 {result['autopilot_id']}{run}，请等待该 Run 完成并核对清单。")
+    elif action == "already_running":
+        print(f"目标仓库 {path} 不存在或无内容（{status}）；Scanbot 已有扫描任务在途，跳过重复触发。")
+    elif action == "skipped_readonly":
+        print(f"目标仓库 {path} 不存在或无内容（{status}）；当前 Scanbot 为只读模式（deny），不会自动刷新写入清单。")
+    elif action in ("skipped_paused", "skipped_hold", "skipped_maintenance", "skipped_quota_blocked"):
+        print(f"目标仓库 {path} 不存在或无内容（{status}）；Scanbot 当前受暂停/保持/配额策略限制（{action}），未触发首次扫描。")
+
+
 def scan_authorization(team, owner, old, decision):
     scope = {k: team.get(k) for k in ("workspace", "project", "repository", "repo_dir", "branch", "profile", "set_id")}
     scope.update(owner=owner, path=catalog_path(team))
     previous = old.get("scan_git_authorization") or {}
     if decision is None:
         saved = previous.get("publish")
-        expected = dict(scope, parts_dir=scope["path"][:-5]) if saved == "split" else scope
-        if previous.get("scope") == expected:
-            decision = saved
+        for path in (scope["path"], legacy_catalog_path(team)):
+            expected = dict(scope, path=path)
+            if saved == "split":
+                expected["parts_dir"] = parts_root(path)
+            if previous.get("scope") == expected:
+                return dict(scope=expected, publish=saved)
     if decision == "split":
-        scope["parts_dir"] = scope["path"][:-5]
+        scope["parts_dir"] = parts_root(scope["path"])
     return dict(scope=scope, publish=decision)
 
 
 def provision_native(team, home, user, *, member, rows=None, runtime_loader=None, args=None, agents=None,
-                     apply=False, transfer=None):
+                     apply=False, transfer=None, trigger_scan=True):
     check_admin(team, user["id"])
     home = Path(home)
     member=valid(member.strip()).lower()
@@ -181,7 +248,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if transfer.get("hold"):
             old["operator_hold"] = transfer["hold"]
         if transfer["quota"]:
-            old["activation"] = {"status": "quota_blocked"}
+            old["activation"] = {"status": "quota_blocked", "paused_dispatch_autopilot_id": None}
     if not all(team.get(role) for role in ROLES):
         raise ValueError("Native dispatcher requires all four worker pools")
     remote = cli("agent", "list") if agents is None else agents
@@ -238,6 +305,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     scope.update(postfix=postfix, node_postfix=overrides,
                  set_id=getattr(args, "set_id", old.get("set_id", team.get("set_id", "default"))))
     repo = Path(scope["repo_dir"])
+    requested_root = getattr(args, "worktree_root", None) or team.get("worktree_root")
+    wt_root = installation_root(repo, old, requested_root)
+    if requested_root or old.get("worktree_root"):
+        scope["worktree_root"] = str(wt_root)
     key = hashlib.sha256(f"{common(repo)}|{scope['workspace']}|{scope['project']}".encode()).hexdigest()[:12]
     renames = {}
 
@@ -246,7 +317,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         local = previous.get("local_name") or local_name(previous.get("agent_name") or name)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
             raise ValueError("Invalid native worktree identity")
-        directory = repo.parent / f"wt-{key}-{local}"
+        directory = wt_root / f"wt-{key}-{local}"
         if directory.exists():
             worktree(repo, directory, "refs/remotes/origin/" + scope["branch"])
         entry = dict(agent_name=name, local_name=local, role=role.capitalize() + "bot", engine=engine,
@@ -305,7 +376,6 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     scanner = companion(2, "scan", "multica-scanbot-catalog")
     nodes = [node, intake, scanner]
     name, issue_name, scan_name = (entry["agent_name"] for entry in nodes)
-    catalog = catalog_path(scope)
     model = getattr(args, "dispatch_model", None)
     effort = getattr(args, "dispatch_effort", None)
     select_settings([node], old, f"dispatch={model}" if model else None,
@@ -315,6 +385,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         entry.update({k: node[k] for k in ("model", "thinking_level") if k in node})
     intake["preview_instructions"] = render_admin_node(scope, intake)
     grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
+    catalog = grant["scope"]["path"]
     if grant["publish"] not in ("allow", "split", "deny"):
         raise ValueError("Specify --scan-publish allow, split or deny for Scanbot commit and push")
     print("Scanbot", scan_name, "沿用 Dispatch Runtime 和模型，仅本人。",
@@ -348,16 +419,16 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     controls = [e for e in created if e["kind"] == "control_issue"]
     if len(controls) > 1:
         raise ValueError("Ambiguous native control Issue; review exact installation records")
-    marker = "MTW_NATIVE_CONTROL " + scope_digest(scope)
-    description = marker + "\nMultica native dispatch state; not a business Bug. Managed by this installation."
+    description = control_description(scope_digest(scope))
     control = old.get("control_issue") or (controls[0]["id"] if controls else None)
+    metadata = {}
     if transfer:
         if control and control != transfer["control"]:
             raise ValueError("Admin transfer CONTROL mismatch")
         control = transfer["control"]
     if control:
         item = cli("issue", "get", control)
-        if item["project_id"] != scope["project"] or canonical_text(item.get("description")) != canonical_text(description):
+        if not matches_control(item, control, scope["project"], scope_digest(scope)):
             raise ValueError("Native control Issue identity changed")
         metadata = item.get("metadata") or {}
         if MERGE_SLOT_KEY in metadata:
@@ -372,16 +443,24 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             raise ValueError("Native control ownership metadata changed")
         if metadata.get("mtw_native_operator_hold"):
             old["operator_hold"] = metadata["mtw_native_operator_hold"]
+        if item.get("status") == "blocked":
+            if apply:
+                cli("issue", "status", control, CONTROL_STATUS)
+                item = cli("issue", "get", control)
+                if not matches_control(item, control, scope["project"], scope_digest(scope)) or item["status"] != CONTROL_STATUS:
+                    raise ValueError("Native control Issue migration not confirmed")
+            else:
+                print("Hide native control Issue", control, "blocked ->", CONTROL_STATUS)
     elif apply:
         control_title = "MTW native dispatch " + scope["project"]
         ledger.begin("control_issue", control_title, description=description)
-        item = cli("issue", "create", "--project", scope["project"], "--status", "blocked",
+        item = cli("issue", "create", "--project", scope["project"], "--status", CONTROL_STATUS,
                    "--title", control_title, "--description-stdin", "--pr-auto-complete", "off", stdin=description)
         control = item["id"]
         ledger.record("control_issue", control, control_title, description=description)
     else:
         control = "PREVIEW_CONTROL"
-        print("Create native control Issue", marker)
+        print("Create native control Issue", description.splitlines()[0])
     if apply:
         labels = [l for l in cli("label", "list") if l["name"] == CONTROL_LABEL and l.get("resource_type", "issue") == "issue"]
         if len(labels) != 1:
@@ -414,7 +493,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     scanner["preview_instructions"] = render_admin_node(
         scope, scanner, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
         SCOPE=scope_digest(scope), CONTROL=control, CATALOG=catalog, PROFILE=scope.get("profile") or "",
-        PUBLISH=grant["publish"])
+        PARTS_ROOT=parts_root(catalog), PUBLISH=grant["publish"])
     registration = dict(scope, agents=nodes, retired_agents=[], issue_members=issue_members, scan_git_authorization=grant,
                         issue_public_to_workspace=issue_workspace,
                         bindings={entry["agent_name"]: runtime["id"] for entry in nodes})
@@ -431,13 +510,31 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
               scan_name if lane == "scan" else name, "max_concurrent_tasks=1")
     if not apply:
         listed_ap = (plans["dev"]["data"] or {}).get("autopilot", {})
-        runtime_status, _ = activation_decision(old, listed_ap.get("status"), getattr(args,"resume_native",False))
+        resume = getattr(args, "resume_native", False)
+        runtime_status, _ = activation_decision(old, listed_ap.get("status"), resume)
         if runtime_status == "quota_blocked":
             print(quota_block_message())
+        blocked = old.get("activation", {}).get("status") == "quota_blocked" and not resume
+        scan_plan = plans["scan"]
+        scan_initial = (scan_plan["data"] or {}).get("autopilot", {}).get("status")
+        scan_id = scan_plan["id"]
+        if transfer:
+            scan_active = not blocked and not old.get("operator_hold") and "scan" in transfer["active"]
+        else:
+            paused_scan = old.get("activation", {}).get("paused_scan_autopilot_id")
+            update_pauses = set(old.get("paused_for_update_ids", []))
+            scan_active = (not blocked and not old.get("operator_hold")
+                           and ((resume and scan_id and scan_id == paused_scan)
+                                or scan_initial in (None, "active") or scan_id in update_pauses))
+        preview_state = dict(registration, operator_hold=old.get("operator_hold"),
+                             activation={"status": "quota_blocked"} if blocked else {})
+        scan_bootstrap = bootstrap_scan_if_needed(preview_state, cli, control_metadata=metadata,
+                                                  apply=False, scan_active=scan_active, transfer=transfer)
+        print_scan_bootstrap(scan_bootstrap)
         return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
                     issuebot=intake.get("agent_id", "PREVIEW_ISSUEBOT"), scanbot=scanner.get("agent_id", "PREVIEW_SCANBOT"),
                     issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
-                    control_issue=control, runtime_status=runtime_status)
+                    control_issue=control, runtime_status=runtime_status, scan_bootstrap=scan_bootstrap)
     # Only install-time setup runs locally. All future dispatch state and work run in Multica.
     git(repo, "fetch", "origin", f"refs/heads/{scope['branch']}:refs/remotes/origin/{scope['branch']}")
     for entry in nodes:
@@ -452,7 +549,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     if engine == "codex":
         state["auth_context"] = auth_context
     for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "ci_autopilot_id", "paused_for_update",
-                "paused_for_update_ids", "operator_hold"):
+                "paused_for_update_ids", "operator_hold", "pause_protection"):
         if key in old:
             state[key] = old[key]
     # Save old identities for nodes whose rename or Runtime update is still pending.
@@ -508,19 +605,27 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                                    quota_blocked=blocked, resume=resume, transfer=transfer)
     ap_id = state["autopilot_id"]
     if resume and runtime_status == "awaiting_run":
+        state.pop("pause_protection", None)
         state["activation"] = {"status":"awaiting_run"}
         cli("issue","metadata","set",control,"--key","mtw_native_activation","--type","string","--value","awaiting_run")
     save(home / "native.json", state)
     ledger.require_resolved()
+    if trigger_scan:
+        scan_bootstrap = bootstrap_scan_if_needed(state, cli, control_metadata=metadata, apply=True, transfer=transfer)
+    else:
+        scan_bootstrap = dict(action="deferred")
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
     print("Issuebot", issue_name, ids[issue_name], "飞书接入请核对该 Agent 的 Messaging → Feishu 绑定")
     print("Scanbot", scan_name, ids[scan_name], "Autopilot", state["scan_autopilot_id"], catalog)
+    if trigger_scan:
+        print_scan_bootstrap(scan_bootstrap)
     return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
                 issuebot=ids[issue_name], control_issue=control, dispatch_autopilot=ap_id,
                 issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
                 scanbot=ids[scan_name], scan_autopilot=state["scan_autopilot_id"],
                 ci_autopilot=state["ci_autopilot_id"], ci_workers=ci_workers,
-                qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status)
+                qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status,
+                scan_bootstrap=scan_bootstrap)
 
 
 def retire_legacy(home):

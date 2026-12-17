@@ -16,6 +16,8 @@ BRANCH_CI_MARKER = "MTW_NATIVE_BRANCH_CI 1"
 BRANCH_CI_GRANT = "MTW_VERIFY_BRANCH_CI "
 CI_DELIVERY = ("deny", "manual", "auto")
 CONTROL_LABEL = "mtw:type:dispatch-control"
+CONTROL_STATUS = "cancelled"
+CONTROL_ALLOWED_STATUSES = frozenset({CONTROL_STATUS, "blocked"})
 WORKFLOW_LABELS = frozenset({
     QA_BUG_SOURCE_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session",
     "mtw:regression", "mtw:need-human", "mtw:quota-retry", "mtw:review:pending",
@@ -116,6 +118,16 @@ def scope_digest(config):
 def canonical_text(value):
     """Windows CLI stdin may store CRLF; that is not an ownership or content change."""
     return value.replace("\r\n", "\n") if isinstance(value, str) else value
+
+
+def control_description(scope):
+    return f"MTW_NATIVE_CONTROL {scope}\nMultica native dispatch state; not a business Bug. Managed by this installation."
+
+
+def matches_control(item, control, project, scope):
+    return (item.get("id") == control and item.get("project_id") == project
+            and canonical_text(item.get("description")) == control_description(scope)
+            and item.get("status") in CONTROL_ALLOWED_STATUSES and not item.get("assignee_id"))
 
 
 def qa_bug_source_valid(issue, qa_ids, scope, project):

@@ -24,6 +24,8 @@ class NativeHealth(unittest.TestCase):
         self.assertNotIn("missing_or_stale_heartbeat:dev",result["blockers"])
 
     def test_pending_does_not_hide_quota_but_later_success_clears_it(self):
+        self.assertTrue(health.quota_failure("provider quota exhausted"))
+        self.assertTrue(health.quota_failure("RESOURCE_EXHAUSTED"))
         failed=dict(id="1",created_at="2026-12-15T20:00:00Z",status="failed",failure_reason="usage limit")
         running=dict(id="2",created_at="2026-12-15T21:00:00Z",status="running")
         rows={"qa":[],"dev":[running,failed]}
@@ -33,6 +35,17 @@ class NativeHealth(unittest.TestCase):
             self.assertIn('provider_quota:dev',self.summary(histories=rows)['blockers'])
         rows["dev"].append(dict(id="3",created_at="2026-12-15T22:00:00Z",status="completed"))
         self.assertNotIn("provider_quota:dev",self.summary(histories=rows)["blockers"])
+
+    def test_only_strictly_later_success_clears_quota_across_timezones(self):
+        failure = dict(id="quota", status="failed", created_at="2026-12-15T12:00:00.500Z",
+                       failure_reason="quota exhausted")
+        success = dict(id="success", status="completed", created_at="2026-12-15T20:00:00+08:00")
+        rows = {"dev": [success, failure], "qa": []}
+        self.assertIn("provider_quota:dev", self.summary(histories=rows)["blockers"])
+        success["created_at"] = "2026-12-15T20:00:00.500+08:00"
+        self.assertIn("provider_quota:dev", self.summary(histories=rows)["blockers"])
+        success["created_at"] = "2026-12-15T20:00:00.501+08:00"
+        self.assertNotIn("provider_quota:dev", self.summary(histories=rows)["blockers"])
 
     def test_backlog_and_invalid_or_stale_heartbeat_are_reported(self):
         rows={"qa":[],"dev":[dict(id=str(i),created_at="2026-12-15T23:00:00Z",status="running") for i in range(3)]}
@@ -206,3 +219,166 @@ class NativeHealth(unittest.TestCase):
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             with self.assertRaisesRegex(ValueError,'identity changed'):
                 health.inspect(case.home,hold=True,apply=True)
+
+    def recovery_api(self, case, runs=None):
+        def api(*a):
+            if a[:2] == ("autopilot", "runs"):
+                rows = (runs or {}).get(a[2], [])
+                return dict(runs=rows, total=len(rows))
+            if a[:3] == ("issue", "metadata", "delete"):
+                case.issues[a[3]]["metadata"].pop(a[a.index("--key")+1], None)
+                return {}
+            return case.remote(*a)
+        self.enterContext(patch.object(health, "check_scope"))
+        return api
+
+    def test_resume_preserves_manual_pause_across_hold_retry_and_upgrade(self):
+        case = self.fixture()
+        case.autos["qa-ap"]["status"] = "paused"
+        with patch.object(health, "cli", side_effect=self.recovery_api(case)):
+            health.inspect(case.home, hold=True, apply=True)
+            health.inspect(case.home, hold=True, apply=True)
+            case.install()
+            result = health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertEqual(set(result["resumed_here"]), {"native-ap", "scan-ap", "ci-ap"})
+            self.assertEqual(case.autos["qa-ap"]["status"], "paused")
+            self.assertEqual(result["lanes"]["qa"]["status"], "paused")
+            self.assertEqual(result["status"], "degraded")
+            self.assertIn("awaiting_completed_run:dev", result["blockers"])
+            self.assertNotIn("pause_protection", native_state(case.home))
+            case.autos["native-ap"]["status"] = "paused"
+            health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertEqual(case.autos["native-ap"]["status"], "paused")
+
+    def test_resume_requires_success_after_quota_even_if_latest_failure_changed(self):
+        case = self.fixture()
+        runs = {}
+        with patch.object(health, "cli", side_effect=self.recovery_api(case, runs)):
+            health.inspect(case.home, hold=True, apply=True)
+            def run(hour, status, reason=None):
+                return dict(id=str(hour), autopilot_id="qa-ap", created_at=f"2026-12-16T{hour:02d}:00:00Z",
+                            status=status, failure_reason=reason)
+            runs["qa-ap"] = [run(3, "failed", "network error"), run(1, "completed"), run(2, "failed", "usage limit")]
+            report = health.inspect(case.home, protect=True)
+            self.assertTrue(report["pause_requested"])
+            self.assertEqual(report["lanes"]["qa"]["latest_error"], "network error")
+            self.assertIn("provider_quota:qa", report["blockers"])
+            with self.assertRaisesRegex(ValueError, "quota_blocked"):
+                health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertIn("mtw_native_operator_hold", case.issues["control"]["metadata"])
+            self.assertEqual({ap["status"] for ap in case.autos.values()}, {"paused"})
+            runs["qa-ap"].extend([run(4, "completed"), run(5, "failed", "network error")])
+            report = health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertNotIn("provider_quota:qa", report["blockers"])
+            self.assertIn("latest_run_failed:qa", report["blockers"])
+            self.assertEqual(set(report["resumed_here"]), set(case.autos))
+
+    def test_resume_rejects_schedule_drift_before_enabling_any_rule(self):
+        case = self.fixture()
+        with patch.object(health, "cli", side_effect=self.recovery_api(case)):
+            health.inspect(case.home, hold=True, apply=True)
+            original, = case.triggers["qa-ap"]
+            for triggers in ([], [original, dict(original, id="extra")], [dict(original, enabled=False)],
+                             [dict(original, kind="webhook")], [dict(original, timezone="UTC")],
+                             [dict(original, cron_expression="* * * * *")]):
+                with self.subTest(triggers=triggers):
+                    case.triggers["qa-ap"] = triggers
+                    case.calls.clear()
+                    with self.assertRaisesRegex(ValueError, "trigger changed"):
+                        health.inspect(case.home, unhold=True, resume=True, apply=True)
+                    self.assertFalse(any(a[:2] == ("autopilot", "update") for a in case.calls))
+                    self.assertIn("mtw_native_operator_hold", case.issues["control"]["metadata"])
+
+    def test_trigger_change_during_resume_rolls_back_activation(self):
+        case = self.fixture()
+        base = self.recovery_api(case)
+        def api(*a):
+            response = base(*a)
+            if a[:3] == ("autopilot", "update", "qa-ap") and a[-1] == "active":
+                case.triggers["qa-ap"][0]["enabled"] = False
+            return response
+        with patch.object(health, "cli", side_effect=api):
+            health.inspect(case.home, hold=True, apply=True)
+            with self.assertRaisesRegex(ValueError, "trigger changed"):
+                health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertEqual({ap["status"] for ap in case.autos.values()}, {"paused"})
+            self.assertIn("mtw_native_operator_hold", case.issues["control"]["metadata"])
+
+    def test_resume_rolls_back_lost_update_and_lost_hold_deletion(self):
+        case = self.fixture()
+        base = self.recovery_api(case)
+        meta = case.issues["control"]["metadata"]
+        failure = None
+        def api(*a):
+            nonlocal failure
+            if a[:2] == ("autopilot", "update") and a[-1] == "active":
+                self.assertEqual(meta.get("mtw_native_operator_hold"), "optimization")
+            result = base(*a)
+            if a[:3] == failure:
+                failure = None
+                raise RuntimeError("response lost")
+            return result
+        with patch.object(health, "cli", side_effect=api):
+            health.inspect(case.home, hold=True, apply=True)
+            for failure in (("autopilot", "update", "qa-ap"), ("issue", "metadata", "delete")):
+                with self.assertRaisesRegex(RuntimeError, "response lost"):
+                    health.inspect(case.home, unhold=True, resume=True, apply=True)
+                self.assertEqual({r["status"] for r in case.autos.values()}, {"paused"})
+                self.assertEqual(meta["mtw_native_operator_hold"], "optimization")
+                self.assertEqual(meta["mtw_native_activation"], "paused")
+                self.assertEqual(native_state(case.home)["operator_hold"], "optimization")
+            health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertEqual({r["status"] for r in case.autos.values()}, {"active"})
+
+    def test_hold_and_live_quota_both_require_explicit_wizard_recovery(self):
+        case = self.fixture()
+        case.autos["native-ap"]["status"] = "paused"
+        runs = {}
+        with patch.object(health, "cli", side_effect=self.recovery_api(case, runs)):
+            health.inspect(case.home, hold=True, apply=True)
+            runs["qa-ap"] = [dict(id="r", autopilot_id="qa-ap", created_at="2026-12-16T00:00:00Z",
+                                  status="failed", failure_reason="usage limit")]
+            with self.assertRaisesRegex(ValueError, "quota_blocked"):
+                health.inspect(case.home, unhold=True, resume=True, apply=True)
+            self.assertIn("mtw_native_operator_hold", case.issues["control"]["metadata"])
+            health.inspect(case.home, hold=True, apply=True)
+            self.assertEqual(native_state(case.home)["activation"]["status"], "quota_blocked")
+            health.inspect(case.home, unhold=True, apply=True)
+            case.args.resume_native = True
+            case.install()
+            self.assertEqual(case.autos["native-ap"]["status"], "paused")
+            self.assertEqual(case.autos["qa-ap"]["status"], "active")
+
+    def test_unhold_clears_hold_and_optional_resume_respects_quota_block(self):
+        case=self.fixture()
+        def api(*a):
+            if a[:2]==('autopilot','runs'): return {'runs':[],'total':0}
+            if a[:3]==('issue','metadata','delete'):
+                case.issues[a[3]]['metadata'].pop(a[a.index('--key')+1], None)
+                return case.issues[a[3]]['metadata']
+            return case.remote(*a)
+        with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
+            health.inspect(case.home,hold=True,apply=True)
+            preview=health.inspect(case.home,unhold=True,resume=True,apply=False)
+            self.assertTrue(preview['unhold_requested'])
+            self.assertTrue(preview['resume_requested'])
+            self.assertEqual(preview['operator_hold'],'optimization')
+            self.assertEqual({x['status'] for x in case.autos.values()},{'paused'})
+            # --unhold --apply clears hold without auto-enabling automations.
+            cleared=health.inspect(case.home,unhold=True,apply=True)
+            self.assertIsNone(cleared['operator_hold'])
+            self.assertNotIn('operator_hold',native_state(case.home))
+            self.assertNotIn('mtw_native_operator_hold',case.issues['control']['metadata'])
+            self.assertEqual({x['status'] for x in case.autos.values()},{'paused'})
+            # Separate explicit resume re-establishes the guard for the recorded rules.
+            resumed=health.inspect(case.home,unhold=True,resume=True,apply=True)
+            self.assertIsNone(resumed['operator_hold'])
+            self.assertEqual({x['status'] for x in case.autos.values()},{'active'})
+            self.assertEqual(case.issues['control']['metadata']['mtw_native_activation'],'awaiting_run')
+            # Refuses --resume when quota_blocked.
+            state=native_state(case.home)
+            state['activation']={'status':'quota_blocked'}
+            from resources import save
+            save(case.home/'native.json',state)
+            with self.assertRaisesRegex(ValueError,'quota_blocked'):
+                health.inspect(case.home,unhold=True,resume=True,apply=True)

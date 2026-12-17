@@ -21,8 +21,10 @@ from label_migration import migrate_labels
 from task_environment import selected_defaults
 from runtime_auth import saved_auth_context
 from codex_binding import device_binding
+from local_tools import ensure_local_tools
 from feature_catalog import part_patterns
-from native import merge_policy, native_state, pause_native, provision_native, saved_ci, scan_authorization
+from native import (bootstrap_scan_if_needed, merge_policy, native_state, pause_native,
+                    print_scan_bootstrap, provision_native, saved_ci, scan_authorization)
 from native_contract import CI_MODES, CI_DELIVERY, PARALLEL_ROLES, ci_settings, worker_concurrency_matches
 from native_autopilots import discover_dispatcher, known_titles
 from installation_sets import begin_set, complete_set, descriptor, select_set
@@ -402,9 +404,8 @@ def select_scan_publish(args, team, owner, old, interactive=False):
     scope = grant["scope"]
     if grant["publish"] in ("allow", "split", "deny"):
         return grant["publish"]
-    title = f"允许 Scanbot 自动提交 {scope['path']} 并普通推送到 {scope['repository']} 的 {scope['branch']} 分支？"
-    return choose("scan-publish", title, [dict(id="allow", name="授权提交和推送此清单"),
-                                          dict(id="split", name=f"授权提交和推送索引及 {part_patterns(scope['path'])}，可按大功能分目录"),
+    title = f"允许 Scanbot 自动提交功能清单到目录并普通推送到 {scope['repository']} 的 {scope['branch']} 分支？"
+    return choose("scan-publish", title, [dict(id="split", name=f"授权提交和推送清单目录 {part_patterns(scope['path'])}（含索引 {scope['path']}），可按大功能分目录"),
                                           dict(id="deny", name="仅分析，不写入")],
                   "name", interactive=interactive)["id"]
 
@@ -434,7 +435,9 @@ def select_ci(args, team, old, interactive=False, transfer=None):
 
 
 def select_admin_options(args, team, owner, old, interactive=False, transfer=None):
-    args.scan_publish = select_scan_publish(args, team, owner, old, interactive)
+    # Leave a cached choice implicit so provisioning revalidates its exact path.
+    if scan_authorization(team, owner, old, args.scan_publish)["publish"] not in ("allow", "split", "deny"):
+        args.scan_publish = select_scan_publish(args, team, owner, old, interactive)
     policy = merge_policy(old, args.merge_policy, transfer)
     if interactive and args.merge_policy is None:
         policy = choose("merge-policy", f"PR 合并策略 · {team['repository']} → {team['branch']}", [
@@ -547,7 +550,7 @@ def roster(config, agents, previous):
         data["repo_dir"] = config["repo_dir"]
     if config.get("installation_mode"):
         data["installation_mode"] = config["installation_mode"]
-    for field in ("postfix","node_postfix","set_id","machine","member","managed_task_environment"):
+    for field in ("postfix","node_postfix","set_id","machine","member","managed_task_environment","worktree_root"):
         if field in config: data[field]=config[field]
     data["excluded_labels"] = previous.get("excluded_labels", ["ai-fix"])
     if config.get("profile"):
@@ -670,6 +673,10 @@ def configure(args):
         return cleanup(args)
     if (home / "cleanup-state.json").exists():
         raise ValueError("Cleanup is in progress; resume with --mode cleanup before installing again")
+    tools_report = ensure_local_tools()
+    for tool in (tools_report or {}).get("tools", []):
+        if tool.get("note"):
+            print("提示：", tool["note"])
     if not args.team:
         previous = {}
     profile.set(args.profile or last.get("profile") or None)
@@ -870,9 +877,14 @@ def configure(args):
     roles = select_roles(rows, old, saved, args.roles, interactive)
     select_postfix(args, old, member, machine,
                    [(role, engine) for role in ROLES for engine in roles.get(role, {})], interactive)
+    if interactive and args.worktree_root is None and not old:
+        entered = input(f"worktree 根目录（回车默认 {repo.parent}） > ").strip()
+        if entered:
+            args.worktree_root = entered
     options = argparse.Namespace(
         repo_dir=repo,
         state_dir=home,
+        worktree_root=args.worktree_root,
         mode=args.mode,
         workspace=space["id"],
         project=project["id"],
@@ -905,6 +917,8 @@ def configure(args):
         if n.get("working_directory")
     }
     config = install(options, preview=True)
+    if config.get("worktree_root"):
+        print("工作树根目录", config["worktree_root"])
     for node in config["agents"]:
         role = node["role"][:-3].lower()
         following = config["worker_concurrency"].get(role) == "dev"
@@ -1056,11 +1070,16 @@ def configure(args):
         ledger = Ledger(home, dict(data, owner=user["id"]))
         ledger.require_resolved()
         team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
-        data = provision_native(data, home, user, member=member, rows=rows, args=args, apply=True)
+        data = provision_native(data, home, user, member=member, rows=rows, args=args, apply=True, trigger_scan=False)
         ledger.require_resolved()
         write_json(team_file, data)
         print("团队配置已同步", team_file)
     complete_set(home, args.mode)
+    if args.team and (data.get("scan_bootstrap") or {}).get("action") == "deferred":
+        scan_bootstrap = bootstrap_scan_if_needed(native_state(home), cli, apply=True)
+        data["scan_bootstrap"] = scan_bootstrap
+        write_json(team_file, data)
+        print_scan_bootstrap(scan_bootstrap)
     print("本机配置已同步", member)
 
 
@@ -1098,6 +1117,7 @@ def main(argv=None):
     intake.add_argument("--issue-private", action="store_true", help="Admin: restrict Issuebot to its owner")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
     parser.add_argument("--dispatch-effort", help="Native coordinator effort; new Codex Dispatch defaults to medium, saved choices are preserved")
+    parser.add_argument("--worktree-root", help="Absolute directory where bootstrap and per-Issue worktrees are created (default: parent of --repo-dir)")
     parser.add_argument("--switch-engine", help="Explicitly change cached bots in place: 'codex=antigravity dev.claude=RUNTIME_UUID'; requires --reuse, preserves IDs and names")
     parser.add_argument("--resume-native", action="store_true", help="Explicitly resume native/QA rules after a saved provider quota block is resolved")
     for name in (

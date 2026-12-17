@@ -9,14 +9,16 @@ from pathlib import Path
 
 from cleanup import node_paths
 from installation_sets import complete_set, descriptor, host_name, select_set
+from local_tools import ensure_local_tools
 from multica_api import check_scope, cli, load, profile
-from native import check_admin, merge_policy, native_agents, native_state, provision_native, saved_ci
-from native_autopilots import plan_rules, rule_specs
-from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, LABEL_PREFIX, QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS,
-                             MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant, canonical_text, scope_digest,
-                             valid_concurrency, verify_merge_grant, worker_concurrency_matches)
+from native import (bootstrap_scan_if_needed, check_admin, merge_policy, native_agents, native_state,
+                    print_scan_bootstrap, provision_native, saved_ci)
+from native_autopilots import TERMINAL, execution_history, plan_rules, rule_specs
+from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, LABEL_PREFIX, matches_control,
+                             QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant,
+                             canonical_text, scope_digest, valid_concurrency, verify_merge_grant,
+                             worker_concurrency_matches)
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
-from native_health import TERMINAL
 from provision import WORKSPACE_ACCESS, can_invoke, permission_args, permission_targets, permissions_need_update, team
 from resources import SCOPE, save
 from setup_workflow import ROLES, git, matches_scope, repository_id
@@ -40,11 +42,8 @@ def marker(plan, phase):
 
 def validate_control(item, plan, dispatcher):
     meta = item.get("metadata") or {}
-    text = ("MTW_NATIVE_CONTROL " + plan["scope"] +
-            "\nMultica native dispatch state; not a business Bug. Managed by this installation.")
-    if (item.get("id") != plan["control"] or item.get("project_id") != plan["project"]
-            or canonical_text(item.get("description")) != text or item.get("status") != "blocked"
-            or item.get("assignee_id") or meta.get("mtw_native_scope") != plan["scope"]
+    if (not matches_control(item, plan["control"], plan["project"], plan["scope"])
+            or meta.get("mtw_native_scope") != plan["scope"]
             or not dispatcher or meta.get("mtw_dispatcher_id") != dispatcher):
         raise ValueError("CONTROL identity changed during admin transfer")
     return meta
@@ -61,7 +60,7 @@ def verify_transfer(item, plan, dispatcher=None, *, require_new=False):
 def project_issues(config, api):
     seen = set()
     while True:
-        page = api("issue", "list", "--project", config["project"], "--limit", "100", "--offset", str(len(seen)),
+        page = api("issue", "list", "--project", config["project"], "--include-closed", "--limit", "100", "--offset", str(len(seen)),
                    "--fields", "id,project_id,metadata,assignee_id,status")
         for issue in page["issues"]:
             if issue["id"] in seen or issue["project_id"] != config["project"]:
@@ -87,7 +86,9 @@ def check_idle(plan):
         if issue["id"] == plan["control"] and (meta.get("mtw_native_maintenance") or meta.get("mtw_native_qa_session")
                                               or meta.get("mtw_native_ci_intake") or MERGE_SLOT_KEY in meta):
             raise ValueError("请先完成维护、会话交接或自动合并")
-        if issue.get("assignee_id") in ids and issue.get("status") not in {"done", "cancelled"}:
+        if issue.get("status") in {"done", "cancelled"}:
+            continue
+        if issue.get("assignee_id") in ids:
             raise ValueError("仍有节点持有工单 " + issue["id"])
         if meta.get("mtw_native_scope") != plan["scope"]:
             continue
@@ -189,16 +190,8 @@ def check_rule(plan, lane, detail, *, paused=False):
             or triggers[0].get("kind", "schedule") != "schedule" or not triggers[0].get("enabled")
             or triggers[0].get("cron_expression") != spec["cron"] or triggers[0].get("timezone") != "Asia/Shanghai"):
         raise ValueError("自动化或触发器身份发生变化 " + lane)
-    offset = 0
-    while True:
-        page = cli("autopilot", "runs", rule["id"], "--offset", str(offset), "--limit", "100")
-        if any(r["autopilot_id"] != rule["id"] or r["status"] not in TERMINAL for r in page["runs"]):
-            raise ValueError("仍有未结束自动化 Run " + lane)
-        offset += len(page["runs"])
-        if offset >= page["total"]:
-            break
-        if not page["runs"]:
-            raise ValueError("Incomplete automation history")
+    if any(r.get("status") not in TERMINAL for r in execution_history(cli, rule["id"])):
+        raise ValueError("仍有未结束自动化 Run " + lane)
 
 
 def prepare(home, config, args, choose, interactive):
@@ -251,6 +244,9 @@ def prepare(home, config, args, choose, interactive):
     activation = state.get("activation", {})
     quota_ids = set(activation.get("paused_qa_autopilot_ids", []))
     quota_ids.update(activation.get(k) for k in ("paused_dispatch_autopilot_id", "paused_scan_autopilot_id", "paused_ci_autopilot_id"))
+    if activation.get("status") == "quota_blocked" and "paused_dispatch_autopilot_id" not in activation:
+        quota_ids.add(state.get("autopilot_id"))
+    held_ids = state.get("pause_protection", {}).get("paused_here", [])
     issue_workspace = len(admins) > 1 and not permissions_need_update(admins[1], WORKSPACE_ACCESS)
     issue_concurrency = None
     if len(admins) > 1:
@@ -275,6 +271,7 @@ def prepare(home, config, args, choose, interactive):
                 rule_titles={k:r["record"]["name"] for k,r in rules.items()},
                 quota=activation.get("status") == "quota_blocked", hold=state.get("operator_hold"),
                 quota_paused=[k for k,r in rules.items() if r["id"] in quota_ids],
+                held_lanes=[k for k,r in rules.items() if r["id"] in held_ids],
                 shared=[r for r in ledger["created"] if r["kind"] in ("control_issue", "label", "workflow")])
     plan.update(saved_ci(state))
     plan["from"] = state["owner"]
@@ -489,7 +486,7 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     check_shared(plan)
     data = {k:config[k] for k in ("workspace", "project", "branch", "repository", "repo_dir", "workflow_version",
                                  "profile", "set_id", "member", "machine", "postfix", "node_postfix",
-                                 "managed_task_environment") if k in config}
+                                 "managed_task_environment", "worktree_root") if k in config}
     data.update(plan["pools"], installation_mode="admin", tech_lead=plan["tech_lead"], excluded_labels=plan["excluded"])
     saved = native_state(home)
     select_admin_options(args, data, owner, saved, interactive, transfer=plan)
@@ -526,7 +523,7 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
         raise ValueError("共享资源账本有变化或创建请求待核实")
     regrant(config, path, plan, True)
     check_pool_permissions(plan, cli("agent", "list"))
-    result = provision_native(data, home, {"id":owner}, apply=True, **options)
+    result = provision_native(data, home, {"id":owner}, apply=True, trigger_scan=False, **options)
     current = native_state(home)
     for lane, rule in plan_rules(home, current, current, cli).items():
         ap = rule["data"]["autopilot"]
@@ -540,16 +537,35 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     verify_transfer(cli("issue", "get", plan["control"]), plan, result["dispatch"], require_new=True)
     save(home / JOURNAL, dict(journal, finished=result["dispatch"]))
     cli("issue", "metadata", "delete", plan["control"], "--key", KEY)
-    if KEY in validate_control(cli("issue", "get", plan["control"]), plan, result["dispatch"]):
+    meta = validate_control(cli("issue", "get", plan["control"]), plan, result["dispatch"])
+    if KEY in meta:
         raise ValueError("切换标记清除未确认，原命令可重试")
+    finish_accept(home, plan, result["dispatch"], meta)
+
+
+def finish_accept(home, plan, dispatcher, meta):
+    """Complete the deferred scan even if the transfer marker deletion lost its response."""
+    result = load(home / "team.json")
+    current = native_state(home)
+    if (current.get("owner") != plan["to"] or scope_digest(current) != plan["scope"]
+            or current.get("control_issue") != plan["control"] or result.get("dispatch") != dispatcher
+            or current["agents"][0].get("agent_id") != dispatcher):
+        raise ValueError("管理员接管缓存与已确认的 CONTROL 不一致")
+    scan = result.get("scan_bootstrap") or {}
+    if scan.get("action") in ("deferred", "deferred_transfer"):
+        scan = bootstrap_scan_if_needed(current, cli, control_metadata=meta, apply=True)
+        result["scan_bootstrap"] = scan
+        save(home / "team.json", result)
     (home / JOURNAL).unlink()
+    if scan:
+        print_scan_bootstrap(scan)
     print("新管理员接管完成。请核对新 Issuebot 的飞书绑定，并等待已启用的自动化自然运行。")
 
 
 def switch_admin(args, choose, local_runtimes, select_admin_options, interactive):
     if (args.mode or args.team or args.new_set or args.roles or args.switch_engine or args.resume_native
             or args.private or args.allow_dispatcher or args.verify_commit or args.verify_push
-            or args.verify_merge or args.verify_ci_branch):
+            or args.verify_merge or args.verify_ci_branch or getattr(args, "worktree_root", None)):
         raise ValueError("--switch-admin 使用已有套件，不能与安装、清理或其他角色变更合用")
     if args.switch_admin != "release" and (args.to_admin or args.to_node):
         raise ValueError("--to-admin 和 --to-node 仅用于 release")
@@ -588,10 +604,14 @@ def switch_admin(args, choose, local_runtimes, select_admin_options, interactive
     if journal and journal.get("finished") and receipt(journal["plan"]) == args.handoff:
         plan = journal["plan"]
         item = cli("issue", "get", plan["control"])
-        if KEY not in validate_control(item, plan, journal["finished"]):
+        meta = validate_control(item, plan, journal["finished"])
+        if KEY not in meta:
             if args.apply:
-                (home / JOURNAL).unlink()
-            print("已确认此前接管完成")
+                check_admin(dict(config, installation_mode="admin"), plan["to"])
+                ensure_local_tools()
+                finish_accept(home, plan, journal["finished"], meta)
+            else:
+                print("已确认移交标记清除，应用后将完成剩余接管步骤。")
             return
     item, plan = read_plan(args.handoff, config)
     if journal and journal["plan"] != plan:
@@ -603,6 +623,10 @@ def switch_admin(args, choose, local_runtimes, select_admin_options, interactive
         if cached:
             raise ValueError("只允许成员套件更新调用权限")
         return regrant(config, path, plan, args.apply)
+    tools_report = ensure_local_tools()
+    for tool in (tools_report or {}).get("tools", []):
+        if tool.get("note"):
+            print("提示：", tool["note"])
     rows = local_runtimes(config["owner"], config["workspace"], args.start_daemon, args.device, interactive)
     members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
     return accept(home, config, path, args, plan, rows, members, choose, select_admin_options, interactive, journal)

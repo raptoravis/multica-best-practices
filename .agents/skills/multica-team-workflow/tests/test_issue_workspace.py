@@ -74,6 +74,18 @@ class IssueWorkspace(unittest.TestCase):
                 self.assertIn('不新建 Verify worktree 或临时源码副本',text)
         self.assertTrue(all(p==self.policy for p in policies))
 
+    def test_reuse_cannot_orphan_an_existing_issue_worktree(self):
+        record, path = self.create()
+        args = self.fixture.args
+        args.previous = self.config
+        args.worktree_root = str(self.repo.parent / "alternate")
+        with patch.object(setup, "load_checks", return_value=(None, [["python", "-V"]])):
+            with self.assertRaisesRegex(ValueError, "worktree_root"):
+                setup.install(args, preview=True)
+        self.assertEqual(validate_record(record, self.policy, ISSUE, "machine"), path)
+        self.assertTrue(path.is_dir())
+        self.assertFalse(Path(args.worktree_root).exists())
+
     def test_each_issue_has_a_stable_separate_path_and_branch(self):
         first,path=self.create()
         second,other=self.create(OTHER)

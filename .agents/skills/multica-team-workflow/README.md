@@ -2,7 +2,7 @@
 
 **QA 发现问题 → Dev 修复并暂存 → Review 审查 → Verify 独立验收、提交、推送并提 PR → CI → 自动或人工合并 → 快进直接关单，产生新提交则由 Verify 复验后关单**
 
-QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-browser`，先运行 `ego-browser skill` 读取当前指南。工具不可用或能力不足时，报告中记录改用的工具和原因。原生派单、GitHub 核对和项目测试命令保持不变。
+QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-browser`，先运行 `ego-browser skill` 读取当前指南。工具不可用或能力不足时，报告中记录改用的工具和原因。原生派单、GitHub 核对和项目测试命令保持不变。安装、更新或管理员接管前，本机必须已安装并可用 `ego-browser` 与 `cua-driver`；向导会自动校验这两项工具（也可单独运行 `python scripts/local_tools.py` 检查），缺失时会阻止继续并给出对应平台的官方安装指引（`cleanup` 与管理员交出/换权不受限制）。
 
 除 Issuebot 外，Codex 节点的新建/空执行参数按 `best-practices` 分支补齐 `-c sandbox_mode="danger-full-access" -c approval_policy="never"`，仅作用于本套目标 Agent，使用完整访问、无交互批准；已有非空参数保留。安装会回读完整参数数组，不修改宿主日常 Codex 配置，模型和 effort 仍由原生字段单独管理。
 
@@ -102,25 +102,26 @@ Issuebot 会按当前项目查重，信息不足时先追问，确认建单后�
 
 管理员同步团队时，向导会创建独立的 Scanbot 和 `mtw-Scanbot功能扫描自动化`。四条原生自动化的名称都以 `mtw-` 开头。已有项目由原管理员沿用原套件预览并原地改名，保留原 ID、触发器、运行历史和暂停状态。Scanbot 与 Dispatch 共用 Runtime 和模型，只有所有者能调用它。按上海时间每小时 **20 分、50 分** 扫描一次，下一轮 QA 在整点或半点派发。
 
-管理员明确要求提交和推送功能列表时使用 `--scan-publish allow`。这是对当前仓库、目标分支和清单文件的持续授权，独立于 Verify 的交付授权。若授权同时提交并普通推送本套分类分文件，使用 `--scan-publish split`。此时 `.mtw/features/<scope>.json` 是 v2 索引，分类文件可放在本套目录或下一层大功能目录，索引和变化的分文件一起发布。QA 和健康检查读取同一版本的完整清单。原有 `allow` 仍只发布单个 v1 文件。使用 `--scan-publish deny` 改为只读分析。已保存的同范围选择在更新时沿用。分支保护拒绝直推时保留现场，不强推。
+`issue-test` 和 Multica 团队共用目标仓库 `.mtw/features/` 的功能列表。每项功能只维护一次，`focus` 记录测试步骤，可选的 `regression` 包含用例 `id`、`priority`（P0/P1）、`precondition`、`expected` 和 `evidence`。更新功能时合并已有变体并保留用例 ID。QA 按功能选例，同一条路径只执行和记录一次。
+
+管理员明确授权提交并普通推送功能索引及分类文件时使用 `--scan-publish split`，仅分析使用 `--scan-publish deny`。授权限当前仓库、分支和指定 JSON，独立于 Verify 的交付授权。旧安装的 `allow` 仍只发布原 v1 文件，旧 `split` 沿用原路径。变更授权范围须重新确认。分支保护拒绝直推时保留现场，不强推。
 
 当一个大功能包含多个可独立测试的子功能时，Scanbot 优先复用或创建一个稳定的功能目录。下面的例子里，登录仍保留在原位置，对话和战斗分别放到玩法目录下。
 
 ```text
 .mtw/features/
-├── <scope>.json
-└── <scope>/
-    ├── part-login.json
-    └── gameplay/
-        ├── part-dialogue.json
-        └── part-combat.json
+├── index.json
+├── part-login.json
+└── gameplay/
+    ├── part-dialogue.json
+    └── part-combat.json
 ```
 
 索引的 `parts` 可同时包含 `part-login`、`gameplay/part-dialogue` 和 `gameplay/part-combat`。QA 与健康检查按索引读取同一提交的完整清单，跨目录核对功能 ID。拆分时保留功能 ID，移除旧引用时保留原文件。无业务变化时不为整理目录单独提交。
 
-例如目标仓库是 dokiworlds，Scanbot 就在 **dokiworlds 的目标分支** 维护 `.mtw/features/<scope>.json`。文件名是工作区、项目、仓库和分支计算出的标识，向导会展示具体路径。首次从 Git 历史梳理功能，此后分析新增提交。清单按业务分类，记录功能名、最近相关提交、变化和具体测试重点。例如“订单 → 保存订单”发生防重复提交修复后，QA 优先验证双击保存、连续回车和超时重试是否只产生一笔订单。
+优先读 `.mtw/features/index.json`，仅在确认不存在时读同一 SHA 的 `.mtw/features/<scope>.json` 及其引用的 `.mtw/features/<scope>/` 分文件。两种布局均核对 JSON 内的 scope、仓库和分支。首次从 Git 历史梳理功能，此后分析新增提交。清单按业务分类，记录功能名、最近相关提交、变化和具体测试重点。例如“订单 → 保存订单”发生防重复提交修复后，QA 优先验证双击保存、连续回车和超时重试是否只产生一笔订单。
 
-Scanbot 在专用工作树中只提交变化的清单。扫描排除 `.mtw/features/**`，不会因为上一次发布清单就再次提交。其他机器的 QA 通过 Git 对象或远端只读接口读取实际测试 SHA 对应的清单，无需手动同步工作区。清单缺失时仍会探索关键路径。清单中的建议需要 QA 实测，不能直接作为 Bug 证据。
+Scanbot 在专用工作树中只提交变化的清单。执行 `multica-team-workflow` 管理员安装、更新或接管时，若目标仓库目标分支的 `.mtw/features` 不存在或无内容（缺失清单文件、空文件、空 JSON 或无任何功能项），且 Scanbot 已获发布授权、规则处于 active 且无 hold/配额阻塞和在途任务，向导会**首先**立即触发一次 `mtw-Scanbot功能扫描自动化` 将功能清单扫描刷新出来，无需等待下一个 `:20/:50` 定时触发。扫描排除 `.mtw/features/**`，不会因为上一次发布清单就再次提交。其他机器的 QA 通过 Git 对象或远端只读接口读取实际测试 SHA 对应的清单，无需手动同步工作区。清单缺失时仍会探索关键路径。清单中的建议需要 QA 实测，不能直接作为 Bug 证据。
 
 ## 目标分支 CI 失败修复
 

@@ -14,7 +14,7 @@ from native_contract import scope_digest, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
 from native_contract import BRANCH_CI_GRANT, CI_DELIVERY
 from native_contract import DEV_FOLLOWERS, PARALLEL_ROLES, DEFAULT_CONCURRENCY, MAX_CONCURRENCY, CONCURRENCY_MARKER, valid_concurrency
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
-from issue_workspace import workspace_policy
+from issue_workspace import installation_root, workspace_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = {
@@ -153,6 +153,9 @@ def worktree(repo, path, base):
     if path.is_symlink() or path.resolve() != path:
         raise ValueError(f"Unexpected redirected path {path}")
     if not path.exists():
+        if path.parent.is_symlink() or path.parent.resolve() != path.parent:
+            raise ValueError(f"Unexpected redirected parent path {path.parent}")
+        path.parent.mkdir(parents=True, exist_ok=True)
         git(repo, "worktree", "add", "--detach", str(path), base)
     registered = {
         Path(line[9:]).resolve()
@@ -259,6 +262,8 @@ def install(args, *, preview=False, write_manifest=True):
     history = [*old.get("retired_agents", []), *old.get("agents", [])]
     prior = {(n["role"].lower(), n["engine"].lower()): n for n in history}
     previous_paths = [Path(n["working_directory"]) for n in history if n.get("working_directory")]
+    requested_root = getattr(args, "worktree_root", None)
+    wt_root = installation_root(repo, old, requested_root)
     scope = dict(
         workspace=args.workspace,
         project=args.project,
@@ -284,7 +289,7 @@ def install(args, *, preview=False, write_manifest=True):
             local = previous.get("local_name") or local_name(previous.get("agent_name", name))
             if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
                 raise ValueError("Invalid local worktree name")
-            path = repo.parent / f"wt-{key}-{local}"
+            path = wt_root / f"wt-{key}-{local}"
             legacy = repo.parent / f"wt-{role}"
             if (
                 previous.get("working_directory")
@@ -315,7 +320,7 @@ def install(args, *, preview=False, write_manifest=True):
                 content += "\n" + (ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8")
                 if decision and (decision.get("merge") == "allow" or decision.get("ci_branch") == "auto"):
                     content += "\n" + (ROOT / "templates" / "auto-merge.md").read_text(encoding="utf-8")
-            policy = workspace_policy(repo, scope, common(repo))
+            policy = workspace_policy(repo, scope, common(repo), worktree_root=wt_root)
             if role in ("dev", "review", "verify"):
                 content += "\n" + (ROOT / "templates" / "issue-workspace.md").read_text(encoding="utf-8")
             values = {
@@ -385,6 +390,8 @@ def install(args, *, preview=False, write_manifest=True):
         retired_agents=list(prior.values()),
         managed_task_environment=dict(getattr(args, "managed_task_environment", old.get("managed_task_environment", {}))),
     )
+    if requested_root or old.get("worktree_root"):
+        data["worktree_root"] = str(wt_root)
     if decision:
         data["verify_git_authorization"] = decision
     if manifest.is_symlink():
@@ -415,7 +422,13 @@ def main():
     parser.add_argument("--machine", help="Short machine alias, defaults to hostname")
     parser.add_argument("--postfix", help="Literal optional suffix; supports {machine}, {engine}, {provider}, {set}; empty is allowed")
     parser.add_argument("--node-postfix", action="append", help="Per-node role.provider=SUFFIX override")
-    install(parser.parse_args())
+    args = parser.parse_args()
+    from local_tools import ensure_local_tools
+    try:
+        ensure_local_tools()
+    except RuntimeError as error:
+        parser.exit(1, f"{error}\n")
+    install(args)
 
 
 if __name__ == "__main__":

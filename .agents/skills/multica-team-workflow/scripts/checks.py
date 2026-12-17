@@ -28,7 +28,11 @@ def docker(*args, timeout=60, capture=False, check=True):
 def load_checks(manifest):
     path = manifest.resolve().parent / "checks.json"
     if path.is_symlink() or path.resolve() != path or not path.is_file():
-        raise ValueError(f"Missing or redirected trusted checks configuration: {path}")
+        raise ValueError(
+            f"Missing or redirected trusted checks configuration: {path}. "
+            'Create host checks JSON, e.g. {"executor":"host","commands":[["python","-m","unittest"]]} '
+            "from the target repository's verified test/CI commands."
+        )
     data = load(path)
     image = data.get("image") if isinstance(data, dict) else os.getenv("MTW_CHECK_IMAGE")
     commands = data.get("commands") if isinstance(data, dict) else data

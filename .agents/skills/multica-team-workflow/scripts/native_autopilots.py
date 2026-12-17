@@ -8,6 +8,41 @@ from resources import SCOPE, save
 from setup_workflow import matches_scope
 
 
+TERMINAL = {"completed", "failed", "skipped", "cancelled", "canceled", "timed_out"}
+
+
+def execution_history(api, rule_id):
+    """Count distinct runs of this rule only. A shifting page boundary requires a retry."""
+    rows = []
+    seen = set()
+    total = None
+    while total is None or len(rows) < total:
+        page = api("autopilot", "runs", rule_id, "--limit", "100", "--offset", str(len(rows)))
+        if not isinstance(page, dict) or not isinstance(page.get("runs"), list) or type(page.get("total")) is not int:
+            raise ValueError("Incomplete native execution history")
+        if total is None:
+            total = page["total"]
+        batch = page["runs"]
+        if page["total"] != total or len(rows) + len(batch) > total or (not batch and len(rows) < total):
+            raise ValueError("Incomplete or inconsistent native execution history")
+        for row in batch:
+            if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]
+                    or row.get("autopilot_id") != rule_id):
+                raise ValueError("Incomplete or mismatched native execution history")
+            if row["id"] in seen:
+                raise ValueError("Duplicate native execution history page")
+            seen.add(row["id"])
+            rows.append(row)
+    return rows
+
+
+def validate_schedule(triggers, spec):
+    if (not isinstance(triggers, list) or len(triggers) != 1 or not isinstance(triggers[0], dict)
+            or triggers[0].get("enabled") is not True or triggers[0].get("kind", "schedule") != "schedule"
+            or triggers[0].get("cron_expression") != spec["cron"] or triggers[0].get("timezone") != "Asia/Shanghai"):
+        raise ValueError("Native dispatch trigger changed; preserve it for review")
+
+
 TITLES = {
     "dev": "mtw-派发Devbot自动化",
     "qa": "mtw-派发QAbot自动化",
@@ -204,7 +239,12 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
     activation = old.get("activation", {})
     resume_ids = set(activation.get("paused_qa_autopilot_ids", [])) if activation.get("status") == "quota_blocked" else set()
     if activation.get("status") == "quota_blocked":
-        resume_ids.add(activation.get("paused_dispatch_autopilot_id") or old.get("autopilot_id"))
+        # Legacy quota records implicitly paused Dev. Explicit None means a manual pause.
+        dev_id = activation.get("paused_dispatch_autopilot_id", old.get("autopilot_id"))
+        if dev_id:
+            if dev_id != plans["dev"]["id"]:
+                raise ValueError("Quota-paused Dev rule identity changed")
+            resume_ids.add(dev_id)
         for lane in ("scan", "ci"):
             paused_id = activation.get(f"paused_{lane}_autopilot_id")
             if paused_id:
@@ -272,9 +312,7 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
               and triggers[0]["cron_expression"] == spec.get("legacy_cron")):
             api("autopilot", "trigger-update", ap_id, triggers[0]["id"], "--cron", spec["cron"])
             triggers = api("autopilot", "get", ap_id)["triggers"]
-        if (len(triggers) != 1 or not triggers[0]["enabled"] or triggers[0].get("kind", "schedule") != "schedule"
-                or triggers[0]["cron_expression"] != spec["cron"] or triggers[0]["timezone"] != "Asia/Shanghai"):
-            raise ValueError("Native dispatch trigger changed; preserve it for review")
+        validate_schedule(triggers, spec)
         update_pauses = set(old.get("paused_for_update_ids", []))
         if old.get("paused_for_update"):
             update_pauses.add(old.get("autopilot_id"))
@@ -284,6 +322,10 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
             if ap.get("created_by_id") != state["owner"] or ap.get("created_by_type") != "member":
                 raise ValueError("New automation creator does not match the incoming administrator")
             enable = not quota_blocked and not old.get("operator_hold") and lane in transfer["active"]
+            if lane in transfer.get("held_lanes", []):
+                held = state.setdefault("pause_protection", {"paused_here": []})["paused_here"]
+                if ap_id not in held:
+                    held.append(ap_id)
             if lane in transfer["quota_paused"]:
                 activation = state["activation"]
                 if lane == "qa":

@@ -9,10 +9,38 @@ from native_contract import scope_digest
 MARKER = "MTW_NATIVE_ISSUE_WORKTREE 1"
 
 
-def workspace_policy(repo, config, common_dir):
+def resolve_worktree_root(repo, worktree_root=None):
     repo = Path(repo).resolve()
+    if not worktree_root:
+        return repo.parent
+    raw = Path(worktree_root)
+    if not raw.is_absolute():
+        raise ValueError("worktree_root must be an absolute path")
+    root = raw.resolve()
+    if root != raw or (root.exists() and root.is_symlink()):
+        raise ValueError("Redirected worktree_root")
+    if root == repo or repo in root.parents:
+        raise ValueError("worktree_root cannot be inside the target repository")
+    return root
+
+
+def installation_root(repo, previous, requested):
+    """Keep existing bootstrap paths and Issue workspace records usable across updates."""
+    saved = previous.get("worktree_root")
+    root = resolve_worktree_root(repo, requested or saved)
+    nodes = previous.get("agents", []) + previous.get("retired_agents", [])
+    if requested and (saved or any(n.get("working_directory") or n.get("issue_workspace_policy") for n in nodes)):
+        if root != resolve_worktree_root(repo, saved):
+            raise ValueError("Cannot change worktree_root on an existing installation. Keep the original root or migrate the worktrees first.")
+    return root
+
+
+def workspace_policy(repo, config, common_dir, worktree_root=None):
+    repo = Path(repo).resolve()
+    configured = worktree_root or (config.get("worktree_root") if isinstance(config, dict) else None)
+    base = resolve_worktree_root(repo, configured)
     return dict(version=1, scope=scope_digest(config),
-                root=str(repo.parent / ("mtw-issues-" + scope_digest(config))),
+                root=str(base / ("mtw-issues-" + scope_digest(config))),
                 common_dir=str(Path(common_dir).resolve()))
 
 

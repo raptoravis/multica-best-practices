@@ -21,7 +21,7 @@
 - 复用兼容、没有自动 handler 的既有 Workflow，不替换业务流程。原有 Backlog 分诊/ai-fix 队伍保持独立，新派单跳过 excluded_labels，默认包括 ai-fix。其他业务提醒保持原样。
 - 每个项目两条派发 Autopilot。mtw-派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，mtw-派发Devbot自动化每 5 分钟处理 Dev 暂存 → Review → Verify 验收 → Verify 交付 → CI 和按需复验。两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。
 - 第四条 `mtw-CI失败修复自动化` 由 Dispatch 每 10 分钟检查目标分支最新 push。核实真实 Run、创建者、scope、代码失败、工单去重、Verify 独立授权和 CI 心跳。禁止从 PR 事件建单，不能把部署或权限故障直接当成代码失败。
-- 第三条 `mtw-Scanbot功能扫描自动化` 直接指向私有 [Scanbot](../SKILL.md#scanbot-功能扫描)，每小时 20、50 分运行。核对提交和普通推送授权、目标分支、真实 Run、scan 心跳及远端 `.mtw/features/<scope>.json`。使用 split 时核实索引引用的平铺文件和大功能目录，并回读 Scanbot 与 QA 的 FEATURE_DIRS 标记。无功能变化不提交，QA 在其他机器按测试 SHA 读取同一清单。不要手动 trigger 业务规则来冒充无副作用测试。
+- 第三条 `mtw-Scanbot功能扫描自动化` 直接指向私有 [Scanbot](../SKILL.md#scanbot-功能扫描)，每小时 20、50 分运行。核对提交和普通推送授权、目标分支、真实 Run、scan 心跳及远端 `.mtw/features/index.json`。仅在新索引不存在时读同一 SHA 的 `.mtw/features/<scope>.json`。使用 split 时核实索引引用的平铺文件和大功能目录，并回读 Scanbot 与 QA 的 FEATURE_DIRS 标记。无功能变化不提交。核对 QA 按实测 SHA 读取功能项的 `focus` 与可选 `regression`，检查功能和用例均未重复。不要手动 trigger 业务规则来冒充无副作用测试。
 - 安装含 Verify 的套件时分别确认 `--verify-commit`、`--verify-push` 与 `--verify-merge`，按成员选择填 `allow` 或 `deny`。核对本套本机清单和原生 Verify 指令中的授权范围。分支约束与共享工作区冲突时须另行处理。管理员核对 `--merge-policy auto|manual` 和远端 Dispatch 指令，新装默认 auto，更新或接管沿用旧策略。管理员单独选择 `--ci-mode configured|strict|verify-only`，预览核对预期名称并回读 Dispatch 的 ci_mode、ci_checks 和 Verify 的 MTW_NATIVE_CI_POLICY 1。默认 configured 需逐项传 --ci-check，预期任务齐全且全部实际任务成功。strict 要求分支保护和非空必需检查。verify-only 不额外要求远端 CI。所有模式都遵守服务端权限。
 
 ## 名字与多套缓存

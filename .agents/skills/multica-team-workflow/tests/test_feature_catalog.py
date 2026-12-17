@@ -8,16 +8,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cleanup import local_paths
-from feature_catalog import catalog_path, catalog_summary, part_path
+from feature_catalog import catalog_needs_bootstrap, catalog_path, catalog_summary, part_path, parts_root
 from native_contract import scope_digest
 from setup_workflow import common, git, repository_id, worktree
 
 
 class CatalogPaths(unittest.TestCase):
     def test_only_one_optional_feature_directory(self):
-        index = ".mtw/features/abc.json"
+        index = ".mtw/features/index.json"
         for key in ("part-login", "gameplay/part-dialogue", "gameplay/part-combat", "creator-2/part-editor"):
-            self.assertEqual(part_path(index, key), ".mtw/features/abc/" + key + ".json")
+            self.assertEqual(part_path(index, key), ".mtw/features/" + key + ".json")
+        self.assertEqual(part_path(".mtw/features/abc.json", "gameplay/part-dialogue"),
+                         ".mtw/features/abc/gameplay/part-dialogue.json")
         for key in ("", ".", "../part-login", "./part-login", "a/../part-login", "/part-login",
                     "gameplay//part-b", "gameplay/story/part-b", "gameplay/part-b.json",
                     "play\\part-b", "play:ads/part-b", "a%2fb/part-b", "play/part-x\n",
@@ -65,6 +67,17 @@ class FeatureCatalog(unittest.TestCase):
         git(self.scan, "commit", "-m", "docs(mtw): update feature catalog", "--", self.path)
         return git(self.scan, "rev-parse", "HEAD")
 
+    def test_legacy_catalog_only_used_if_new_index_is_absent(self):
+        new = self.path
+        self.path = ".mtw/features/" + scope_digest(self.config) + ".json"
+        git(self.scan, "push", "origin", self.commit_catalog() + ":refs/heads/main")
+        self.assertEqual(catalog_summary(self.config)["path"], self.path)
+        self.path = new
+        self.data["scope"] = "different"
+        git(self.scan, "push", "origin", self.commit_catalog() + ":refs/heads/main")
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            catalog_summary(self.config)
+
     def test_publication_reaches_other_qa_without_contaminating_history(self):
         (self.repo / "login.txt").write_text("unrelated local edits", encoding="utf-8")
         published = self.commit_catalog()
@@ -88,12 +101,12 @@ class FeatureCatalog(unittest.TestCase):
     def test_split_catalog_checks_the_complete_published_tree(self):
         self.data.pop("categories")
         self.data.update(format="mtw-features-v2", parts={"part-login": "账号", "part-pay": "支付"})
-        folder = self.scan / self.path[:-5]
-        folder.mkdir(parents=True)
+        folder = self.scan / parts_root(self.path)
+        folder.mkdir(parents=True, exist_ok=True)
         def publish():
             for path, content in files.items():
                 path.write_text(json.dumps(content), encoding="utf-8")
-            git(self.scan, "add", "--", self.path, self.path[:-5])
+            git(self.scan, "add", "--", self.path, parts_root(self.path))
             git(self.scan, "commit", "-m", "fixture catalog")
             git(self.scan, "push", "origin", "HEAD:refs/heads/main")
         login = dict(format="mtw-features-part-v1", scope=self.data["scope"],
@@ -124,15 +137,15 @@ class FeatureCatalog(unittest.TestCase):
         self.data.pop("categories")
         parts = {"part-login": "账号", "gameplay/part-dialogue": "玩法·对话", "gameplay/part-combat": "玩法·战斗"}
         self.data.update(format="mtw-features-v2", parts=parts)
-        directory = self.scan / self.path[:-5]
-        (directory / "gameplay").mkdir(parents=True)
+        directory = self.scan / parts_root(self.path)
+        (directory / "gameplay").mkdir(parents=True, exist_ok=True)
         for key, category in parts.items():
             part = dict(format="mtw-features-part-v1", scope=self.data["scope"], category=category,
                         features=[dict(self.feature, id=key.split("-")[-1])])
             (directory / (key + ".json")).write_text(json.dumps(part), encoding="utf-8")
         (directory / "gameplay/part-unused.json").write_text("unrelated", encoding="utf-8")
         (self.scan / self.path).write_text(json.dumps(self.data), encoding="utf-8")
-        git(self.scan, "add", "--", self.path, self.path[:-5])
+        git(self.scan, "add", "--", self.path, parts_root(self.path))
         git(self.scan, "commit", "-m", "mixed layout")
         git(self.scan, "push", "origin", "HEAD:refs/heads/main")
         result = catalog_summary(self.config)
@@ -147,8 +160,25 @@ class FeatureCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             catalog_summary(self.config)
 
+    def test_regression_is_part_of_one_feature_across_categories(self):
+        case = dict(id="case-login", priority="P0", precondition="Signed out",
+                    expected="Invalid password rejected", evidence="Sign-in error")
+        self.feature["regression"] = case
+        other = dict(id="pay", name="Pay", commit=self.base, change="Checkout", focus="Retry")
+        self.data["categories"]["Payments"] = [other]
+        self.commit_catalog()
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        self.assertEqual(catalog_summary(self.config)["features"], 2)
+        for invalid in (case, dict(case, id="bad", evidence=""), None):
+            with self.subTest(regression=invalid):
+                other["regression"] = invalid
+                self.commit_catalog()
+                git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+                with self.assertRaisesRegex(ValueError, "duplicate Scanbot regression"):
+                    catalog_summary(self.config)
+
     def test_reject_duplicate_features_and_wrong_scope(self):
-        self.data["categories"]["重复"] = [self.feature]
+        self.data["categories"]["重复"] = [dict(self.feature, id=" " + self.feature["id"] + " ")]
         self.commit_catalog()
         git(self.scan, "push", "origin", "HEAD:refs/heads/main")
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -158,3 +188,70 @@ class FeatureCatalog(unittest.TestCase):
         git(self.scan, "push", "origin", "HEAD:refs/heads/main")
         with self.assertRaisesRegex(ValueError, "identity"):
             catalog_summary(self.config)
+
+    def test_missing_and_empty_catalogs_request_bootstrap_scan(self):
+        needs, summary = catalog_needs_bootstrap(self.config)
+        self.assertTrue(needs)
+        self.assertEqual(summary["status"], "missing")
+
+        # Directory with unrelated placeholder file is still missing the catalog.
+        placeholder = self.scan / ".mtw" / "features" / ".gitkeep"
+        placeholder.parent.mkdir(parents=True, exist_ok=True)
+        placeholder.write_text("", encoding="utf-8")
+        git(self.scan, "add", "--", ".mtw/features/.gitkeep")
+        git(self.scan, "commit", "-m", "empty features dir")
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        needs, summary = catalog_needs_bootstrap(self.config)
+        self.assertTrue(needs)
+        self.assertEqual(summary["status"], "missing")
+
+        # Empty file, empty JSON object, empty v1 categories, and empty v2 parts all report empty.
+        empty_v1 = dict(self.data, categories={})
+        empty_v2 = dict(format="mtw-features-v2", scope=self.data["scope"], head=self.base,
+                        repository=self.config["repository"], branch="main", parts={})
+        for payload in ("", "   \n", "{}", json.dumps(empty_v1), json.dumps(empty_v2)):
+            with self.subTest(payload=payload):
+                target = self.scan / self.path
+                target.write_text(payload, encoding="utf-8")
+                git(self.scan, "add", "--", self.path)
+                git(self.scan, "commit", "-m", "empty catalog fixture", "--", self.path)
+                git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+                needs, summary = catalog_needs_bootstrap(self.config)
+                self.assertTrue(needs)
+                self.assertEqual(summary["status"], "empty")
+
+        # A clone that predates catalog publication must report unverified rather than false missing.
+        qa_before = self.repo.parent / "qa-before-catalog"
+        git(self.repo.parent, "clone", str(self.origin), str(qa_before))
+
+        # Valid published catalog does not request bootstrap, even when behind newer commits.
+        self.commit_catalog()
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        needs, summary = catalog_needs_bootstrap(self.config)
+        self.assertFalse(needs)
+        self.assertEqual(summary["status"], "valid")
+
+        needs_stale, summary_stale = catalog_needs_bootstrap(dict(self.config, repo_dir=str(qa_before)), allow_local_ref=True)
+        self.assertFalse(needs_stale)
+        self.assertEqual(summary_stale["status"], "unverified")
+
+        # Another clone that hasn't fetched the latest push can still inspect via allow_local_ref=True.
+        qa = self.repo.parent / "qa-stale"
+        git(self.repo.parent, "clone", str(self.origin), str(qa))
+        (self.scan / "login.txt").write_text("Sign out", encoding="utf-8")
+        git(self.scan, "commit", "-m", "feat: sign out", "--", "login.txt")
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        needs, summary = catalog_needs_bootstrap(self.config)
+        self.assertFalse(needs)
+        self.assertEqual(summary["status"], "behind")
+        needs_local, summary_local = catalog_needs_bootstrap(dict(self.config, repo_dir=str(qa)), allow_local_ref=True)
+        self.assertFalse(needs_local)
+        self.assertEqual(summary_local["status"], "behind")
+
+        # Wrong scope / corrupted file reports unverified and does not blindly trigger bootstrap.
+        self.data["scope"] = "other"
+        self.commit_catalog()
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        needs, summary = catalog_needs_bootstrap(self.config)
+        self.assertFalse(needs)
+        self.assertEqual(summary["status"], "unverified")

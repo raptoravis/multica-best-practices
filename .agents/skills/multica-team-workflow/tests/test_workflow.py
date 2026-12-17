@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import dispatcher as d
 import gate
 import multica_api as api
+import native
 import node
 import provision
 import setup_workflow as setup
@@ -83,6 +84,34 @@ class Isolation(unittest.TestCase):
                 git(self.repo, "rev-parse", "HEAD^{tree}"),
             )
             self.assertFalse(runner.call_args.args[0].exists())
+
+    def test_rendered_qa_and_dispatch_share_exploration_budget(self):
+        self.args.dev_engines = self.args.review_engines = self.args.verify_engines = ""
+        worker, = setup.install(self.args, preview=True)["agents"]
+        qa = worker["preview_instructions"]
+        team = dict(workspace=self.args.workspace, project=self.args.project, branch=self.branch,
+                    repository=setup.repository_id(self.repo), tech_lead=self.args.tech_lead,
+                    workflow_version=setup.WORKFLOW_VERSION)
+        dispatch = native.render_dispatch(team, "Dispatch-demo", {})
+        budgets = [
+            "- `qa_mode=standard` 常规探索最多 10 分钟、40 次工具调用、5 张截图读取。到 8 分钟或 32 次调用即停止探索。",
+            "- `qa_mode=story` 剧本试玩最多 30 分钟、80 次工具调用、5 张截图读取。到 27 分钟或 70 次调用即停止探索。",
+        ]
+        for instructions in (qa, dispatch):
+            self.assertEqual(instructions.splitlines().count("MTW_NATIVE_QA_BUDGET 2"), 1)
+            self.assertEqual([s for s in instructions.splitlines() if s.startswith("- `qa_mode=")], budgets)
+            for rule in ("一个功能的一条路径", "默认常规预算", "剧本、起点和目标节点",
+                         "qa_budget_exhausted", ".mtw/features/index.json",
+                         "regression", "功能 ID", "用例 ID"):
+                self.assertIn(rule, instructions)
+        for rule in ("禁止自行升档", "同一剧情分支", "等待生成也计时", "不再读图", "不改测其他功能",
+                     "mtw_result=TICKET:human", "不启动发布"):
+            self.assertIn(rule, qa)
+        before_create = dispatch.split("multica issue create --project id --status todo --title \"[QA Session]", 1)
+        self.assertEqual(len(before_create), 2)
+        for rule in ("缺失则跳过该节点", "同一 SHA 下相同阻塞", "不自动拆单续跑", "须有恢复证据",
+                     "仅多轮剧情推进", "仅检查开场仍用常规预算"):
+            self.assertIn(rule, before_create[0])
 
     def test_qa_checks_all_project_issues_before_creating_a_bug(self):
         self.args.dev_engines = self.args.review_engines = self.args.verify_engines = ""
@@ -298,8 +327,9 @@ class Policy(unittest.TestCase):
             call.assert_not_called()
 
     def test_registration(self):
+        skill = ROOT / "templates" / "skills" / "multica-qabot-runner" / "SKILL.md"
         config = {
-            "agents": [dict(agent_name="QA-A", engine="codex", instructions=str(ROOT / "SKILL.md"))]
+            "agents": [dict(agent_name="QA-A", engine="codex", instructions=str(skill))]
         }
         with patch.object(
             provision, "cli", side_effect=[[], [dict(id="r", provider="codex")], {}]
@@ -307,6 +337,16 @@ class Policy(unittest.TestCase):
             provision.register(config, {"QA-A": "r"}, True)
             self.assertIn("--instructions", call.call_args.args)
             self.assertIn("--max-concurrent-tasks", call.call_args.args)
+
+    def test_registration_preview_rejects_oversized_windows_instructions(self):
+        config = {"agents": [dict(agent_name="QA-A", engine="codex", preview_instructions="X" * 32767)]}
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(provision, "cli", side_effect=[[], [dict(id="r", provider="codex")]]) as call,
+            self.assertRaisesRegex(ValueError, "Windows command-line limit"),
+        ):
+            provision.register(config, {"QA-A": "r"}, False)
+        self.assertEqual(call.call_count, 2)
 
     def test_workflow_and_schedule(self):
         steps = [

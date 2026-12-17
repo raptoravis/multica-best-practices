@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from setup_workflow import INACTIVE, matches_scope
-from multica_api import check_scope, cli, issues, labels, load, profile
+from multica_api import check_command_length, check_scope, cli, cli_command, issues, labels, load, profile
 from native_contract import WORKFLOW_LABELS, valid_concurrency, worker_concurrency_matches
 from task_environment import configure_environment
 from codex_binding import check_account
@@ -261,6 +261,8 @@ def register(
         arg_flags = ["--custom-args", json.dumps(desired_args)] if args_changed or (not current and desired_args) else []
         if arg_flags:
             print("Custom args", name, json.dumps(desired_args))
+        flags = ["--name", name, "--runtime-id", runtime["id"], "--max-concurrent-tasks", str(concurrency),
+                 "--instructions", instructions, *model_flags, *arg_flags, *perm_flags]
         if current:
             previous = current.get("instructions") or ""
             if (
@@ -275,6 +277,7 @@ def register(
                 if not owner or current["status"] != "idle":
                     raise ValueError(f"{name} is busy or unmanaged. Cannot update.")
                 ensure_released(config["project"], {current["id"]})
+                check_command_length(cli_command("agent", "update", current["id"], *flags))
                 print(
                     "Rename " + current["name"] + " ->" if current["name"] != name else "Update",
                     name,
@@ -283,22 +286,7 @@ def register(
                     current = refresh_agent(current)
                     if current["status"] != "idle":
                         raise ValueError(f"{name} became busy before update")
-                    cli(
-                        "agent",
-                        "update",
-                        current["id"],
-                        "--name",
-                        name,
-                        "--runtime-id",
-                        runtime["id"],
-                        "--max-concurrent-tasks",
-                        str(concurrency),
-                        "--instructions",
-                        instructions,
-                        *model_flags,
-                        *arg_flags,
-                        *perm_flags,
-                    )
+                    cli("agent", "update", current["id"], *flags)
                     verify_arguments(current["id"], name, runtime["id"],
                                      desired_args if arg_flags else None, owner, desired_permissions,
                                      instructions=verify_text, concurrency=concurrency)
@@ -310,23 +298,10 @@ def register(
                     checkpoint(node, ids[name])
                 configure_environment(config, node, ids[name], runtime["id"], owner, apply, cli)
             continue
+        check_command_length(cli_command("agent", "create", *flags))
         print("Register", name)
         if apply:
-            created = cli(
-                "agent",
-                "create",
-                "--name",
-                name,
-                "--runtime-id",
-                runtime["id"],
-                "--max-concurrent-tasks",
-                str(concurrency),
-                "--instructions",
-                instructions,
-                *model_flags,
-                *arg_flags,
-                *perm_flags,
-            )
+            created = cli("agent", "create", *flags)
             if isinstance(created, dict) and created.get("id"):
                 ids[name] = created["id"]
             elif owner:

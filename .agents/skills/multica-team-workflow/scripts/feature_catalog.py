@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 
 from native_contract import scope_digest
 from setup_workflow import git, repository_id
@@ -12,7 +13,17 @@ RESERVED_AREA = re.compile(r"con|prn|aux|nul|com[1-9]|lpt[1-9]")
 
 
 def catalog_path(config):
+    return ".mtw/features/index.json"
+
+
+def legacy_catalog_path(config):
     return ".mtw/features/" + scope_digest(config) + ".json"
+
+
+def parts_root(index_path):
+    if index_path.endswith("/index.json"):
+        return index_path.removesuffix("/index.json")
+    return index_path.removesuffix(".json")
 
 
 def part_path(index_path, key):
@@ -20,14 +31,14 @@ def part_path(index_path, key):
     match = PART_KEY.fullmatch(key)
     if not match or RESERVED_AREA.fullmatch(match["area"] or ""):
         raise ValueError("Invalid Scanbot part key")
-    directory = index_path.removesuffix(".json")
+    directory = parts_root(index_path)
     if match["area"]:
         directory += "/" + match["area"]
     return f"{directory}/{match['part']}.json"
 
 
 def part_patterns(index_path):
-    return index_path.removesuffix(".json") + "/[<area>/]part-<slug>.json"
+    return parts_root(index_path) + "/[<area>/]part-<slug>.json"
 
 
 def unique_keys(pairs):
@@ -61,7 +72,7 @@ def split_categories(repo, tip, path, data):
     return groups
 
 
-def catalog_summary(config):
+def catalog_summary(config, *, allow_local_ref=False):
     repo = config["repo_dir"]
     if repository_id(repo) != config["repository"]:
         raise ValueError("Scanbot repository identity changed")
@@ -72,10 +83,33 @@ def catalog_summary(config):
     if len(remote) != 2 or remote[1] != ref or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", remote[0]):
         raise ValueError("Cannot verify Scanbot target ref")
     tip = remote[0]
-    entry = git(repo, "ls-tree", tip, "--", path)
+    rev = tip
+    if allow_local_ref:
+        try:
+            git(repo, "cat-file", "-e", f"{tip}^{{commit}}")
+        except RuntimeError:
+            rev = git(repo, "rev-parse", "--verify", f"refs/remotes/origin/{config['branch']}^{{commit}}")
+    entry = git(repo, "ls-tree", rev, "--", path)
     if not entry:
-        return dict(status="missing", path=path, tip=tip)
-    data = read_catalog_file(repo, tip, path)
+        legacy = legacy_catalog_path(config)
+        if git(repo, "ls-tree", rev, "--", legacy):
+            path = legacy
+        else:
+            if rev != tip:
+                raise ValueError("Cannot verify missing Scanbot catalog at stale local ref")
+            return dict(status="missing", path=path, tip=tip)
+    if not git(repo, "ls-tree", rev, "--", path).startswith("100644 blob "):
+        raise ValueError("Missing or unexpected Scanbot catalog file mode")
+    raw = git(repo, "show", f"{rev}:{path}")
+    if not raw.strip():
+        if rev != tip:
+            raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
+        return dict(status="empty", path=path, tip=tip, categories=0, features=0)
+    data = json.loads(raw, object_pairs_hook=unique_keys)
+    if data == {}:
+        if rev != tip:
+            raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
+        return dict(status="empty", path=path, tip=tip, categories=0, features=0)
     if (not isinstance(data, dict) or data.get("format") not in ("mtw-features-v1", "mtw-features-v2")
             or data.get("scope") != scope_digest(config)
             or any(data.get(k) != config[k] for k in ("repository", "branch"))):
@@ -84,22 +118,48 @@ def catalog_summary(config):
     def sha(value):
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value)
 
-    groups = (split_categories(repo, tip, path, data)
+    if data["format"] == "mtw-features-v2" and "categories" not in data and data.get("parts") == {}:
+        if rev != tip:
+            raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
+        return dict(status="empty", path=path, tip=tip, categories=0, features=0)
+    if data["format"] == "mtw-features-v1" and data.get("categories") == {}:
+        if rev != tip:
+            raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
+        return dict(status="empty", path=path, tip=tip, categories=0, features=0)
+    groups = (split_categories(repo, rev, path, data)
               if data["format"] == "mtw-features-v2" else data.get("categories"))
     if not sha(data.get("head")) or not isinstance(groups, dict):
         raise ValueError("Invalid Scanbot catalog header")
     ids = set()
+    case_ids = set()
     for category, items in groups.items():
         if not category.strip() or not isinstance(items, list) or not items:
             raise ValueError("Invalid Scanbot category")
         for item in items:
             if (not isinstance(item, dict) or not sha(item.get("commit"))
                     or not all(isinstance(item.get(k), str) and item[k].strip() for k in ("id", "name", "change", "focus"))
-                    or item["id"] in ids):
+                    or item["id"].strip() in ids):
                 raise ValueError("Invalid or duplicate Scanbot feature")
-            ids.add(item["id"])
-    git(repo, "merge-base", "--is-ancestor", data["head"], tip)
-    changed = git(repo, "diff", "--no-ext-diff", "--name-only", data["head"], tip,
+            ids.add(item["id"].strip())
+            if "regression" in item:
+                case = item["regression"]
+                fields = ("id", "precondition", "expected", "evidence")
+                if (not isinstance(case, dict) or case.get("priority") not in ("P0", "P1")
+                        or not all(isinstance(case.get(k), str) and case[k].strip() for k in fields)
+                        or case["id"].strip() in case_ids):
+                    raise ValueError("Invalid or duplicate Scanbot regression")
+                case_ids.add(case["id"].strip())
+    git(repo, "merge-base", "--is-ancestor", data["head"], rev)
+    changed = git(repo, "diff", "--no-ext-diff", "--name-only", data["head"], rev,
                   "--", ".", ":(exclude).mtw/features/**")
-    return dict(status="behind" if changed else "valid", path=path, tip=tip,
+    return dict(status="behind" if changed or rev != tip else "valid", path=path, tip=tip,
                 head=data["head"], categories=len(groups), features=len(ids))
+
+
+def catalog_needs_bootstrap(config, *, allow_local_ref=False):
+    """Return (needs_initial_scan, summary) for .mtw/features on the target branch."""
+    try:
+        summary = catalog_summary(config, allow_local_ref=allow_local_ref)
+    except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired):
+        return False, dict(status="unverified", path=catalog_path(config))
+    return summary["status"] in ("missing", "empty"), summary

@@ -9,16 +9,25 @@ from pathlib import Path
 from multica_api import check_scope, cli
 from native import native_agents, native_state
 from feature_catalog import catalog_summary
-from native_autopilots import plan_rules
-from native_contract import MERGE_SLOT_KEY, canonical_text, scope_digest
+from native_autopilots import TERMINAL, execution_history, plan_rules, validate_schedule
+from native_contract import MERGE_SLOT_KEY, matches_control, scope_digest
 from resources import save
 from setup_workflow import matches_scope
 
-TERMINAL = {"completed", "failed", "skipped", "cancelled", "canceled", "timed_out"}
-
 
 def quota_failure(reason):
-    return any(word in (reason or "").lower() for word in ("usage limit", "resource_exhausted", "quota exceeded"))
+    message = (reason or "").lower().replace("_", " ").replace("-", " ")
+    return any(word in message for word in ("usage limit", "resource exhausted", "quota exceeded", "quota exhausted"))
+
+
+def run_time(row):
+    # ISO strings may use different offsets or omit fractional seconds.
+    value = row.get("created_at")
+    if isinstance(value, str):
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is not None:
+            return stamp
+    raise ValueError("Missing or ambiguous native Run timestamp")
 
 
 def health_summary(state, plans, histories, metadata, now=None):
@@ -30,10 +39,11 @@ def health_summary(state, plans, histories, metadata, now=None):
     for lane, plan in plans.items():
         ap = plan["data"]["autopilot"]
         rows = histories[lane]
-        latest = max(rows, key=lambda row: (row["created_at"], row["id"])) if rows else None
+        ordered = sorted(rows, key=lambda row: (run_time(row), row["id"]))
+        latest = ordered[-1] if ordered else None
         # Skipped/cancelled runs do not prove that a provider accepted work.
-        terminal = [row for row in rows if row["status"] in {"completed", "failed"}]
-        settled = max(terminal, key=lambda row: (row["created_at"], row["id"])) if terminal else None
+        terminal = [row for row in ordered if row["status"] in {"completed", "failed"}]
+        settled = terminal[-1] if terminal else None
         outstanding = sum(row["status"] not in TERMINAL for row in rows)
         pending += outstanding
         if lane != "scan":
@@ -41,21 +51,26 @@ def health_summary(state, plans, histories, metadata, now=None):
         heartbeat = metadata.get("mtw_native_heartbeat" if lane == "dev" else f"mtw_native_{lane}_heartbeat")
         # CONTROL survives handover. Only runs of this exact rule can establish
         # when its own heartbeats could have started.
-        first_completed = min((row["created_at"] for row in terminal if row["status"] == "completed"), default=None)
+        completed = [row for row in terminal if row["status"] == "completed"]
+        last_completed = run_time(completed[-1]) if completed else None
         age = None
-        if isinstance(heartbeat, str) and first_completed:
+        if isinstance(heartbeat, str) and completed:
             try:
                 stamp = datetime.fromisoformat(heartbeat.replace("Z", "+00:00"))
-                start = datetime.fromisoformat(first_completed.replace("Z", "+00:00"))
+                start = run_time(completed[0])
                 if start <= stamp <= now:
                     age = (now - stamp).total_seconds()
             except (ValueError, TypeError):
                 pass
         error = settled.get("failure_reason") if settled and settled["status"] == "failed" else None
-        if error:
-            blockers.append("provider_quota:" + lane if quota_failure(error) else "latest_run_failed:" + lane)
+        # A different failure is useful diagnostic information, not proof of quota recovery.
+        if any(row["status"] == "failed" and quota_failure(row.get("failure_reason"))
+               and (not last_completed or run_time(row) >= last_completed) for row in terminal):
+            blockers.append("provider_quota:" + lane)
+        if error and not quota_failure(error):
+            blockers.append("latest_run_failed:" + lane)
         read_only = lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny"
-        if ap["status"] == "active" and not first_completed:
+        if ap["status"] == "active" and not completed:
             blockers.append("awaiting_completed_run:" + lane)
         stale_after = {"dev": 900, "ci": 1800}.get(lane, 5400)
         if ap["status"] == "active" and not read_only and (age is None or age > stale_after):
@@ -71,7 +86,121 @@ def health_summary(state, plans, histories, metadata, now=None):
     return result
 
 
-def inspect(home, *, hold=False, protect=False, apply=False):
+def quota_activation(state, plans, paused):
+    """Preserve the exact set eligible for the wizard's explicit quota recovery."""
+    activation = dict(state.get("activation", {}), status="quota_blocked")
+    # Explicit None distinguishes manual Dev pause from old caches without this key.
+    if state.get("activation", {}).get("status") != "quota_blocked":
+        activation.setdefault("paused_dispatch_autopilot_id", None)
+    for lane, plan in plans.items():
+        if plan["id"] in paused:
+            if lane == "qa":
+                activation["paused_qa_autopilot_ids"] = [plan["id"]]
+            else:
+                key = "dispatch" if lane == "dev" else lane
+                activation[f"paused_{key}_autopilot_id"] = plan["id"]
+    return activation
+
+
+def release_hold(home, state, plans, identity, resume):
+    """Keep CONTROL guarded until the last rule is confirmed and undo uncertain writes."""
+    control = state["control_issue"]
+    key = "mtw_native_operator_hold"
+    wanted = set(state.get("pause_protection", {}).get("paused_here", [])) if resume else set()
+    if wanted - {plan["id"] for plan in plans.values()}:
+        raise ValueError("Held automation identity changed; re-inspect before resuming")
+    for plan in plans.values():
+        if plan["id"] in wanted:
+            validate_schedule(plan["data"].get("triggers"), plan["spec"])
+    metadata = identity()
+    hold = metadata.get(key)
+    if hold and state.get("operator_hold", hold) != hold:
+        raise ValueError("Operator hold changed; re-inspect before proceeding")
+    attempted = []
+
+    def set_control(field, value):
+        cli("issue", "metadata", "set", control, "--key", field, "--type", "string", "--value", value)
+        if identity().get(field) != value:
+            raise ValueError(f"CONTROL update not confirmed: {field}")
+
+    if wanted and not hold:
+        # A previous --unhold may have cleared the guard without enabling any rule.
+        hold = state.get("operator_hold") or "protection"
+        state["operator_hold"] = hold
+        save(home / "native.json", state)
+        set_control(key, hold)
+
+    try:
+        for lane, plan in plans.items():
+            if plan["id"] not in wanted:
+                continue
+            detail = plan_rules(home, state, state, cli)[lane]["data"]
+            validate_schedule(detail.get("triggers"), plan["spec"])
+            fresh = detail["autopilot"]
+            if identity().get(key) != hold:
+                raise ValueError("Operator hold changed during resume")
+            if fresh["status"] == "paused":
+                # Include the current write even if its response is lost.
+                attempted.append((lane, fresh["id"]))
+                cli("autopilot", "update", fresh["id"], "--status", "active")
+            detail = cli("autopilot", "get", fresh["id"])
+            validate_schedule(detail.get("triggers"), plan["spec"])
+            current = detail["autopilot"]
+            if current.get("id") != plan["id"] or current.get("status") != "active":
+                raise ValueError("Autopilot resume not confirmed")
+            plan["data"]["autopilot"] = current
+        if wanted:
+            set_control("mtw_native_activation", "awaiting_run")
+        metadata = identity()
+        if metadata.get(key) != hold:
+            raise ValueError("Operator hold changed during resume")
+        if key in metadata:
+            cli("issue", "metadata", "delete", control, "--key", key)
+            metadata = identity()
+            if key in metadata:
+                raise ValueError("Operator hold removal was not confirmed")
+        updated = dict(state)
+        updated.pop("operator_hold", None)
+        if resume:
+            updated.pop("pause_protection", None)
+        if wanted:
+            updated["activation"] = {"status": "awaiting_run"}
+        save(home / "native.json", updated)
+    except Exception as error:
+        if not wanted:
+            raise
+        pending = []
+        try:
+            if not identity().get(key):
+                set_control(key, hold)
+        except Exception:
+            pending.append(key)
+        for lane, rule_id in reversed(attempted):
+            try:
+                fresh = plan_rules(home, state, state, cli)[lane]["data"]["autopilot"]
+                identity()
+                if fresh["status"] == "active":
+                    cli("autopilot", "update", rule_id, "--status", "paused")
+                if cli("autopilot", "get", rule_id)["autopilot"]["status"] != "paused":
+                    pending.append(rule_id)
+            except Exception:
+                pending.append(rule_id)
+        try:
+            if identity().get(key) == hold:
+                set_control("mtw_native_activation", "paused")
+        except Exception:
+            pending.append("mtw_native_activation")
+        if pending:
+            raise RuntimeError("Resume failed; rollback unconfirmed: " + ", ".join(pending)) from error
+        raise
+    return updated, metadata, [rule_id for _, rule_id in attempted]
+
+
+def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, apply=False):
+    if unhold and (hold or protect):
+        raise ValueError("--unhold cannot be combined with --hold or --protect")
+    if resume and not unhold:
+        raise ValueError("--resume requires --unhold")
     home = Path(home).expanduser().resolve()
     if apply and (home / "admin-switch.json").exists():
         raise ValueError("管理员切换中，不能修改自动化")
@@ -100,9 +229,7 @@ def inspect(home, *, hold=False, protect=False, apply=False):
                 raise ValueError("Native Scanbot identity changed")
         item = cli("issue", "get", state["control_issue"])
         metadata = item.get("metadata") or {}
-        description = "MTW_NATIVE_CONTROL " + scope_digest(state) + "\nMultica native dispatch state; not a business Bug. Managed by this installation."
-        if (item.get("id") != state["control_issue"] or item.get("project_id") != state["project"]
-                or canonical_text(item.get("description")) != description
+        if (not matches_control(item, state["control_issue"], state["project"], scope_digest(state))
                 or metadata.get("mtw_native_scope") != scope_digest(state) or metadata.get("mtw_dispatcher_id") != node["agent_id"]):
             raise ValueError("Native control identity changed")
         return metadata
@@ -119,20 +246,21 @@ def inspect(home, *, hold=False, protect=False, apply=False):
     for lane, plan in plans.items():
         if not plan["data"]:
             raise ValueError(f"Missing native automation: {lane}")
-        rows = []
-        while True:
-            page = cli("autopilot", "runs", plan["id"], "--limit", "100", "--offset", str(len(rows)))
-            batch = page["runs"]
-            if (any(row.get("autopilot_id") != plan["id"] for row in batch)
-                    or (not batch and len(rows) < page["total"])):
-                raise ValueError("Incomplete or mismatched native execution history")
-            rows.extend(batch)
-            if len({row["id"] for row in rows}) != len(rows):
-                raise ValueError("Duplicate native execution history page")
-            if len(rows) >= page["total"]:
-                break
-        histories[lane] = rows
+        histories[lane] = execution_history(cli, plan["id"])
     summary = health_summary(state, plans, histories, metadata)
+    reasons = [b for b in summary["blockers"] if b.startswith("provider_quota:") or b == "dispatch_backlog"]
+    should_pause = hold or bool(protect and reasons)
+    quota = (state.get("activation", {}).get("status") == "quota_blocked"
+             or any(reason.startswith("provider_quota:") for reason in reasons))
+    paused_here = list(state.get("pause_protection", {}).get("paused_here", []))
+    if unhold and apply:
+        if resume and quota:
+            raise ValueError("Installation is quota_blocked; confirm provider quota and resume via wizard --reuse --resume-native")
+        if quota:
+            state["activation"] = quota_activation(state, plans, paused_here)
+        state, metadata, resumed = release_hold(home, state, plans, identity, resume)
+        summary = health_summary(state, plans, histories, metadata)
+        summary["resumed_here"] = resumed
     if scan:
         try:
             catalog = catalog_summary(state)
@@ -146,42 +274,36 @@ def inspect(home, *, hold=False, protect=False, apply=False):
             summary["status"] = "degraded"
     summary.update(runtime_guard_installed=runtime_guard,
                    queue_protection="read_on_next_guarded_run" if runtime_guard else "requires_dispatch_instruction_upgrade")
-    reasons = [b for b in summary["blockers"] if b.startswith("provider_quota:") or b == "dispatch_backlog"]
-    should_pause = hold or bool(protect and reasons)
-    summary.update(pause_requested=should_pause, apply=apply)
+    summary.update(pause_requested=should_pause, unhold_requested=unhold, resume_requested=resume, apply=apply)
     if should_pause and apply:
         identity()
         hold_value = "optimization" if hold else state.get("operator_hold") or metadata.get("mtw_native_operator_hold") or "protection"
         state["operator_hold"] = hold_value
+        state["pause_protection"] = dict(observed_at=summary["observed_at"], reasons=reasons, paused_here=paused_here)
+        state.pop("paused_for_update_ids", None)
+        state.pop("paused_for_update", None)
+        if quota:
+            state["activation"] = quota_activation(state, plans, paused_here)
         save(home / "native.json", state)  # Persist intent before a request can lose its response.
         cli("issue", "metadata", "set", state["control_issue"], "--key", "mtw_native_operator_hold", "--type", "string", "--value", hold_value)
         if identity().get("mtw_native_operator_hold") != hold_value:
             raise ValueError("Operator hold was not confirmed; pause intent remains in the cache")
-        paused_here = []
         for lane, plan in plans.items():
             fresh = plan_rules(home, state, state, cli)[lane]["data"]["autopilot"]
             identity()
             if fresh["status"] == "active":
+                if fresh["id"] not in paused_here:
+                    paused_here.append(fresh["id"])
+                    if quota:
+                        state["activation"] = quota_activation(state, plans, paused_here)
+                    save(home / "native.json", state)
                 cli("autopilot", "update", fresh["id"], "--status", "paused")
-                paused_here.append(fresh["id"])
             if cli("autopilot", "get", fresh["id"])["autopilot"]["status"] != "paused":
                 raise ValueError("Autopilot pause not confirmed; re-inspect before proceeding")
         cli("issue", "metadata", "set", state["control_issue"], "--key", "mtw_native_activation", "--type", "string", "--value", "paused")
         # Keep historical Run evidence; observed pause is not a new execution heartbeat.
-        activation = dict(state.get("activation", {}))
-        activation["status"] = "quota_blocked" if (not hold and any(r.startswith("provider_quota:") for r in reasons)) or activation.get("status") == "quota_blocked" else "paused"
-        if activation["status"] == "quota_blocked":
-            if plans["dev"]["id"] in paused_here:
-                activation["paused_dispatch_autopilot_id"] = plans["dev"]["id"]
-            if scan and plans["scan"]["id"] in paused_here:
-                activation["paused_scan_autopilot_id"] = plans["scan"]["id"]
-            if "ci" in plans and plans["ci"]["id"] in paused_here:
-                activation["paused_ci_autopilot_id"] = plans["ci"]["id"]
-            activation["paused_qa_autopilot_ids"] = sorted(set(activation.get("paused_qa_autopilot_ids", [])) | {p for p in paused_here if p == plans["qa"]["id"]})
-        state["activation"] = activation
-        state.pop("paused_for_update_ids", None)
-        state.pop("paused_for_update", None)
-        state["pause_protection"] = dict(observed_at=summary["observed_at"], reasons=reasons, paused_here=paused_here)
+        if not quota:
+            state["activation"] = dict(state.get("activation", {}), status="paused")
         save(home / "native.json", state)
         summary["status"] = "paused"
         summary["operator_hold"] = state.get("operator_hold")
@@ -195,10 +317,12 @@ def main(argv=None):
     parser.add_argument("--state-dir", required=True)
     parser.add_argument("--hold", action="store_true", help="Keep managed automations paused for optimization")
     parser.add_argument("--protect", action="store_true", help="Pause managed rules on observed quota failures or >2 outstanding dispatch runs")
+    parser.add_argument("--unhold", action="store_true", help="Remove operator_hold from CONTROL and local cache (keeps automations paused unless --resume is also passed)")
+    parser.add_argument("--resume", action="store_true", help="With --unhold --apply, resume only rules paused by this hold when not quota_blocked")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(inspect(args.state_dir, hold=args.hold, protect=args.protect, apply=args.apply), ensure_ascii=False, indent=2))
+        print(json.dumps(inspect(args.state_dir, hold=args.hold, protect=args.protect, unhold=args.unhold, resume=args.resume, apply=args.apply), ensure_ascii=False, indent=2))
     except (ValueError, RuntimeError, OSError) as error:
         parser.exit(1, f"{error}\n")
 

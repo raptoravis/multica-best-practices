@@ -133,6 +133,8 @@ def local_paths(config, nodes):
 def node_paths(config, nodes):
     """Validate only the named nodes' bootstrap worktrees and branches."""
     repo = Path(config["repo_dir"])
+    from issue_workspace import resolve_worktree_root
+    wt_root = resolve_worktree_root(repo, config.get("worktree_root"))
     key = hashlib.sha256(f"{common(repo)}|{config['workspace']}|{config['project']}".encode()).hexdigest()[:12]
     registered = {Path(line[9:]).resolve() for line in git(repo, "worktree", "list", "--porcelain").splitlines()
                   if line.startswith("worktree ")}
@@ -142,7 +144,7 @@ def node_paths(config, nodes):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
             raise ValueError("Invalid managed worktree name")
         path = Path(node["working_directory"])
-        if path != repo.parent / f"wt-{key}-{local}" or path.resolve() != path or path.is_symlink():
+        if path != wt_root / f"wt-{key}-{local}" or path.resolve() != path or path.is_symlink():
             raise ValueError(f"Unrecognized or legacy shared worktree; preserve it: {path}")
         if path.exists():
             if path not in registered or common(path) != common(repo):

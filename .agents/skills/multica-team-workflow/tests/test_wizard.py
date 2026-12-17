@@ -685,6 +685,9 @@ class Installation(unittest.TestCase):
             supported_reasoning_levels=[{"effort": "high"}, {"effort": "xhigh"}])])
         catalog.start()
         self.addCleanup(catalog.stop)
+        tools_ok = patch.object(w, "ensure_local_tools", return_value={"ok": True, "tools": []})
+        tools_ok.start()
+        self.addCleanup(tools_ok.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(api.workspace_id.set, None)
@@ -1860,3 +1863,80 @@ class Installation(unittest.TestCase):
             self.assertEqual(team_cfg["workflow_version"], WORKFLOW_VERSION)
             for role in ("qa", "dev", "review", "verify"):
                 self.assertEqual(len(team_cfg[role]), 1)
+
+    def test_setup_blocks_before_login_when_local_tools_missing_but_cleanup_still_runs(self):
+        stderr = io.StringIO()
+        with (
+            patch.object(w, "ensure_local_tools", side_effect=RuntimeError("缺少 ego-browser 和 cua-driver")) as check,
+            patch.object(w, "login") as login_mock,
+            patch("sys.stderr", stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            w.main(["--repo-dir", str(self.repo), "--state-dir", str(self.repo / ".multica"),
+                    "--mode", "member", "--non-interactive"])
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("ego-browser", stderr.getvalue())
+        self.assertIn("cua-driver", stderr.getvalue())
+        check.assert_called_once()
+        login_mock.assert_not_called()
+
+        with (
+            patch.object(w, "ensure_local_tools", side_effect=AssertionError("cleanup must not require local tools")),
+            patch("cleanup.cleanup", return_value=None) as cleanup_mock,
+        ):
+            w.main(["--repo-dir", str(self.repo), "--state-dir", str(self.repo / ".multica"),
+                    "--mode", "cleanup", "--non-interactive"])
+        cleanup_mock.assert_called_once()
+
+    def test_bootstrap_scan_runs_after_team_and_set_completion(self):
+        home = self.repo / ".multica"
+        observed = {}
+
+        def fake_provision(team, *a, **kw):
+            observed["trigger_scan"] = kw.get("trigger_scan")
+            return dict(team, scan_bootstrap={"action": "deferred"})
+
+        def failing_bootstrap(*a, **kw):
+            observed["team_exists"] = (home / "team.json").exists()
+            observed["provisioning"] = api.load(home / "set.json").get("provisioning")
+            raise RuntimeError("transient trigger failure")
+
+        def extended(*a, **kw):
+            if a[:3] == ("project", "workflow", "get"):
+                return {"uses_default": False, "workflow": {"name": "QA-Dev-Verify p"}}
+            if a[:2] == ("workflow", "list"):
+                return [{"id": "w", "name": "QA-Dev-Verify p"}]
+            if a[:2] == ("workflow", "get"):
+                return {"steps": [{"status_key": k, "handler": {"type": "none"}} for k in ("todo", "in_progress", "in_review", "done")]}
+            if a[:2] == ("label", "list"):
+                return [{"name": x, "id": x, "resource_type": "issue"} for x in provision.LABELS]
+            if a[:2] == ("autopilot", "list"):
+                return {"autopilots": []}
+            return self.remote(*a)
+
+        stderr = io.StringIO()
+        with (
+            patch.object(w, "cli", extended),
+            patch.object(provision, "cli", extended),
+            patch.object(api, "cli", extended),
+            patch("setup_workflow.load_checks"),
+            patch.object(w, "provision_native", side_effect=fake_provision),
+            patch.object(w, "bootstrap_scan_if_needed", side_effect=failing_bootstrap),
+            patch("sys.stderr", stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            w.main([
+                "--repo-dir", str(self.repo), "--state-dir", str(home),
+                "--mode", "admin", "--team", "--non-interactive",
+                "--workspace", "ws", "--project", "p", "--member", "alex", "--machine", "home",
+                "--tech-lead", "lead",
+                "--roles", "qa=codex dev=codex review=codex verify=codex",
+                "--postfix", "", "--verify-commit", "deny", "--verify-push", "deny",
+                "--verify-merge", "deny", "--verify-ci-branch", "deny",
+                "--issue-private", "--scan-publish", "split", "--ci-mode", "verify-only", "--apply",
+            ])
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("transient trigger failure", stderr.getvalue())
+        self.assertIs(observed.get("trigger_scan"), False)
+        self.assertTrue(observed.get("team_exists"))
+        self.assertFalse(observed.get("provisioning"))

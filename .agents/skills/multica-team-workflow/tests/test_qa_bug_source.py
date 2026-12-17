@@ -57,7 +57,8 @@ class QaBugSource(unittest.TestCase):
         self.assertIn("所有仓库之外", qa)
         self.assertIn("发布新 Bug 或追加证据前", qa)
         self.assertNotIn("fetch 目标分支后检出", qa)
-        for required in (".mtw/features/__NATIVE_SCOPE__.json", "git show <测试SHA>", "gh api",
+        for required in (".mtw/features/index.json", ".mtw/features/__NATIVE_SCOPE__.json",
+                         ".mtw/features/__NATIVE_SCOPE__/", "读取失败或校验不通过时不得回退", "git show <测试SHA>", "gh api",
                          "MTW_NATIVE_QA_FEATURE_DIRS 1", "gameplay/part-dialogue", "跨目录全局唯一",
                          ":(exclude).mtw/features/**", "优先验证", "继续常规关键路径探索"):
             self.assertIn(required, qa)

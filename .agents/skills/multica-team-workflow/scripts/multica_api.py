@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -13,14 +14,26 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def cli(*args, stdin=None, json_output=True):
+def cli_command(*args, json_output=True):
     prof = ["--profile", profile.get()] if profile.get() else []
     scope = ["--workspace-id", workspace_id.get()] if workspace_id.get() else []
+    return ["multica", *prof, *scope, *args, *(["--output", "json"] if json_output else [])]
+
+
+def check_command_length(command):
+    # CreateProcessW counts UTF-16 code units, including quoting and the terminating NUL.
+    if sys.platform == "win32" and len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 >= 32767:
+        raise ValueError("Multica command exceeds the Windows command-line limit (32767 UTF-16 units including NUL)")
+
+
+def cli(*args, stdin=None, json_output=True):
+    command = cli_command(*args, json_output=json_output)
+    check_command_length(command)
     kwargs = {}
     if stdin is not None:
         kwargs["input"] = stdin
     result = subprocess.run(
-        ["multica", *prof, *scope, *args, *(["--output", "json"] if json_output else [])],
+        command,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
