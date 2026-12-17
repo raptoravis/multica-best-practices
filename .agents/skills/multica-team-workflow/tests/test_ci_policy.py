@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import native
 import wizard
-from native_contract import ci_decision, ci_settings
+from native_contract import branch_ci_failures, branch_ci_grant, ci_decision, ci_settings, transition
 
 
 class CiPolicy(unittest.TestCase):
@@ -54,12 +54,56 @@ class CiPolicy(unittest.TestCase):
         self.assertEqual(ci_decision(settings, None, current=True), "retry")
         for rows in ([], [green, green], [dict(green, name="skill validation")], [dict(green, name="Other")]):
             self.assertEqual(ci_decision(settings, rows, current=True), "human")
-        for state, outcome in (("SUCCESS", "pass"), ("PENDING", "retry"), ("IN_PROGRESS", "retry"),
+        for state, outcome in (("SUCCESS", "pass"), ("PENDING", "awaiting_ci"), ("IN_PROGRESS", "awaiting_ci"),
                                ("CANCELLED", "reject"), ("FAILURE", "reject"), ("SKIPPED", "human"),
                                ("NEUTRAL", "human"), ("UNKNOWN", "human")):
             with self.subTest(state=state):
                 self.assertEqual(ci_decision(settings, [green, dict(name="Other", state=state)],
                                              current=True), outcome)
+
+    def test_branch_failure_is_scoped_deduplicated_and_superseded_by_reruns(self):
+        tip = "a" * 40
+        repo = {"full_name":"example/app"}
+        run = dict(id=1, workflow_id=5, run_number=9, run_attempt=1, head_branch="dev", head_sha=tip,
+                   repository=repo, head_repository=repo, event="push", status="completed", conclusion="failure")
+        def failed(*rows, known=()):
+            return branch_ci_failures(self.team, tip, list(rows), complete=True, known_heads=known)
+        self.assertEqual(failed(run,run), [run])
+        self.assertEqual(failed(run, known=[tip]), [])
+        for change in (dict(event="pull_request"),dict(event="pull_request_target"),dict(event="workflow_dispatch"),
+                       dict(head_branch="other"),dict(head_sha="b"*40),dict(head_repository={"full_name":"fork/app"}),
+                       dict(conclusion="cancelled"),dict(conclusion="timed_out"),dict(status="queued")):
+            self.assertFalse(failed(dict(run, **change)))
+        green = dict(run, run_attempt=2, conclusion="success")
+        self.assertFalse(failed(green,run))
+        self.assertFalse(failed(run,dict(green,status="in_progress")))
+        self.assertFalse(failed(run,dict(green,run_number=10,id=2,run_attempt=1)))
+        with self.assertRaises(ValueError):
+            failed(run,dict(run,conclusion="success"))
+        with self.assertRaises(ValueError):
+            branch_ci_failures(self.team,tip,[run],complete=False)
+
+    def test_branch_delivery_is_separate_from_qa(self):
+        self.assertEqual(branch_ci_grant(["MTW_VERIFY_MERGE allow"]), "deny")
+        self.assertEqual(branch_ci_grant(["MTW_VERIFY_BRANCH_CI auto"]), "auto")
+        with self.assertRaises(ValueError):
+            branch_ci_grant(["MTW_VERIFY_BRANCH_CI auto","MTW_VERIFY_BRANCH_CI deny"])
+
+    def test_repair_pr_still_requires_review_verification_and_ci(self):
+        policy = self.select(checks=["Build"])
+        failure = dict(name="Build",state="FAILURE")
+        self.assertEqual(ci_decision(policy, [dict(failure,state="PENDING")], current=True), "awaiting_ci")
+        stage = None
+        for role, outcome, expected in (("dev","review","mtw:review:pending"),
+                                        ("review","approved","mtw:verify:stage-1"),
+                                        ("verify","tested","mtw:verify:deliver"),
+                                        ("verify","published","mtw:verify:ci")):
+            stage = transition(role, outcome, 1, stage=stage)["stage"]
+            self.assertEqual(stage, expected)
+        failure_result = ci_decision(policy, [failure], current=True)
+        self.assertEqual(transition("verify",failure_result,1,stage=stage)["status"], "todo")
+        self.assertEqual(transition("verify",failure_result,2,stage=stage)["action"], "human")
+        self.assertEqual(transition("verify","awaiting_merge",1,stage=stage)["action"], "wait")
 
     def test_alternative_modes_require_an_explicit_choice(self):
         strict = self.select("strict")

@@ -26,6 +26,8 @@ class QaBugSource(unittest.TestCase):
                     label["name"] = name
             self.assertFalse(self.valid(unscoped))
         self.assertTrue(self.valid(dict(self.issue, creator_id="retired-qa")))
+        mixed = self.issue["labels"] + [dict(name="mtw:type:ci-repair")]
+        self.assertFalse(self.valid(dict(self.issue, labels=mixed)))
         for labels in ([dict(name="mtw:type:bug")], [dict(name=QA_BUG_SOURCE_LABEL)], []):
             with self.subTest(labels=labels):
                 self.assertFalse(self.valid(dict(self.issue, labels=labels)))
@@ -56,6 +58,7 @@ class QaBugSource(unittest.TestCase):
         self.assertIn("发布新 Bug 或追加证据前", qa)
         self.assertNotIn("fetch 目标分支后检出", qa)
         for required in (".mtw/features/__NATIVE_SCOPE__.json", "git show <测试SHA>", "gh api",
+                         "MTW_NATIVE_QA_FEATURE_DIRS 1", "gameplay/part-dialogue", "跨目录全局唯一",
                          ":(exclude).mtw/features/**", "优先验证", "继续常规关键路径探索"):
             self.assertIn(required, qa)
 

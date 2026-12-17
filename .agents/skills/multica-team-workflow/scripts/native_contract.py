@@ -11,20 +11,49 @@ VERIFY_MERGE = "MTW_VERIFY_MERGE "
 CI_MODES = ("configured", "strict", "verify-only")
 LABEL_PREFIX = "mtw:"
 QA_BUG_SOURCE_LABEL = "mtw:source:qabot"
+CI_REPAIR_LABEL = "mtw:type:ci-repair"
+BRANCH_CI_MARKER = "MTW_NATIVE_BRANCH_CI 1"
+BRANCH_CI_GRANT = "MTW_VERIFY_BRANCH_CI "
+CI_DELIVERY = ("deny", "manual", "auto")
 CONTROL_LABEL = "mtw:type:dispatch-control"
 WORKFLOW_LABELS = frozenset({
-    QA_BUG_SOURCE_LABEL, CONTROL_LABEL, "mtw:type:bug", "mtw:type:qa-session",
+    QA_BUG_SOURCE_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session",
     "mtw:regression", "mtw:need-human", "mtw:quota-retry", "mtw:review:pending",
     "mtw:verify:stage-1", "mtw:verify:deliver", "mtw:verify:ci", "mtw:verify:stage-2",
     *(f"mtw:attempt:{n}" for n in range(4)),
 })
 BOT_PAUSE_MARKER = "MTW_NATIVE_BOT_PAUSE 1"
 BOT_PAUSE_PREFIX = "mtw_dispatch_pause."
+DEV_FOLLOWERS = ("review", "verify")
+PARALLEL_ROLES = ("qa", "dev", *DEV_FOLLOWERS)
+MERGE_SLOT_KEY = "mtw_native_merge_slot"
+MERGE_SLOT_MARKER = "MTW_NATIVE_MERGE_SLOT 1"
+DEFAULT_CONCURRENCY = 3
+DEFAULT_ISSUE_CONCURRENCY = 3
+MAX_CONCURRENCY = 50
+CONCURRENCY_MARKER = "MTW_NATIVE_CONCURRENCY "
+
+
+def valid_concurrency(role, value):
+    maximum = MAX_CONCURRENCY if role in (*PARALLEL_ROLES, "issue") else 1
+    return type(value) is int and 1 <= value <= maximum
+
+
+def worker_concurrency_matches(role, agent):
+    """Older workers are safe only at one task. Reject stale limits before dispatch."""
+    limit = agent.get("max_concurrent_tasks")
+    markers = [line for line in (agent.get("instructions") or "").splitlines()
+               if line.startswith(CONCURRENCY_MARKER)]
+    return valid_concurrency(role, limit) and (
+        markers == [CONCURRENCY_MARKER + str(limit)] or (not markers and limit == 1))
+
+
 POLICY = {
     "delivery_marker": DELIVERY_MARKER,
     "ci_marker": CI_MARKER,
     "merge_role": "verify",
     "merge_stage": "mtw:verify:ci",
+    "merge_slot": {"key": MERGE_SLOT_KEY, "limit": 1, "writer": "dispatch", "marker": MERGE_SLOT_MARKER},
     "stage_roles": {
         "mtw:review:pending": "review", "mtw:verify:stage-1": "verify",
         "mtw:verify:deliver": "verify", "mtw:verify:ci": "verify", "mtw:verify:stage-2": "verify",
@@ -43,6 +72,9 @@ POLICY = {
     "retry_cooldown_seconds": 2700, "rejection_cooldown_seconds": 60,
     "quota_reset_timezone": "Asia/Shanghai", "quota_reset_time": "00:05",
     "max_writes_per_pass": 20,
+    "qa_parallel_max_writes_per_pass": 36,
+    "ci_repair": {"label": CI_REPAIR_LABEL, "event": "push", "status": "completed",
+                  "conclusion": "failure", "origin": "mtw_ci_origin", "intake": "mtw_native_ci_intake"},
     "post_merge": {
         "fast_forward": {"status": "done", "stage": None, "evidence": "mtw_fast_forward"},
         "new_commit": {"status": "in_review", "stage": "mtw:verify:stage-2", "evidence": "mtw_merged"},
@@ -68,6 +100,8 @@ POLICY = {
                             "requires": ["mtw:verify:stage-1", "mtw:verify:deliver", "mtw:verify:ci"]},
         "verify:reverify": {"status": "in_review", "stage": "mtw:verify:stage-2", "failure": False,
                             "requires": ["mtw:verify:stage-2"]},
+        "verify:awaiting_ci": {"wait": "ci", "failure": False,
+                               "requires": ["mtw:verify:ci"], "evidence": "published", "pr_states": ["OPEN"]},
         "verify:awaiting_merge": {"wait": "merge", "failure": False,
                                   "requires": ["mtw:verify:ci"], "evidence": "published", "pr_states": ["OPEN", "MERGED"]},
     },
@@ -95,10 +129,52 @@ def qa_bug_source_valid(issue, qa_ids, scope, project):
     names = {label["name"] for label in labels}
     return (issue.get("project_id") == project
             and {"mtw:type:bug", QA_BUG_SOURCE_LABEL}.issubset(names)
-            and "mtw:type:qa-session" not in names
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL})
             and issue.get("creator_type") == "agent"
             and issue.get("creator_id") in qa_ids
             and metadata.get("mtw_native_scope") == scope)
+
+
+def branch_ci_grant(lines):
+    markers = [line.removeprefix(BRANCH_CI_GRANT) for line in lines if line.startswith(BRANCH_CI_GRANT)]
+    if not markers:
+        return "deny"
+    if len(markers) != 1 or markers[0] not in CI_DELIVERY:
+        raise ValueError("Invalid Verify branch CI authorization")
+    return markers[0]
+
+
+def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
+    """Read-only specification for a fully paginated GitHub snapshot, before job triage."""
+    if not complete or not isinstance(runs, list) or not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{40}", tip):
+        raise ValueError("Incomplete branch CI snapshot")
+    repo = config["repository"].removeprefix("github.com/").lower()
+    rule = POLICY["ci_repair"]
+    latest = {}
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("Invalid branch CI run")
+        if (run.get("event") != rule["event"] or run.get("head_branch") != config["branch"]
+                or run.get("head_sha") != tip):
+            continue
+        for key in ("repository", "head_repository"):
+            source = run.get(key)
+            if not isinstance(source, dict) or not isinstance(source.get("full_name"), str):
+                raise ValueError("Missing branch CI repository")
+        if any(run[k]["full_name"].lower() != repo for k in ("repository", "head_repository")):
+            continue
+        if not all(type(run.get(k)) is int and run[k] > 0 for k in ("workflow_id","id","run_number","run_attempt")):
+            raise ValueError("Invalid branch CI identity")
+        key = run["workflow_id"]
+        order = (run["run_number"], run["run_attempt"])
+        prior = latest.get(key)
+        if prior and prior[0] == order and prior[1] != run:
+            raise ValueError("Conflicting branch CI attempt")
+        if not prior or order > prior[0]:
+            latest[key] = (order, run)
+    if tip in known_heads or any(run.get("status") != rule["status"] for _, run in latest.values()):
+        return []
+    return [run for _,run in latest.values() if run.get("conclusion") == rule["conclusion"]]
 
 
 def verify_merge_grant(lines):
@@ -143,8 +219,34 @@ def ci_decision(settings, rows, *, current, protected=False):
     if states & {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}:
         return "reject"
     if states & {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}:
-        return "retry"
+        return "awaiting_ci"
     return "pass" if states == {"SUCCESS"} else "human"
+
+
+def merge_slot_action(metadata, candidate, *, ready=False, terminal=False, settled=False):
+    """Specification for Dispatch's single-writer CONTROL protocol, not a runtime scheduler.
+
+    ready includes all CI, approval, policy and live version checks. settled means
+    the exact merge is confirmed or the ticket was consumed without a request.
+    """
+    fields = {"scope", "issue", "pr", "commit", "base", "ticket", "verify"}
+    if (not isinstance(metadata, dict) or not isinstance(candidate, dict) or set(candidate) != fields
+            or type(candidate["pr"]) is not int or candidate["pr"] < 1
+            or any(not isinstance(candidate[k], str) or not candidate[k].strip() for k in fields - {"pr"})
+            or candidate["scope"] != metadata.get("mtw_native_scope")):
+        return "hold"
+    if MERGE_SLOT_KEY not in metadata:
+        return "reserve" if ready is True and not terminal and not settled else "wait"
+    raw = metadata[MERGE_SLOT_KEY]
+    try:
+        current = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return "hold"
+    if current != candidate or type(current["pr"]) is not int:
+        return "hold"
+    if terminal is True and settled is True:
+        return "release"
+    return "resume" if ready is True and not terminal and not settled else "hold"
 
 
 def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, in_target,

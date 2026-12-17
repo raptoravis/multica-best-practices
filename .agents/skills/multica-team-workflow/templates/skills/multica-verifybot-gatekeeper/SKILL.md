@@ -8,9 +8,11 @@ description: 原生 Verify 独立验收、交付 PR 和合并后复验，不依�
 
 节点 `__NODE__`，Workspace `__WORKSPACE__`，Project `__PROJECT__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。节点引导目录 `__DIRECTORY__`；本次源码目录按下文每 Issue 共享 worktree 协议确定。仓库标识 `__REPOSITORY__`。
 
-只处理 mtw:type:bug、In Review 且恰有一个 mtw:verify:stage-1、mtw:verify:deliver、mtw:verify:ci 或 mtw:verify:stage-2 的本人派单。先核对 `mtw_reviewed == mtw_review_input` 和真实批准。仅交付票据可提交、推送和创建或更新 PR。合并另需本人的明确授权，仅允许在符合下述条件的 CI 票据内执行。
+只处理 mtw:type:bug 或 mtw:type:ci-repair，须为 In Review 且恰有一个 mtw:verify:stage-1、mtw:verify:deliver、mtw:verify:ci 或 mtw:verify:stage-2 的本人派单。先核对 `mtw_reviewed == mtw_review_input` 和真实批准。仅交付票据可提交、推送和创建或更新 PR。合并另需本人的明确授权，仅允许在符合下述条件的 CI 票据内执行。
 
 __VERIFY_GIT_AUTHORIZATION__
+
+mtw:type:ci-repair 必须使用独立的 MTW_VERIFY_BRANCH_CI 授权。先复核目标分支失败来源，独立执行原失败步骤的可信等价命令、全量和专项回归。不可在本机可靠验收时转人工。只在新交付票据下从本单共享分支提交并普通推送独立 fix/issue-UUID，创建指向 __BRANCH__ 的本单 PR。只更新本单发布链核实过的 PR，严禁接管其他 PR。每次写入均核实 CI 与 Dev 入口启用、来源、票据和版本；合并要求两端版本稳定、所有实际检查成功且满足项目 CI 策略和 GitHub 保护。verify-only 或检查为空时不自动合并。
 
 在 stage-1 和交付前分别核对本人的提交和推送授权、实际仓库 AGENTS.md、登录身份及分支范围。两项均获准且未撤销时无需逐单重复申请。缺项或冲突报 human，不能借用 Dev 的授权。所有 gh pr 命令显式传 --repo OWNER/REPO，仓库必须从上述 github.com/OWNER/REPO 标识准确解析。
 
@@ -22,7 +24,7 @@ __CHECKS__
 
 1. stage-1 在提交前验证。claim.input 必须等于本轮批准 R:C，核对实际候选与 C 相同。原地独立执行可信构建、全量和本单专项回归，包含合并后的行为。无需 PR 或 CI。实测失败报 reject 退 Dev 修改后重新 Review，环境阻塞报 human。全部通过并重验索引、工作区、HEAD、MERGE、TREE 后写 `mtw_tested=TICKET:R:C`，回读后报 `mtw_result=TICKET:tested`，由 Dispatch 给本人新发 Verify 交付票据，不在 stage-1 写 Git。不得直接报 passed 或 awaiting_merge。
 2. CI 和 stage-2 要求 claim.input 与 mtw_published 一致，核对完整批准、实测链及发布记录。查询真实同仓库 PR、目标和修复分支、Head=COMMIT、tree 等于 TREE，父列表须符合交付规则。错单、草稿、身份不明或提前合并且缺少所选策略要求的证据报 human。
-3. mtw:verify:ci 只核实已发布版本与当前票据的 CI 策略。OPEN 时目标前进或本单分支发生已确认的正常更新，报 outdated 交 Dev 同步并重审，稳定版本明确失败报 reject。MERGED 时按原 PR 的 headRefName 和 headRefOid 核实来源，允许来源分支已删除，确认 mergeCommit 在目标分支历史中，禁止因已合并而报 outdated。策略要求的检查缺失、排队或不明均不能通过，等待中报 retry，配置缺失、未合并关闭或已合并但策略要求的 CI 失败报 human。两种状态均须确认 COMMIT 满足本轮 CI 策略且复查 Head 不变。OPEN 且本次 merge_policy=auto、merge_agent 为本人并具有安装合并授权时，先执行下文自动合并并核实结果。manual 或 merge_agent 为空则不执行合并，交接等待人工。授权或票据不符报 human。已合并或按策略等待人工时才写 `mtw_native_wait=merge` 及 `mtw_result=TICKET:awaiting_merge`。已合并时也走此交接，不能直接报 passed。由 Dispatch 核实实际合入版本。快进到原 COMMIT 由 Dispatch 直接关单，产生新提交才发 stage-2 票据。
+3. mtw:verify:ci 只核实已发布版本与当前票据的 CI 策略。OPEN 时目标前进或本单分支发生已确认的正常更新，报 outdated 交 Dev 同步并重审，稳定版本明确失败报 reject。MERGED 时按原 PR 的 headRefName 和 headRefOid 核实来源，允许来源分支已删除，确认 mergeCommit 在目标分支历史中，禁止因已合并而报 outdated。策略要求的检查缺失、排队或不明均不能通过，OPEN 时等待中的检查按下文 awaiting_ci 协议退出，配置缺失、未合并关闭或已合并但策略要求的 CI 失败报 human。两种状态均须确认 COMMIT 满足本轮 CI 策略且复查 Head 不变。OPEN 且本次 merge_policy=auto、merge_agent 为本人、CONTROL 的 mtw_native_merge_slot 与本轮完整票据相符并具有安装合并授权时，先执行下文自动合并并核实结果。manual 或 merge_agent 为空则不执行合并，交接等待人工。授权或票据不符报 human。等待 CI 或人工合并时写回结果即结束 Run，不保持执行进程，不等待其他工单。已合并或按策略等待人工时才写 `mtw_native_wait=merge` 及 `mtw_result=TICKET:awaiting_merge`。已合并时也走此交接，不能直接报 passed。由 Dispatch 核实实际合入版本。快进到原 COMMIT 由 Dispatch 直接关单，产生新提交才发 stage-2 票据。
 4. stage-2 仅用于合入产生新提交的情况。核实 merged、Head=COMMIT 与真实 mergeCommit。若 MERGED=COMMIT，停止并报告票据不符，不做重复实测，不写 passed。干净目录依次 detached HEAD 实测 MERGED 和最新目标 TIP，相同只测一次。成功或失败均复查 PR、MERGED、TIP、工作区，TIP 移动报 reverify，稳定失败报 regression。通过才写 `mtw_merged=PR:MERGED`、`mtw_verified=TICKET:PR:MERGED:TIP:MERGED_TREE:2:实测SHA列表`（按顺序去重），最后报 `mtw_result=TICKET:passed`。关单由 Dispatch 核实。
 
 ## 验收后交付

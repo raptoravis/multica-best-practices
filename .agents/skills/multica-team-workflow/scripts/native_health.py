@@ -10,7 +10,7 @@ from multica_api import check_scope, cli
 from native import native_agents, native_state
 from feature_catalog import catalog_summary
 from native_autopilots import plan_rules
-from native_contract import canonical_text, scope_digest
+from native_contract import MERGE_SLOT_KEY, canonical_text, scope_digest
 from resources import save
 from setup_workflow import matches_scope
 
@@ -23,7 +23,8 @@ def quota_failure(reason):
 
 def health_summary(state, plans, histories, metadata, now=None):
     now = now or datetime.now(timezone.utc)
-    result = dict(observed_at=now.isoformat(), operator_hold=state.get("operator_hold") or metadata.get("mtw_native_operator_hold"), lanes={})
+    result = dict(observed_at=now.isoformat(), operator_hold=state.get("operator_hold") or metadata.get("mtw_native_operator_hold"),
+                  merge_slot_held=MERGE_SLOT_KEY in metadata, lanes={})
     pending = dispatch_pending = 0
     blockers = []
     for lane, plan in plans.items():
@@ -56,7 +57,8 @@ def health_summary(state, plans, histories, metadata, now=None):
         read_only = lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny"
         if ap["status"] == "active" and not first_completed:
             blockers.append("awaiting_completed_run:" + lane)
-        if ap["status"] == "active" and not read_only and (age is None or age > (900 if lane == "dev" else 5400)):
+        stale_after = {"dev": 900, "ci": 1800}.get(lane, 5400)
+        if ap["status"] == "active" and not read_only and (age is None or age > stale_after):
             blockers.append("missing_or_stale_heartbeat:" + lane)
         result["lanes"][lane] = dict(status=ap["status"], runs=len(rows), pending_or_running=outstanding,
             latest_status=latest["status"] if latest else None, latest_error=error,
@@ -109,6 +111,8 @@ def inspect(home, *, hold=False, protect=False, apply=False):
     dispatch = cli("agent", "get", node["agent_id"])
     runtime_guard = "MTW_NATIVE_DISPATCH_GUARDS 1" in (dispatch.get("instructions") or "").splitlines()
     plans = plan_rules(home, state, state, cli)
+    if not plans["ci"]["id"] and not state.get("ci_autopilot_id"):
+        del plans["ci"]  # Older installations have no CI repair lane.
     if not scan and not plans["scan"]["id"]:
         del plans["scan"]  # Preserve read-only inspection and holds for older installations.
     histories = {}
@@ -171,6 +175,8 @@ def inspect(home, *, hold=False, protect=False, apply=False):
                 activation["paused_dispatch_autopilot_id"] = plans["dev"]["id"]
             if scan and plans["scan"]["id"] in paused_here:
                 activation["paused_scan_autopilot_id"] = plans["scan"]["id"]
+            if "ci" in plans and plans["ci"]["id"] in paused_here:
+                activation["paused_ci_autopilot_id"] = plans["ci"]["id"]
             activation["paused_qa_autopilot_ids"] = sorted(set(activation.get("paused_qa_autopilot_ids", [])) | {p for p in paused_here if p == plans["qa"]["id"]})
         state["activation"] = activation
         state.pop("paused_for_update_ids", None)

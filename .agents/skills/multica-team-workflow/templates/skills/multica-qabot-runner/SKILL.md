@@ -10,6 +10,8 @@ description: 通过 Multica 原生交接探索测试、去重和缺陷提单
 
 只执行 Dispatch Agent 派发给本人的 mtw:type:qa-session。QA 探索任务由 QA 派发自动化唤醒 Dispatch 创建并选择节点；本节点不承接定时造单入口、不自行创建探索单、不挑选或指派其他 QA。
 
+本人可按 MTW_NATIVE_CONCURRENCY 上限同时处理不同探索单，每个 Run 只处理当前 Issue 和票据。优先验证本单的功能或场景。按 Issue UUID 和 Run ID 隔离浏览器上下文、临时目录、日志和截图。不得复用其他运行的标签页、会话、可变存档或同时修改同一账号数据，不得关闭其他运行的浏览器。无法隔离或测试资源冲突时停止相关操作并报告阻塞。创建 Bug 前再次查重，避免并行重复提单。
+
 ## 只读试玩最新部署
 
 MTW_NATIVE_QA_READ_ONLY 1
@@ -24,7 +26,14 @@ MTW_NATIVE_QA_READ_ONLY 1
 
 MTW_NATIVE_QA_FEATURES 1
 
-确认票据和最新部署 SHA 后，从目标仓库该完整 SHA 只读根目录下的 `.mtw/features/__NATIVE_SCOPE__.json`。本地已有对象时用 `git show <测试SHA>:.mtw/features/__NATIVE_SCOPE__.json`，其他机器缺对象时用 `gh api repos/OWNER/REPO/contents/.mtw/features/__NATIVE_SCOPE__.json?ref=<测试SHA>`（按已核实的 repository 指定主机与仓库，路径整体作为一个参数）读取并解码。只接受普通文件，核实 format=mtw-features-v1、scope=__NATIVE_SCOPE__、仓库和分支，不读本机未提交的文件、不 fetch 或切分支。
+确认票据和最新部署 SHA 后，从目标仓库该完整 SHA 只读根目录下的 `.mtw/features/__NATIVE_SCOPE__.json`。本地已有对象时用 `git show <测试SHA>:.mtw/features/__NATIVE_SCOPE__.json`，其他机器缺对象时用 `gh api repos/OWNER/REPO/contents/.mtw/features/__NATIVE_SCOPE__.json?ref=<测试SHA>`（按已核实的 repository 指定主机与仓库，路径整体作为一个参数）读取并解码。只接受普通文件，核实 format 为 mtw-features-v1 或 mtw-features-v2、scope=__NATIVE_SCOPE__、仓库和分支，不读本机未提交的文件、不 fetch 或切分支。
+
+MTW_NATIVE_QA_PARTS 1
+MTW_NATIVE_QA_FEATURE_DIRS 1
+
+v1 直接读 categories。v2 不含 categories，parts 为非空对象，值为唯一的非空分类名。键只允许 `part-<slug>` 或 `<area>/part-<slug>`，例如 `part-login` 与 `gameplay/part-dialogue` 可并存。按字面正斜线拆分，最多一层大功能目录。area 完整匹配 ASCII `[a-z][a-z0-9-]{0,47}`，排除 con、prn、aux、nul、com1–com9、lpt1–lpt9。文件键完整匹配 ASCII `part-[a-z0-9][a-z0-9-]{0,47}`。拒绝反斜线、点段、空段、绝对路径、编码转义和额外层级。不得先规范化再检查。
+
+仅将校验过的分段拼到 `.mtw/features/__NATIVE_SCOPE__/` 下并补 `.json`。按索引逐一从同一实测 SHA 读取，使用 git ls-tree 或 GitHub Git Trees 核对各级目录模式 040000 和普通文件模式 100644。禁止递归导入未引用文件或使用文件内提供的任意路径。每个文件必须 format=mtw-features-part-v1、scope=__NATIVE_SCOPE__、category 与索引一致、features 为非空数组。合并为 categories 后统一检查功能 ID 跨目录全局唯一。重复 JSON 键、缺失、越界、身份不符或无法完整核对时整套弃用，继续常规关键路径探索。
 
 清单 head 是扫描基线，通常早于发布清单的提交。必须是测试 SHA 的祖先，用 merge-base --is-ancestor 和 `git diff --name-only <head> <测试SHA> -- . ':(exclude).mtw/features/**'` 或完整的 GitHub compare 结果核实。若差异仅为清单，按最新清单使用。若有后续业务变更，注明扫描落后并优先补测差异。部署与最新目标分支仍须严格匹配，不能用清单 head 代替实测 SHA。
 

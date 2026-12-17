@@ -55,6 +55,18 @@ class NativeHealth(unittest.TestCase):
         meta["mtw_native_scan_heartbeat"] = now.isoformat()
         self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
 
+    def test_ci_has_its_own_heartbeat_and_shares_dispatch_capacity(self):
+        now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        plans = {k:dict(data=dict(autopilot=dict(status="active"))) for k in ("dev","qa","ci")}
+        runs = {k:[dict(id=k, created_at=now.isoformat(), status="running"),
+                   dict(id=k+"-done", created_at="2026-12-15T23:58:00Z", status="completed")] for k in plans}
+        meta = dict(mtw_native_heartbeat=now.isoformat(), mtw_native_qa_heartbeat=now.isoformat())
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["blockers"],
+                         ["missing_or_stale_heartbeat:ci", "dispatch_backlog"])
+        meta["mtw_native_ci_heartbeat"] = now.isoformat()
+        runs["ci"].pop(0)
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
+
     def test_new_rules_cannot_reuse_heartbeats_from_previous_admin(self):
         now = datetime(2026, 12, 16, tzinfo=timezone.utc)
         plans = {lane:dict(data=dict(autopilot=dict(id="new-"+lane, status="active")))
@@ -102,6 +114,25 @@ class NativeHealth(unittest.TestCase):
         self.assertEqual(case.agents,agents)
         self.assertEqual(case.issues['control']['metadata'],dict(before,mtw_native_operator_hold='optimization',mtw_native_activation='paused'))
 
+    def test_original_three_rules_still_support_health_before_ci_upgrade(self):
+        case = self.fixture()
+        state = native_state(case.home)
+        state.pop("ci_autopilot_id")
+        case.autos.pop("ci-ap")
+        case.triggers.pop("ci-ap")
+        from resources import save
+        from multica_api import load
+        save(case.home / "native.json",state)
+        data = load(case.home / "resources.json")
+        data["created"] = [r for r in data["created"] if r["id"] != "ci-ap"]
+        save(case.home / "resources.json",data)
+        def api(*a):
+            if a[:2] == ("autopilot","runs"):
+                return dict(runs=[],total=0)
+            return case.remote(*a)
+        with patch.object(health, "check_scope"),patch.object(health, "cli", side_effect=api):
+            self.assertEqual(set(health.inspect(case.home)["lanes"]), {"dev","qa","scan"})
+
     def test_protect_without_quota_or_backlog_does_not_pause_or_change_cache(self):
         case=self.fixture()
         before=(case.home/'native.json').read_bytes()
@@ -124,8 +155,9 @@ class NativeHealth(unittest.TestCase):
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             result=health.inspect(case.home,protect=True,apply=True)
         self.assertEqual(result['status'],'paused')
-        self.assertEqual(native_state(case.home)['pause_protection']['paused_here'],['native-ap', 'scan-ap'])
+        self.assertEqual(native_state(case.home)['pause_protection']['paused_here'],['native-ap', 'scan-ap', 'ci-ap'])
         self.assertEqual(native_state(case.home)['activation']['paused_scan_autopilot_id'], 'scan-ap')
+        self.assertEqual(native_state(case.home)['activation']['paused_ci_autopilot_id'], 'ci-ap')
         self.assertEqual({x['status'] for x in case.autos.values()},{'paused'})
 
     def test_hold_is_remote_before_first_pause_even_when_response_is_lost(self):

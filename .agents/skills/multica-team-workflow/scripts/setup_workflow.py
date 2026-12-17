@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 from checks import load_checks
 from native_contract import scope_digest, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
+from native_contract import BRANCH_CI_GRANT, CI_DELIVERY
+from native_contract import DEV_FOLLOWERS, PARALLEL_ROLES, DEFAULT_CONCURRENCY, MAX_CONCURRENCY, CONCURRENCY_MARKER, valid_concurrency
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
 from issue_workspace import workspace_policy
 
@@ -21,6 +23,41 @@ ROLES = {
     "review": "reviewbot-reviewer",
     "verify": "verifybot-gatekeeper",
 }
+
+
+def parse_concurrency(value):
+    if not re.fullmatch(r"[0-9]{1,2}", value) or not 1 <= int(value) <= MAX_CONCURRENCY:
+        raise argparse.ArgumentTypeError(f"并行上限必须是 1 到 {MAX_CONCURRENCY} 之间的整数")
+    return int(value)
+
+
+def parse_follower_concurrency(value):
+    return "dev" if value == "dev" else parse_concurrency(value)
+
+
+def add_concurrency_options(parser):
+    for role in PARALLEL_ROLES:
+        follows = role in DEV_FOLLOWERS
+        default = "跟随 Dev，传 dev 可恢复跟随" if follows else str(DEFAULT_CONCURRENCY)
+        parser.add_argument(f"--{role}-concurrency", type=parse_follower_concurrency if follows else parse_concurrency,
+                            metavar="N|dev" if follows else "N",
+                            help=f"每个 {role} 节点的并行上限（1–{MAX_CONCURRENCY}，默认{default}，更新沿用）")
+
+
+def worker_limits(args, old):
+    choices = {}
+    for role in PARALLEL_ROLES:
+        requested = getattr(args, role + "_concurrency", None)
+        if requested is not None and not engines(getattr(args, role + "_engines", "")):
+            raise ValueError(f"--{role}-concurrency 仅适用于所选的 {role} 节点")
+        default = "dev" if role in DEV_FOLLOWERS else DEFAULT_CONCURRENCY
+        limit = requested if requested is not None else old.get("worker_concurrency", {}).get(role, default)
+        if not (role in DEV_FOLLOWERS and limit == "dev") and not valid_concurrency(role, limit):
+            raise ValueError(f"Invalid {role} concurrency (1–{MAX_CONCURRENCY})")
+        choices[role] = limit
+    # Keep the reference even when an explicit override equals today's Dev limit.
+    resolved = {role: choices["dev"] if value == "dev" else value for role,value in choices.items()}
+    return choices, resolved
 
 
 def machine_name(override=None):
@@ -154,7 +191,10 @@ def initialize_home(home):
 
 def verify_git_instructions(decision):
     if not decision:
-        return f"MTW_VERIFY_DELIVERY deny\n{VERIFY_MERGE}deny\n没有安装成员的 Git 授权，禁止提交、推送和合并 PR。"
+        return f"MTW_VERIFY_DELIVERY deny\n{VERIFY_MERGE}deny\n{BRANCH_CI_GRANT}deny\n没有安装成员的 Git 授权，禁止提交、推送和合并 PR。"
+    ci = decision.get("ci_branch", "deny")
+    if ci not in CI_DELIVERY:
+        raise ValueError("Invalid CI repair authorization")
     scope = decision["scope"]
     commit = "授权" if decision["commit"] == "allow" else "不授权"
     push = "授权" if decision["push"] == "allow" else "不授权"
@@ -169,6 +209,10 @@ def verify_git_instructions(decision):
         f"{push}将该提交普通推送至同仓库 fix/issue-UUID 分支并创建或更新 PR。"
         f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QA Bug，"
         "UUID 必须为当前 Issue 完整 UUID，含协议规定的对应 -after-PR编号 回归分支。"
+        f"\n{BRANCH_CI_GRANT}{ci}\n"
+        "独立 CI 修复授权仅适用于本套目标分支 push 失败的 mtw:type:ci-repair 工单。"
+        "deny 或缺失禁止交付。manual 和 auto 允许在本单 mtw/issue-UUID 分支提交、普通推送至同仓库 fix/issue-UUID 并创建或更新本单 PR，"
+        "含对应回归分支。仅 auto 在项目 auto 且实际 CI 通过时允许按策略合并。禁止直推目标、强推或修改他人 PR。"
     )
 
 
@@ -208,6 +252,7 @@ def install(args, *, preview=False, write_manifest=True):
     ):
         raise ValueError("Existing manifest belongs to another project")
     machine = machine_name(getattr(args, "machine", None) or old.get("machine"))
+    concurrency, limits = worker_limits(args, old)
     postfix, node_postfix, _ = naming_options(args, old)
     # Keep the original local name (and therefore the worktree and branches)
     # across renames and temporary retirement, without re-enabling old roles.
@@ -264,9 +309,11 @@ def install(args, *, preview=False, write_manifest=True):
                 encoding="utf-8"
             )
             content += "\n" + (ROOT / "templates" / "native-worker.md").read_text(encoding="utf-8")
+            if role in PARALLEL_ROLES:
+                content += f"\n{CONCURRENCY_MARKER}{limits[role]}\n"
             if role == "verify":
                 content += "\n" + (ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8")
-                if decision and decision.get("merge") == "allow":
+                if decision and (decision.get("merge") == "allow" or decision.get("ci_branch") == "auto"):
                     content += "\n" + (ROOT / "templates" / "auto-merge.md").read_text(encoding="utf-8")
             policy = workspace_policy(repo, scope, common(repo))
             if role in ("dev", "review", "verify"):
@@ -305,6 +352,7 @@ def install(args, *, preview=False, write_manifest=True):
                     agent_name=name,
                     local_name=local,
                     role=prefix + "bot",
+                    max_concurrent_tasks=limits.get(role, 1),
                     engine=engine,
                     working_directory=str(path),
                     skill=skill,
@@ -332,6 +380,7 @@ def install(args, *, preview=False, write_manifest=True):
         node_postfix=node_postfix,
         set_id=getattr(args,"set_id",old.get("set_id","default")),
         tech_lead=args.tech_lead,
+        worker_concurrency=concurrency,
         agents=agents,
         retired_agents=list(prior.values()),
         managed_task_environment=dict(getattr(args, "managed_task_environment", old.get("managed_task_environment", {}))),
@@ -359,6 +408,7 @@ def main():
         parser.add_argument("--" + key, required=True)
     for role in ROLES:
         parser.add_argument(f"--{role}-engines", default="")
+    add_concurrency_options(parser)
     parser.add_argument("--repo-dir", default=".")
     parser.add_argument("--state-dir", help="Configuration cache directory, separate from the code repository")
     parser.add_argument("--branch", default="main")

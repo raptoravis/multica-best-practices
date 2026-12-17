@@ -7,11 +7,12 @@ from tempfile import TemporaryDirectory
 
 from setup_workflow import INACTIVE, matches_scope
 from multica_api import check_scope, cli, issues, labels, load, profile
-from native_contract import WORKFLOW_LABELS
+from native_contract import WORKFLOW_LABELS, valid_concurrency, worker_concurrency_matches
 from task_environment import configure_environment
 from codex_binding import check_account
 
 LABELS = WORKFLOW_LABELS
+WORKSPACE_ACCESS = object()
 
 # Same managed execution defaults as best-practices:scripts/multica-sync/agent_args.py.
 CODEX_ARGS = ["-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"']
@@ -64,7 +65,7 @@ def refresh_agent(snapshot):
     return fresh
 
 
-def verify_arguments(id_, name, runtime_id, expected, owner=None, allowed=None, *, instructions=None):
+def verify_arguments(id_, name, runtime_id, expected, owner=None, allowed=None, *, instructions=None, concurrency=None):
     saved = cli("agent", "get", id_)
     if (saved.get("id") != id_ or saved.get("name") != name or saved.get("runtime_id") != runtime_id
             or (owner and saved.get("owner_id") != owner)
@@ -72,6 +73,9 @@ def verify_arguments(id_, name, runtime_id, expected, owner=None, allowed=None, 
         raise ValueError("Agent custom_args read-back verification failed: " + name)
     if permissions_need_update(saved, allowed):
         raise ValueError("Agent invocation permission read-back verification failed: " + name)
+    if concurrency is not None and (type(saved.get("max_concurrent_tasks")) is not int
+                                    or saved["max_concurrent_tasks"] != concurrency):
+        raise ValueError("Agent max_concurrent_tasks read-back verification failed: " + name)
     if instructions is not None and (saved.get("instructions") or "").strip() != instructions.strip():
         raise ValueError("Agent instructions read-back failed: " + name)
 
@@ -142,6 +146,8 @@ def permissions_need_update(current, allowed):
     if allowed is None:
         return False
     mode = current.get("permission_mode") or current.get("visibility")
+    if allowed is WORKSPACE_ACCESS:
+        return mode not in ("public_to", "workspace") or permission_targets(current) != {("workspace", None)}
     if not allowed:
         return mode != "private"
     return mode != "public_to" or permission_targets(current) != {("member", m) for m in allowed}
@@ -177,6 +183,9 @@ def register(
     # registrations and Dispatch. An unrelated edit needs no model quota.
     checked = set()
     for node in config["agents"]:
+        role = node.get("role", "").lower().removesuffix("bot")
+        if not valid_concurrency(role, node.get("max_concurrent_tasks", 1)):
+            raise ValueError("Invalid max_concurrent_tasks for " + node["agent_name"])
         if node.get("role") in {"Issuebot", "Scanbot"} and (
                 config.get("installation_mode") != "admin" or not owner or owner != config.get("owner")):
             raise ValueError(node["role"] + " requires the installation administrator")
@@ -194,6 +203,7 @@ def register(
     ids = {}
     for node in config["agents"]:
         name = node["agent_name"]
+        concurrency = node.get("max_concurrent_tasks", 1)
         runtime = unique(runtimes, "id", bindings[name])
         if not runtime or runtime["provider"].lower() != node["engine"].lower():
             raise ValueError(f"Wrong runtime for {name}")
@@ -205,10 +215,16 @@ def register(
         intake = node.get("role") == "Issuebot"
         scanner = node.get("role") == "Scanbot"
         members = [] if scanner else config.get("issue_members") if intake else allow_members
-        allowed, perm_flags = permission_args(members, owner)
-        desired_permissions = allowed if members is not None else None
+        if intake and config.get("issue_public_to_workspace") is True:
+            if members is not None:
+                raise ValueError("Issuebot 工作区权限与成员名单互斥")
+            desired_permissions = WORKSPACE_ACCESS
+            perm_flags = ["--permission-mode", "public_to", "--public-to-workspace"]
+        else:
+            allowed, perm_flags = permission_args(members, owner)
+            desired_permissions = allowed if members is not None else None
         verify_text = instructions if node.get("role") in (
-            "Issuebot", "Scanbot", "Dispatchbot", "Devbot", "Verifybot"
+            "Issuebot", "Scanbot", "Dispatchbot", "Devbot", "Verifybot", "QAbot", "Reviewbot"
         ) else None
         model_flags = []
         for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):
@@ -251,7 +267,7 @@ def register(
                 current["name"] != name
                 or current["runtime_id"] != runtime["id"]
                 or previous.strip() != instructions.strip()
-                or current["max_concurrent_tasks"] != 1
+                or current["max_concurrent_tasks"] != concurrency
                 or any((current.get(k) or "") != (node[k] or "") for k in ("model", "thinking_level") if k in node)
                 or permissions_need_update(current, desired_permissions)
                 or args_changed
@@ -276,17 +292,16 @@ def register(
                         "--runtime-id",
                         runtime["id"],
                         "--max-concurrent-tasks",
-                        "1",
+                        str(concurrency),
                         "--instructions",
                         instructions,
                         *model_flags,
                         *arg_flags,
                         *perm_flags,
                     )
-                    if arg_flags or perm_flags or verify_text:
-                        verify_arguments(current["id"], name, runtime["id"],
-                                         desired_args if arg_flags else None, owner, desired_permissions,
-                                         instructions=verify_text)
+                    verify_arguments(current["id"], name, runtime["id"],
+                                     desired_args if arg_flags else None, owner, desired_permissions,
+                                     instructions=verify_text, concurrency=concurrency)
             else:
                 print("Unchanged", name)
             if current.get("id"):
@@ -305,7 +320,7 @@ def register(
                 "--runtime-id",
                 runtime["id"],
                 "--max-concurrent-tasks",
-                "1",
+                str(concurrency),
                 "--instructions",
                 instructions,
                 *model_flags,
@@ -328,11 +343,10 @@ def register(
                 ids[name] = confirmed["id"]
             if checkpoint and name in ids:
                 checkpoint(node, ids[name])
-            if (arg_flags or perm_flags or verify_text) and name in ids:
+            if name in ids:
                 verify_arguments(ids[name], name, runtime["id"],
                                  desired_args if arg_flags else None, owner, desired_permissions,
-                                 instructions=verify_text)
-            if name in ids:
+                                 instructions=verify_text, concurrency=concurrency)
                 configure_environment(config, node, ids[name], runtime["id"], owner, True, cli)
     return ids
 
@@ -444,7 +458,7 @@ def team(config, apply, *, caller=None, agents=None, resource_log=None, resource
             if (
                 not agent
                 or (agent.get("instructions") or "").startswith(INACTIVE)
-                or agent["max_concurrent_tasks"] != 1
+                or not worker_concurrency_matches(role, agent)
                 or not agent["name"].lower().startswith(role + "-")
                 or not matches_scope(config, agent, role)
                 or id_ in selected

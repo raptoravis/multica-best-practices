@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from multica_api import check_scope, cli, load, profile
-from native_contract import canonical_text
+from native_contract import MERGE_SLOT_KEY, canonical_text
 from provision import ensure_released
 from resources import SCOPE, save
 from setup_workflow import INACTIVE, ROOT, common, git, matches_scope, repository_id
@@ -292,10 +292,13 @@ def build_plan(home, config, nodes, ledger):
                     raise
                 current = None
             if current:
+                meta = current.get("metadata") or {}
                 if (current["project_id"] != config["project"] or current["title"] != entry["name"]
                         or canonical_text(current.get("description")) != canonical_text(entry["details"]["description"])
                         or cli("issue", "runs", id_, "--active")):
                     raise ValueError("Native control Issue changed identity or has an active run")
+                if meta.get("mtw_native_ci_intake") or MERGE_SLOT_KEY in meta:
+                    raise ValueError("Native control Issue still holds an unresolved CI intake or merge slot")
         else:
             raise ValueError(f"Unknown created resource kind: {kind}")
         if current:

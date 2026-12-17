@@ -21,13 +21,14 @@ from label_migration import migrate_labels
 from task_environment import selected_defaults
 from runtime_auth import saved_auth_context
 from codex_binding import device_binding
+from feature_catalog import part_patterns
 from native import merge_policy, native_state, pause_native, provision_native, saved_ci, scan_authorization
-from native_contract import CI_MODES, ci_settings
-from native_autopilots import discover_dispatcher
+from native_contract import CI_MODES, CI_DELIVERY, PARALLEL_ROLES, ci_settings, worker_concurrency_matches
+from native_autopilots import discover_dispatcher, known_titles
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
 from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
-from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid
+from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid, add_concurrency_options, parse_concurrency
 
 
 class ChoiceRequired(Exception):
@@ -159,8 +160,7 @@ def select_project_mode(args, home, config):
     fields = ("workspace", "project", "repository", "repo_dir", "owner")
     if old and any(old.get(k) != config[k] for k in fields):
         raise ValueError("Native configuration belongs to another installation")
-    titles = {prefix + config["project"] for prefix in ("Native dispatch ", "Dev dispatch ")}
-    titles.add("派发Devbot自动化")
+    titles = known_titles("dev", config["project"])
     ledger_file = home / "resources.json"
     if ledger_file.is_symlink() or ledger_file.resolve() != ledger_file:
         raise ValueError("Redirected resource ledger")
@@ -400,10 +400,11 @@ def select_postfix(args, previous, member, machine, nodes, interactive=False):
 def select_scan_publish(args, team, owner, old, interactive=False):
     grant = scan_authorization(team, owner, old, args.scan_publish)
     scope = grant["scope"]
-    if grant["publish"] in ("allow", "deny"):
+    if grant["publish"] in ("allow", "split", "deny"):
         return grant["publish"]
     title = f"允许 Scanbot 自动提交 {scope['path']} 并普通推送到 {scope['repository']} 的 {scope['branch']} 分支？"
     return choose("scan-publish", title, [dict(id="allow", name="授权提交和推送此清单"),
+                                          dict(id="split", name=f"授权提交和推送索引及 {part_patterns(scope['path'])}，可按大功能分目录"),
                                           dict(id="deny", name="仅分析，不写入")],
                   "name", interactive=interactive)["id"]
 
@@ -475,6 +476,13 @@ def select_verify_git(args, old, scope, interactive=False):
         print("Verify 自动交付需要提交和推送两项授权，缺项时将在开工检查转人工。")
     if result["merge"] == "deny":
         print("本套 Verify 不自动合并 PR，提交和推送选择不受影响。")
+    grant = getattr(args, "verify_ci_branch", None) or saved.get("ci_branch", "deny")
+    if grant not in CI_DELIVERY:
+        raise ValueError("Invalid CI repair authorization")
+    result["ci_branch"] = grant
+    print("本套 Verify 的目标分支 CI 修复授权", scope["repository"], "→", scope["branch"], grant,
+          {"deny": "不交付", "manual": "提交、普通推送独立分支和创建 PR，等待人工合并",
+           "auto": "提交、普通推送独立分支和创建 PR，按项目策略合并"}[grant])
     return result
 
 
@@ -552,9 +560,10 @@ def roster(config, agents, previous):
             and not (a.get("instructions") or "").startswith(INACTIVE)
             and f"Project `{config['project']}`" in (a.get("instructions") or "")
             and f"节点 `{a['name']}`" in a["instructions"]
-            and a["max_concurrent_tasks"] == 1
         ]
         for agent in candidates:
+            if not worker_concurrency_matches(role, agent):
+                raise ValueError(f"节点 {agent['name']} 的并发配置与指令不匹配，请先更新节点")
             if not matches_scope(config, agent, role):
                 raise ValueError(
                     f"节点 {agent['name']} 的仓库、分支或工作流版本不匹配，请先更新节点"
@@ -585,7 +594,7 @@ def projected_agents(remote, config, owner, renames, removed, bindings=None):
         if target:
             target["name"] = name
             target["instructions"] = instructions
-            target["max_concurrent_tasks"] = 1
+            target["max_concurrent_tasks"] = node.get("max_concurrent_tasks", 1)
         else:
             simulated.append(
                 dict(
@@ -594,7 +603,7 @@ def projected_agents(remote, config, owner, renames, removed, bindings=None):
                     owner_id=owner,
                     runtime_id=(bindings or {}).get(name),
                     status="idle",
-                    max_concurrent_tasks=1,
+                    max_concurrent_tasks=node.get("max_concurrent_tasks", 1),
                     instructions=instructions,
                 )
             )
@@ -616,6 +625,9 @@ def preview_team(config, agents, previous, caller, planned_labels=()):
 
 
 def configure(args):
+    concurrency = {role + "_concurrency": getattr(args, role + "_concurrency") for role in PARALLEL_ROLES}
+    if any(v is not None for v in concurrency.values()) and (args.switch_admin or args.mode == "cleanup"):
+        raise ValueError("请在安装或更新执行节点时设置并发数")
     if args.switch_admin:
         from admin_switch import switch_admin
         return switch_admin(args, choose, local_runtimes, select_admin_options, sys.stdin.isatty() and not args.non_interactive)
@@ -626,6 +638,8 @@ def configure(args):
         raise ValueError("--switch-engine requires --reuse and cannot be combined with --roles, --new-set or cleanup")
     if args.mode == "cleanup":
         from cleanup import cleanup
+        if args.issue_workspace or args.issue_concurrency is not None:
+            raise ValueError("清理不支持修改 Issuebot 设置")
         if not args.state_dir:
             raise ValueError("cleanup requires the installation's explicit --state-dir")
         select_set(args,Path(args.repo_dir).resolve(),choose,sys.stdin.isatty() and not args.non_interactive)
@@ -648,6 +662,10 @@ def configure(args):
     select_mode(args, last, interactive)
     if args.mode == "cleanup":
         from cleanup import cleanup
+        if any(v is not None for v in concurrency.values()):
+            raise ValueError("请在安装或更新执行节点时设置并发数")
+        if args.issue_workspace or args.issue_concurrency is not None:
+            raise ValueError("清理不支持修改 Issuebot 设置")
         args.state_dir = str(home)
         return cleanup(args)
     if (home / "cleanup-state.json").exists():
@@ -705,6 +723,8 @@ def configure(args):
         manifests = existing(repo, home)
     if not args.team and (args.merge_policy or args.ci_mode or args.ci_checks):
         raise ValueError("--merge-policy、--ci-mode 和 --ci-check 仅可由本项目的管理员套件设置")
+    if not args.team and (args.issue_workspace or args.issue_concurrency is not None):
+        raise ValueError("仅管理员套件可修改 Issuebot 的调用范围和并发")
     for saved_manifest in manifests:
         if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
             saved_manifest["project"], project, projects, "title"
@@ -863,6 +883,7 @@ def configure(args):
         postfix=args.postfix,
         node_postfix=args.node_postfix,
         set_id=args.set_id,
+        **concurrency,
         **{role + "_engines": ",".join(roles.get(role, {})) for role in ROLES},
     )
     options.previous = old
@@ -871,7 +892,7 @@ def configure(args):
             args, old, dict(workspace=space["id"], project=project["id"], owner=user["id"],
                             repository=project_scope["repository"], branch=branch, member=member,
                             set_id=args.set_id, profile=profile.get()), interactive)
-    elif args.verify_commit or args.verify_push or args.verify_merge:
+    elif args.verify_commit or args.verify_push or args.verify_merge or args.verify_ci_branch:
         raise ValueError("Git 授权只适用于本套已选择的 Verify 节点")
     options.managed_task_environment = selected_defaults(old)
     if options.managed_task_environment:
@@ -884,6 +905,10 @@ def configure(args):
         if n.get("working_directory")
     }
     config = install(options, preview=True)
+    for node in config["agents"]:
+        role = node["role"][:-3].lower()
+        following = config["worker_concurrency"].get(role) == "dev"
+        print("并行上限", node["agent_name"], node["max_concurrent_tasks"], "（跟随 Dev）" if following else "")
     # Explicit ACLs (including a saved --private) and recovered nodes take
     # precedence. A pending automatic grant must still match on retry.
     automatic = old.get("automatic_dispatcher") if not (args.private or args.allow_dispatcher) else None
@@ -972,7 +997,7 @@ def configure(args):
         retire(removed, config, user["id"], False, local_ids=local_ids)
     register(config, bindings, False, **registration)
     if args.team:
-        print("将同步团队队列、Workflow、标签、Dispatch、Issuebot、Scanbot、两条派单自动化和每 30 分钟的功能扫描。")
+        print("将同步团队队列、Workflow、标签、Dispatch、Issuebot、Scanbot、QA/Dev 派单、CI 失败修复和功能扫描自动化。")
         simulated = projected_agents(remote, config, user["id"], renames, removed, bindings)
         renaming = migrate_labels(home, dict(config, owner=user["id"]), cli)
         planned_labels = {new for _, new in renaming.values()}
@@ -1041,6 +1066,7 @@ def configure(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    add_concurrency_options(parser)
     parser.add_argument("--repo-dir", default=".")
     parser.add_argument("--state-dir", help="Configuration cache directory, separate from the code repository")
     parser.add_argument("--set", dest="set_id", help="Select a cached bot set by its local ID")
@@ -1061,9 +1087,13 @@ def main(argv=None):
                         help="管理员设置 PR 检查模式。默认 configured，更新沿用原选择")
     parser.add_argument("--ci-check", dest="ci_checks", action="append", metavar="NAME",
                         help="configured 模式必须出现的检查名，可重复传入，更新时替换原名单")
-    parser.add_argument("--scan-publish", choices=("allow", "deny"),
-                        help="Admin: authorize Scanbot to commit only its feature catalog and push it to the target branch")
+    parser.add_argument("--scan-publish", choices=("allow", "split", "deny"),
+                        help="Scanbot commit and push: allow (one catalog), split (index and scoped parts with optional feature directories), deny (read only)")
+    parser.add_argument("--issue-concurrency", type=parse_concurrency, metavar="N",
+                        help="管理员设置 Issuebot 独立并行上限（1–50，默认 3，更新沿用）")
     intake = parser.add_mutually_exclusive_group()
+    intake.add_argument("--issue-workspace", "--allow-issue-workspace", action="store_true",
+                        help="仅向当前工作区全体成员开放 Issuebot 的调用权限")
     intake.add_argument("--allow-issue-member", action="append", help="Admin: set Issuebot's member allow-list (repeat for each name or ID)")
     intake.add_argument("--issue-private", action="store_true", help="Admin: restrict Issuebot to its owner")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
@@ -1101,6 +1131,8 @@ def main(argv=None):
     )
     parser.add_argument("--apply", action="store_true", help="Apply the selected settings")
     parser.add_argument("--verify-commit", choices=("allow", "deny"), help="Authorize Verify commits on this set's Issue branches")
+    parser.add_argument("--verify-ci-branch", choices=CI_DELIVERY,
+                        help="目标分支 push 失败的独立交付授权。deny 禁止，manual 提交推送并提 PR，auto 还允许按策略合并")
     parser.add_argument("--verify-merge", choices=("allow", "deny"),
                         help="单独授权或禁止本套 Verify 在项目 auto 模式下合并已验收且满足 CI 策略的 PR")
     parser.add_argument("--verify-push", choices=("allow", "deny"), help="Authorize normal pushes to this repo's fix/issue branches and PR delivery")

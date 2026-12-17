@@ -70,6 +70,12 @@ class Discovery(unittest.TestCase):
         with self.assertRaises(w.ChoiceRequired):
             w.select_verify_git(args, {"dev_git_authorization": dict(decision, push="allow")}, scope)
         self.assertEqual((decision["commit"], decision["push"], decision["merge"]), ("allow", "deny", "allow"))
+        self.assertEqual(decision["ci_branch"], "deny")
+        args.verify_ci_branch = "auto"
+        granted = w.select_verify_git(args, {"verify_git_authorization":decision}, scope)
+        args.verify_ci_branch = None
+        self.assertEqual(w.select_verify_git(args, {"verify_git_authorization":granted}, scope)["ci_branch"], "auto")
+        self.assertEqual(decision["ci_branch"], "deny")
         legacy = dict(decision)
         del legacy["merge"]
         with self.assertRaises(w.ChoiceRequired):
@@ -157,11 +163,12 @@ class Discovery(unittest.TestCase):
         rule = dict(id="existing", title="Native dispatch p", project_id="p", status="paused")
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
-            args = argparse.Namespace(mode="admin", team=True)
-            with patch.object(w, "cli", return_value={"autopilots": [rule]}) as remote:
-                self.assertTrue(w.select_project_mode(args, home, scope))
-            self.assertEqual((args.mode, args.team), ("member", False))
-            remote.assert_called_once_with("autopilot", "list")
+            for title in ("Native dispatch p", "派发Devbot自动化", "mtw-派发Devbot自动化"):
+                args = argparse.Namespace(mode="admin", team=True)
+                with patch.object(w, "cli", return_value={"autopilots": [dict(rule, title=title)]}) as remote:
+                    self.assertTrue(w.select_project_mode(args, home, scope))
+                self.assertEqual((args.mode, args.team), ("member", False))
+                remote.assert_called_once_with("autopilot", "list")
             self.assertEqual(list(home.iterdir()), [])
 
     def test_dispatcher_detection_is_project_scoped_and_failures_do_not_downgrade(self):
@@ -757,7 +764,7 @@ class Installation(unittest.TestCase):
                     status="idle",
                     runtime_id="r",
                     owner_id="me",
-                    max_concurrent_tasks=1,
+                    max_concurrent_tasks=int(a[a.index("--max-concurrent-tasks") + 1]),
                     instructions=a[a.index("--instructions") + 1],
                     custom_args=json.loads(a[a.index("--custom-args") + 1]) if "--custom-args" in a else [],
                     model=a[a.index("--model") + 1] if "--model" in a else None,
@@ -778,6 +785,8 @@ class Installation(unittest.TestCase):
                 agent["name"] = a[a.index("--name") + 1]
             if "--runtime-id" in a:
                 agent["runtime_id"] = a[a.index("--runtime-id") + 1]
+            if "--max-concurrent-tasks" in a:
+                agent["max_concurrent_tasks"] = int(a[a.index("--max-concurrent-tasks") + 1])
             if "--custom-args" in a:
                 agent["custom_args"] = json.loads(a[a.index("--custom-args") + 1])
             agent["instructions"] = a[a.index("--instructions") + 1]
@@ -804,6 +813,93 @@ class Installation(unittest.TestCase):
                  created_by_id="lead") for lane, spec in dispatch_specs(config).items()]
         return ["--repo-dir", str(self.repo), "--non-interactive", "--workspace", "ws",
                 "--project", "p", "--tech-lead", "Alex", "--roles", "qa=codex dev=codex"]
+
+    def test_parallel_worker_defaults_overrides_and_reuse(self):
+        args = self.project_dispatch()
+        manifest = self.repo / ".multica/local-node-alex.json"
+        run_wizard(args + ["--apply"])
+        def check(qa, dev):
+            saved = api.load(manifest)
+            self.assertEqual(saved["worker_concurrency"], {"qa":qa, "dev":dev, "review":"dev", "verify":"dev"})
+            for node in saved["agents"]:
+                limit = qa if node["role"] == "QAbot" else dev
+                agent = next(a for a in self.agents if a["id"] == node["agent_id"])
+                self.assertEqual(node["max_concurrent_tasks"], limit)
+                self.assertEqual(agent["max_concurrent_tasks"], limit)
+                self.assertIn(f"MTW_NATIVE_CONCURRENCY {limit}", agent["instructions"].splitlines())
+            return saved
+        before = check(3, 3)
+        reuse = ["--repo-dir", str(self.repo), "--reuse", "--non-interactive", "--apply"]
+        run_wizard(reuse + ["--qa-concurrency", "1", "--dev-concurrency", "5"])
+        check(1, 5)
+        run_wizard(reuse + ["--qa-concurrency", "2"])
+        saved = check(2, 5)
+        self.assertEqual(before["bindings"], saved["bindings"])
+        self.assertEqual([a["agent_id"] for a in before["agents"]], [a["agent_id"] for a in saved["agents"]])
+        self.writes.clear()
+        run_wizard(reuse)
+        check(2, 5)
+        self.assertEqual(self.writes, [])
+
+    def test_review_and_verify_inherit_dev_until_explicitly_overridden(self):
+        args = self.project_dispatch()
+        args[-1] += " review=codex verify=codex"
+        manifest = self.repo / ".multica/local-node-alex.json"
+        w.write_json(manifest.parent / "checks.json", dict(executor="host", commands=[["python", "-m", "unittest"]]))
+        run_wizard(args + ["--apply"])
+        ids = [a["id"] for a in self.agents]
+        def check(dev, review, verify):
+            saved = api.load(manifest)
+            self.assertEqual([a["id"] for a in self.agents], ids)
+            expected = dict(qa=3,dev=dev,review=review,verify=verify)
+            for node in saved["agents"]:
+                role = node["role"][:-3].lower()
+                a = next(a for a in self.agents if a["id"] == node["agent_id"])
+                self.assertEqual(node["max_concurrent_tasks"], expected[role])
+                self.assertEqual(a["max_concurrent_tasks"], expected[role])
+                self.assertIn(f"MTW_NATIVE_CONCURRENCY {expected[role]}", a["instructions"].splitlines())
+            return saved["worker_concurrency"]
+        self.assertEqual(check(3,3,3)["verify"], "dev")
+        reuse = ["--repo-dir", str(self.repo), "--reuse", "--non-interactive", "--apply"]
+        run_wizard(reuse + ["--dev-concurrency", "5", "--review-concurrency", "5"])
+        self.assertEqual(check(5,5,5)["review"], 5)
+        run_wizard(reuse + ["--dev-concurrency", "2"])
+        check(2,5,2)
+        run_wizard(reuse + ["--review-concurrency", "dev", "--verify-concurrency", "1"])
+        check(2,2,1)
+        run_wizard(reuse + ["--dev-concurrency", "4", "--verify-concurrency", "dev"])
+        check(4,4,4)
+        self.writes.clear()
+        run_wizard(reuse)
+        self.assertFalse(self.writes)
+
+    def test_issue_options_are_scoped_to_admin_and_mutually_exclusive(self):
+        args = self.project_dispatch()
+        for flags in (["--issue-workspace"], ["--issue-concurrency", "3"],
+                      ["--issue-concurrency", "0"], ["--issue-concurrency", "51"],
+                      ["--issue-workspace", "--issue-private"], ["--issue-workspace","--allow-issue-member","Alex"]):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                run_wizard(args + flags + ["--apply"])
+        self.assertFalse(self.writes)
+
+    def test_invalid_worker_concurrency_is_rejected_before_writes(self):
+        args = self.project_dispatch()
+        for role in ("dev", "qa", "review", "verify"):
+            for value in ("-1", "0", "51", "1.5"):
+                with self.subTest(role=role,value=value), self.assertRaises(SystemExit):
+                    run_wizard(args + ["--apply", f"--{role}-concurrency", value])
+        self.assertFalse(self.writes)
+
+    def test_interactive_cleanup_rejects_concurrency_and_issue_options(self):
+        def pick_cleanup(args, last, interactive):
+            args.mode, args.team = "cleanup", False
+            return "cleanup"
+        with patch.object(w, "select_mode", side_effect=pick_cleanup), \
+                patch("cleanup.cleanup") as do_cleanup:
+            for flags in (["--dev-concurrency", "4"], ["--issue-workspace"], ["--issue-concurrency", "2"]):
+                with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                    run_wizard(["--repo-dir", str(self.repo), "--non-interactive"] + flags)
+        do_cleanup.assert_not_called()
 
     def test_member_grants_only_the_dispatch_account_and_can_revoke(self):
         args = self.project_dispatch()
@@ -1021,6 +1117,11 @@ class Installation(unittest.TestCase):
         self.assertIn("MTW_VERIFY_DELIVERY allow", verify["instructions"])
         self.assertEqual(saved["merge"], "allow")
         self.assertIn("MTW_VERIFY_MERGE allow", verify["instructions"])
+        self.assertIn("MTW_NATIVE_MERGE_SLOT 1", verify["instructions"].splitlines())
+        self.assertIn("mtw_native_merge_slot", verify["instructions"])
+        self.assertIn("禁止创建、覆盖或释放", verify["instructions"])
+        self.assertIn("awaiting_ci", verify["instructions"])
+        self.assertIn("MTW_VERIFY_BRANCH_CI deny", verify["instructions"].splitlines())
         self.assertIn("gh pr merge PR --repo OWNER/REPO --merge --match-head-commit COMMIT", verify["instructions"])
         for guard in ("mtw_native_merge_policy", "mtw_merge_request", "merge_role=verify",
                       "Head=COMMIT", "SHA=BASE", "禁止 --admin", "不能重发"):

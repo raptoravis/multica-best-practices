@@ -84,7 +84,7 @@ def manage(home, *, pause=(), resume=(), apply=False):
     for role, node in entries:
         key = BOT_PAUSE_PREFIX + node["id"]
         status = "accepting" if key not in metadata else "paused" if metadata[key] == "paused" else "blocked: invalid pause flag"
-        print(node["name"], node["id"], role, status)
+        print(node["name"], node["id"], role, status, "max_concurrent_tasks", node.get("max_concurrent_tasks", 1))
     # Validate the entire requested batch before the first mutation.
     for (role, node), _ in changes:
         worker(role, node)

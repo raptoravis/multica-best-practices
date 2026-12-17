@@ -12,11 +12,12 @@ from installation_sets import complete_set, descriptor, host_name, select_set
 from multica_api import check_scope, cli, load, profile
 from native import check_admin, merge_policy, native_agents, native_state, provision_native, saved_ci
 from native_autopilots import plan_rules, rule_specs
-from native_contract import (CI_MARKER, DELIVERY_MARKER, LABEL_PREFIX, QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS,
-                             canonical_text, scope_digest, verify_merge_grant)
+from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, LABEL_PREFIX, QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS,
+                             MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant, canonical_text, scope_digest,
+                             valid_concurrency, verify_merge_grant, worker_concurrency_matches)
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from native_health import TERMINAL
-from provision import can_invoke, permission_args, permission_targets, permissions_need_update, team
+from provision import WORKSPACE_ACCESS, can_invoke, permission_args, permission_targets, permissions_need_update, team
 from resources import SCOPE, save
 from setup_workflow import ROLES, git, matches_scope, repository_id
 from naming import local_name
@@ -83,8 +84,9 @@ def check_idle(plan):
     ids = {agent for pool in plan["pools"].values() for agent in pool} | set(plan["admins"])
     for issue in project_issues(plan, cli):
         meta = issue.get("metadata") or {}
-        if issue["id"] == plan["control"] and (meta.get("mtw_native_maintenance") or meta.get("mtw_native_qa_session")):
-            raise ValueError("请先完成维护或 QA Session 交接")
+        if issue["id"] == plan["control"] and (meta.get("mtw_native_maintenance") or meta.get("mtw_native_qa_session")
+                                              or meta.get("mtw_native_ci_intake") or MERGE_SLOT_KEY in meta):
+            raise ValueError("请先完成维护、会话交接或自动合并")
         if issue.get("assignee_id") in ids and issue.get("status") not in {"done", "cancelled"}:
             raise ValueError("仍有节点持有工单 " + issue["id"])
         if meta.get("mtw_native_scope") != plan["scope"]:
@@ -172,7 +174,11 @@ def source_agents(state, allow_archived=False):
 def check_rule(plan, lane, detail, *, paused=False):
     spec = rule_specs(plan)[lane]
     rule, triggers = detail["autopilot"], detail["triggers"]
-    expected = dict(id=plan["rules"][lane], title=spec["title"], project_id=plan["project"],
+    # Handoffs begun before the mtw- prefix pinned the former Chinese titles.
+    title = plan.get("rule_titles", {}).get(lane, spec["title"].removeprefix("mtw-"))
+    if title != spec["title"] and (lane == "ci" or title != spec["title"].removeprefix("mtw-")):
+        raise ValueError("自动化名称不匹配 " + lane)
+    expected = dict(id=plan["rules"][lane], title=title, project_id=plan["project"],
                     description=spec["prompt"], execution_mode="run_only", created_by_type="member",
                     created_by_id=plan["from"], assignee_id=plan["admins"][2 if lane == "scan" else 0])
     if (any(rule.get(k) != v for k, v in expected.items()) or rule.get("assignee_type", "agent") != "agent"
@@ -208,6 +214,8 @@ def prepare(home, config, args, choose, interactive):
     if ledger.get("pending") or ledger.get("legacy_untracked") or any(ledger.get(k) != config[k] for k in SCOPE):
         raise ValueError("Unverified resource ledger")
     rules = plan_rules(home, state, state, cli)
+    if not rules["ci"]["id"]:
+        del rules["ci"]
     if len(admins) < 3 and not rules["scan"]["id"]:
         del rules["scan"]
     if not all(r["data"] and r["record"] and len(r["data"]["triggers"]) == 1 for r in rules.values()):
@@ -223,9 +231,11 @@ def prepare(home, config, args, choose, interactive):
             lines = a["instructions"].splitlines()
             if role == "verify":
                 verify_merge_grant(lines)
+                if lines.count(BRANCH_CI_MARKER) == 1:
+                    branch_ci_grant(lines)
             if ("MTW_NATIVE_WORKER 1" not in lines or lines.count("MTW_NATIVE_LABEL_PREFIX mtw:") != 1
-                    or (role == "verify" and lines.count(CI_MARKER) != 1)
-                    or a.get("max_concurrent_tasks") != 1 or (role != "qa" and (
+                    or (role == "verify" and (lines.count(CI_MARKER) != 1 or lines.count(MERGE_SLOT_MARKER) != 1))
+                    or not worker_concurrency_matches(role, a) or (role != "qa" and (
                         ISSUE_WORKSPACE_MARKER not in lines or lines.count(DELIVERY_MARKER) != 1))):
                 raise ValueError("请先更新执行节点协议再交出管理员 " + id_)
             if a["runtime_id"] not in state["bindings"].values() and a["owner_id"] and a["id"] not in local_ids:
@@ -240,16 +250,29 @@ def prepare(home, config, args, choose, interactive):
     check_admin(state, target["owner_id"])
     activation = state.get("activation", {})
     quota_ids = set(activation.get("paused_qa_autopilot_ids", []))
-    quota_ids.update(activation.get(k) for k in ("paused_dispatch_autopilot_id", "paused_scan_autopilot_id"))
+    quota_ids.update(activation.get(k) for k in ("paused_dispatch_autopilot_id", "paused_scan_autopilot_id", "paused_ci_autopilot_id"))
+    issue_workspace = len(admins) > 1 and not permissions_need_update(admins[1], WORKSPACE_ACCESS)
+    issue_concurrency = None
+    if len(admins) > 1:
+        live_concurrency = admins[1].get("max_concurrent_tasks")
+        saved_concurrency = state.get("issue_concurrency")
+        if not valid_concurrency("issue", live_concurrency):
+            raise ValueError("Issuebot 并行上限无效，请先核实再交出管理员")
+        if saved_concurrency is not None and not valid_concurrency("issue", saved_concurrency):
+            raise ValueError("缓存中的 Issuebot 并行上限无效，请先核实再交出管理员")
+        if saved_concurrency is not None or live_concurrency != 1:
+            issue_concurrency = live_concurrency
     plan = dict(merge_policy=merge_policy(state), scope=scope_digest(state), project=state["project"], workspace=state["workspace"],
                 branch=state["branch"], repository=state["repository"], nonce=uuid.uuid4().hex,
                 control=state["control_issue"], dispatch=admins[0]["id"], admins=[a["id"] for a in admins],
                 to=target["owner_id"], target=target["id"], runtime=target["runtime_id"],
                 pools={role:state[role] for role in ROLES}, tech_lead=state["tech_lead"],
                 excluded=state.get("excluded_labels", ["ai-fix"]), qa_history=state["embedded"]["qa_origin_agent_ids"],
-                issue_members=sorted(grants(admins[1]) - {target["owner_id"]}) if len(admins) > 1 else [],
+                issue_workspace=issue_workspace, issue_concurrency=issue_concurrency,
+                issue_members=sorted(grants(admins[1]) - {target["owner_id"]}) if len(admins) > 1 and not issue_workspace else [],
                 active=[k for k, r in rules.items() if r["data"]["autopilot"]["status"] == "active"],
                 rules={k:r["id"] for k,r in rules.items()}, triggers={k:r["data"]["triggers"][0]["id"] for k,r in rules.items()},
+                rule_titles={k:r["record"]["name"] for k,r in rules.items()},
                 quota=activation.get("status") == "quota_blocked", hold=state.get("operator_hold"),
                 quota_paused=[k for k,r in rules.items() if r["id"] in quota_ids],
                 shared=[r for r in ledger["created"] if r["kind"] in ("control_issue", "label", "workflow")])
@@ -257,6 +280,8 @@ def prepare(home, config, args, choose, interactive):
     plan["from"] = state["owner"]
     if "scan" not in rules and plan["active"]:
         plan["active"].append("scan")
+    if "ci" not in rules and "dev" in plan["active"]:
+        plan["active"].append("ci")
     if {r["id"] for r in ledger["created"] if r["kind"] == "autopilot"} != set(plan["rules"].values()):
         raise ValueError("Unexpected automation in resource ledger")
     for lane, rule in rules.items():
@@ -468,11 +493,15 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     data.update(plan["pools"], installation_mode="admin", tech_lead=plan["tech_lead"], excluded_labels=plan["excluded"])
     saved = native_state(home)
     select_admin_options(args, data, owner, saved, interactive, transfer=plan)
-    args.issue_members = [] if args.issue_private else plan["issue_members"]
+    if args.issue_concurrency is None:
+        args.issue_concurrency = saved.get("issue_concurrency", plan.get("issue_concurrency"))
+    if not args.issue_private and not args.allow_issue_member and not args.issue_workspace:
+        args.issue_workspace = plan.get("issue_workspace") is True
+    args.issue_members = None if args.issue_workspace else ([] if args.issue_private else plan["issue_members"])
     if args.allow_issue_member:
         args.issue_members = sorted({choose("allow-issue-member", "Issuebot 调用成员", members, "name", m,
                                             interactive=interactive)["id"] for m in args.allow_issue_member})
-    if set(args.issue_members) - {m["id"] for m in members}:
+    if set(args.issue_members or []) - {m["id"] for m in members}:
         raise ValueError("Issuebot 原名单含离开工作区的成员，请明确新名单或 --issue-private")
     remote = cli("agent", "list")
     check_pool_permissions(plan, remote, pending_local=local_ids)
@@ -514,16 +543,18 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     if KEY in validate_control(cli("issue", "get", plan["control"]), plan, result["dispatch"]):
         raise ValueError("切换标记清除未确认，原命令可重试")
     (home / JOURNAL).unlink()
-    print("新管理员接管完成。请核对新 Issuebot 的飞书绑定，并等待三条自动化自然运行。")
+    print("新管理员接管完成。请核对新 Issuebot 的飞书绑定，并等待已启用的自动化自然运行。")
 
 
 def switch_admin(args, choose, local_runtimes, select_admin_options, interactive):
     if (args.mode or args.team or args.new_set or args.roles or args.switch_engine or args.resume_native
-            or args.private or args.allow_dispatcher or args.verify_commit or args.verify_push or args.verify_merge):
+            or args.private or args.allow_dispatcher or args.verify_commit or args.verify_push
+            or args.verify_merge or args.verify_ci_branch):
         raise ValueError("--switch-admin 使用已有套件，不能与安装、清理或其他角色变更合用")
     if args.switch_admin != "release" and (args.to_admin or args.to_node):
         raise ValueError("--to-admin 和 --to-node 仅用于 release")
-    if args.switch_admin != "accept" and (args.issue_private or args.allow_issue_member or args.scan_publish
+    if args.switch_admin != "accept" and (args.issue_private or args.allow_issue_member or args.issue_workspace
+                                          or args.issue_concurrency is not None or args.scan_publish
                                           or args.merge_policy or args.ci_mode or args.ci_checks):
         raise ValueError("CI 模式、合并策略、Issuebot 和 Scanbot 的权限选项仅用于 accept")
     args.reuse = True

@@ -8,15 +8,17 @@ from pathlib import Path
 from model_settings import select_settings
 from codex_binding import device_binding
 from engine_switch import switch_target
-from feature_catalog import catalog_path
+from feature_catalog import catalog_path, part_patterns
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
 from native_contract import CONTROL_LABEL, DELIVERY_MARKER, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, canonical_text, scope_digest
-from native_contract import CI_MARKER, ci_settings, verify_merge_grant
-from native_autopilots import plan_rules, install_rules
+from native_contract import CI_MARKER, ci_settings, verify_merge_grant, worker_concurrency_matches
+from native_contract import BRANCH_CI_MARKER, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant
+from native_contract import DEFAULT_ISSUE_CONCURRENCY, valid_concurrency
+from native_autopilots import plan_rules, install_rules, new_ci_enabled
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from naming import chosen_name, local_name, naming_options
-from provision import can_invoke, register
+from provision import WORKSPACE_ACCESS, can_invoke, permissions_need_update, register
 from resources import Ledger, save
 from setup_workflow import ROOT, ROLES, common, git, machine_name, matches_scope, scope_marker, valid, worktree
 
@@ -110,8 +112,8 @@ def render_dispatch(config, name, native_config):
     content = (ROOT / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
     values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], TECH_LEAD=config["tech_lead"],
                   CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
-                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, indent=2),
-                  POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, indent=2))
+                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ": ")),
+                  POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ": ")))
     content = re.sub(r"__([A-Z_]+)__", lambda m: values.get(m[1], m[0]), content)
     return content + "\n" + scope_marker(config, name, "dispatch") + "\n"
 
@@ -144,8 +146,13 @@ def scan_authorization(team, owner, old, decision):
     scope = {k: team.get(k) for k in ("workspace", "project", "repository", "repo_dir", "branch", "profile", "set_id")}
     scope.update(owner=owner, path=catalog_path(team))
     previous = old.get("scan_git_authorization") or {}
-    if decision is None and previous.get("scope") == scope:
-        decision = previous.get("publish")
+    if decision is None:
+        saved = previous.get("publish")
+        expected = dict(scope, parts_dir=scope["path"][:-5]) if saved == "split" else scope
+        if previous.get("scope") == expected:
+            decision = saved
+    if decision == "split":
+        scope["parts_dir"] = scope["path"][:-5]
     return dict(scope=scope, publish=decision)
 
 
@@ -180,13 +187,15 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     remote = cli("agent", "list") if agents is None else agents
     workers = {a["id"]:a for a in remote}
     merge_agents = []
+    ci_workers = {}
     for role in ROLES:
         for id_ in team[role]:
             a = workers.get(id_)
             lines = (a.get("instructions") or "").splitlines() if a else []
             if (not a or "MTW_NATIVE_WORKER 1" not in lines
+                    or not worker_concurrency_matches(role, a)
                     or lines.count("MTW_NATIVE_LABEL_PREFIX mtw:") != 1
-                    or (role == "verify" and lines.count(CI_MARKER) != 1)
+                    or (role == "verify" and (lines.count(CI_MARKER) != 1 or lines.count(MERGE_SLOT_MARKER) != 1))
                     or (role in ("dev", "review", "verify") and
                         (ISSUE_WORKSPACE_MARKER not in lines or
                          [line for line in lines if line.startswith("MTW_NATIVE_PRECOMMIT ")] != [DELIVERY_MARKER]))
@@ -194,6 +203,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                 raise ValueError(f"Upgrade/authorize native worker before enabling dispatch: {id_}")
             if role == "verify" and verify_merge_grant(lines):
                 merge_agents.append(a["name"])
+            if role != "qa" and lines.count(BRANCH_CI_MARKER) == 1:
+                ci_workers[id_] = branch_ci_grant(lines) if role == "verify" else role
+    scope["ci_workers"] = ci_workers
+    scope["worker_limits"] = {id_: workers[id_]["max_concurrent_tasks"] for role in ROLES for id_ in team[role]}
     created = load(home / "resources.json").get("created", []) if (home / "resources.json").exists() else []
     plans = plan_rules(home, scope, old, cli)
     if not old.get("control_issue") and not transfer:
@@ -282,6 +295,13 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         return entry
 
     intake = companion(1, "issue", "multica-issuebot-intake")
+    issue_limit = getattr(args, "issue_concurrency", None)
+    if issue_limit is None:
+        issue_limit = old.get("issue_concurrency", DEFAULT_ISSUE_CONCURRENCY)
+    if not valid_concurrency("issue", issue_limit):
+        raise ValueError("Invalid Issuebot concurrency")
+    intake["max_concurrent_tasks"] = issue_limit
+    scope["issue_concurrency"] = issue_limit
     scanner = companion(2, "scan", "multica-scanbot-catalog")
     nodes = [node, intake, scanner]
     name, issue_name, scan_name = (entry["agent_name"] for entry in nodes)
@@ -295,15 +315,24 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         entry.update({k: node[k] for k in ("model", "thinking_level") if k in node})
     intake["preview_instructions"] = render_admin_node(scope, intake)
     grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
-    if grant["publish"] not in ("allow", "deny"):
-        raise ValueError("Specify --scan-publish allow or deny for Scanbot commit and push")
+    if grant["publish"] not in ("allow", "split", "deny"):
+        raise ValueError("Specify --scan-publish allow, split or deny for Scanbot commit and push")
     print("Scanbot", scan_name, "沿用 Dispatch Runtime 和模型，仅本人。",
-          "仅提交并普通推送" if grant["publish"] == "allow" else "只读分析，不提交或推送",
-          catalog, scope["repository"], "origin/" + scope["branch"])
+          "只读分析，不提交或推送" if grant["publish"] == "deny" else "仅提交并普通推送",
+          catalog, part_patterns(catalog) if grant["publish"] == "split" else "",
+          scope["repository"], "origin/" + scope["branch"])
     issue_members = getattr(args, "issue_members", None)
-    if not intake.get("agent_id") and issue_members is None:
+    issue_workspace = getattr(args, "issue_workspace", False) is True
+    if issue_workspace and issue_members is not None:
+        raise ValueError("Issuebot 工作区权限与成员名单互斥")
+    if not issue_workspace and not intake.get("agent_id") and issue_members is None:
         issue_members = []
-    print("Issuebot", issue_name, "沿用 Dispatch Runtime 和模型，调用权限",
+    # Omitted ACL options preserve live permissions, even after a manual revocation.
+    live_workspace = (issue_members is None and intake.get("agent_id") is not None and
+                      not permissions_need_update(workers[intake["agent_id"]], WORKSPACE_ACCESS))
+    workspace_access = issue_workspace or live_workspace
+    print("Issuebot", issue_name, "并行上限", issue_limit, "调用权限",
+          "当前工作区全体成员" if workspace_access else
           "保留原设置" if issue_members is None else issue_members or "仅本人")
     ledger = Ledger(home, scope) if apply else None
     if ledger:
@@ -331,6 +360,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if item["project_id"] != scope["project"] or canonical_text(item.get("description")) != canonical_text(description):
             raise ValueError("Native control Issue identity changed")
         metadata = item.get("metadata") or {}
+        if MERGE_SLOT_KEY in metadata:
+            raise ValueError("项目仍有自动合并票据，请先核对合并请求和真实 Run，保留合并记录")
         if transfer:
             from admin_switch import verify_transfer
             verify_transfer(item, transfer, node.get("agent_id"))
@@ -363,15 +394,18 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     print("PR CI", mode, {"configured": "检查全部实际任务，预期检查 " + repr(ci["ci_checks"]),
                           "strict": "要求严格分支保护和非空必需检查",
                           "verify-only": "仅依赖本地验收，仍遵守 GitHub 合并限制"}[mode])
+    print("CI 失败修复仅检查", scope["repository"], "refs/heads/" + scope["branch"], "最新 push",
+          "Verify 授权", [(workers[i]["name"], ci_workers.get(i, "deny")) for i in team["verify"]])
     embedded = {k:scope[k] for k in ("workspace", "project", "repository", "branch", "tech_lead", "merge_policy")}
     embedded.update(**ci, protocol=PROTOCOL, native_scope=scope_digest(scope), control_issue=control,
-                    workspace_mode="issue-shared",
+                    workspace_mode="issue-shared", ci_workers=ci_workers,
                     dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"),
                     qa_bug_source_label=QA_BUG_SOURCE_LABEL,
                     qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
                                               | {a["id"] for a in old.get("embedded", {}).get("pools", {}).get("qa", [])}),
                     excluded_labels=team.get("excluded_labels", ["ai-fix"]),
-                    pools={r: [{"id": id_, "runtime_id": workers[id_]["runtime_id"], "name": workers[id_]["name"]}
+                    pools={r: [{"id": id_, "runtime_id": workers[id_]["runtime_id"], "name": workers[id_]["name"],
+                                "max_concurrent_tasks": workers[id_]["max_concurrent_tasks"]}
                                for id_ in team[r]] for r in ROLES})
     if scope.get("profile"):
         embedded["profile"] = scope["profile"]
@@ -382,10 +416,17 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         SCOPE=scope_digest(scope), CONTROL=control, CATALOG=catalog, PROFILE=scope.get("profile") or "",
         PUBLISH=grant["publish"])
     registration = dict(scope, agents=nodes, retired_agents=[], issue_members=issue_members, scan_git_authorization=grant,
+                        issue_public_to_workspace=issue_workspace,
                         bindings={entry["agent_name"]: runtime["id"] for entry in nodes})
     kwargs = dict(owner=user["id"], local_ids={r["id"] for r in all_rows}, renames=renames)
     register(registration, registration["bindings"], False, **kwargs)
     for lane, plan in plans.items():
+        if lane == "ci" and not plan["data"]:
+            active = (lane in transfer["active"] if transfer else new_ci_enabled(plans, old))
+            active = active and not old.get("operator_hold") and old.get("activation", {}).get("status") != "quota_blocked"
+            print("Create CI repair Autopilot", "active" if active else "paused")
+        if plan["data"] and plan["data"]["autopilot"]["title"] != plan["spec"]["title"]:
+            print("Rename Autopilot", plan["id"], plan["data"]["autopilot"]["title"], "→", plan["spec"]["title"])
         print("Native Autopilot", plan["spec"]["title"], plan["spec"]["cron"], "Asia/Shanghai",
               scan_name if lane == "scan" else name, "max_concurrent_tasks=1")
     if not apply:
@@ -393,8 +434,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         runtime_status, _ = activation_decision(old, listed_ap.get("status"), getattr(args,"resume_native",False))
         if runtime_status == "quota_blocked":
             print(quota_block_message())
-        return dict(team, **ci, merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
+        return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
                     issuebot=intake.get("agent_id", "PREVIEW_ISSUEBOT"), scanbot=scanner.get("agent_id", "PREVIEW_SCANBOT"),
+                    issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
                     control_issue=control, runtime_status=runtime_status)
     # Only install-time setup runs locally. All future dispatch state and work run in Multica.
     git(repo, "fetch", "origin", f"refs/heads/{scope['branch']}:refs/remotes/origin/{scope['branch']}")
@@ -405,10 +447,11 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             raise ValueError("Redirected native instructions")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(entry.pop("preview_instructions"), encoding="utf-8")
-    state = dict(registration, control_issue=control, dispatch_backend="multica-native")
+    state = dict(registration, control_issue=control, dispatch_backend="multica-native",
+                 issue_public_to_workspace=workspace_access)
     if engine == "codex":
         state["auth_context"] = auth_context
-    for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "paused_for_update",
+    for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "ci_autopilot_id", "paused_for_update",
                 "paused_for_update_ids", "operator_hold"):
         if key in old:
             state[key] = old[key]
@@ -443,7 +486,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         item = cli("issue", "get", control)
         verify_transfer(item, transfer, dispatcher)
     # Workers on other machines recheck this against their CI ticket before merging.
-    merge_config = json.dumps(dict(**ci, merge_policy=scope["merge_policy"], merge_role="verify"),
+    merge_config = json.dumps(dict(**ci, merge_policy=scope["merge_policy"], merge_role="verify",
+                                   merge_slot=MERGE_SLOT_KEY, max_concurrent_merges=1),
                               ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     for key, value in dict(mtw_native_scope=scope_digest(scope), mtw_dispatcher_id=dispatcher,
                            mtw_native_version=str(PROTOCOL), mtw_native_merge_policy=merge_config).items():
@@ -451,7 +495,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             cli("issue", "metadata", "set", control, "--key", key, "--type", "string", "--value", value)
     confirmed_control = cli("issue", "get", control)
     metadata = confirmed_control.get("metadata") or {}
-    if (metadata.get("mtw_native_merge_policy") != merge_config or metadata.get("mtw_dispatcher_id") != dispatcher
+    if (MERGE_SLOT_KEY in metadata or metadata.get("mtw_native_merge_policy") != merge_config or metadata.get("mtw_dispatcher_id") != dispatcher
             or metadata.get("mtw_native_scope") != scope_digest(scope)):
         raise ValueError("Verify merge policy read-back failed")
     retire_legacy(home)
@@ -471,9 +515,11 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
     print("Issuebot", issue_name, ids[issue_name], "飞书接入请核对该 Agent 的 Messaging → Feishu 绑定")
     print("Scanbot", scan_name, ids[scan_name], "Autopilot", state["scan_autopilot_id"], catalog)
-    return dict(team, **ci, merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
+    return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
                 issuebot=ids[issue_name], control_issue=control, dispatch_autopilot=ap_id,
+                issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
                 scanbot=ids[scan_name], scan_autopilot=state["scan_autopilot_id"],
+                ci_autopilot=state["ci_autopilot_id"], ci_workers=ci_workers,
                 qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status)
 
 

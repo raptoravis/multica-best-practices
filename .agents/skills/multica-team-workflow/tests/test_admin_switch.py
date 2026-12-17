@@ -159,6 +159,63 @@ class AdministratorTransfer(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_step("new", "accept")
 
+    def test_workspace_issuebot_transfers_concurrency_and_invocation_scope(self):
+        issue = next(a for a in self.case.agents if a["id"]=="issuebot")
+        issue.update(permission_mode="public_to", public_to_workspace=True, public_to_member_ids=[],
+                     max_concurrent_tasks=4)
+        state = native.native_state(self.case.home)
+        state.update(issue_concurrency=4, issue_public_to_workspace=True)
+        save(self.case.home / "native.json", state)
+        self.run_step("owner","release")
+        self.run_step("third","grant")
+        self.run_step("new","accept")
+        current = self.api("agent","get","new-issuebot")
+        self.assertTrue(provision.can_invoke(current,"lead"))
+        self.assertEqual(current["max_concurrent_tasks"],4)
+        self.assertFalse(provision.can_invoke(self.api("agent","get","new-dispatch"),"lead"))
+
+    def test_switch_admin_rejects_verify_ci_branch_and_invalid_branch_ci_marker(self):
+        before = copy.deepcopy(self.case.autos)
+        with self.assertRaises(SystemExit):
+            self.run_step("owner", "release", "--verify-ci-branch", "auto")
+        verify = next(a for a in self.case.agents if a["id"] == "verify")
+        verify["instructions"] += "\nMTW_NATIVE_BRANCH_CI 1\nMTW_VERIFY_BRANCH_CI auto\nMTW_VERIFY_BRANCH_CI deny"
+        with self.assertRaises(SystemExit):
+            self.run_step("owner", "release")
+        self.assertEqual(self.case.autos, before)
+        self.assertNotIn(switch.KEY, self.meta)
+
+    def test_release_validates_and_follows_live_issue_concurrency(self):
+        issue = next(a for a in self.case.agents if a["id"] == "issuebot")
+        state = native.native_state(self.case.home)
+        state["issue_concurrency"] = 99
+        save(self.case.home / "native.json", state)
+        with self.assertRaises(SystemExit):
+            self.run_step("owner", "release")
+        state["issue_concurrency"] = 4
+        save(self.case.home / "native.json", state)
+        issue["max_concurrent_tasks"] = 0
+        with self.assertRaises(SystemExit):
+            self.run_step("owner", "release")
+        issue["max_concurrent_tasks"] = 2
+        self.run_step("owner", "release")
+        self.run_step("third", "grant")
+        self.run_step("new", "accept")
+        self.assertEqual(self.api("agent", "get", "new-issuebot")["max_concurrent_tasks"], 2)
+
+    def test_release_recognizes_recorded_unprefixed_rules(self):
+        path = self.case.home / "resources.json"
+        ledger = switch.load(path)
+        for entry in ledger["created"]:
+            if entry["kind"] == "autopilot":
+                ap = self.case.autos[entry["id"]]
+                if entry["id"] != "ci-ap":
+                    entry["name"] = ap["title"] = ap["title"].removeprefix("mtw-")
+        save(path, ledger)
+        before = copy.deepcopy(self.case.autos)
+        self.run_step("owner", "release", apply=False)
+        self.assertEqual(before, self.case.autos)
+
     def test_label_migration_required_before_release(self):
         before = copy.deepcopy(self.case.autos)
         control = next(row for row in self.labels if row["name"] == CONTROL_LABEL)
@@ -193,7 +250,7 @@ class AdministratorTransfer(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_step("owner", "release")
         self.assertNotIn(switch.KEY, self.meta)
-        self.assertEqual(len(self.case.autos), 3)
+        self.assertEqual(len(self.case.autos), 4)
 
     def test_release_keeps_completed_issue_worktree_and_local_changes(self):
         repo = self.case.repo
@@ -272,7 +329,7 @@ class AdministratorTransfer(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_step("owner", "release")
         self.assertNotIn(switch.KEY, self.meta)
-        self.assertEqual(len(self.case.autos), 3)
+        self.assertEqual(len(self.case.autos), 4)
 
     def test_changed_rule_or_unverified_target_blocks_release_before_writes(self):
         with self.assertRaises(SystemExit):
@@ -294,7 +351,7 @@ class AdministratorTransfer(unittest.TestCase):
         self.run_step("owner", "release")
         self.run_step("third", "grant")
         self.run_step("new", "accept")
-        self.assertEqual(len(self.case.autos), 3)
+        self.assertEqual(len(self.case.autos), 4)
         self.assertEqual(self.case.autos["new-scan-ap"]["status"], "active")
         self.assertEqual(native.native_state(self.homes["new"])["embedded"]["merge_policy"], "manual")
         self.assertEqual(native.native_state(self.homes["new"])["merge_policy"], "manual")
@@ -340,5 +397,5 @@ class AdministratorTransfer(unittest.TestCase):
         state = native.native_state(self.homes["new"])
         self.assertEqual(state["operator_hold"], "protection")
         self.assertEqual(state["activation"]["paused_scan_autopilot_id"], "new-scan-ap")
-        self.assertEqual(len(self.case.autos), 3)
+        self.assertEqual(len(self.case.autos), 4)
         self.assertEqual({a["status"] for a in self.case.autos.values()}, {"paused"})

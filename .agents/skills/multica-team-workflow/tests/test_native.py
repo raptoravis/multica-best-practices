@@ -16,7 +16,7 @@ import provision
 import setup_workflow as setup
 import wizard
 from resources import Ledger,save
-from native_contract import POLICY, post_merge_plan, scope_digest, transition
+from native_contract import POLICY, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, merge_slot_action, post_merge_plan, scope_digest, transition
 
 
 class NativeInstallation(unittest.TestCase):
@@ -35,7 +35,7 @@ class NativeInstallation(unittest.TestCase):
                          installation_mode="admin",excluded_labels=["ai-fix"],**{r:[r] for r in setup.ROLES})
         self.workers = [dict(id=r,name=setup.bot_name(r,"alice","home","codex"),owner_id="owner",runtime_id="runtime",
                              max_concurrent_tasks=1,status="idle",permission_mode="private",
-                             instructions="MTW_NATIVE_WORKER 1\nMTW_NATIVE_LABEL_PREFIX mtw:\nMTW_NATIVE_ISSUE_WORKTREE 1\nMTW_NATIVE_PRECOMMIT 2\nMTW_NATIVE_CI_POLICY 1\nMTW_VERIFY_MERGE allow\n"+setup.scope_marker(self.team,setup.bot_name(r,"alice","home","codex"),r))
+                             instructions="MTW_NATIVE_WORKER 1\nMTW_NATIVE_LABEL_PREFIX mtw:\nMTW_NATIVE_ISSUE_WORKTREE 1\nMTW_NATIVE_PRECOMMIT 2\nMTW_NATIVE_CI_POLICY 1\nMTW_NATIVE_MERGE_SLOT 1\nMTW_VERIFY_MERGE allow\n"+setup.scope_marker(self.team,setup.bot_name(r,"alice","home","codex"),r))
                         for r in setup.ROLES]
         self.agents = copy.deepcopy(self.workers)
         self.rows = [dict(id="runtime",provider="codex",owner_id="owner",status="online")]
@@ -68,10 +68,11 @@ class NativeInstallation(unittest.TestCase):
             role = "issuebot" if "MTW_NATIVE_ISSUEBOT 1" in a[a.index("--instructions")+1] else "dispatch"
             if "MTW_NATIVE_SCANBOT 1" in a[a.index("--instructions")+1]:
                 role = "scanbot"
-            agent=dict(id=role,name=a[a.index("--name")+1],owner_id="owner",runtime_id=a[a.index("--runtime-id")+1],status="idle",permission_mode="private",max_concurrent_tasks=1,
+            agent=dict(id=role,name=a[a.index("--name")+1],owner_id="owner",runtime_id=a[a.index("--runtime-id")+1],status="idle",permission_mode="private",max_concurrent_tasks=int(a[a.index("--max-concurrent-tasks")+1]),
                        instructions=a[a.index("--instructions")+1],model=a[a.index("--model")+1],thinking_level=a[a.index("--thinking-level")+1])
             if "--permission-mode" in a:
                 agent["permission_mode"] = a[a.index("--permission-mode")+1]
+                agent["public_to_workspace"] = "--public-to-workspace" in a
                 agent["public_to_member_ids"] = [a[i+1] for i,v in enumerate(a) if v=="--public-to-member"]
             agent["custom_args"]=json.loads(a[a.index("--custom-args")+1]) if "--custom-args" in a else []
             self.agents.append(agent)
@@ -81,7 +82,10 @@ class NativeInstallation(unittest.TestCase):
             for flag,key in (("--runtime-id","runtime_id"),("--instructions","instructions"),("--name","name"),("--model","model"),("--thinking-level","thinking_level"),("--permission-mode","permission_mode")):
                 if flag in a: agent[key]=a[a.index(flag)+1]
             if "--custom-args" in a:agent["custom_args"]=json.loads(a[a.index("--custom-args")+1])
+            if "--max-concurrent-tasks" in a:
+                agent["max_concurrent_tasks"] = int(a[a.index("--max-concurrent-tasks")+1])
             if "--permission-mode" in a:
+                agent["public_to_workspace"] = "--public-to-workspace" in a
                 agent["public_to_member_ids"] = [a[i+1] for i,v in enumerate(a) if v=="--public-to-member"]
             return copy.deepcopy(agent)
         if a[:2]==("agent","archive"):
@@ -114,8 +118,8 @@ class NativeInstallation(unittest.TestCase):
             return {"autopilots":copy.deepcopy(list(self.autos.values()))}
         if a[:2]==("autopilot","create"):
             title=a[a.index("--title")+1]
-            ap_id = {"派发QAbot自动化":"qa-ap", "派发Devbot自动化":"native-ap", "Scanbot功能扫描自动化":"scan-ap"}[title]
-            ap=dict(id=ap_id,title=title,project_id=a[a.index("--project")+1],assignee_id=a[a.index("--agent")+1],description=a[a.index("--description")+1],execution_mode="run_only",status="active")
+            ap_id = {"mtw-派发QAbot自动化":"qa-ap", "mtw-派发Devbot自动化":"native-ap", "mtw-Scanbot功能扫描自动化":"scan-ap", "mtw-CI失败修复自动化":"ci-ap"}[title]
+            ap=dict(id=ap_id,title=title,project_id=a[a.index("--project")+1],assignee_id=a[a.index("--agent")+1],description=a[a.index("--description")+1],execution_mode="run_only",status="active",created_by_id=self.user["id"],created_by_type="member")
             self.autos[ap["id"]]=ap; self.triggers[ap["id"]]=[]
             return {"autopilot":copy.deepcopy(ap)}
         if a[:2]==("autopilot","get"):
@@ -180,6 +184,52 @@ class NativeInstallation(unittest.TestCase):
         self.assertNotIn("MTW_NATIVE_WORKER", agent["instructions"])
         self.assertIn(path, self.remote("agent", "get", "dispatch")["instructions"])
 
+    def test_split_grant_persists_only_for_the_same_scope(self):
+        self.args.scan_publish = "split"
+        team = self.install()
+        state = native.native_state(self.home)
+        grant = state["scan_git_authorization"]
+        folder = ".mtw/features/" + scope_digest(team)
+        self.assertEqual(grant["scope"]["parts_dir"], folder)
+        text = self.remote("agent", "get", "scanbot")["instructions"]
+        for marker in ("选择为 `split`", folder + "/", "MTW_NATIVE_SCAN_PARTS 1", "mtw-features-v2",
+                       "MTW_NATIVE_SCAN_FEATURE_DIRS 1", folder + "/gameplay/part-dialogue.json",
+                       "gameplay/part-combat", "禁止通配符", "不删磁盘文件",
+                       "优先使用 `ego-browser`", "`ego-browser skill`", "status=blocked", "不得因 blocked",
+                       "mtw_native_operator_hold", "mtw_native_maintenance", "mtw_admin_transfer"):
+            self.assertIn(marker, text)
+        self.args.scan_publish = None
+        self.assertEqual(wizard.select_scan_publish(self.args, self.team, "owner", state), "split")
+        self.assertIsNone(native.scan_authorization(self.team, "other", state, None)["publish"])
+        grant["scope"]["parts_dir"] = ".mtw/features/other"
+        self.assertIsNone(native.scan_authorization(self.team, "owner", state, None)["publish"])
+        self.assertNotIn("parts_dir", native.scan_authorization(self.team, "owner", state, "allow")["scope"])
+
+    def test_worker_limits_embedded_and_mismatch_rejected(self):
+        limits = dict(qa=3, dev=5, review=5, verify=4)
+        workers = list(self.agents)
+        for a in workers:
+            role = a["id"]
+            a["max_concurrent_tasks"] = limits[role]
+            a["instructions"] = f"MTW_NATIVE_CONCURRENCY {limits[role]}\n" + a["instructions"]
+        team = self.install()
+        state = native.native_state(self.home)
+        self.assertEqual(team["worker_limits"], limits)
+        self.assertEqual(state["worker_limits"], limits)
+        for role, pool in state["embedded"]["pools"].items():
+            self.assertEqual(pool[0]["max_concurrent_tasks"], limits[role])
+        dispatch = self.remote("agent","get","dispatch")
+        self.assertEqual(dispatch["max_concurrent_tasks"], 1)
+        for text in ("MTW_NATIVE_WORKER_CONCURRENCY 1", "同轮预留", "排队", "不同 Issue", "已预留本单",
+                     "创建键不代表任务结束", "qa_parallel_max_writes_per_pass", "15 个"):
+            self.assertIn(text, dispatch["instructions"])
+        for worker in workers:
+            old = worker["max_concurrent_tasks"]
+            worker["max_concurrent_tasks"] = 2
+            with self.subTest(role=worker["id"]), self.assertRaisesRegex(ValueError, "Upgrade/authorize"):
+                self.install(False)
+            worker["max_concurrent_tasks"] = old
+
     def test_manual_scan_pause_and_identity_are_preserved(self):
         self.install()
         self.autos["scan-ap"]["status"] = "paused"
@@ -190,6 +240,55 @@ class NativeInstallation(unittest.TestCase):
         self.autos["scan-ap"]["assignee_id"] = "dispatch"
         with self.assertRaisesRegex(ValueError, "Scanbot Autopilot identity changed"):
             self.install()
+
+    def test_merge_slot_policy_and_upgrade_guard(self):
+        self.install()
+        meta = self.issues["control"]["metadata"]
+        live = json.loads(meta["mtw_native_merge_policy"])
+        self.assertEqual(live["merge_slot"], MERGE_SLOT_KEY)
+        self.assertEqual(live["max_concurrent_merges"], 1)
+        text = self.remote("agent","get","dispatch")["instructions"]
+        for term in (MERGE_SLOT_MARKER, MERGE_SLOT_KEY, "不占 Verify 执行名额", "不预占 Verify",
+                     "不同工单的 Review、Verify 可并行执行", "禁止覆盖、过期抢占", "不影响无关工单"):
+            self.assertIn(term, text)
+        self.assertNotIn("全项目至多一个 Verify", text)
+        verify = next(a for a in self.agents if a["id"] == "verify")
+        before = verify["instructions"]
+        verify["instructions"] = before.replace(MERGE_SLOT_MARKER, "")
+        with self.assertRaisesRegex(ValueError, "Upgrade/authorize"):
+            self.install(False)
+        verify["instructions"] = before
+        meta[MERGE_SLOT_KEY] = "unresolved"
+        with self.assertRaisesRegex(ValueError, "自动合并票据"):
+            self.install(False)
+        self.assertEqual(meta[MERGE_SLOT_KEY], "unresolved")
+
+    def test_serial_merge_slot_checks_exact_ticket_and_does_not_steal_on_timeout(self):
+        one = dict(scope="scope",issue="one",pr=1,commit="a"*40,base="b"*40,ticket="t1",verify="v")
+        two = dict(one,issue="two",pr=2,ticket="t2")
+        meta = {"mtw_native_scope":"scope"}
+        self.assertEqual(merge_slot_action(meta,one), "wait")
+        self.assertEqual(merge_slot_action(meta,one,ready=True), "reserve")
+        meta[MERGE_SLOT_KEY] = json.dumps(one)
+        self.assertEqual(merge_slot_action(meta,one,ready=True), "resume")
+        for other in (two,dict(one,base="c"*40),dict(one,commit="d"*40),dict(one,verify="other"),
+                      dict(one,ticket="stale"),dict(one,pr=3),dict(one,scope="other")):
+            self.assertEqual(merge_slot_action(meta,other,ready=True), "hold")
+            self.assertEqual(merge_slot_action(meta,other,terminal=True,settled=True), "hold")
+        self.assertEqual(merge_slot_action(meta,one,terminal=True), "hold")
+        self.assertEqual(merge_slot_action(meta,one,settled=True), "hold")
+        self.assertEqual(merge_slot_action(meta,one,terminal=True,settled=True), "release")
+        for bad in (None, "", "invalid", "{}", json.dumps(dict(one,pr=True))):
+            meta[MERGE_SLOT_KEY] = bad
+            self.assertEqual(merge_slot_action(meta,two,ready=True), "hold")
+        del meta[MERGE_SLOT_KEY]
+        self.assertEqual(merge_slot_action(meta,two,ready=True), "reserve")
+
+    def test_pending_ci_wait_is_not_an_infrastructure_failure(self):
+        self.assertEqual(transition("verify","awaiting_ci",2,stage="mtw:verify:ci",pr_state="OPEN"),
+                         dict(POLICY["transitions"]["verify:awaiting_ci"],action="wait",attempts=2))
+        for stage,state in (("mtw:verify:ci","MERGED"),("mtw:verify:ci","CLOSED"),("mtw:verify:stage-1","OPEN")):
+            self.assertEqual(transition("verify","awaiting_ci",stage=stage,pr_state=state)["action"],"human")
 
     def test_ci_configuration_persists_and_old_verify_is_rejected(self):
         team = self.install()
@@ -298,6 +397,47 @@ class NativeInstallation(unittest.TestCase):
     def test_cleanup_resumes_after_scan_rule_was_deleted(self):
         self.cleanup_after_one_deleted_rule("scan-ap")
 
+    def test_cleanup_resumes_after_ci_rule_was_deleted(self):
+        self.cleanup_after_one_deleted_rule("ci-ap")
+
+    def test_ci_repair_upgrade_inherits_paused_dev_then_keeps_own_state(self):
+        self.install()
+        state = native.native_state(self.home)
+        self.autos.pop("ci-ap")
+        self.triggers.pop("ci-ap")
+        del state["ci_autopilot_id"]
+        save(self.home/"native.json", state)
+        ledger = json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
+        ledger["created"] = [e for e in ledger["created"] if e["id"] != "ci-ap"]
+        save(self.home/"resources.json", ledger)
+        self.autos["native-ap"]["status"] = "paused"
+        before = copy.deepcopy(self.autos)
+        self.install(False)
+        self.assertEqual(before, self.autos)
+        team = self.install()
+        self.assertEqual(team["ci_autopilot"], "ci-ap")
+        self.assertEqual({k:self.autos[k] for k in before}, before)
+        rule = self.autos["ci-ap"]
+        self.assertEqual(rule["title"], "mtw-CI失败修复自动化")
+        self.assertEqual(rule["assignee_id"], "dispatch")
+        self.assertEqual(rule["execution_mode"], "run_only")
+        self.assertIn("MTW_NATIVE_CI_REPAIR " + scope_digest(team), rule["description"])
+        self.assertEqual(rule["status"], "paused")
+        self.assertEqual(self.triggers["ci-ap"][0]["cron_expression"], "2,12,22,32,42,52 * * * *")
+        self.assertEqual(self.triggers["ci-ap"][0]["timezone"], "Asia/Shanghai")
+        self.autos["native-ap"]["status"] = "active"
+        self.install()
+        self.assertEqual(self.autos["ci-ap"]["status"], "paused")
+        rule["assignee_id"] = "other"
+        with self.assertRaisesRegex(ValueError, "CI repair Autopilot identity"):
+            self.install()
+
+    def test_ci_repair_will_not_adopt_another_rule_by_prompt(self):
+        self.install()
+        self.autos["collision"] = dict(self.autos["ci-ap"], id="collision", title="different")
+        with self.assertRaisesRegex(ValueError, "already owns"):
+            self.install(False)
+
     def test_preview_does_not_register_or_write_local_state(self):
         before=list(self.home.iterdir())
         planned=self.install(False)
@@ -330,10 +470,15 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(agent["permission_mode"], "private")
         self.assertFalse(agent["custom_args"])
         self.assertEqual(agent["model"], state["agents"][0]["model"])
-        self.assertEqual(agent["max_concurrent_tasks"], 1)
+        self.assertEqual(agent["max_concurrent_tasks"], 3)
+        self.assertEqual(state["issue_concurrency"], 3)
+        self.assertFalse(state["issue_public_to_workspace"])
         self.assertNotIn(team["issuebot"], state["embedded"]["qa_origin_agent_ids"])
         self.assertEqual(set(state["embedded"]["pools"]), set(setup.ROLES))
         instructions = agent["instructions"]
+        for guard in ("MTW_NATIVE_CHAT_ISOLATION 1", "chat_id", "thread_id", "sender_open_id",
+                      "message_id", "不同人的草稿", "每次创建前立即再查重", "并发重复"):
+            self.assertIn(guard, instructions)
         self.assertEqual(instructions, Path(intake["instructions"]).read_text(encoding="utf-8"))
         for text in ("MTW_NATIVE_ISSUEBOT 1", "Multica Chat", "飞书私聊", "飞书群聊", "明确 @", "查重",
                      "--workspace-id ws issue create --project project --status backlog",
@@ -341,6 +486,49 @@ class NativeInstallation(unittest.TestCase):
             self.assertIn(text, instructions)
         for text in ("__PROJECT__", "MTW_NATIVE_WORKER", "issue label add", "--assignee", "--allow-duplicate"):
             self.assertNotIn(text, instructions)
+
+    def test_workspace_issuebot_preserves_private_workers_and_explicit_limit(self):
+        self.install()
+        before = [copy.deepcopy(a) for a in self.agents if a["id"] != "issuebot"]
+        self.args.issue_workspace = True
+        self.args.issue_concurrency = 5
+        self.install(False)
+        issue = next(a for a in self.agents if a["id"]=="issuebot")
+        self.assertEqual(issue["permission_mode"], "private")
+        team = self.install()
+        self.assertEqual(team["issue_concurrency"], 5)
+        self.assertTrue(team["issue_public_to_workspace"])
+        self.assertEqual(issue["max_concurrent_tasks"], 5)
+        self.assertTrue(provision.can_invoke(issue,"new-member"))
+        self.assertEqual(provision.permission_targets(issue), {("workspace",None)})
+        self.assertFalse(issue["custom_args"])
+        self.assertEqual(before, [a for a in self.agents if a["id"]!="issuebot"])
+        self.args.issue_workspace = False
+        self.args.issue_concurrency = None
+        self.calls.clear()
+        self.install()
+        self.assertFalse(any(a[:2]==("agent","update") for a in self.calls))
+        self.assertTrue(native.native_state(self.home)["issue_public_to_workspace"])
+        self.assertEqual(native.native_state(self.home)["agents"][1]["max_concurrent_tasks"], 5)
+        self.args.issue_members = ["alice"]
+        self.install()
+        self.assertFalse(provision.can_invoke(issue,"new-member"))
+        self.assertTrue(provision.can_invoke(issue,"alice"))
+        self.assertFalse(native.native_state(self.home)["issue_public_to_workspace"])
+
+    def test_workspace_issuebot_new_and_manual_revocation(self):
+        self.args.issue_workspace = True
+        self.install()
+        issue = next(a for a in self.agents if a["id"]=="issuebot")
+        self.assertEqual(provision.permission_targets(issue), {("workspace",None)})
+        self.assertEqual(issue["max_concurrent_tasks"],3)
+        self.args.issue_workspace = False
+        issue.update(permission_mode="private", public_to_workspace=False)
+        self.args.issue_concurrency = 2
+        self.install()
+        self.assertEqual(issue["max_concurrent_tasks"],2)
+        self.assertFalse(provision.can_invoke(issue,"alice"))
+        self.assertFalse(native.native_state(self.home)["issue_public_to_workspace"])
 
     def test_issuebot_permissions_do_not_grant_dispatch_and_survive_reuse(self):
         self.args.issue_members = ["alice"]
@@ -428,7 +616,7 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.triggers["native-ap"][0]["cron_expression"],"*/5 * * * *")
         self.assertEqual(self.triggers["qa-ap"][0]["cron_expression"],"*/30 * * * *")
         self.assertEqual({k:a["assignee_id"] for k,a in self.autos.items()},
-                         {"native-ap":"dispatch", "qa-ap":"dispatch", "scan-ap":"scanbot"})
+                         {"native-ap":"dispatch", "qa-ap":"dispatch", "scan-ap":"scanbot", "ci-ap":"dispatch"})
         self.assertIn("MTW_NATIVE_QA_DISPATCH",self.autos["qa-ap"]["description"])
         state=json.loads((self.home/"native.json").read_text(encoding="utf-8"))
         self.assertEqual(state["embedded"]["dispatcher_agent"],"dispatch")
@@ -444,6 +632,12 @@ class NativeInstallation(unittest.TestCase):
         self.assertIn("记录具体原因和实际工具", instructions)
         self.assertIn("派单与交接仍只用 Multica 原生 CLI", instructions)
         self.assertIn("MTW_NATIVE_DISPATCHER 1",instructions)
+        for marker in ("MTW_NATIVE_CI_REPAIR 1", "mtw_native_ci_heartbeat", "mtw_native_ci_health",
+                       "mtw_ci_origin", "mtw_native_ci_intake", "ci_origin_key=H", "处理配置目标分支的 push 失败",
+                       "event=push", "不扫描 PR", "mtw:type:ci-repair", "MTW_VERIFY_BRANCH_CI",
+                       "mtw-CI失败修复自动化", "最新 run_number", "三次失败预算"):
+            self.assertIn(marker, instructions)
+        self.assertNotIn("gh pr merge ", instructions)
         self.assertEqual(instructions.splitlines().count(POLICY["delivery_marker"]), 1)
         self.assertIn("delivery_migration_required", instructions)
         self.assertIn('delivery_mode:"precommit-v2"', instructions)
@@ -575,6 +769,20 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.agents[-1]["archived_at"],"now")
         self.assertEqual({a["id"] for a in self.agents if a.get("archived_at")}, {"dispatch", "issuebot", "scanbot"})
 
+    def test_cleanup_blocks_with_clear_error_on_inflight_ci_intake_or_merge_slot(self):
+        team = self.install()
+        (self.home / "team.json").write_text(json.dumps(team), encoding="utf-8")
+        args = argparse.Namespace(state_dir=str(self.home), repo_dir=str(self.repo), profile=None, apply=False)
+        for key, value in (("mtw_native_ci_intake", '{"nonce":"n1"}'), (MERGE_SLOT_KEY, '{"pr":1}')):
+            self.issues["control"]["metadata"][key] = value
+            with self.subTest(key=key), \
+                    patch.object(cleanup, "cli", side_effect=self.remote), \
+                    patch.object(cleanup, "check_scope"), \
+                    patch.object(cleanup, "ensure_released", return_value=None), \
+                    self.assertRaisesRegex(ValueError, "CI intake or merge slot"):
+                cleanup.cleanup(args)
+            del self.issues["control"]["metadata"][key]
+
     def test_saved_quota_block_is_not_resumed_by_an_update(self):
         self.install()
         state=native.native_state(self.home)
@@ -664,7 +872,7 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertEqual(sum(a[:2] == ("agent", "update") for a in self.calls), update_count)
         self.assertEqual(len(self.agents), 7)
-        self.assertEqual(len(self.autos), 3)
+        self.assertEqual(len(self.autos), 4)
 
     def test_explicit_resume_only_restarts_recorded_quota_paused_rules(self):
         self.install()
@@ -703,7 +911,7 @@ class NativeInstallation(unittest.TestCase):
                 self.install()
         self.assertEqual(len(self.autos),1)
         self.install()
-        self.assertEqual(sum(a[:2]==("autopilot","create") for a in self.calls),3)
+        self.assertEqual(sum(a[:2]==("autopilot","create") for a in self.calls),4)
         self.assertEqual(native.native_state(self.home)["autopilot_id"],"native-ap")
 
     def test_manual_qa_pause_and_quota_block_preserve_both_rules(self):
@@ -721,7 +929,7 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         native.pause_native(self.home,dict(self.team,owner="owner"))
         self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
-        self.assertEqual(set(native.native_state(self.home)["paused_for_update_ids"]),{"native-ap","qa-ap","scan-ap"})
+        self.assertEqual(set(native.native_state(self.home)["paused_for_update_ids"]),{"native-ap","qa-ap","scan-ap","ci-ap"})
         self.install()
         self.assertEqual({a["status"] for a in self.autos.values()},{"active"})
 
@@ -761,7 +969,7 @@ class NativeInstallation(unittest.TestCase):
         with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"initial pause response lost"):
             self.install()
         self.install()
-        self.assertEqual(set(self.autos),{"native-ap","qa-ap","scan-ap"})
+        self.assertEqual(set(self.autos),{"native-ap","qa-ap","scan-ap","ci-ap"})
         self.assertEqual({a["status"] for a in self.autos.values()},{"active"})
 
     def test_legacy_qa_intake_migrates_in_place_and_recovers_a_lost_response(self):
@@ -788,11 +996,11 @@ class NativeInstallation(unittest.TestCase):
         with patch.object(native,"cli",side_effect=lost),self.assertRaisesRegex(RuntimeError,"response lost"):
             self.install()
         self.install()
-        self.assertEqual(set(self.autos),{"native-ap","qa-ap","scan-ap"})
+        self.assertEqual(set(self.autos),{"native-ap","qa-ap","scan-ap","ci-ap"})
         self.assertEqual({a["assignee_id"] for a in self.autos.values()},{"dispatch","scanbot"})
         self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
-        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
-        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw-派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw-派发Devbot自动化")
         entries=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]
         self.assertEqual({e["details"]["assignee_id"] for e in entries if e["kind"]=="autopilot"},{"dispatch","scanbot"})
 
@@ -805,18 +1013,49 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(before,self.autos)
 
     def test_display_names_are_project_scoped_and_preserved_on_reuse(self):
-        self.autos["foreign"] = dict(id="foreign", title="派发Devbot自动化", project_id="another-project")
+        self.autos["foreign"] = dict(id="foreign", title="mtw-派发Devbot自动化", project_id="another-project")
         self.install()
-        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
-        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw-派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw-派发Devbot自动化")
+        self.assertEqual(self.autos["scan-ap"]["title"],"mtw-Scanbot功能扫描自动化")
         before=copy.deepcopy(self.autos)
         self.install()
         self.assertEqual(before,self.autos)
 
+    def test_unprefixed_rules_rename_only_and_keep_history_references(self):
+        self.install()
+        self.autos["qa-ap"]["status"] = "paused"
+        self.autos["scan-ap"]["status"] = "paused"
+        expected = copy.deepcopy(self.autos)
+        triggers = copy.deepcopy(self.triggers)
+        path = self.home / "resources.json"
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+        for entry in ledger["created"]:
+            if entry["kind"] == "autopilot":
+                ap = self.autos[entry["id"]]
+                if entry["id"] != "ci-ap":
+                    entry["name"] = ap["title"] = ap["title"].removeprefix("mtw-")
+        save(path, ledger)
+        before = copy.deepcopy(self.autos)
+        self.install(False)
+        self.assertEqual(self.autos, before)
+        self.calls.clear()
+        self.install()
+        self.assertEqual(self.autos, expected)
+        self.assertEqual(self.triggers, triggers)
+        updates = [a for a in self.calls if a[:2] == ("autopilot", "update") and "--title" in a]
+        self.assertCountEqual(updates, [("autopilot", "update", k, "--title", v["title"]) for k,v in expected.items() if k != "ci-ap"])
+        records = json.loads(path.read_text(encoding="utf-8"))["created"]
+        self.assertEqual({e["id"]: e["name"] for e in records if e["kind"] == "autopilot"},
+                         {k:v["title"] for k,v in expected.items()})
+        self.calls.clear()
+        self.install()
+        self.assertFalse(any(a[:2] in (("autopilot","create"),("autopilot","update")) for a in self.calls))
+
     def test_previous_english_titles_migrate_without_new_ids_or_triggers(self):
         self.install()
         ledger=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
-        old_titles={"native-ap":"Dev dispatch project","qa-ap":"QA dispatch project","scan-ap":"Scanbot功能扫描自动化"}
+        old_titles={"native-ap":"Dev dispatch project","qa-ap":"QA dispatch project","scan-ap":"Scanbot功能扫描自动化","ci-ap":"mtw-CI失败修复自动化"}
         for id_,title in old_titles.items():self.autos[id_]["title"]=title
         for entry in ledger["created"]:
             if entry["kind"]=="autopilot":entry["name"]=old_titles[entry["id"]]
@@ -825,8 +1064,8 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertEqual(set(self.autos),set(old_titles))
         self.assertEqual(self.triggers,triggers)
-        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
-        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw-派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw-派发QAbot自动化")
 
     def test_pinned_english_references_without_creation_ledger_are_preserved(self):
         self.install()
@@ -836,8 +1075,8 @@ class NativeInstallation(unittest.TestCase):
         ledger["created"]=[e for e in ledger["created"] if e["kind"]!="autopilot"]
         save(self.home/"resources.json",ledger)
         self.install()
-        self.assertEqual(self.autos["native-ap"]["title"],"派发Devbot自动化")
-        self.assertEqual(self.autos["qa-ap"]["title"],"派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw-派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw-派发QAbot自动化")
         self.assertFalse(any(e["kind"]=="autopilot" for e in json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]))
 
     def test_rule_repurposed_before_activation_is_left_paused(self):

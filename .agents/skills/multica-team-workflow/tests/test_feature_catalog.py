@@ -8,9 +8,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cleanup import local_paths
-from feature_catalog import catalog_path, catalog_summary
+from feature_catalog import catalog_path, catalog_summary, part_path
 from native_contract import scope_digest
 from setup_workflow import common, git, repository_id, worktree
+
+
+class CatalogPaths(unittest.TestCase):
+    def test_only_one_optional_feature_directory(self):
+        index = ".mtw/features/abc.json"
+        for key in ("part-login", "gameplay/part-dialogue", "gameplay/part-combat", "creator-2/part-editor"):
+            self.assertEqual(part_path(index, key), ".mtw/features/abc/" + key + ".json")
+        for key in ("", ".", "../part-login", "./part-login", "a/../part-login", "/part-login",
+                    "gameplay//part-b", "gameplay/story/part-b", "gameplay/part-b.json",
+                    "play\\part-b", "play:ads/part-b", "a%2fb/part-b", "play/part-x\n",
+                    "Play/part-login", "con/part-b", "lpt1/part-b", "aux/part-login",
+                    "a" * 49 + "/part-b", "play/part-" + "a" * 49):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "part key"):
+                part_path(index, key)
 
 
 class FeatureCatalog(unittest.TestCase):
@@ -70,6 +84,68 @@ class FeatureCatalog(unittest.TestCase):
         git(self.scan, "commit", "-m", "feat: sign out", "--", "login.txt")
         git(self.scan, "push", "origin", "HEAD:refs/heads/main")
         self.assertEqual(catalog_summary(self.config)["status"], "behind")
+
+    def test_split_catalog_checks_the_complete_published_tree(self):
+        self.data.pop("categories")
+        self.data.update(format="mtw-features-v2", parts={"part-login": "账号", "part-pay": "支付"})
+        folder = self.scan / self.path[:-5]
+        folder.mkdir(parents=True)
+        def publish():
+            for path, content in files.items():
+                path.write_text(json.dumps(content), encoding="utf-8")
+            git(self.scan, "add", "--", self.path, self.path[:-5])
+            git(self.scan, "commit", "-m", "fixture catalog")
+            git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        login = dict(format="mtw-features-part-v1", scope=self.data["scope"],
+                     category="账号", features=[self.feature])
+        pay = dict(login, category="支付", features=[dict(self.feature, id="pay")])
+        files = {self.scan / self.path: self.data, folder / "part-login.json": login}
+        publish()
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            catalog_summary(self.config)
+        files[folder / "part-pay.json"] = pay
+        publish()
+        result = catalog_summary(self.config)
+        self.assertEqual((result["status"], result["categories"], result["features"]), ("valid", 2, 2))
+        pay["features"] = [self.feature]
+        publish()
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            catalog_summary(self.config)
+        pay["scope"] = "other"
+        publish()
+        with self.assertRaisesRegex(ValueError, "identity"):
+            catalog_summary(self.config)
+        self.data["parts"] = {"../part-pay": "支付"}
+        publish()
+        with self.assertRaisesRegex(ValueError, "part key"):
+            catalog_summary(self.config)
+
+    def test_mixed_layout_reads_only_indexed_parts_at_the_same_tip(self):
+        self.data.pop("categories")
+        parts = {"part-login": "账号", "gameplay/part-dialogue": "玩法·对话", "gameplay/part-combat": "玩法·战斗"}
+        self.data.update(format="mtw-features-v2", parts=parts)
+        directory = self.scan / self.path[:-5]
+        (directory / "gameplay").mkdir(parents=True)
+        for key, category in parts.items():
+            part = dict(format="mtw-features-part-v1", scope=self.data["scope"], category=category,
+                        features=[dict(self.feature, id=key.split("-")[-1])])
+            (directory / (key + ".json")).write_text(json.dumps(part), encoding="utf-8")
+        (directory / "gameplay/part-unused.json").write_text("unrelated", encoding="utf-8")
+        (self.scan / self.path).write_text(json.dumps(self.data), encoding="utf-8")
+        git(self.scan, "add", "--", self.path, self.path[:-5])
+        git(self.scan, "commit", "-m", "mixed layout")
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        result = catalog_summary(self.config)
+        self.assertEqual((result["status"], result["categories"], result["features"]), ("valid", 3, 3))
+        combat = directory / "gameplay/part-combat.json"
+        payload = json.loads(combat.read_text(encoding="utf-8"))
+        payload["features"][0]["id"] = "login"
+        combat.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual(catalog_summary(self.config)["status"], "valid")
+        git(self.scan, "commit", "-am", "duplicate across directories")
+        git(self.scan, "push", "origin", "HEAD:refs/heads/main")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            catalog_summary(self.config)
 
     def test_reject_duplicate_features_and_wrong_scope(self):
         self.data["categories"]["重复"] = [self.feature]

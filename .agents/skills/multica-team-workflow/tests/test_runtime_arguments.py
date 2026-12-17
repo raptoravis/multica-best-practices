@@ -10,6 +10,12 @@ import provision
 
 
 class RuntimeArguments(unittest.TestCase):
+    def test_concurrency_readback_rejects_ignored_or_missing_value(self):
+        agent = dict(id="a", name="Dev", runtime_id="r", owner_id="me")
+        for saved in (agent, dict(agent, max_concurrent_tasks=1), dict(agent, max_concurrent_tasks=True)):
+            with patch.object(provision, "cli", return_value=saved), self.assertRaisesRegex(ValueError,"max_concurrent_tasks"):
+                provision.verify_arguments("a", "Dev", "r", None, "me", concurrency=3)
+
     def test_codex_defaults_and_nonempty_settings_are_scoped(self):
         node = dict(engine="codex")
         self.assertEqual(provision.runtime_arguments(node, None, "r"), provision.CODEX_ARGS)
