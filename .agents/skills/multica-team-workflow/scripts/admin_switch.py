@@ -14,7 +14,7 @@ from multica_api import check_scope, cli, load, profile
 from native import (bootstrap_scan_if_needed, check_admin, merge_policy, native_agents, native_state,
                     print_scan_bootstrap, provision_native, saved_ci)
 from native_autopilots import TERMINAL, execution_history, plan_rules, rule_specs
-from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, LABEL_PREFIX, matches_control,
+from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, LABEL_PREFIX, matches_control,
                              QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant,
                              canonical_text, scope_digest, valid_concurrency, verify_merge_grant,
                              worker_concurrency_matches)
@@ -176,8 +176,9 @@ def check_rule(plan, lane, detail, *, paused=False):
     spec = rule_specs(plan)[lane]
     rule, triggers = detail["autopilot"], detail["triggers"]
     # Handoffs begun before the mtw- prefix pinned the former Chinese titles.
-    title = plan.get("rule_titles", {}).get(lane, spec["title"].removeprefix("mtw-"))
-    if title != spec["title"] and (lane == "ci" or title != spec["title"].removeprefix("mtw-")):
+    title = plan.get("rule_titles", {}).get(lane, spec["title"].removeprefix("mtw:"))
+    from native_autopilots import known_titles
+    if title not in known_titles(lane, plan["project"]):
         raise ValueError("自动化名称不匹配 " + lane)
     expected = dict(id=plan["rules"][lane], title=title, project_id=plan["project"],
                     description=spec["prompt"], execution_mode="run_only", created_by_type="member",
@@ -264,6 +265,8 @@ def prepare(home, config, args, choose, interactive):
                 to=target["owner_id"], target=target["id"], runtime=target["runtime_id"],
                 pools={role:state[role] for role in ROLES}, tech_lead=state["tech_lead"],
                 excluded=state.get("excluded_labels", ["ai-fix"]), qa_history=state["embedded"]["qa_origin_agent_ids"],
+                issue_history=sorted(set(state["embedded"].get("issue_origin_agent_ids", []))
+                                     | ({admins[1]["id"]} if len(admins) > 1 else set())),
                 issue_workspace=issue_workspace, issue_concurrency=issue_concurrency,
                 issue_members=sorted(grants(admins[1]) - {target["owner_id"]}) if len(admins) > 1 and not issue_workspace else [],
                 active=[k for k, r in rules.items() if r["data"]["autopilot"]["status"] == "active"],
@@ -272,7 +275,14 @@ def prepare(home, config, args, choose, interactive):
                 quota=activation.get("status") == "quota_blocked", hold=state.get("operator_hold"),
                 quota_paused=[k for k,r in rules.items() if r["id"] in quota_ids],
                 held_lanes=[k for k,r in rules.items() if r["id"] in held_ids],
-                shared=[r for r in ledger["created"] if r["kind"] in ("control_issue", "label", "workflow")])
+                shared=[r for r in ledger["created"] if r["kind"] in (
+                    ("control_issue", "label", "workflow", "issue_view")
+                    if target["owner_id"] == state["owner"]
+                    else ("control_issue", "label", "workflow")
+                )])
+    retire_views = [r for r in ledger["created"] if r["kind"] == "issue_view"] if target["owner_id"] != state["owner"] else []
+    if retire_views:
+        plan["retire_views"] = retire_views
     plan.update(saved_ci(state))
     plan["from"] = state["owner"]
     if "scan" not in rules and plan["active"]:
@@ -327,6 +337,11 @@ def check_shared(plan):
             binding = cli("project", "workflow", "get", plan["project"]).get("workflow") or {}
             if binding.get("id") == entry["id"] and binding.get("name") == entry["name"]:
                 continue
+        if entry["kind"] == "issue_view":
+            from issue_views import validate_view
+            validate_view(cli("view", "get", entry["id"]), entry,
+                          dict(workspace=plan["workspace"], project=plan["project"], owner=plan["from"]))
+            continue
         raise ValueError("共享资源身份发生变化 " + entry["id"])
 
 
@@ -349,10 +364,20 @@ def release(home, config, path, args, choose, interactive, journal):
         plan, state = prepare(home, config, args, choose, interactive)
         journal = dict(action="release", plan=plan, source=state, to_admin=args.to_admin, to_node=args.to_node)
     check_admin(state, plan["to"])
-    if state.get("embedded", {}).get("qa_bug_source_label") not in (None, QA_BUG_SOURCE_LABEL):
+    if (state.get("embedded", {}).get("qa_bug_source_label") not in (None, QA_BUG_SOURCE_LABEL)
+            or state.get("embedded", {}).get("issue_bug_source_label") not in (None, ISSUE_BUG_SOURCE_LABEL)):
         raise ValueError("请先在原管理员套件完成工作流标签迁移")
     check_shared(plan)
     check_idle(plan)
+    if plan.get("retire_views"):
+        from issue_views import validate_view
+        existing_views = cli("view", "list")
+        if not isinstance(existing_views, list):
+            raise ValueError("Incomplete saved view inventory")
+        view_scope = dict(workspace=plan["workspace"], project=plan["project"], owner=plan["from"])
+        for entry in plan["retire_views"]:
+            if any(v["id"] == entry["id"] for v in existing_views):
+                validate_view(cli("view", "get", entry["id"]), entry, view_scope)
     paths, branches = node_paths(config, state["agents"])
     occupied = {Path(n["working_directory"]).resolve() for n in config["agents"] + config.get("retired_agents", [])
                 if n.get("working_directory")}
@@ -393,6 +418,20 @@ def release(home, config, path, args, choose, interactive, journal):
                 cli("autopilot", "delete", id_, json_output=False)
                 if id_ in inventory():
                     raise ValueError("旧自动化移除未确认 " + id_)
+        if plan.get("retire_views"):
+            from issue_views import validate_view
+            view_scope = dict(workspace=plan["workspace"], project=plan["project"], owner=plan["from"])
+            for entry in plan["retire_views"]:
+                existing_views = cli("view", "list")
+                if not isinstance(existing_views, list):
+                    raise ValueError("Incomplete saved view inventory")
+                if any(v["id"] == entry["id"] for v in existing_views):
+                    check_releasing(plan)
+                    validate_view(cli("view", "get", entry["id"]), entry, view_scope)
+                    cli("view", "delete", entry["id"])
+                    remaining = cli("view", "list")
+                    if not isinstance(remaining, list) or any(v["id"] == entry["id"] for v in remaining):
+                        raise ValueError("旧管理员视图移除未确认 " + entry["id"])
         for id_ in plan["admins"]:
             check_releasing(plan)
             current = next(a for a in source_agents(state, True) if a["id"] == id_)
@@ -483,6 +522,12 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
         raise ValueError("目标缓存已有管理员资源，禁止覆盖")
     if set(plan["rules"].values()) & inventory():
         raise ValueError("原管理员的自动化尚未移除")
+    if plan.get("retire_views"):
+        existing_views = cli("view", "list")
+        if not isinstance(existing_views, list):
+            raise ValueError("Incomplete saved view inventory")
+        if {v["id"] for v in existing_views} & {e["id"] for e in plan["retire_views"]}:
+            raise ValueError("原管理员的共享视图尚未移除")
     check_shared(plan)
     data = {k:config[k] for k in ("workspace", "project", "branch", "repository", "repo_dir", "workflow_version",
                                  "profile", "set_id", "member", "machine", "postfix", "node_postfix",
@@ -505,6 +550,9 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     regrant(config, path, plan, False)
     check_idle(plan)
     team(data, False, caller=owner, agents=remote)
+    if plan.get("retire_views"):
+        from issue_views import ensure_issue_views
+        ensure_issue_views(home, dict(data, owner=owner), False)
     options = dict(member=config["member"], rows=rows, args=args, transfer=plan)
     provision_native(data, home, {"id":owner}, agents=remote, apply=False, **options)
     print("接管原 CONTROL", plan["control"], "按原启停状态重建自动化", plan["active"],
@@ -519,11 +567,16 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
     if not ledger_path.exists():
         save(ledger_path, dict({k:config[k] for k in SCOPE}, created=plan["shared"], pending=[]))
     ledger = load(ledger_path)
-    if ledger.get("pending") or [r for r in ledger["created"] if r["kind"] != "autopilot"] != plan["shared"]:
+    if ledger.get("pending") or [r for r in ledger["created"] if r["kind"] not in ("autopilot", "issue_view")] != [r for r in plan["shared"] if r["kind"] != "issue_view"]:
+        raise ValueError("共享资源账本有变化或创建请求待核实")
+    if any(r not in ledger["created"] for r in plan["shared"] if r["kind"] == "issue_view"):
         raise ValueError("共享资源账本有变化或创建请求待核实")
     regrant(config, path, plan, True)
     check_pool_permissions(plan, cli("agent", "list"))
     result = provision_native(data, home, {"id":owner}, apply=True, trigger_scan=False, **options)
+    if plan.get("retire_views"):
+        from issue_views import ensure_issue_views
+        ensure_issue_views(home, dict(data, owner=owner), True)
     current = native_state(home)
     for lane, rule in plan_rules(home, current, current, cli).items():
         ap = rule["data"]["autopilot"]
@@ -565,7 +618,8 @@ def finish_accept(home, plan, dispatcher, meta):
 def switch_admin(args, choose, local_runtimes, select_admin_options, interactive):
     if (args.mode or args.team or args.new_set or args.roles or args.switch_engine or args.resume_native
             or args.private or args.allow_dispatcher or args.verify_commit or args.verify_push
-            or args.verify_merge or args.verify_ci_branch or getattr(args, "worktree_root", None)):
+            or args.verify_merge or args.verify_ci_branch or getattr(args, "worktree_root", None)
+            or any(getattr(args, "verify_optimization_" + k, None) for k in ("commit", "push", "merge"))):
         raise ValueError("--switch-admin 使用已有套件，不能与安装、清理或其他角色变更合用")
     if args.switch_admin != "release" and (args.to_admin or args.to_node):
         raise ValueError("--to-admin 和 --to-node 仅用于 release")
@@ -576,6 +630,13 @@ def switch_admin(args, choose, local_runtimes, select_admin_options, interactive
     args.reuse = True
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     home = select_set(args, repo, choose, interactive)
+    from contextlib import nullcontext
+    from installation_lock import installation_lock
+    with installation_lock(home, f"admin switch {args.switch_admin}") if args.apply else nullcontext():
+        return _switch_admin_locked(args, home, repo, choose, local_runtimes, select_admin_options, interactive)
+
+
+def _switch_admin_locked(args, home, repo, choose, local_runtimes, select_admin_options, interactive):
     files = list(home.glob("local-node-*.json"))
     if len(files) != 1 or list(home.glob("local-node-*.json.new")) or (home / "cleanup-state.json").exists():
         raise ValueError("请先在当前机器完成一套成员节点安装或结束未完成的变更")

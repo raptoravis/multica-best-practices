@@ -6,7 +6,7 @@ QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-b
 
 除 Issuebot 外，Codex 节点的新建/空执行参数按 `best-practices` 分支补齐 `-c sandbox_mode="danger-full-access" -c approval_policy="never"`，仅作用于本套目标 Agent，使用完整访问、无交互批准；已有非空参数保留。安装会回读完整参数数组，不修改宿主日常 Codex 配置，模型和 effort 仍由原生字段单独管理。
 
-再次运行选择原套件并使用 `--reuse --set <套件ID>`，沿用七类节点的引擎、Runtime、模型、effort、名字、空或自定义后缀及准确 ID。两条派单自动化固定命名为 `mtw-派发QAbot自动化`（30 分钟）和 `mtw-派发Devbot自动化`（每 5 分钟），均使用 Dispatch Agent。新建 Codex Dispatch 默认快速模型 **`gpt-6.2-sol` / `medium`**，先校验实时目录；已有节点沿用保存值，明确更改后更新同一套件。暂停状态仍按原规则保留。
+再次运行选择原套件并使用 `--reuse --set <套件ID>`，沿用七类节点的引擎、Runtime、模型、effort、名字、空或自定义后缀及准确 ID。两条派单自动化固定命名为 `mtw:派发QAbot自动化`（30 分钟）和 `mtw:派发Devbot自动化`（每 10 分钟），均使用 Dispatch Agent。新建 Codex Dispatch 默认快速模型 **`gpt-6.2-sol` / `medium`**，先校验实时目录；已有节点沿用保存值，明确更改后更新同一套件。暂停状态仍按原规则保留。
 
 套件还保存 `managed_task_environment` 和同一 Codex Runtime 的期望认证来源。已有非空任务环境不覆盖，期望账户不随当前安装会话切换。
 
@@ -14,15 +14,15 @@ QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-b
 
 团队用 Multica 的问题单（Issue）跟踪进度，用 GitHub 的合并请求（PR）交付代码。**一张 Bug 单能自动关闭，意味着修复已经合入目标分支，且验收结果仍适用于这个版本。** 生产发布由项目另行安排。
 
-普通 Bug 的自动修复只接本套 QA bot 新建、带 **`mtw:source:qabot`** 的 Bug，并核对服务端 QA 创建者和仓库范围。QA 补齐证据、类型与范围后最后贴来源标签；Dispatch 派发前和 Dev 开工前分别复核。普通人工单、其他流程单、仅手工贴标签的单不进入这条开发链。
+业务工单的自动开发/修复接单接受两类严格配对的本套 Agent 来源：本套 **QAbot** 新建、带 **`mtw:source:qabot`** 的 `mtw:type:bug` / `mtw:type:optimization`，或本套 **Issuebot** 新建、带 **`mtw:source:issuebot`** 的 `mtw:type:bug` / `mtw:type:feature` / `mtw:type:optimization`，并核对服务端创建者身份与仓库范围。QAbot 与 Issuebot 均在补齐描述、类型、尝试次数与范围后最后贴各自的来源标签；Dispatch 派发前和 Dev 开工前分别复核。普通人工单、其他流程单、仅手工贴标签或混贴来源标签的单不进入这条开发链。
 
-四个角色可以分布在不同人的电脑上。每台电脑上负责一项具体工作的助手叫**节点**。原生 Dispatch Agent 负责找人接单、检查交接结果，由 Multica Autopilot 每 5 分钟唤醒。它不运行外部调度程序；遇到需要人判断的情况就请技术负责人处理。
+四个角色可以分布在不同人的电脑上。每台电脑上负责一项具体工作的助手叫**节点**。原生 Dispatch Agent 负责找人接单、检查交接结果，由 Multica Autopilot 每 10 分钟唤醒。它不运行外部调度程序；遇到需要人判断的情况就请技术负责人处理。
 
 [跟一张单走完全程](#一张问题单怎么走) · [查进度](#看懂任务看板) · [查失败次数](#失败怎么算) · [加入团队](#团队怎么接入) · [排查卡单](#卡住了怎么处理) · [更新与迁移](#更新和迁移)
 
 单个 bot 需要暂时离开时，可让技能“暂停 Dev-某成员 的派发”或“恢复 QA-某成员 接单”。管理员管理入口 `scripts/bot_dispatch.py --state-dir <CACHE_DIR> --pause-bot <准确名字或UUID>` / `--resume-bot <准确名字或UUID>` 默认预览，`--apply` 执行；不带操作查看当前状态。标记保存在原生控制工单，重跑保留；在途或已排队的任务继续，后续新派单跳过该 bot。恢复不改变原模型、权限或工作目录。旧部署须先升级 Dispatch 指令才能使用，入口会核对能力标记，详见 [单 bot 暂停与恢复](SKILL.md#单个-bot-暂停派发和恢复接单)。
 
-健康检查可直接运行 `scripts/native_health.py --state-dir <CACHE_DIR>`，报告真实暂停状态、最近失败、心跳和积压；`--protect --apply` 在观察到额度失败或超过 2 个未终态派单巡检时暂停全部受管规则。优化期间用 `--hold --apply` 保存保持暂停标记，普通更新或额度恢复参数不会自动启用。恢复前先处理旧交接和人工停止单，并核对 Dev 的目录、分支以及 Verify 的提交/推送授权与测试条件。开工条件缺失时先报告阻塞，避免昂贵修复后才发现无法提 PR。平台启动前熔断和队列合并不由提示词保证，详见 [健康与恢复规则](SKILL.md#健康检查优化保持与恢复前检查)。
+健康检查可直接运行 `scripts/native_health.py --state-dir <CACHE_DIR>`，报告真实暂停状态、最近失败、心跳和积压；`--protect --apply` 在观察到额度失败或超过 6 个未终态派单巡检时暂停全部受管规则。优化期间用 `--hold --apply` 保存保持暂停标记，普通更新或额度恢复参数不会自动启用。恢复前先处理旧交接和人工停止单，并核对 Dev 的目录、分支以及 Verify 的提交/推送授权与测试条件。开工条件缺失时先报告阻塞，避免昂贵修复后才发现无法提 PR。平台启动前熔断和队列合并不由提示词保证，详见 [健康与恢复规则](SKILL.md#健康检查优化保持与恢复前检查)。
 
 ## 选择 CI 模式
 
@@ -60,11 +60,11 @@ Issuebot 默认最多并行处理 3 个任务。管理员可以用 `--issue-conc
 
 例如 `--issue-concurrency 3 --issue-workspace` 仅调整 Issuebot。其他节点的调用权限不变。开放工作区不会自动绑定飞书账号，群成员身份本身不提供授权。自动化暂停期间，Issuebot 的直接聊天入口仍可接收有权限的请求。
 
-- **Multica 私聊**　打开对应的 `Issue-成员名…` 智能体，描述问题后说“把刚才讨论的保存问题建成一张 Issue”。
+- **Multica 私聊**　打开对应的 `mtw:Issue-成员名…` 智能体，描述问题后说“把刚才讨论的保存问题建成一张 Issue”。
 - **飞书私聊**　管理员打开该智能体的 **消息渠道 → 添加消息渠道 → 飞书**，扫码授权。成员首次收到绑定链接时，关联自己的 Multica 工作区账号后重发消息。
 - **飞书群聊**　将绑定的机器人加到群里，选中实际机器人并发送“@Issuebot 把刚才双击保存会产生两条记录的问题建单，预期只保存一次”。机器人只在被 @ 时响应，可参考平台传来的近期消息。较早的讨论请引用或补充。要让它整理上下文，请直接用自然语言，飞书内置的 `/issue` 会按输入原文建单。详见 [Multica 飞书接入说明](https://multica.ai/docs/lark-bot-integration)。
 
-Issuebot 会按当前项目查重，信息不足时先追问，确认建单后回复编号与标题。新单进入 **Backlog**，不指定负责人，也不进入 QA 自动修复流程。仅讨论或要求草稿不会建单。
+Issuebot 会按当前项目查重，信息不足时先追问，确认建单后回复编号与标题。新单进入 **Backlog**（不指定负责人），按性质标记为缺陷（`mtw:type:bug`）、需求（`mtw:type:feature`）或优化（`mtw:type:optimization`），写入范围与 `mtw:attempt:0` 并最后贴 `mtw:source:issuebot`，随后由 Dev 派发自动化核验来源并自动派发给 Devbot 处理。仅讨论或要求草稿不会建单。
 
 ## 切换管理员
 
@@ -100,7 +100,7 @@ Issuebot 会按当前项目查重，信息不足时先追问，确认建单后�
 
 ## Scanbot 功能列表
 
-管理员同步团队时，向导会创建独立的 Scanbot 和 `mtw-Scanbot功能扫描自动化`。四条原生自动化的名称都以 `mtw-` 开头。已有项目由原管理员沿用原套件预览并原地改名，保留原 ID、触发器、运行历史和暂停状态。Scanbot 与 Dispatch 共用 Runtime 和模型，只有所有者能调用它。按上海时间每小时 **20 分、50 分** 扫描一次，下一轮 QA 在整点或半点派发。
+管理员同步团队时，向导会创建独立的 Scanbot 和 `mtw:Scanbot功能扫描自动化`。四条原生自动化的名称都以 `mtw:` 开头。已有项目由原管理员沿用原套件预览并原地改名，保留原 ID、触发器、运行历史和暂停状态。Scanbot 与 Dispatch 共用 Runtime 和模型，只有所有者能调用它。按上海时间每小时 **20 分、50 分** 扫描一次，下一轮 QA 在每小时 **07 分、37 分** 派发。
 
 `issue-test` 和 Multica 团队共用目标仓库 `.mtw/features/` 的功能列表。每项功能只维护一次，`focus` 记录测试步骤，可选的 `regression` 包含用例 `id`、`priority`（P0/P1）、`precondition`、`expected` 和 `evidence`。更新功能时合并已有变体并保留用例 ID。QA 按功能选例，同一条路径只执行和记录一次。
 
@@ -121,11 +121,11 @@ Issuebot 会按当前项目查重，信息不足时先追问，确认建单后�
 
 优先读 `.mtw/features/index.json`，仅在确认不存在时读同一 SHA 的 `.mtw/features/<scope>.json` 及其引用的 `.mtw/features/<scope>/` 分文件。两种布局均核对 JSON 内的 scope、仓库和分支。首次从 Git 历史梳理功能，此后分析新增提交。清单按业务分类，记录功能名、最近相关提交、变化和具体测试重点。例如“订单 → 保存订单”发生防重复提交修复后，QA 优先验证双击保存、连续回车和超时重试是否只产生一笔订单。
 
-Scanbot 在专用工作树中只提交变化的清单。执行 `multica-team-workflow` 管理员安装、更新或接管时，若目标仓库目标分支的 `.mtw/features` 不存在或无内容（缺失清单文件、空文件、空 JSON 或无任何功能项），且 Scanbot 已获发布授权、规则处于 active 且无 hold/配额阻塞和在途任务，向导会**首先**立即触发一次 `mtw-Scanbot功能扫描自动化` 将功能清单扫描刷新出来，无需等待下一个 `:20/:50` 定时触发。扫描排除 `.mtw/features/**`，不会因为上一次发布清单就再次提交。其他机器的 QA 通过 Git 对象或远端只读接口读取实际测试 SHA 对应的清单，无需手动同步工作区。清单缺失时仍会探索关键路径。清单中的建议需要 QA 实测，不能直接作为 Bug 证据。
+Scanbot 在专用工作树中只提交变化的清单。执行 `multica-team-workflow` 管理员安装、更新或接管时，若目标仓库目标分支的 `.mtw/features` 不存在或无内容（缺失清单文件、空文件、空 JSON 或无任何功能项），且 Scanbot 已获发布授权、规则处于 active 且无 hold/配额阻塞和在途任务，向导会**首先**立即触发一次 `mtw:Scanbot功能扫描自动化` 将功能清单扫描刷新出来，无需等待下一个 `:20/:50` 定时触发。扫描排除 `.mtw/features/**`，不会因为上一次发布清单就再次提交。其他机器的 QA 通过 Git 对象或远端只读接口读取实际测试 SHA 对应的清单，无需手动同步工作区。清单缺失时仍会探索关键路径。清单中的建议需要 QA 实测，不能直接作为 Bug 证据。
 
 ## 目标分支 CI 失败修复
 
-`mtw-CI失败修复自动化` 是第四条原生 run_only 自动化，由同一个单并发 Dispatch 执行。按上海时间每小时第 02、12、22、32、42、52 分钟检查一次。升级时保留原规则的暂停状态，首次补建时跟随开发派单入口。后续独立保留启停状态。启动修复需要 CI 和 Dev 两个入口均启用。
+`mtw:CI失败修复自动化` 是第四条原生 run_only 自动化，由同一个单并发 Dispatch 执行。按上海时间每小时第 05、25、45 分钟检查一次。升级时保留原规则的暂停状态，首次补建时跟随开发派单入口。后续独立保留启停状态。启动修复需要 CI 和 Dev 两个入口均启用。
 
 - 只检查目标分支（例如 `dev`）最新提交的 GitHub Actions `push` 事件。即使工作流名称包含 PR，也以实际事件、分支和 SHA 判定。忽略 PR 事件、旧版本、已重跑成功的任务和非代码故障。
 - 同一 SHA 的多个失败归入一张 `mtw:type:ci-repair` 工单。Dispatch 核实失败步骤，创建并派给 Dev。来源是原生 Dispatch 及可复查的失败 Run，不能手工贴标签取得权限。
@@ -140,7 +140,7 @@ Verify 的 `--verify-ci-branch` 独立于 QA Bug 的授权。默认 `deny` 不�
 
 ### 1. QA 先复现，再决定要不要开新单
 
-每 30 分钟，`mtw-派发QAbot自动化` 自动化唤醒 Dispatch Agent，从 QA 池中挑选在线、有剩余名额和调用权限的节点，派它去 play、发现问题并提 Bug。**没有可用名额、测试目标或资源无法隔离，或未关闭的 Bug 达到 15 个，就跳过新探索。** 这只限制新一轮探索，已发现的问题仍可以登记。Dispatch 逐张创建或恢复独立的 QA Session，再按原生票据派给选中的 QA；不先唤醒固定 QA 来造单。
+每 30 分钟，`mtw:派发QAbot自动化` 自动化唤醒 Dispatch Agent，从 QA 池中挑选在线、有剩余名额和调用权限的节点，派它去 play、发现问题并提 Bug。**没有可用名额、测试目标或资源无法隔离，或未关闭的 Bug 与优化项合计达到 15 个，就跳过新探索。** 这只限制新一轮探索，已发现的问题仍可以登记。Dispatch 逐张创建或恢复独立的 QA Session，再按原生票据派给选中的 QA；不先唤醒固定 QA 来造单。
 
 探索单进入队列后，调度器找有剩余名额的 QA 来做。QA 只读查询远端目标分支最新提交，核对测试站实际部署后试玩，在发布证据和结束探索前复查。版本不一致时停止，不拿旧版提单。截图与日志放在仓库外，QA 只提交 Issue、附件和交接记录。
 
@@ -219,13 +219,14 @@ Dispatch 先确认 PR 已合并，核对已批准的提交、验收记录、CI �
 
 本工作流的标签统一以 `mtw:` 开头。外部流程的 `ai-fix` 保持原名。原管理员升级旧部署时，先查看[标签迁移说明](SKILL.md#工作流标签)，避免新旧节点使用不同标签。
 
-业务工单分为探索单 `mtw:type:qa-session`、QA Bug `mtw:type:bug` 和目标分支 CI 修复单 `mtw:type:ci-repair`。类型冲突或缺失时跳过。**同样显示 In Review，要看标签才能分清是在审代码还是在跑验收。**
+业务工单分为探索单 `mtw:type:qa-session`、缺陷单 `mtw:type:bug`、需求单 `mtw:type:feature`、优化单 `mtw:type:optimization` 和目标分支 CI 修复单 `mtw:type:ci-repair`。类型冲突或缺失时跳过。**同样显示 In Review，要看标签才能分清是在审代码还是在跑验收。**
 
 | 看板上看到什么 | 谁在做，或在等谁 |
 | --- | --- |
-| `Backlog` | 暂存，调度器看得到，暂不派发。 |
+| `Backlog`（普通人工／外部单） | 暂存，调度器看得到，暂不自动派发。 |
+| `Backlog` + `mtw:source:issuebot` + `mtw:type:bug/feature/optimization` | 核实为本套 Issuebot 创建后，由 Dev 派发自动化直接领取并派给 Dev 处理。 |
 | `Todo` + `mtw:type:qa-session` | 等 QA 做一轮探索。 |
-| `Todo` + `mtw:type:bug` + `mtw:source:qabot` | 核实为本套 QA 创建后，等 Dev 接手新问题或返工；新单从 `mtw:attempt:0` 开始。 |
+| `Todo` + `mtw:type:bug/feature/optimization` + `mtw:source:qabot/issuebot` | 核实配对创建者后，等 Dev 接手新问题或返工；新单从 `mtw:attempt:0` 开始。 |
 | `In Progress` | 通常是 QA 或 Dev 正在处理。带 `mtw:need-human` 时由技术负责人接手。 |
 | `In Review` + `mtw:review:pending` | 等 Review 审查，或正在审查。 |
 | `In Review` + `mtw:verify:stage-1` | Verify 验收未提交的暂存树。 |
@@ -288,7 +289,7 @@ Dispatch 按节点核对运行中、排队中和已预留的任务。每张工�
 
 ### 自定义名字，或再创建一套
 
-新 bot 使用 `角色-成员[postfix]`，例如 `QA-raptoravis-pc-work-cd`、`QA-raptoravis-pc-work-team1`、`QA-raptoravis-night`，空 postfix 则为 `QA-raptoravis`。可以直接在对话里说“机器名加 Codex 缩写”“后缀用 -night”或“不要后缀”。方括号只是可选部分的写法；需要字面方括号也可以包含在后缀中。后缀不自动补横线。
+新 bot 使用 `mtw:角色-成员[postfix]`，例如 `mtw:QA-raptoravis-pc-work-cd`、`mtw:QA-raptoravis-pc-work-team1`、`mtw:QA-raptoravis-night`，空 postfix 则为 `mtw:QA-raptoravis`。可以直接在对话里说“机器名加 Codex 缩写”“后缀用 -night”或“不要后缀”。方括号只是可选部分的写法；需要字面方括号也可以包含在后缀中。后缀不自动补横线。
 
 再次运行时先选择沿用缓存中的一套，或创建新的一套。沿用会保留每个 bot 的名字、ID、角色、Runtime、model 和 effort。新建可用 `--new-set --set office`；已有套件可用 `--reuse --set default`。另一台机器新建自己的套件不会覆盖旧电脑的 bot，也不会重绑旧 Runtime。名称冲突时需要不同后缀，空后缀也必须保证名称唯一。
 
@@ -300,7 +301,7 @@ Dispatch 按节点核对运行中、排队中和已预留的任务。每张工�
 
 - **配齐四个角色。** 在管理员／调度机上用 `--mode admin --reuse`（兼容 `--team`）同步团队和本机节点；原生 Dispatch 需要本人机器的在线 coding Runtime。向导保留已有优先顺序，发现新节点，核对调用权限。缺少某个角色时，已注册的节点会保留，等人员补齐再同步。
 - **确认项目设置。** 向导检查并配置看板流程、标签和 QA 定时任务。已有自定义流程或冲突规则时先核实，避免覆盖。停掉旧的自动派单、超时回收、自动关单规则。验收机的测试环境需要单独准备。选严格模式时还要配置 GitHub 分支保护。
-- **启用原生派单。** 向导注册一个单并发 Dispatch Agent、状态工单和三条指派给 Dispatch 的自动化：`mtw-派发QAbot自动化` 每 30 分钟选择 QA 去 play/提单；`mtw-派发Devbot自动化` 每 5 分钟处理 Bug 与 CI 修复单的修复、审查、验收、交付及复验；`mtw-CI失败修复自动化` 每 10 分钟检查目标分支最新 push 失败。三条都绑定 Dispatch，不绑定固定 QA。派单、交接、重试与关单通过原生命令完成；状态存在 Multica metadata，不启动 Windows 计划任务或外部常驻程序。配置变化时先暂停派单和扫描规则，更新 instructions 后分别保留原暂停状态，最后核验四个入口各自的实际 Run 与 heartbeat。旧 intake 按原 ID 原地迁移，不另建一套。
+- **启用原生派单。** 向导注册一个单并发 Dispatch Agent、状态工单和三条指派给 Dispatch 的自动化：`mtw:派发QAbot自动化` 每 30 分钟选择 QA 去 play/提单；`mtw:派发Devbot自动化` 每 10 分钟处理 Bug 与 CI 修复单的修复、审查、验收、交付及复验；`mtw:CI失败修复自动化` 每 20 分钟检查目标分支最新 push 失败。三条都绑定 Dispatch，不绑定固定 QA。派单、交接、重试与关单通过原生命令完成；状态存在 Multica metadata，不启动 Windows 计划任务或外部常驻程序。配置变化时先暂停派单和扫描规则，更新 instructions 后分别保留原暂停状态，最后核验四个入口各自的实际 Run 与 heartbeat。旧 intake 按原 ID 原地迁移，不另建一套。
 
 <details>
 <summary>部署前要检查哪些工具、权限和测试环境？</summary>

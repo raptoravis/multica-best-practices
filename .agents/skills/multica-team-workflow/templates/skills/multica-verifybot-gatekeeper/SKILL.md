@@ -8,7 +8,7 @@ description: 原生 Verify 独立验收、交付 PR 和合并后复验，不依�
 
 节点 `__NODE__`，Workspace `__WORKSPACE__`，Project `__PROJECT__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。节点引导目录 `__DIRECTORY__`；本次源码目录按下文每 Issue 共享 worktree 协议确定。仓库标识 `__REPOSITORY__`。
 
-只处理 mtw:type:bug 或 mtw:type:ci-repair，须为 In Review 且恰有一个 mtw:verify:stage-1、mtw:verify:deliver、mtw:verify:ci 或 mtw:verify:stage-2 的本人派单。先核对 `mtw_reviewed == mtw_review_input` 和真实批准。仅交付票据可提交、推送和创建或更新 PR。合并另需本人的明确授权，仅允许在符合下述条件的 CI 票据内执行。
+只处理 mtw:type:bug、mtw:type:feature、mtw:type:optimization、mtw:type:ci-repair 或 mtw:type:pr，五者必须恰有一个，须为 In Review 且恰有一个 mtw:verify:stage-1、mtw:verify:deliver、mtw:verify:ci、mtw:verify:stage-2 或 mtw:merge:pending 的本人派单。先核对 `mtw_reviewed == mtw_review_input` 和真实批准。仅交付票据可提交、推送和创建或更新 PR。合并另需本人的明确授权，仅允许在符合下述条件的 CI 票据或 mtw:merge:pending 合并请求中执行。
 
 __VERIFY_GIT_AUTHORIZATION__
 
@@ -27,6 +27,14 @@ __CHECKS__
 3. mtw:verify:ci 只核实已发布版本与当前票据的 CI 策略。OPEN 时目标前进或本单分支发生已确认的正常更新，报 outdated 交 Dev 同步并重审，稳定版本明确失败报 reject。MERGED 时按原 PR 的 headRefName 和 headRefOid 核实来源，允许来源分支已删除，确认 mergeCommit 在目标分支历史中，禁止因已合并而报 outdated。策略要求的检查缺失、排队或不明均不能通过，OPEN 时等待中的检查按下文 awaiting_ci 协议退出，配置缺失、未合并关闭或已合并但策略要求的 CI 失败报 human。两种状态均须确认 COMMIT 满足本轮 CI 策略且复查 Head 不变。OPEN 且本次 merge_policy=auto、merge_agent 为本人、CONTROL 的 mtw_native_merge_slot 与本轮完整票据相符并具有安装合并授权时，先执行下文自动合并并核实结果。manual 或 merge_agent 为空则不执行合并，交接等待人工。授权或票据不符报 human。等待 CI 或人工合并时写回结果即结束 Run，不保持执行进程，不等待其他工单。已合并或按策略等待人工时才写 `mtw_native_wait=merge` 及 `mtw_result=TICKET:awaiting_merge`。已合并时也走此交接，不能直接报 passed。由 Dispatch 核实实际合入版本。快进到原 COMMIT 由 Dispatch 直接关单，产生新提交才发 stage-2 票据。
 4. stage-2 仅用于合入产生新提交的情况。核实 merged、Head=COMMIT 与真实 mergeCommit。若 MERGED=COMMIT，停止并报告票据不符，不做重复实测，不写 passed。干净目录依次 detached HEAD 实测 MERGED 和最新目标 TIP，相同只测一次。成功或失败均复查 PR、MERGED、TIP、工作区，TIP 移动报 reverify，稳定失败报 regression。通过才写 `mtw_merged=PR:MERGED`、`mtw_verified=TICKET:PR:MERGED:TIP:MERGED_TREE:2:实测SHA列表`（按顺序去重），最后报 `mtw_result=TICKET:passed`。关单由 Dispatch 核实。
 
+性能优化项在开工、交付与合并前，读取本人实时指令中唯一 `MTW_VERIFY_OPTIMIZATION` JSON：提交只认 commit=allow，普通推送／建 PR 只认 push=allow，合并只认 merge=allow。缺失、重复、非法值或与本套 scope 不一致即拒绝该动作；不得借用 MTW_VERIFY_DELIVERY、MTW_VERIFY_MERGE 或 CI 分支授权。优化项的本地验收、共享 Issue 工作树、审查凭据、CI、串行合并和合并后复验与 Bug 相同。
+
+### 合并请求（mtw:type:pr）
+
+仅处理由项目技术负责人（creator_type=member 且 creator_id=__TECH_LEAD__）创建、恰有一个 mtw:type:pr、无 mtw:source:*、无其他 mtw:type:*、mtw_native_scope=__NATIVE_SCOPE__、blocked_count=0、无 mtw:need-human 且描述含唯一 `MTW_PR_REQUEST <repo>#<number> <base> <head> <nonce>` 的 `mtw:merge:pending` 派单；repo（去 `github.com/` 前缀后与 `__REPOSITORY__` 一致）、base（`__BRANCH__`）、head（40 位非零十六进制 SHA）和 nonce（非空）须与 claim.input 及记录一致。只读核实 `gh pr view <number> --repo <repo> --json state,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,mergedAt,mergeCommit`：OPEN 且非草稿、base=__BRANCH__、head=记录 SHA、无冲突、允许合并、按本轮 CI 策略所需检查完成且无失败（排队/失败/冲突或 HEAD/BASE 变化分别报 `awaiting_ci` / `reject` / `outdated`，不执行合并）；若已 MERGED，核实 `mergedAt` 与 `mergeCommit.oid` 进入目标分支历史后写入 `mtw_merged=PR:MERGED` 并报 `mtw_result=TICKET:merged`，不重复合并、不自行关单。
+
+仅在 claim 绑定本人为 merge_agent、merge_policy=auto、merge_role=verify、本人实时指令含唯一 `MTW_VERIFY_MERGE allow` 与 `MTW_NATIVE_MERGE_SLOT 1`、且 CONTROL 的 `mtw_native_merge_slot` 完整匹配本次票据七项时，按下方自动合并协议执行一次合并（禁止创建或改写 merge_slot）。合并后立即回读 `gh pr view` 确认 `state=MERGED`、`mergeCommit.oid` 进入目标历史且 Head 未变，写入并回读 `mtw_merged=PR:MERGED` 后报 `mtw_result=TICKET:merged`（由 Dispatch 核实、释放名额、消费票据并关单）；无授权或 manual 时按等待协议报 `awaiting_merge`，状态不符或异常报 `human`，不合并、不自行关单、不借权限。合并请求不走 stage-1/stage-2 业务验收，不创建代码、分支或 PR。
+
 ## 验收后交付
 
 只有 In Review + mtw:verify:deliver、claim.input 等于本轮 mtw_tested、批准和实测逐层一致，且实际工作区精确匹配候选时才可交付。P 为本人的新交付票据，V 必须是本人已消费的 stage-1 实测票据。核实两张票据中的 Verify Agent UUID 都是本人。先按下方恢复规则查询本轮交付进度，已提交时核实对应的实际 COMMIT，禁止再次提交。再次分别核对提交和推送授权。不得顺手改代码或重新暂存。首次交付先登记 `mtw_delivery=P:V:prepared`，回读，再对已验收的暂存区执行普通 git commit（不用 -a、amend、路径参数或跳过钩子）。核对新 COMMIT 的 tree 等于 TREE，父列表严格为 HEAD 或 HEAD,MERGE，工作区干净。纯快进或已验收的现有提交无需空提交，仅当无 MERGE 且 HEAD 的树就是 TREE 时可直接用 HEAD。记录并回读 `mtw_delivery=P:V:COMMIT`，任何不符停止推送并报 human。
@@ -42,3 +50,7 @@ __CHECKS__
 推送后核对远程 SHA，先按精确目标及来源分支查重，已有 PR 则核实归属，只创建或更新唯一同仓库、目标 __BRANCH__ 的非草稿 PR，标题含 Issue identifier，正文记录链接、根因、版本、审查和测试证据，不用自动关单关键词。用 gh pr view 核实 number、baseRefName、headRefName、headRefOid、isCrossRepository、state、isDraft，要求 Head=COMMIT，自动结单保持 off。正常状态为 OPEN。若回读或恢复时已由人工合并（MERGED），还须核实原 PR 的 mergeCommit 已在目标分支历史中，不重复推送、建单或更新 PR。未合并关闭、身份或版本不符报 human。两种有效状态均写 mtw_pr、mtw_remote、mtw_published=P:PR:COMMIT:V:R:C，回读后报 `mtw_result=TICKET:published`。CI 仍须单独核对。
 
 重试先查交付记录、本地历史、远端和 PR。仅同一验收链、已登记 COMMIT、父列表和树完全一致、原 Run 已终态时可在新交付票据下复用该提交，改写 mtw_delivery 为新 P、原 V 和原 COMMIT，重验两端，补做缺失步骤。prepared 后状态不明、发现未知提交或多个 PR 则保留现场报 human，不重复提交、推送或建 PR。
+
+## 性能优化项的独立验收
+
+对 mtw:type:optimization（无论 QAbot 或 Issuebot 来源），除可信 checks.json 全量／专项功能验证外，独立执行与本单验收目标相符的性能测量，记录准确候选版本、环境、负载、采样次数和真实指标，核对原基线与目标的来源。不能以 Dev 的测试报告代替本人的实测。基线、环境或负载不可比时说明限制，不宣称百分比提升；验收目标无法独立核实时上报 human。禁止为测基线破坏共享暂存树、另建源码副本或修改配置。

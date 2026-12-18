@@ -19,9 +19,9 @@
 - Dev/Review/Verify 必须有 MTW_NATIVE_PRECOMMIT 2、MTW_NATIVE_ISSUE_WORKTREE 1 和唯一 MTW_ISSUE_WORKSPACE 策略；同 Issue 三阶段同 daemon、同 root/common_dir，串行共享 Dev 创建的唯一目录。旧改动/票据无目录记录时保留并安排迁移，不能自动覆盖。
 - 所有节点与队列必须具有一致的 Workspace、Project、repository、branch、workflow_version；四类节点含 MTW_NATIVE_WORKER 1，协调节点含 MTW_NATIVE_DISPATCHER 1。混合旧指令不启用原生派单。
 - 复用兼容、没有自动 handler 的既有 Workflow，不替换业务流程。原有 Backlog 分诊/ai-fix 队伍保持独立，新派单跳过 excluded_labels，默认包括 ai-fix。其他业务提醒保持原样。
-- 每个项目两条派发 Autopilot。mtw-派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，mtw-派发Devbot自动化每 5 分钟处理 Dev 暂存 → Review → Verify 验收 → Verify 交付 → CI 和按需复验。两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。
-- 第四条 `mtw-CI失败修复自动化` 由 Dispatch 每 10 分钟检查目标分支最新 push。核实真实 Run、创建者、scope、代码失败、工单去重、Verify 独立授权和 CI 心跳。禁止从 PR 事件建单，不能把部署或权限故障直接当成代码失败。
-- 第三条 `mtw-Scanbot功能扫描自动化` 直接指向私有 [Scanbot](../SKILL.md#scanbot-功能扫描)，每小时 20、50 分运行。核对提交和普通推送授权、目标分支、真实 Run、scan 心跳及远端 `.mtw/features/index.json`。仅在新索引不存在时读同一 SHA 的 `.mtw/features/<scope>.json`。使用 split 时核实索引引用的平铺文件和大功能目录，并回读 Scanbot 与 QA 的 FEATURE_DIRS 标记。无功能变化不提交。核对 QA 按实测 SHA 读取功能项的 `focus` 与可选 `regression`，检查功能和用例均未重复。不要手动 trigger 业务规则来冒充无副作用测试。
+- 每个项目两条派发 Autopilot。mtw:派发QAbot自动化每 30 分钟挑选 QA 去 play/提 Bug，mtw:派发Devbot自动化每 10 分钟处理 Dev 暂存 → Review → Verify 验收 → Verify 交付 → CI 和按需复验。两条均 run_only、Asia/Shanghai，绑定同一个 max_concurrent_tasks=1 的 Dispatch Agent。旧 QA intake/Native dispatch 依准确 ID 原地迁移，保留触发器和暂停状态。
+- 第四条 `mtw:CI失败修复自动化` 由 Dispatch 每 20 分钟（`5,25,45 * * * *`）检查目标分支最新 push。核实真实 Run、创建者、scope、代码失败、工单去重、Verify 独立授权和 CI 心跳；无待恢复创建记录且无失败 push 时走快速路径直接写心跳退出。禁止从 PR 事件建单，不能把部署或权限故障直接当成代码失败。
+- 第三条 `mtw:Scanbot功能扫描自动化` 直接指向私有 [Scanbot](../SKILL.md#scanbot-功能扫描)，每小时 20、50 分运行。核对提交和普通推送授权、目标分支、真实 Run、scan 心跳及远端 `.mtw/features/index.json`。仅在新索引不存在时读同一 SHA 的 `.mtw/features/<scope>.json`。使用 split 时核实索引引用的平铺文件和大功能目录，并回读 Scanbot 与 QA 的 FEATURE_DIRS 标记。无功能变化不提交。核对 QA 按实测 SHA 读取功能项的 `focus` 与可选 `regression`，检查功能和用例均未重复。不要手动 trigger 业务规则来冒充无副作用测试。
 - 安装含 Verify 的套件时分别确认 `--verify-commit`、`--verify-push` 与 `--verify-merge`，按成员选择填 `allow` 或 `deny`。核对本套本机清单和原生 Verify 指令中的授权范围。分支约束与共享工作区冲突时须另行处理。管理员核对 `--merge-policy auto|manual` 和远端 Dispatch 指令，新装默认 auto，更新或接管沿用旧策略。管理员单独选择 `--ci-mode configured|strict|verify-only`，预览核对预期名称并回读 Dispatch 的 ci_mode、ci_checks 和 Verify 的 MTW_NATIVE_CI_POLICY 1。默认 configured 需逐项传 --ci-check，预期任务齐全且全部实际任务成功。strict 要求分支保护和非空必需检查。verify-only 不额外要求远端 CI。所有模式都遵守服务端权限。
 
 ## 名字与多套缓存
@@ -65,7 +65,7 @@ metadata 只允许单键写入原始类型值，JSON 存为紧凑 string。每 I
 4. 结果必须绑定相同票据、Agent 和真实终态 Run。completed 没有报告先等 60 秒。运行仍活跃时不抢单或强制取消。
 5. 先写可恢复 handoff，再在每次写入前回读身份/状态/证据。标签、consumed、status --no-start、unassign 分步执行；中断恢复原计划，不重复加失败次数或消费旧结果。完成请求响应不明确时记录 completion_unknown 并转人工，不能误关人类重开的单。
 6. fail/reject/regression 共用三次预算。outdated、quota 和基础设施错误不增加代码失败次数。基础设施错误独立三次预算，并按 Run ID 去重；配额按明确 retry-after 或下一个 Asia/Shanghai 00:05 冷却，不猜余额、不重复唤醒。
-7. 每轮最多 20 个业务写操作，QA 池有并发大于 1 的节点时 QA 巡检改为最多 36 次，每张新探索单预留 12 次，结束 Run，由平台下一次唤醒。不能通过循环、子代理或额外规则延长成本或绕过单并发。
+7. 每轮最多 20 个业务写操作；开发入口在 Dev/Review/Verify 任一池有并发大于 1 的节点时改用最多 48 次（`dev_parallel_max_writes_per_pass`），QA 池有并发大于 1 的节点时 QA 巡检改用最多 36 次（`qa_parallel_max_writes_per_pass`），每张新探索单预留 12 次，结束 Run，由平台下一次唤醒。不能通过循环、子代理或额外规则延长成本或绕过单并发。
 
 ## 原生验收与合并
 

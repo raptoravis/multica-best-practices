@@ -12,7 +12,7 @@ def bot_name(role, member, machine, engine, postfix=None, set_id="default"):
     suffix = DEFAULT_POSTFIX if postfix is None else postfix
     for key, value in dict(machine=machine, engine=ALIASES.get(engine,engine), provider=engine, set=set_id).items():
         suffix = suffix.replace("{" + key + "}", value)
-    name = f"{prefix}-{member}{suffix}"
+    name = f"mtw:{prefix}-{member}{suffix}"
     if name!=name.strip() or any(ord(c)<32 or ord(c)==127 for c in name):
         raise ValueError("Bot names cannot contain control characters or leading/trailing whitespace")
     return name
@@ -47,5 +47,5 @@ def chosen_name(role, member, machine, engine, args, old, previous, set_id="defa
     machine_changed = bool(getattr(args,"machine",None) and old.get("machine") != machine and "{machine}" in pattern)
     explicit = getattr(args,"postfix",None) is not None or key in supplied or machine_changed or old.get("_recovered")
     if previous.get("agent_name") and not explicit:
-        return previous["agent_name"]
+        return previous["agent_name"] if previous["agent_name"].startswith("mtw:") else "mtw:" + previous["agent_name"]
     return bot_name(role,member,machine,engine,pattern,set_id)

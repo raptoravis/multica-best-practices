@@ -10,7 +10,14 @@ from setup_workflow import ROLES, matches_scope
 
 
 def manage(home, *, pause=(), resume=(), apply=False):
+    from contextlib import nullcontext
+    from installation_lock import installation_lock
     home = Path(home).expanduser().resolve()
+    with installation_lock(home, "bot dispatch apply") if apply else nullcontext():
+        _manage(home, pause=pause, resume=resume, apply=apply)
+
+
+def _manage(home, *, pause=(), resume=(), apply=False):
     if apply and (home / "admin-switch.json").exists():
         raise ValueError("管理员切换中，不能修改派发权限")
     if (home / "cleanup-state.json").exists():

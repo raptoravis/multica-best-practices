@@ -362,7 +362,7 @@ def retire(names, config, owner, apply, *, local_ids=None):
 
 
 def workflow(project, apply, *, resource_log=None, resource_begin=None):
-    name = "QA-Dev-Verify " + project
+    name = "mtw:QA-Dev-Verify " + project
     current = cli("project", "workflow", "get", project)
     if not current["uses_default"] and current["workflow"]["name"] != name:
         # Reuse a compatible custom workflow without replacing or renaming it.
@@ -434,7 +434,7 @@ def team(config, apply, *, caller=None, agents=None, resource_log=None, resource
                 not agent
                 or (agent.get("instructions") or "").startswith(INACTIVE)
                 or not worker_concurrency_matches(role, agent)
-                or not agent["name"].lower().startswith(role + "-")
+                or not agent["name"].removeprefix("mtw:").lower().startswith(role + "-")
                 or not matches_scope(config, agent, role)
                 or id_ in selected
             ):

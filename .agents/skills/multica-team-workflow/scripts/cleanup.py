@@ -279,6 +279,12 @@ def build_plan(home, config, nodes, ledger):
                 binding = cli("project", "workflow", "get", config["project"])
                 if (binding.get("workflow") or {}).get("id") == id_:
                     cli("project", "workflow", "set", config["project"], "default", "--dry-run")
+        elif kind == "issue_view":
+            from issue_views import validate_view
+            views = cli("view", "list")
+            current = next((v for v in views if v["id"] == id_), None)
+            if current:
+                validate_view(cli("view", "get", id_), entry, config)
         elif kind == "control_issue":
             try:
                 current = cli("issue", "get", id_)
@@ -327,7 +333,14 @@ def build_plan(home, config, nodes, ledger):
 
 
 def cleanup(args):
+    from contextlib import nullcontext
+    from installation_lock import installation_lock
     home = Path(args.state_dir).absolute()
+    with installation_lock(home, "cleanup apply") if args.apply else nullcontext():
+        _run_cleanup(args, home)
+
+
+def _run_cleanup(args, home):
     if not home.exists():
         # Retry a locked parent log even after the installation itself is gone.
         print("Installation cache already absent", home)
@@ -405,8 +418,14 @@ def cleanup(args):
         if not node["archived"]:
             cli("agent", "archive", node["agent_id"])
         finish("agent:" + node["agent_id"])
-    for entry in plan["resources"]:
-        if entry["kind"] == "workflow":
+    # Remove owned view filters before deleting the labels they reference.
+    for entry in sorted(plan["resources"], key=lambda e: e["kind"] != "issue_view"):
+        if entry["kind"] == "issue_view":
+            from issue_views import validate_view
+            validate_view(cli("view", "get", entry["id"]), entry, config)
+            cli("view", "delete", entry["id"])
+            finish("issue_view:" + entry["id"])
+        elif entry["kind"] == "workflow":
             binding = cli("project", "workflow", "get", config["project"])
             if (binding.get("workflow") or {}).get("id") == entry["id"]:
                 cli("project", "workflow", "set", config["project"], "default")

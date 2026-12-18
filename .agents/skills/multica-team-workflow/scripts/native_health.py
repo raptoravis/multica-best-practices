@@ -15,6 +15,9 @@ from resources import save
 from setup_workflow import matches_scope
 
 
+DISPATCH_BACKLOG_LIMIT = 6
+
+
 def quota_failure(reason):
     message = (reason or "").lower().replace("_", " ").replace("-", " ")
     return any(word in message for word in ("usage limit", "resource exhausted", "quota exceeded", "quota exhausted"))
@@ -72,14 +75,14 @@ def health_summary(state, plans, histories, metadata, now=None):
         read_only = lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny"
         if ap["status"] == "active" and not completed:
             blockers.append("awaiting_completed_run:" + lane)
-        stale_after = {"dev": 900, "ci": 1800}.get(lane, 5400)
+        stale_after = {"dev": 1800, "ci": 3600}.get(lane, 5400)
         if ap["status"] == "active" and not read_only and (age is None or age > stale_after):
             blockers.append("missing_or_stale_heartbeat:" + lane)
         result["lanes"][lane] = dict(status=ap["status"], runs=len(rows), pending_or_running=outstanding,
             latest_status=latest["status"] if latest else None, latest_error=error,
             latest_terminal_status=settled["status"] if settled else None,
             latest_run_id=latest["id"] if latest else None, heartbeat=heartbeat, heartbeat_age_seconds=age)
-    if dispatch_pending > 2:
+    if dispatch_pending > DISPATCH_BACKLOG_LIMIT:
         blockers.append("dispatch_backlog")
     result.update(pending_or_running=pending, blockers=blockers,
         status="paused" if all(p["data"]["autopilot"]["status"] == "paused" for p in plans.values()) else "degraded" if blockers or result["operator_hold"] else "active")
@@ -316,13 +319,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True)
     parser.add_argument("--hold", action="store_true", help="Keep managed automations paused for optimization")
-    parser.add_argument("--protect", action="store_true", help="Pause managed rules on observed quota failures or >2 outstanding dispatch runs")
+    parser.add_argument("--protect", action="store_true", help=f"Pause managed rules on observed quota failures or >{DISPATCH_BACKLOG_LIMIT} outstanding dispatch runs")
     parser.add_argument("--unhold", action="store_true", help="Remove operator_hold from CONTROL and local cache (keeps automations paused unless --resume is also passed)")
     parser.add_argument("--resume", action="store_true", help="With --unhold --apply, resume only rules paused by this hold when not quota_blocked")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(inspect(args.state_dir, hold=args.hold, protect=args.protect, unhold=args.unhold, resume=args.resume, apply=args.apply), ensure_ascii=False, indent=2))
+        from contextlib import nullcontext
+        from installation_lock import installation_lock
+        with installation_lock(args.state_dir, "native health apply") if args.apply else nullcontext():
+            print(json.dumps(inspect(args.state_dir, hold=args.hold, protect=args.protect, unhold=args.unhold, resume=args.resume, apply=args.apply), ensure_ascii=False, indent=2))
     except (ValueError, RuntimeError, OSError) as error:
         parser.exit(1, f"{error}\n")
 

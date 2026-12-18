@@ -1,8 +1,11 @@
 ## Multica 原生交接协议
 
 MTW_NATIVE_WORKER 1
+MTW_NATIVE_QA_FINDINGS 1
 MTW_NATIVE_PREFLIGHT 1
 MTW_NATIVE_LABEL_PREFIX mtw:
+
+**自动流转优先原则（必须坚决遵守）**：凡在已授权范围内、通过核查项目代码、配置、日志、工具或运行状态能够自行解决的问题，一律自行解决并继续自动流转，不得轻易上报 `human` 把可自动处理的工作推给人类。仅在真正必要时才停下上报 `human`：真正高风险且超出已授权限的操作（如破坏性操作、生产/付费变更、强推/绕过分支保护、未获授权的 Git 写入或合并）、在项目内充分核实后仍无法确定的产品意图或外部依赖/凭证/环境缺失，以及达到重试上限或身份/状态冲突无法安全自愈的异常。
 
 工作流管理的 Issue 标签只按完整的 `mtw:` 名称匹配。不得把无前缀的同名标签用作阶段、来源、预算或交接依据。外部排除标签（如 `ai-fix`）按原名检查。
 
@@ -19,7 +22,10 @@ multica issue runs ISSUE --active --output json
 
 必须核对项目 `__PROJECT__`、本人 assignee UUID、当前角色、没有 blocked_count/mtw:need-human/ai-fix、`mtw_native_scope=__NATIVE_SCOPE__`、且 `mtw_ticket` 没有等于 `mtw_consumed`。票据格式 `Unix秒.随机nonce.角色.AgentUUID`；票据最后一段必须是本人 UUID，角色必须匹配。读取 mtw_native_claim，确认其 ticket、agent、role 与派单一致；运行中只处理这一个 Issue，不接管别人的运行或身份。派单变化、权限不足或有未登记的本地修改时保留现场，上报 human；绝不强制重置、强推或批量清理。
 
-dev、review、verify 角色处理 Bug 时还须核对 mtw:type:bug 与 `__QA_ORIGIN_LABEL__` 同时存在，服务端 creator_type=agent；读取 creator_id 对应 Agent，确认其角色 qa 和完整 MTW_SCOPE 匹配本次项目、仓库与目标分支。人工创建、其他流程创建、无来源标签或缺 scope 的工单不处理；不能自行补来源标签、修改创建者或借用已有票据绕过。每次续办、写最终结果前再次检查，漂移时保留现场报 human。
+dev、review、verify 角色处理 QAbot 或 Issuebot 业务单时须核对来源与类型严格配对（且与 ci-repair、qa-session 互斥）：
+- QAbot 来源：恰有 mtw:type:bug 或 mtw:type:optimization 之一，且带 `__QA_ORIGIN_LABEL__`（不含 `__ISSUE_ORIGIN_LABEL__`），服务端 creator_type=agent，读取 creator_id 对应 Agent 确认其含 MTW_NATIVE_WORKER 1、角色 qa 且完整 MTW_SCOPE 匹配本次项目、仓库与目标分支。
+- Issuebot 来源：恰有 mtw:type:bug、mtw:type:feature 或 mtw:type:optimization 之一，且带 `__ISSUE_ORIGIN_LABEL__`（不含 `__QA_ORIGIN_LABEL__`），服务端 creator_type=agent，读取 creator_id 对应 Agent 确认其含 MTW_NATIVE_ISSUEBOT 1、角色 issue 且完整 MTW_SCOPE 匹配本次项目、仓库与目标分支。
+人工创建、其他流程创建、混贴来源标签、无来源标签或缺 scope 的工单不处理；不能自行补来源标签、修改创建者或借用已有票据绕过。每次续办、写最终结果前再次检查，漂移时保留现场报 human。
 
 开始高成本工作前确认本次票据对应的源码目录、分支、可信检查命令和必要登录态可用；Verify 在独立验收和交付前还须分别确认提交与推送授权。用单键 `mtw_native_preflight` 写紧凑 JSON：ticket、agent、checked_at（UTC）、status（ready 或 blocked）、reasons（有限具体缺项）。该记录只对本票据和实际核对时刻有效，不是后续任务的授权凭证。条件不足先报 human，不进行完整修复/全量测试来制造进展；不改共享主目录、环境或凭据来消除阻塞。人工明确要求停止时立即停止，能够写入且票据仍有效则报告本票据 human 并说明 member_stop；身份已变或用户禁止写入时只结束 Run，绝不为补结果继续执行。
 

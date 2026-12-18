@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
-from native_contract import scope_digest, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
+from native_contract import scope_digest, ISSUE_BUG_SOURCE_LABEL, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
 from native_contract import BRANCH_CI_GRANT, CI_DELIVERY
 from native_contract import DEV_FOLLOWERS, PARALLEL_ROLES, DEFAULT_CONCURRENCY, MAX_CONCURRENCY, CONCURRENCY_MARKER, valid_concurrency
 from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
@@ -193,8 +193,11 @@ def initialize_home(home):
 
 
 def verify_git_instructions(decision):
+    from native_contract import OPTIMIZATION_GRANT
+    optimization = (decision or {}).get("optimization", {})
+    optimization_line = OPTIMIZATION_GRANT + json.dumps({k: optimization.get(k, "deny") for k in ("commit", "push", "merge")}, separators=(",", ":"))
     if not decision:
-        return f"MTW_VERIFY_DELIVERY deny\n{VERIFY_MERGE}deny\n{BRANCH_CI_GRANT}deny\n没有安装成员的 Git 授权，禁止提交、推送和合并 PR。"
+        return f"MTW_VERIFY_DELIVERY deny\n{VERIFY_MERGE}deny\n{BRANCH_CI_GRANT}deny\n{optimization_line}\n没有安装成员的 Git 授权，禁止提交、推送和合并 PR。"
     ci = decision.get("ci_branch", "deny")
     if ci not in CI_DELIVERY:
         raise ValueError("Invalid CI repair authorization")
@@ -206,11 +209,12 @@ def verify_git_instructions(decision):
                   if merge == "allow" else "禁止合并 PR 或启用自动合并，只能等待人工合并。")
     delivery = "allow" if decision["commit"] == decision["push"] == "allow" else "deny"
     return (
-        f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n"
+        f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n{optimization_line}\n"
+        "性能优化项只认 MTW_VERIFY_OPTIMIZATION 中各项独立授权；范围与本套 scope 一致，含 after-PR 回归，不能继承下文 QA Bug 或 CI 修复授权。\n"
         f"安装成员 {scope['owner']} 为套件 {scope['set_id']} 内本 Verify 给出的明确长期指令在撤销前有效。"
         f"{commit}在本单共享工作区的 mtw/issue-UUID 分支提交本单修复。"
         f"{push}将该提交普通推送至同仓库 fix/issue-UUID 分支并创建或更新 PR。"
-        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QA Bug，"
+        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QAbot 或 Issuebot 业务单（Bug 与需求单），"
         "UUID 必须为当前 Issue 完整 UUID，含协议规定的对应 -after-PR编号 回归分支。"
         f"\n{BRANCH_CI_GRANT}{ci}\n"
         "独立 CI 修复授权仅适用于本套目标分支 push 失败的 mtw:type:ci-repair 工单。"
@@ -318,7 +322,9 @@ def install(args, *, preview=False, write_manifest=True):
                 content += f"\n{CONCURRENCY_MARKER}{limits[role]}\n"
             if role == "verify":
                 content += "\n" + (ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8")
-                if decision and (decision.get("merge") == "allow" or decision.get("ci_branch") == "auto"):
+                if decision and (decision.get("merge") == "allow"
+                                 or decision.get("ci_branch") == "auto"
+                                 or (decision.get("optimization") or {}).get("merge") == "allow"):
                     content += "\n" + (ROOT / "templates" / "auto-merge.md").read_text(encoding="utf-8")
             policy = workspace_policy(repo, scope, common(repo), worktree_root=wt_root)
             if role in ("dev", "review", "verify"):
@@ -339,6 +345,7 @@ def install(args, *, preview=False, write_manifest=True):
                     REPOSITORY=scope["repository"],
                     NATIVE_SCOPE=scope_digest(scope),
                     QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
+                    ISSUE_ORIGIN_LABEL=ISSUE_BUG_SOURCE_LABEL,
                     VERIFY_GIT_AUTHORIZATION=verify_git_instructions(decision) if role == "verify" else "",
                     CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
                     if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',

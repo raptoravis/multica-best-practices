@@ -11,17 +11,35 @@ VERIFY_MERGE = "MTW_VERIFY_MERGE "
 CI_MODES = ("configured", "strict", "verify-only")
 LABEL_PREFIX = "mtw:"
 QA_BUG_SOURCE_LABEL = "mtw:source:qabot"
+ISSUE_BUG_SOURCE_LABEL = "mtw:source:issuebot"
+FEATURE_LABEL = "mtw:type:feature"
+QA_OPTIMIZATION_LABEL = "mtw:type:optimization"
+QA_FINDING_TYPES = frozenset({"mtw:type:bug", QA_OPTIMIZATION_LABEL})
+ISSUEBOT_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL})
+SOURCE_LABELS = frozenset({QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+OPTIMIZATION_GRANT = "MTW_VERIFY_OPTIMIZATION "
 CI_REPAIR_LABEL = "mtw:type:ci-repair"
 BRANCH_CI_MARKER = "MTW_NATIVE_BRANCH_CI 1"
 BRANCH_CI_GRANT = "MTW_VERIFY_BRANCH_CI "
 CI_DELIVERY = ("deny", "manual", "auto")
 CONTROL_LABEL = "mtw:type:dispatch-control"
+PR_MERGE_LABEL = "mtw:type:pr"
+PR_MERGE_MARKER = "MTW_PR_REQUEST "
+PR_MERGE_STAGE = "mtw:merge:pending"
+PR_MERGE_INPUT = "mtw_pr_request"
+PR_TYPE_LABELS = frozenset({
+    "mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CI_REPAIR_LABEL,
+    PR_MERGE_LABEL, "mtw:type:qa-session", CONTROL_LABEL,
+})
+# Pure orchestration records, shared by installation views and their tests.
+# Bugs and CI repair issues carry real work and must remain on business boards.
+INTERNAL_ISSUE_LABELS = ("mtw:type:qa-session", CONTROL_LABEL)
 CONTROL_STATUS = "cancelled"
 CONTROL_ALLOWED_STATUSES = frozenset({CONTROL_STATUS, "blocked"})
 WORKFLOW_LABELS = frozenset({
-    QA_BUG_SOURCE_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session",
+    QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session", PR_MERGE_LABEL,
     "mtw:regression", "mtw:need-human", "mtw:quota-retry", "mtw:review:pending",
-    "mtw:verify:stage-1", "mtw:verify:deliver", "mtw:verify:ci", "mtw:verify:stage-2",
+    "mtw:verify:stage-1", "mtw:verify:deliver", "mtw:verify:ci", "mtw:verify:stage-2", PR_MERGE_STAGE,
     *(f"mtw:attempt:{n}" for n in range(4)),
 })
 BOT_PAUSE_MARKER = "MTW_NATIVE_BOT_PAUSE 1"
@@ -59,21 +77,25 @@ POLICY = {
     "stage_roles": {
         "mtw:review:pending": "review", "mtw:verify:stage-1": "verify",
         "mtw:verify:deliver": "verify", "mtw:verify:ci": "verify", "mtw:verify:stage-2": "verify",
+        PR_MERGE_STAGE: "verify",
     },
     "stage_inputs": {
         "mtw:review:pending": "mtw_candidate", "mtw:verify:stage-1": "mtw_reviewed",
         "mtw:verify:deliver": "mtw_tested", "mtw:verify:ci": "mtw_published",
-        "mtw:verify:stage-2": "mtw_published",
+        "mtw:verify:stage-2": "mtw_published", PR_MERGE_STAGE: PR_MERGE_INPUT,
     },
     "managed_labels": sorted(WORKFLOW_LABELS),
     "qa_bug_source_label": QA_BUG_SOURCE_LABEL,
+    "issue_bug_source_label": ISSUE_BUG_SOURCE_LABEL,
     "failure_budget": 3, "infrastructure_retry_budget": 3,
     "claim_grace_seconds": 120, "claim_absence_reads": 3,
     "uncertain_claim_budget": 3,
     "silent_run_seconds": 2700, "missing_report_grace_seconds": 60,
     "retry_cooldown_seconds": 2700, "rejection_cooldown_seconds": 60,
+    "qa_deploy_wait_seconds": 5400, "qa_deploy_wait_budget": 3,
     "quota_reset_timezone": "Asia/Shanghai", "quota_reset_time": "00:05",
     "max_writes_per_pass": 20,
+    "dev_parallel_max_writes_per_pass": 48,
     "qa_parallel_max_writes_per_pass": 36,
     "ci_repair": {"label": CI_REPAIR_LABEL, "event": "push", "status": "completed",
                   "conclusion": "failure", "origin": "mtw_ci_origin", "intake": "mtw_native_ci_intake"},
@@ -83,6 +105,7 @@ POLICY = {
     },
     "transitions": {
         "qa:done": {"status": "done", "stage": None, "failure": False},
+        "qa:awaiting_deploy": {"wait": "deploy", "failure": False},
         "dev:review": {"status": "in_review", "stage": "mtw:review:pending", "failure": False, "evidence": "candidate"},
         "dev:fail": {"status": "todo", "stage": None, "failure": True},
         "review:approved": {"status": "in_review", "stage": "mtw:verify:stage-1", "failure": False, "evidence": "review"},
@@ -130,18 +153,24 @@ def matches_control(item, control, project, scope):
             and item.get("status") in CONTROL_ALLOWED_STATUSES and not item.get("assignee_id"))
 
 
-def qa_bug_source_valid(issue, qa_ids, scope, project):
-    """Installation/test specification; native workers enforce this with CLI reads."""
+def _label_names(issue):
     labels = issue.get("labels") or []
     metadata = issue.get("metadata") or {}
     if not isinstance(labels, list) or not isinstance(metadata, dict):
-        return False
+        return None, None
     if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels):
+        return None, None
+    return {label["name"] for label in labels}, metadata
+
+
+def qa_bug_source_valid(issue, qa_ids, scope, project):
+    """Installation/test specification; native workers enforce this with CLI reads."""
+    names, metadata = _label_names(issue)
+    if names is None:
         return False
-    names = {label["name"] for label in labels}
     return (issue.get("project_id") == project
             and {"mtw:type:bug", QA_BUG_SOURCE_LABEL}.issubset(names)
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL})
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL})
             and issue.get("creator_type") == "agent"
             and issue.get("creator_id") in qa_ids
             and metadata.get("mtw_native_scope") == scope)
@@ -154,6 +183,52 @@ def branch_ci_grant(lines):
     if len(markers) != 1 or markers[0] not in CI_DELIVERY:
         raise ValueError("Invalid Verify branch CI authorization")
     return markers[0]
+
+
+def optimization_grant(lines):
+    values = [line.removeprefix(OPTIMIZATION_GRANT) for line in lines if line.startswith(OPTIMIZATION_GRANT)]
+    deny = dict(commit="deny", push="deny", merge="deny")
+    if not values:
+        return deny
+    if len(values) != 1:
+        raise ValueError("Conflicting optimization authorization")
+    value = json.loads(values[0])
+    if not isinstance(value, dict) or set(value) != set(deny) or any(v not in ("allow", "deny") for v in value.values()):
+        raise ValueError("Invalid optimization authorization")
+    return value
+
+
+def qa_finding_source_valid(issue, qa_ids, scope, project):
+    names, metadata = _label_names(issue)
+    if names is None:
+        return False
+    return (issue.get("project_id") == project
+            and len(names.intersection(QA_FINDING_TYPES)) == 1
+            and QA_BUG_SOURCE_LABEL in names
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+            and issue.get("creator_type") == "agent"
+            and issue.get("creator_id") in qa_ids
+            and metadata.get("mtw_native_scope") == scope)
+
+
+def issuebot_source_valid(issue, issue_ids, scope, project):
+    """Validate an Issuebot-created work item (bug, feature, or optimization) with mtw:source:issuebot."""
+    names, metadata = _label_names(issue)
+    if names is None:
+        return False
+    return (issue.get("project_id") == project
+            and len(names.intersection(ISSUEBOT_TYPES)) == 1
+            and ISSUE_BUG_SOURCE_LABEL in names
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL})
+            and issue.get("creator_type") == "agent"
+            and issue.get("creator_id") in issue_ids
+            and metadata.get("mtw_native_scope") == scope)
+
+
+def work_item_source_valid(issue, qa_ids, issue_ids, scope, project):
+    """Accept strictly paired QAbot or Issuebot origins for automated Dev->Review->Verify intake."""
+    return (qa_finding_source_valid(issue, qa_ids, scope, project)
+            or issuebot_source_valid(issue, issue_ids, scope, project))
 
 
 def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
@@ -261,6 +336,20 @@ def merge_slot_action(metadata, candidate, *, ready=False, terminal=False, settl
     return "resume" if ready is True and not terminal and not settled else "hold"
 
 
+def qa_deploy_action(*, available, matched, deploy_state="unknown", wait_count=0, elapsed_seconds=0):
+    """Spec for QA/Dispatch deploy-sync gating before or during a QA session."""
+    if available is not True:
+        return "human"
+    if matched is True:
+        return "ready"
+    if (deploy_state in {"pending", "queued", "in_progress", "waiting", "requested", "rolling"}
+            and type(wait_count) is int and 0 <= wait_count < POLICY["qa_deploy_wait_budget"]
+            and isinstance(elapsed_seconds, (int, float)) and type(elapsed_seconds) is not bool
+            and 0 <= elapsed_seconds < POLICY["qa_deploy_wait_seconds"]):
+        return "awaiting_deploy"
+    return "human"
+
+
 def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, in_target,
                     published_verified, ci_passed):
     """Dispatch decision after a valid awaiting_merge handoff, including recovery."""
@@ -277,11 +366,66 @@ def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, i
     return dict(POLICY["post_merge"][kind], action=kind)
 
 
+MERGE_TRANSITIONS = {
+    "verify:merged": {"status": "done", "stage": None, "failure": False,
+                      "requires": [PR_MERGE_STAGE], "evidence": "merged", "pr_states": ["MERGED"]},
+    "verify:outdated": {"status": "todo", "stage": None, "failure": False,
+                       "requires": [PR_MERGE_STAGE]},
+    "verify:awaiting_ci": {"wait": "ci", "failure": False, "requires": [PR_MERGE_STAGE],
+                          "evidence": "pr_request", "pr_states": ["OPEN"]},
+    "verify:awaiting_merge": {"wait": "merge", "failure": False, "requires": [PR_MERGE_STAGE],
+                             "evidence": "pr_request", "pr_states": ["OPEN", "MERGED"]},
+    "verify:reject": {"status": "todo", "stage": None, "failure": True,
+                     "requires": [PR_MERGE_STAGE]},
+}
+
+
+PR_REQUEST_RE = re.compile(
+    r"^MTW_PR_REQUEST\s+(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<number>[1-9][0-9]*)\s+"
+    r"(?P<base>\S+)\s+(?P<head>[0-9a-f]{40})\s+(?P<nonce>\S+)\s*$",
+    re.MULTILINE,
+)
+
+
+def parse_pr_request(description):
+    """Parse the unique machine-readable MTW_PR_REQUEST line, or return None."""
+    if not isinstance(description, str):
+        return None
+    matches = list(PR_REQUEST_RE.finditer(description))
+    return matches[0].groupdict() if len(matches) == 1 else None
+
+
+def pr_merge_request_valid(issue, *, tech_lead_id, scope, project, repository, branch):
+    """Specification for a human tech-lead merge-request ticket; not a scheduler."""
+    names, metadata = _label_names(issue)
+    if names is None or issue.get("project_id") != project:
+        return False
+    if names & (SOURCE_LABELS | {CONTROL_LABEL, "mtw:type:qa-session"}):
+        return False
+    if (names & PR_TYPE_LABELS) != {PR_MERGE_LABEL}:
+        return False
+    if issue.get("creator_type") != "member" or issue.get("creator_id") != tech_lead_id:
+        return False
+    if metadata.get("mtw_native_scope") != scope:
+        return False
+    if issue.get("blocked_count") or "mtw:need-human" in names:
+        return False
+    request = parse_pr_request(issue.get("description") or "")
+    if not request or not isinstance(repository, str):
+        return False
+    expected_repo = repository.removeprefix("github.com/").lower()
+    return bool(request["repo"].lower() == expected_repo
+                and request["base"] == branch
+                and re.fullmatch(r"[0-9a-f]{40}", request["head"]) is not None
+                and request["head"].strip("0"))
+
+
 def transition(role, result, attempts=0, *, stage=None, pr_state=None):
     """Executable specification of the policy embedded in the coordinator instructions."""
     if result in {"human", "quota", "retry"}:
         return dict(action=result, attempts=attempts)
-    rule = POLICY["transitions"].get(role + ":" + result)
+    table = MERGE_TRANSITIONS if stage == PR_MERGE_STAGE else POLICY["transitions"]
+    rule = table.get(role + ":" + result)
     expected_role = POLICY["stage_roles"].get(stage) if stage is not None else role
     if (rule is None or expected_role != role or (stage is None and role in ("review", "verify"))
             or ("requires" in rule and stage not in rule["requires"])

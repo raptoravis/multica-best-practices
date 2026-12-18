@@ -13,6 +13,8 @@ import provision
 import wizard as w
 import model_settings
 import task_environment
+import issue_views
+import resource_prefix
 import node
 from native_autopilots import dispatch_specs, rule_specs
 from setup_workflow import WORKFLOW_VERSION, scope_marker, repository_id
@@ -90,9 +92,9 @@ class Discovery(unittest.TestCase):
             w.select_verify_git(args, {"verify_git_authorization": dict(decision, push=True)}, scope)
 
     def test_verify_git_remote_instructions_must_match(self):
-        agent = dict(id="id", name="Dev-me", runtime_id="rt", owner_id="me", instructions="stale")
+        agent = dict(id="id", name="mtw:Dev-me", runtime_id="rt", owner_id="me", instructions="stale")
         with patch.object(provision, "cli", return_value=agent), self.assertRaisesRegex(ValueError, "read-back"):
-            provision.verify_arguments("id", "Dev-me", "rt", None, "me", instructions="new")
+            provision.verify_arguments("id", "mtw:Dev-me", "rt", None, "me", instructions="new")
 
     def test_postfix_requires_choice_and_does_not_silently_default(self):
         args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
@@ -119,7 +121,7 @@ class Discovery(unittest.TestCase):
         args = argparse.Namespace(postfix=None, node_postfix=None, set_id="default")
         with patch("builtins.input") as ask:
             for field in ("agents", "retired_agents"):
-                w.select_postfix(args, {field: [{"agent_name": "Dev-legacy"}]}, "alice", "home", [("dev", "codex")], True)
+                w.select_postfix(args, {field: [{"agent_name": "mtw:Dev-legacy"}]}, "alice", "home", [("dev", "codex")], True)
             ask.assert_not_called()
         self.assertIsNone(args.postfix)
     def test_initial_mode_is_required_and_saved_choice_is_reused(self):
@@ -163,7 +165,7 @@ class Discovery(unittest.TestCase):
         rule = dict(id="existing", title="Native dispatch p", project_id="p", status="paused")
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
-            for title in ("Native dispatch p", "派发Devbot自动化", "mtw-派发Devbot自动化"):
+            for title in ("Native dispatch p", "派发Devbot自动化", "mtw:派发Devbot自动化"):
                 args = argparse.Namespace(mode="admin", team=True)
                 with patch.object(w, "cli", return_value={"autopilots": [dict(rule, title=title)]}) as remote:
                     self.assertTrue(w.select_project_mode(args, home, scope))
@@ -242,7 +244,7 @@ class Discovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             for resources in (
-                dict(created=[dict(kind="workflow", name="QA-Dev-Verify p", id="workflow")]),
+                dict(created=[dict(kind="workflow", name="mtw:QA-Dev-Verify p", id="workflow")]),
                 dict(created=[dict(kind="autopilot", name="QA intake p", id="qa-rule")]),
                 dict(created=[], pending=[dict(kind="autopilot", name="Native dispatch p")]),
             ):
@@ -265,8 +267,8 @@ class Discovery(unittest.TestCase):
             "grok": "gk",
             "omp": "omp",
         }.items():
-            self.assertEqual(bot_name("qa", "alice", "home", engine), "QA-alice-home-" + alias)
-        self.assertEqual(bot_name("verify", "alice", "office", "codex"), "Verify-alice-office-cd")
+            self.assertEqual(bot_name("qa", "alice", "home", engine), "mtw:QA-alice-home-" + alias)
+        self.assertEqual(bot_name("verify", "alice", "office", "codex"), "mtw:Verify-alice-office-cd")
 
     def tearDown(self):
         api.workspace_id.set(None)
@@ -476,7 +478,7 @@ class Discovery(unittest.TestCase):
                 provision.verify_arguments("a", "Dev", "r", [], "me", ["lead"])
 
     def test_restrict_existing_allowlist_on_remote(self):
-        name = "Dev-alex-home-cd"
+        name = "mtw:Dev-alex-home-cd"
         instructions = f"节点 `{name}` Project `p`"
         agent = dict(
             name=name,
@@ -510,18 +512,18 @@ class Discovery(unittest.TestCase):
 
     def test_update_waits_for_handoff(self):
         current = dict(
-            name="Dev-old",
+            name="mtw:Dev-old",
             id="agent",
             runtime_id="r",
             owner_id="me",
-            instructions="节点 `Dev-old` Project `p`",
+            instructions="节点 `mtw:Dev-old` Project `p`",
             status="idle",
             max_concurrent_tasks=1,
             custom_args=provision.CODEX_ARGS,
         )
         runtime = dict(id="r", provider="codex", owner_id="me")
         for apply in (False, True):
-            for name in ("Dev-old", "Dev-new"):
+            for name in ("mtw:Dev-old", "mtw:Dev-new"):
                 config = dict(
                     project="p",
                     agents=[dict(agent_name=name, agent_id="agent", engine="codex", preview_instructions="updated")],
@@ -540,7 +542,7 @@ class Discovery(unittest.TestCase):
                         {name: "r"},
                         apply,
                         owner="me",
-                        renames={name: "Dev-old"} if name != "Dev-old" else {},
+                        renames={name: "mtw:Dev-old"} if name != "mtw:Dev-old" else {},
                     )
                 self.assertEqual(call.call_count, 3)
 
@@ -579,14 +581,14 @@ class Discovery(unittest.TestCase):
     def test_roster(self):
         a = dict(
             id="node",
-            name="Dev-Me-Codex",
-            instructions="节点 `Dev-Me-Codex` Project `p`",
+            name="mtw:Dev-Me-Codex",
+            instructions="节点 `mtw:Dev-Me-Codex` Project `p`",
             max_concurrent_tasks=1,
         )
         agents = [
             a,
             dict(a, id="paused", instructions=provision.INACTIVE + a["instructions"]),
-            dict(a, id="other", instructions="节点 `Dev-Me-Codex` Project `q`"),
+            dict(a, id="other", instructions="节点 `mtw:Dev-Me-Codex` Project `q`"),
         ]
         config = dict(
             workspace="ws",
@@ -607,7 +609,7 @@ class Discovery(unittest.TestCase):
                 w.roster(wrong, agents, {})
         self.assertEqual(w.roster(config, agents, {"dev": ["paused", "other"]})["dev"], ["node"])
         for field, value in (("branch", "release"), ("repository", "github.com/fork/repo")):
-            name = "Dev-B"
+            name = "mtw:Dev-B"
             second = dict(
                 a,
                 id="second",
@@ -615,7 +617,7 @@ class Discovery(unittest.TestCase):
                 instructions=f"节点 `{name}` Project `p`\n"
                 + scope_marker(dict(config, **{field: value}), name, "dev"),
             )
-            with self.assertRaisesRegex(ValueError, "Dev-B"):
+            with self.assertRaisesRegex(ValueError, "mtw:Dev-B"):
                 w.roster(config, [a, second], {})
 
     def test_start_daemon_custom_device_fallback(self):
@@ -642,7 +644,7 @@ class Discovery(unittest.TestCase):
     def test_cross_account_permission_check(self):
         private_agent = dict(
             id="a1",
-            name="Dev-Bob-home-cd",
+            name="mtw:Dev-Bob-home-cd",
             owner_id="bob",
             permission_mode="private",
             max_concurrent_tasks=1,
@@ -657,23 +659,31 @@ class Discovery(unittest.TestCase):
     def test_not_my_agent(self):
         config = dict(
             project="p",
-            agents=[dict(agent_name="Dev-X", engine="codex", preview_instructions="new")],
+            agents=[dict(agent_name="mtw:Dev-X", engine="codex", preview_instructions="new")],
         )
         with patch.object(
             provision,
             "cli",
             side_effect=[
-                [dict(name="Dev-X", owner_id="other")],
+                [dict(name="mtw:Dev-X", owner_id="other")],
                 [dict(id="r", provider="codex", owner_id="me")],
             ],
         ) as remote:
             with self.assertRaises(ValueError):
-                provision.register(config, {"Dev-X": "r"}, True, owner="me")
+                provision.register(config, {"mtw:Dev-X": "r"}, True, owner="me")
             self.assertEqual(remote.call_count, 2)
 
 
 class Installation(unittest.TestCase):
     def setUp(self):
+        # View API behavior is covered by test_issue_views; never call a live
+        # workspace from these isolated installation fixtures.
+        namespace = patch.object(resource_prefix, "migrate_resources")
+        namespace.start()
+        self.addCleanup(namespace.stop)
+        views = patch.object(issue_views, "ensure_issue_views")
+        views.start()
+        self.addCleanup(views.stop)
         environment = patch.object(task_environment, "host_defaults", return_value={})
         environment.start()
         self.addCleanup(environment.stop)
@@ -807,8 +817,8 @@ class Installation(unittest.TestCase):
     def project_dispatch(self):
         config = dict(workspace="ws", project="p", repository=repository_id(self.repo),
                       branch=w.base_branch(self.repo), workflow_version=WORKFLOW_VERSION)
-        self.dispatch_agents = [dict(id="dispatch", name="Dispatch-lead", owner_id="lead", runtime_id="other",
-                                     instructions=scope_marker(config, "Dispatch-lead", "dispatch"))]
+        self.dispatch_agents = [dict(id="dispatch", name="mtw:Dispatch-lead", owner_id="lead", runtime_id="other",
+                                     instructions=scope_marker(config, "mtw:Dispatch-lead", "dispatch"))]
         self.autopilots = [
             dict(id=lane, title=spec["title"], description=spec["prompt"], project_id="p",
                  workspace_id="ws", execution_mode="run_only", status="paused",
@@ -1090,11 +1100,11 @@ class Installation(unittest.TestCase):
         with patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as error:
             w.main(args)
         self.assertEqual(error.exception.code, 2)
-        self.assertIn("Dev-alex-", output.getvalue())
+        self.assertIn("mtw:Dev-alex-", output.getvalue())
         self.assertEqual(self.writes, [])
         self.assertFalse((self.repo / ".multica").exists())
         w.main(args + ["--postfix="])
-        self.assertEqual(self.agents[0]["name"], "Dev-alex")
+        self.assertEqual(self.agents[0]["name"], "mtw:Dev-alex")
 
     def test_verify_git_requires_three_decisions_and_reuses_only_the_same_scope(self):
         base = ["--repo-dir", str(self.repo), "--non-interactive", "--mode", "member",
@@ -1113,9 +1123,9 @@ class Installation(unittest.TestCase):
         saved = api.load(manifest)["verify_git_authorization"]
         self.assertEqual(saved["scope"]["owner"], "me")
         self.assertEqual((saved["commit"], saved["push"]), ("allow", "allow"))
-        dev = next(a for a in self.agents if a["name"] == "Dev-alex")
-        qa = next(a for a in self.agents if a["name"] == "QA-alex")
-        verify = next(a for a in self.agents if a["name"] == "Verify-alex")
+        dev = next(a for a in self.agents if a["name"] == "mtw:Dev-alex")
+        qa = next(a for a in self.agents if a["name"] == "mtw:QA-alex")
+        verify = next(a for a in self.agents if a["name"] == "mtw:Verify-alex")
         self.assertNotIn("明确长期指令", dev["instructions"])
         self.assertIn("MTW_VERIFY_DELIVERY allow", verify["instructions"])
         self.assertEqual(saved["merge"], "allow")
@@ -1189,7 +1199,7 @@ class Installation(unittest.TestCase):
         manifest = json.loads(
             (self.repo / ".multica/local-node-alex.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(manifest["bindings"], {"Dev-alex-home-cd": "r"})
+        self.assertEqual(manifest["bindings"], {"mtw:Dev-alex-home-cd": "r"})
         self.assertEqual(manifest["tech_lead"], "lead")
         self.assertEqual(manifest["branch"], git(self.repo, "branch", "--show-current"))
         self.assertEqual(self.writes, ["create"])
@@ -1200,11 +1210,11 @@ class Installation(unittest.TestCase):
         self.assertIn("人工负责人 `me`", self.agents[0]["instructions"])
         run_wizard(common + ["--reuse", "--machine", "office", "--apply"])
         updated = api.load(self.repo / ".multica/local-node-alex.json")
-        self.assertEqual(updated["bindings"], {"Dev-alex-office-cd": "r"})
+        self.assertEqual(updated["bindings"], {"mtw:Dev-alex-office-cd": "r"})
         self.assertEqual(
             updated["agents"][0]["working_directory"], manifest["agents"][0]["working_directory"]
         )
-        self.assertEqual(self.agents[0]["name"], "Dev-alex-office-cd")
+        self.assertEqual(self.agents[0]["name"], "mtw:Dev-alex-office-cd")
         self.assertEqual(self.writes, ["create", "update", "update"])
 
     def test_repeated_entry_offers_reuse_or_new_set_before_login(self):
@@ -1226,7 +1236,7 @@ class Installation(unittest.TestCase):
         home=self.repo/".multica--office"
         installed=api.load(home/"local-node-alex.json")
         self.assertEqual(installed["set_id"],"office")
-        self.assertEqual([n["agent_name"] for n in installed["agents"]],["QA-alex-office-custom","Dev-alex-office-custom"])
+        self.assertEqual([n["agent_name"] for n in installed["agents"]],["mtw:QA-alex-office-custom","mtw:Dev-alex-office-custom"])
         self.assertFalse({n["agent_id"] for n in original["agents"]}&{n["agent_id"] for n in installed["agents"]})
         self.assertEqual(snapshot,{str(p.relative_to(base)):p.read_bytes() for p in base.rglob("*") if p.is_file()})
         self.assertEqual(len(self.agents),4)
@@ -1236,14 +1246,14 @@ class Installation(unittest.TestCase):
         run_wizard(common+["--set","office","--reuse","--postfix=[custom]"])
         renamed=api.load(home/"local-node-alex.json")
         self.assertEqual({n["agent_id"]:n["working_directory"] for n in renamed["agents"]},oldpaths)
-        self.assertEqual([n["agent_name"] for n in renamed["agents"]],["QA-alex[custom]","Dev-alex[custom]"])
+        self.assertEqual([n["agent_name"] for n in renamed["agents"]],["mtw:QA-alex[custom]","mtw:Dev-alex[custom]"])
         self.assertEqual(snapshot,{str(p.relative_to(base)):p.read_bytes() for p in base.rglob("*") if p.is_file()})
 
     def test_empty_postfix_and_duplicate_new_set_name_never_take_over(self):
         common=["--repo-dir",str(self.repo),"--non-interactive","--mode","member","--apply"]
         args=common+["--workspace","ws","--project","p","--new-set","--set","plain","--postfix=","--roles","qa=codex"]
         run_wizard(args)
-        self.assertEqual(self.agents[0]["name"],"QA-alex")
+        self.assertEqual(self.agents[0]["name"],"mtw:QA-alex")
         id_=self.agents[0]["id"]
         self.writes.clear()
         with self.assertRaises(SystemExit):
@@ -1285,7 +1295,7 @@ class Installation(unittest.TestCase):
         common=["--repo-dir",str(self.repo),"--non-interactive","--mode","member","--apply"]
         run_wizard(common+["--workspace","ws","--project","p","--roles","qa=codex"])
         path=self.repo/".multica/local-node-alex.json";config=api.load(path);node_=config["agents"][0]
-        previous=node_["agent_name"];legacy="QA-Alex-legacy-name"
+        previous=node_["agent_name"];legacy="mtw:QA-Alex-legacy-name"
         text=Path(node_["instructions"]).read_text(encoding="utf-8").replace(f"节点 `{previous}`",f"节点 `{legacy}`").replace(f'"{previous}","qa"',f'"{legacy}","qa"')
         Path(node_["instructions"]).write_text(text,encoding="utf-8")
         config["bindings"][legacy]=config["bindings"].pop(previous);node_["agent_name"]=legacy;w.write_json(path,config)
@@ -1431,7 +1441,7 @@ class Installation(unittest.TestCase):
         after = api.load(manifest)
         self.assertEqual(after["managed_task_environment"], {"GODEBUG": "tlsmlkem=0"})
         self.assertEqual(after["agents"], before["agents"])
-        self.assertEqual([a["agent_name"] for a in after["agents"]], ["QA-alex", "Dev-alex"])
+        self.assertEqual([a["agent_name"] for a in after["agents"]], ["mtw:QA-alex", "mtw:Dev-alex"])
         self.assertTrue(all(a["custom_env"] == {"GODEBUG": "tlsmlkem=0"} for a in self.agents))
 
     def test_legacy_authorized_account_record_is_resolved_before_starting_daemon(self):
@@ -1491,7 +1501,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(restored["working_directory"], first["working_directory"])
         self.assertEqual(restored["local_name"], first["local_name"])
         self.assertEqual(restored["agent_id"], "id-2")
-        self.assertEqual(restored["agent_name"], "Dev-alex-office-cd")
+        self.assertEqual(restored["agent_name"], "mtw:Dev-alex-office-cd")
         self.assertEqual(marker.read_text(), "draft")
         self.assertEqual(len(self.agents), 2)
         self.writes.clear()
@@ -1550,10 +1560,10 @@ class Installation(unittest.TestCase):
         self.agents.append(
             dict(
                 id="other",
-                name="Dev-alex-office-cd",
+                name="mtw:Dev-alex-office-cd",
                 owner_id="me",
                 runtime_id="other",
-                instructions="节点 `Dev-alex-office-cd` Project `p`",
+                instructions="节点 `mtw:Dev-alex-office-cd` Project `p`",
                 status="idle",
                 max_concurrent_tasks=1,
             )
@@ -1575,7 +1585,7 @@ class Installation(unittest.TestCase):
         self.assertFalse(self.writes)
         run_wizard(options + ["home", "--apply"])
         self.assertEqual(
-            [a["name"] for a in self.agents], ["Dev-alex-office-cd", "Dev-alex-home-cd"]
+            [a["name"] for a in self.agents], ["mtw:Dev-alex-office-cd", "mtw:Dev-alex-home-cd"]
         )
         self.assertEqual(self.writes, ["create"])
 
@@ -1599,7 +1609,7 @@ class Installation(unittest.TestCase):
         run_wizard(common + ["--reuse"])
         self.assertFalse(manifest.with_suffix(".json.new").exists())
         self.assertEqual(self.writes, ["create", "update"])
-        self.assertEqual(self.agents[0]["name"], "Dev-alex-office-cd")
+        self.assertEqual(self.agents[0]["name"], "mtw:Dev-alex-office-cd")
 
     def test_failed_replacement_does_not_retire_old_node(self):
         args = ["--repo-dir", str(self.repo), "--non-interactive", "--apply", "--machine", "home"]
@@ -1639,7 +1649,7 @@ class Installation(unittest.TestCase):
                 member="Alex",
                 agents=[
                     dict(
-                        agent_name="Dev-alex-Codex",
+                        agent_name="mtw:Dev-alex-Codex",
                         engine="Codex",
                         role="Devbot",
                         working_directory=str(legacy),
@@ -1740,12 +1750,12 @@ class Installation(unittest.TestCase):
         self.agents.append(
             dict(
                 id="id",
-                name="Dev-alex-Codex",
+                name="mtw:Dev-alex-Codex",
                 status="idle",
                 runtime_id="r",
                 owner_id="me",
                 max_concurrent_tasks=1,
-                instructions="节点 `Dev-alex-Codex` Project `p`",
+                instructions="节点 `mtw:Dev-alex-Codex` Project `p`",
             )
         )
         run_wizard(
@@ -1761,7 +1771,7 @@ class Installation(unittest.TestCase):
             ]
         )
         self.assertEqual(self.writes, ["update"])
-        self.assertEqual(self.agents[0]["name"], f"Dev-alex-{machine_name()}-cd")
+        self.assertEqual(self.agents[0]["name"], f"mtw:Dev-alex-{machine_name()}-cd")
         self.assertEqual(self.agents[0]["id"], "id")
         self.assertTrue((self.repo / ".multica/local-node-alex.json").is_file())
 
@@ -1776,9 +1786,9 @@ class Installation(unittest.TestCase):
                 self.agents[-1]["id"] = f"id-{len(self.agents)}"
                 return {"id": self.agents[-1]["id"]}
             if a[:3] == ("project", "workflow", "get"):
-                return {"uses_default": False, "workflow": {"name": "QA-Dev-Verify p"}}
+                return {"uses_default": False, "workflow": {"name": "mtw:QA-Dev-Verify p"}}
             if a[:2] == ("workflow", "list"):
-                return [{"id": "w", "name": "QA-Dev-Verify p"}]
+                return [{"id": "w", "name": "mtw:QA-Dev-Verify p"}]
             if a[:2] == ("workflow", "get"):
                 return {
                     "steps": [
@@ -1903,9 +1913,9 @@ class Installation(unittest.TestCase):
 
         def extended(*a, **kw):
             if a[:3] == ("project", "workflow", "get"):
-                return {"uses_default": False, "workflow": {"name": "QA-Dev-Verify p"}}
+                return {"uses_default": False, "workflow": {"name": "mtw:QA-Dev-Verify p"}}
             if a[:2] == ("workflow", "list"):
-                return [{"id": "w", "name": "QA-Dev-Verify p"}]
+                return [{"id": "w", "name": "mtw:QA-Dev-Verify p"}]
             if a[:2] == ("workflow", "get"):
                 return {"steps": [{"status_key": k, "handler": {"type": "none"}} for k in ("todo", "in_progress", "in_review", "done")]}
             if a[:2] == ("label", "list"):

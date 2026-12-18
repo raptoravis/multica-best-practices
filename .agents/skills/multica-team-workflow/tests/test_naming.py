@@ -10,12 +10,12 @@ from naming import bot_name,chosen_name,local_name,naming_options
 
 class Naming(unittest.TestCase):
     def test_postfix_forms_and_literal_append(self):
-        self.assertEqual(bot_name("qa","raptoravis","pc-work","codex"),"QA-raptoravis-pc-work-cd")
+        self.assertEqual(bot_name("qa","raptoravis","pc-work","codex"),"mtw:QA-raptoravis-pc-work-cd")
         cases={"":"QA-raptoravis","-custom":"QA-raptoravis-custom","[{machine}-{engine}]":"QA-raptoravis[pc-work-cd]",
                "-{machine}-team":"QA-raptoravis-pc-work-team"," 任意后缀 [甲]":"QA-raptoravis 任意后缀 [甲]",
                "-{set}-{provider}":"QA-raptoravis-office-codex"}
         for postfix,expected in cases.items():
-            self.assertEqual(bot_name("qa","raptoravis","pc-work","codex",postfix,"office"),expected)
+            self.assertEqual(bot_name("qa","raptoravis","pc-work","codex",postfix,"office"),"mtw:"+expected)
 
     def test_paths_are_safe_and_stable_for_arbitrary_display_names(self):
         name=bot_name("dev","raptoravis","pc-work","codex","[电脑 A]/../custom")
@@ -30,14 +30,14 @@ class Naming(unittest.TestCase):
         old={"machine":"pc-work","postfix":"-{machine}-{engine}"}
         previous={"agent_name":"QA-Raptoravis-my-old-name","engine":"codex"}
         args=argparse.Namespace(postfix=None,node_postfix=None,machine=None)
-        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),previous["agent_name"])
-        self.assertEqual(chosen_name("qa","raptoravis","pc-work","antigravity",args,old,previous),previous["agent_name"])
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),"mtw:"+previous["agent_name"])
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","antigravity",args,old,previous),"mtw:"+previous["agent_name"])
         args.postfix=""
-        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),"QA-raptoravis")
+        self.assertEqual(chosen_name("qa","raptoravis","pc-work","codex",args,old,previous),"mtw:QA-raptoravis")
 
     def test_per_node_postfix_distinguishes_same_role_engines(self):
         args=argparse.Namespace(postfix="",node_postfix=["dev.codex=-A","dev.claude=-B"],machine=None)
         _,overrides,_=naming_options(args,{})
         self.assertEqual(overrides,{"dev.codex":"-A","dev.claude":"-B"})
-        self.assertEqual(chosen_name("dev","me","pc","codex",args,{},{}),"Dev-me-A")
-        self.assertEqual(chosen_name("dev","me","pc","claude",args,{},{}),"Dev-me-B")
+        self.assertEqual(chosen_name("dev","me","pc","codex",args,{},{}),"mtw:Dev-me-A")
+        self.assertEqual(chosen_name("dev","me","pc","claude",args,{},{}),"mtw:Dev-me-B")

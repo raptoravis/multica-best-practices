@@ -483,6 +483,14 @@ def select_verify_git(args, old, scope, interactive=False):
     if grant not in CI_DELIVERY:
         raise ValueError("Invalid CI repair authorization")
     result["ci_branch"] = grant
+    previous_optimization = saved.get("optimization", {})
+    result["optimization"] = {}
+    for key in actions:
+        value = getattr(args, "verify_optimization_" + key, None) or previous_optimization.get(key, "deny")
+        if value not in ("allow", "deny"):
+            raise ValueError("Invalid optimization Git authorization")
+        result["optimization"][key] = value
+    print("本套 Verify 的性能优化项独立授权", result["optimization"])
     print("本套 Verify 的目标分支 CI 修复授权", scope["repository"], "→", scope["branch"], grant,
           {"deny": "不交付", "manual": "提交、普通推送独立分支和创建 PR，等待人工合并",
            "auto": "提交、普通推送独立分支和创建 PR，按项目策略合并"}[grant])
@@ -559,7 +567,7 @@ def roster(config, agents, previous):
         candidates = [
             a
             for a in agents
-            if a["name"].lower().startswith(role + "-")
+            if a["name"].removeprefix("mtw:").lower().startswith(role + "-")
             and not (a.get("instructions") or "").startswith(INACTIVE)
             and f"Project `{config['project']}`" in (a.get("instructions") or "")
             and f"节点 `{a['name']}`" in a["instructions"]
@@ -846,10 +854,11 @@ def configure(args):
                 continue
             engine = providers[a["runtime_id"]]
             suffix = "-" + ALIASES.get(engine, engine)
+            bare_name = a["name"].removeprefix("mtw:").lower()
             for role in ROLES:
                 prefix = f"{role}-{member}-"
-                tail = a["name"].lower().removeprefix(prefix)
-                if tail == a["name"].lower():
+                tail = bare_name.removeprefix(prefix)
+                if tail == bare_name:
                     continue
                 if tail.endswith(suffix):
                     machines.add(tail[: -len(suffix)])
@@ -904,7 +913,7 @@ def configure(args):
             args, old, dict(workspace=space["id"], project=project["id"], owner=user["id"],
                             repository=project_scope["repository"], branch=branch, member=member,
                             set_id=args.set_id, profile=profile.get()), interactive)
-    elif args.verify_commit or args.verify_push or args.verify_merge or args.verify_ci_branch:
+    elif args.verify_commit or args.verify_push or args.verify_merge or args.verify_ci_branch or any(getattr(args, "verify_optimization_" + k, None) for k in ("commit", "push", "merge")):
         raise ValueError("Git 授权只适用于本套已选择的 Verify 节点")
     options.managed_task_environment = selected_defaults(old)
     if options.managed_task_environment:
@@ -1015,72 +1024,82 @@ def configure(args):
         simulated = projected_agents(remote, config, user["id"], renames, removed, bindings)
         renaming = migrate_labels(home, dict(config, owner=user["id"]), cli)
         planned_labels = {new for _, new in renaming.values()}
+        from resource_prefix import migrate_resources
+        migrate_resources(home, dict(config, owner=user["id"]), False)
         planned = preview_team(config, simulated, previous, user["id"], planned_labels)
+        from issue_views import ensure_issue_views
+        ensure_issue_views(home, dict(planned, owner=user["id"]), False)
         if all(planned[r] for r in ROLES):
             select_admin_options(args, config, user["id"], native_state(home), interactive)
             provision_native(planned, home, user, member=member, rows=rows, args=args, agents=simulated, apply=False)
     if not args.apply and (not interactive or input("应用以上变更？[y/N] ").strip().lower() != "y"):
         print("仅预览，未修改项目或节点。")
         return
-    if select_project_mode(args, home, project_scope):
-        options.mode = "member"
-        config["installation_mode"] = "member"
-    if auto_grant and not args.team:
-        current_members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
-        if discover_dispatcher(config, current_members, cli("agent", "list"), cli) != automatic:
-            raise ValueError("派单身份在预览后发生变化，请重新预览授权")
-    if args.team:
-        pause_native(home, dict(config, owner=user["id"]))
-        migrate_labels(home, dict(config, owner=user["id"]), cli, expected_plan=renaming)
-    initialize_home(home)
-    begin_set(home,args,config,user["id"])
-    config = install(options, write_manifest=False)
-    config.update(owner=user["id"], bindings=bindings)
-    if profile.get():
-        config["profile"] = profile.get()
-    if allow_dispatchers is not None:
-        config["allow_dispatchers"] = allow_dispatchers
-    if automatic:
-        config["automatic_dispatcher"] = automatic
-    manifest = home / f"local-node-{member}.json"
-    if renames:
-        config["pending_renames"] = renames
-    # Retain the active manifest until the remote changes have succeeded.
-    pending_file = manifest.with_suffix(".json.new")
-    config["pending_retire"] = sorted(removed)
-    write_json(pending_file, config)
+    from installation_lock import installation_lock
+    with installation_lock(home, "wizard apply"):
+        if select_project_mode(args, home, project_scope):
+            options.mode = "member"
+            config["installation_mode"] = "member"
+        if auto_grant and not args.team:
+            current_members = [dict(m, id=m["user_id"]) for m in cli("workspace", "member", "list")]
+            if discover_dispatcher(config, current_members, cli("agent", "list"), cli) != automatic:
+                raise ValueError("派单身份在预览后发生变化，请重新预览授权")
+        if args.team:
+            pause_native(home, dict(config, owner=user["id"]))
+            migrate_labels(home, dict(config, owner=user["id"]), cli, expected_plan=renaming)
+        initialize_home(home)
+        begin_set(home,args,config,user["id"])
+        config = install(options, write_manifest=False)
+        config.update(owner=user["id"], bindings=bindings)
+        if profile.get():
+            config["profile"] = profile.get()
+        if allow_dispatchers is not None:
+            config["allow_dispatchers"] = allow_dispatchers
+        if automatic:
+            config["automatic_dispatcher"] = automatic
+        manifest = home / f"local-node-{member}.json"
+        if renames:
+            config["pending_renames"] = renames
+        # Retain the active manifest until the remote changes have succeeded.
+        pending_file = manifest.with_suffix(".json.new")
+        config["pending_retire"] = sorted(removed)
+        write_json(pending_file, config)
 
-    def checkpoint(node, agent_id):
-        # If the next registration fails, retries must still pin this ID.
-        if node.get("agent_id") != agent_id:
-            node["agent_id"] = agent_id
-            write_json(pending_file, config)
+        def checkpoint(node, agent_id):
+            # If the next registration fails, retries must still pin this ID.
+            if node.get("agent_id") != agent_id:
+                node["agent_id"] = agent_id
+                write_json(pending_file, config)
 
-    register(config, bindings, True, checkpoint=checkpoint, **registration)
-    retire(removed, config, user["id"], True, local_ids=local_ids)
-    config.pop("pending_renames", None)
-    config.pop("pending_retire", None)
-    write_json(manifest, config)
-    pending_file.unlink()
-    if args.team:
-        agents = cli("agent", "list")
-        data = roster(config, agents, previous)
-        if not all(data[r] for r in ROLES):
-            raise ValueError("节点安装已完成，团队仍缺少角色。待其他成员完成注册后重试 --team。")
-        ledger = Ledger(home, dict(data, owner=user["id"]))
-        ledger.require_resolved()
-        team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
-        data = provision_native(data, home, user, member=member, rows=rows, args=args, apply=True, trigger_scan=False)
-        ledger.require_resolved()
-        write_json(team_file, data)
-        print("团队配置已同步", team_file)
-    complete_set(home, args.mode)
-    if args.team and (data.get("scan_bootstrap") or {}).get("action") == "deferred":
-        scan_bootstrap = bootstrap_scan_if_needed(native_state(home), cli, apply=True)
-        data["scan_bootstrap"] = scan_bootstrap
-        write_json(team_file, data)
-        print_scan_bootstrap(scan_bootstrap)
-    print("本机配置已同步", member)
+        register(config, bindings, True, checkpoint=checkpoint, **registration)
+        retire(removed, config, user["id"], True, local_ids=local_ids)
+        config.pop("pending_renames", None)
+        config.pop("pending_retire", None)
+        write_json(manifest, config)
+        pending_file.unlink()
+        if args.team:
+            agents = cli("agent", "list")
+            data = roster(config, agents, previous)
+            if not all(data[r] for r in ROLES):
+                raise ValueError("节点安装已完成，团队仍缺少角色。待其他成员完成注册后重试 --team。")
+            ledger = Ledger(home, dict(data, owner=user["id"]))
+            ledger.require_resolved()
+            from resource_prefix import migrate_resources
+            migrate_resources(home, dict(data, owner=user["id"]), True)
+            team(data, True, caller=user["id"], agents=agents, resource_log=ledger.record, resource_begin=ledger.begin)
+            from issue_views import ensure_issue_views
+            ensure_issue_views(home, dict(data, owner=user["id"]), True)
+            data = provision_native(data, home, user, member=member, rows=rows, args=args, apply=True, trigger_scan=False)
+            ledger.require_resolved()
+            write_json(team_file, data)
+            print("团队配置已同步", team_file)
+        complete_set(home, args.mode)
+        if args.team and (data.get("scan_bootstrap") or {}).get("action") == "deferred":
+            scan_bootstrap = bootstrap_scan_if_needed(native_state(home), cli, apply=True)
+            data["scan_bootstrap"] = scan_bootstrap
+            write_json(team_file, data)
+            print_scan_bootstrap(scan_bootstrap)
+        print("本机配置已同步", member)
 
 
 def main(argv=None):
@@ -1151,6 +1170,9 @@ def main(argv=None):
     )
     parser.add_argument("--apply", action="store_true", help="Apply the selected settings")
     parser.add_argument("--verify-commit", choices=("allow", "deny"), help="Authorize Verify commits on this set's Issue branches")
+    for action in ("commit", "push", "merge"):
+        parser.add_argument("--verify-optimization-" + action, choices=("allow", "deny"),
+                            help="Independent authorization for QA performance optimization delivery; defaults to deny")
     parser.add_argument("--verify-ci-branch", choices=CI_DELIVERY,
                         help="目标分支 push 失败的独立交付授权。deny 禁止，manual 提交推送并提 PR，auto 还允许按策略合并")
     parser.add_argument("--verify-merge", choices=("allow", "deny"),

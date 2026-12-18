@@ -44,17 +44,19 @@ def validate_schedule(triggers, spec):
 
 
 TITLES = {
-    "dev": "mtw-派发Devbot自动化",
-    "qa": "mtw-派发QAbot自动化",
-    "scan": "mtw-Scanbot功能扫描自动化",
-    "ci": "mtw-CI失败修复自动化",
+    "dev": "mtw:派发Devbot自动化",
+    "qa": "mtw:派发QAbot自动化",
+    "scan": "mtw:Scanbot功能扫描自动化",
+    "ci": "mtw:CI失败修复自动化",
 }
 
 
 def known_titles(lane, project):
     """Recognize pre-prefix and older project-specific titles only in the target project."""
     title = TITLES[lane]
-    names = {title} if lane == "ci" else {title, title.removeprefix("mtw-")}
+    names = {title, "mtw-" + title.removeprefix("mtw:")}
+    if lane != "ci":
+        names.add(title.removeprefix("mtw:"))
     if lane == "dev":
         names.update(("Native dispatch " + project, "Dev dispatch " + project))
     elif lane == "qa":
@@ -67,20 +69,21 @@ def dispatch_specs(config):
     return {
         "dev": dict(title=TITLES["dev"],
                     prompt="MTW_NATIVE_DISPATCH " + scope + " Execute one bounded native pass using your installed instructions.",
-                    cron="*/5 * * * *", legacy_cron="* * * * *", state_key="autopilot_id"),
+                    cron="*/10 * * * *", legacy_crons=("* * * * *", "*/5 * * * *"), state_key="autopilot_id"),
         "qa": dict(title=TITLES["qa"],
                    prompt="MTW_NATIVE_QA_DISPATCH " + scope + " Select an available QA bot, dispatch one play session, and follow its reports using your installed instructions.",
-                   cron="*/30 * * * *", legacy_cron="0 */2 * * *", state_key="qa_autopilot_id"),
+                   cron="7,37 * * * *", legacy_crons=("0 */2 * * *", "*/30 * * * *"), state_key="qa_autopilot_id"),
     }
 
 
 def rule_specs(config):
-    # Start ten minutes before QA. Only the two Dispatch rules confer worker access.
+    # Staggered away from QA (7,37), Dev (*/10), and CI (5,25,45). Only the two Dispatch rules confer worker access.
     scan = dict(title=TITLES["scan"], cron="20,50 * * * *",
                 prompt="MTW_NATIVE_SCAN " + scope_digest(config) +
                        " Scan target branch commit history and refresh .mtw/features for QA.",
                 state_key="scan_autopilot_id")
-    ci = dict(title=TITLES["ci"], cron="2,12,22,32,42,52 * * * *",
+    ci = dict(title=TITLES["ci"], cron="5,25,45 * * * *",
+              legacy_crons=("2,12,22,32,42,52 * * * *",),
               prompt="MTW_NATIVE_CI_REPAIR " + scope_digest(config) +
                      " Inspect only failed push workflows at the target branch tip. Never intake pull request failures.",
               state_key="ci_autopilot_id")
@@ -194,7 +197,7 @@ def plan_rules(home, config, old, api):
             desired = ap.get("title") == spec["title"] and same_target
             if lane == "scan" and (not same_target or ap.get("title") not in names):
                 raise ValueError("Native Scanbot Autopilot identity changed")
-            if lane == "ci" and (not desired or ap.get("created_by_id") != config["owner"]
+            if lane == "ci" and (not same_target or ap.get("title") not in names or ap.get("created_by_id") != config["owner"]
                                   or ap.get("created_by_type") != "member"):
                 raise ValueError("Native CI repair Autopilot identity changed")
             recorded = (record and ap.get("title") == record["name"]
@@ -307,9 +310,11 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
                 raise ValueError("Autopilot pause was not confirmed before scheduling")
             api("autopilot", "trigger-add", ap_id, "--kind", "schedule", "--cron", spec["cron"], "--timezone", "Asia/Shanghai")
             triggers = api("autopilot", "get", ap_id)["triggers"]
-        elif ("legacy_cron" in spec and len(triggers) == 1 and triggers[0]["enabled"]
+        elif (len(triggers) == 1 and triggers[0]["enabled"]
               and triggers[0]["timezone"] == "Asia/Shanghai"
-              and triggers[0]["cron_expression"] == spec.get("legacy_cron")):
+              and triggers[0]["cron_expression"] in (
+                  spec.get("legacy_crons") or ((spec["legacy_cron"],) if "legacy_cron" in spec else ())
+              )):
             api("autopilot", "trigger-update", ap_id, triggers[0]["id"], "--cron", spec["cron"])
             triggers = api("autopilot", "get", ap_id)["triggers"]
         validate_schedule(triggers, spec)

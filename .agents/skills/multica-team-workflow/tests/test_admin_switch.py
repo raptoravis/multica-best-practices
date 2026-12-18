@@ -140,6 +140,8 @@ class AdministratorTransfer(unittest.TestCase):
         state = native.native_state(self.homes["new"])
         self.assertEqual(state["owner"], "new")
         self.assertEqual(state["embedded"]["merge_policy"], "auto")
+        self.assertEqual(state["embedded"]["issue_bug_source_label"], "mtw:source:issuebot")
+        self.assertEqual(state["embedded"]["issue_origin_agent_ids"], ["issuebot", "new-issuebot"])
         self.assertEqual(state["ci_mode"], "configured")
         self.assertEqual(state["embedded"]["ci_checks"], ["Skill validation"])
         self.assertEqual(state["merge_policy"], policy)
@@ -495,3 +497,51 @@ class AdministratorTransfer(unittest.TestCase):
         self.assertIn("ego-browser", stderr.getvalue())
         self.assertIn("cua-driver", stderr.getvalue())
         check.assert_called_once()
+
+    def test_switch_admin_rejects_verify_optimization_flags(self):
+        for flag in ("--verify-optimization-commit", "--verify-optimization-push", "--verify-optimization-merge"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit):
+                self.run_step("owner", "release", flag, "allow", apply=False)
+
+    def test_handover_retires_old_admin_views_and_installs_new_admin_views(self):
+        import issue_views
+        remote_views = []
+        base_api = self.api
+        def api_with_views(*a, **kw):
+            if a[:2] == ("view", "list"):
+                return copy.deepcopy(remote_views)
+            if a[:2] == ("view", "get"):
+                return copy.deepcopy(next(v for v in remote_views if v["id"] == a[2]))
+            if a[:2] == ("view", "delete"):
+                remote_views[:] = [v for v in remote_views if v["id"] != a[2]]
+                return {}
+            if a[:2] == ("view", "create"):
+                ids = [a[i + 1] for i, x in enumerate(a) if x == "--label"]
+                query = dict(labelFilters=ids)
+                if "--negate" in a:
+                    query["negatedFilters"] = ["label"]
+                view = dict(
+                    id=f"view-{self.account}-{len(remote_views)}",
+                    name=a[a.index("--name") + 1],
+                    workspace_id=self.case.team["workspace"],
+                    owner_id=self.account,
+                    scope_type="project",
+                    scope_id=self.case.team["project"],
+                    visibility="workspace",
+                    query=query,
+                )
+                remote_views.append(view)
+                return copy.deepcopy(view)
+            return base_api(*a, **kw)
+        with patch.object(switch, "cli", side_effect=api_with_views), patch.object(issue_views, "cli", side_effect=api_with_views):
+            self.account = "owner"
+            issue_views.ensure_issue_views(self.homes["owner"], dict(self.case.team, owner="owner", repo_dir=str(self.repos["owner"])), True)
+            self.assertEqual({v["owner_id"] for v in remote_views}, {"owner"})
+            self.run_step("owner", "release")
+            self.assertEqual(remote_views, [])
+            self.run_step("third", "grant")
+            self.run_step("new", "accept")
+            self.assertEqual(len(remote_views), 2)
+            self.assertEqual({v["owner_id"] for v in remote_views}, {"new"})
+            new_ledger = switch.load(self.homes["new"] / "resources.json")["created"]
+            self.assertEqual({e["id"] for e in new_ledger if e["kind"] == "issue_view"}, {v["id"] for v in remote_views})

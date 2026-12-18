@@ -12,7 +12,7 @@ from feature_catalog import catalog_needs_bootstrap, catalog_path, legacy_catalo
 from issue_workspace import installation_root
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, scope_digest
+from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, scope_digest
 from native_contract import control_description, matches_control
 from native_contract import CI_MARKER, ci_settings, verify_merge_grant, worker_concurrency_matches
 from native_contract import BRANCH_CI_MARKER, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant
@@ -112,10 +112,13 @@ def saved_ci(old, transfer=None):
 
 def render_dispatch(config, name, native_config):
     content = (ROOT / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
-    values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], TECH_LEAD=config["tech_lead"],
+    # Skill catalog metadata is not part of the operational instructions.
+    content = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", content, count=1, flags=re.S)
+    values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], BRANCH=config["branch"],
+                  TECH_LEAD=config["tech_lead"],
                   CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
-                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ": ")),
-                  POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ": ")))
+                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                  POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     content = re.sub(r"__([A-Z_]+)__", lambda m: values.get(m[1], m[0]), content)
     return content + "\n" + scope_marker(config, name, "dispatch") + "\n"
 
@@ -245,6 +248,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if transfer["to"] != user["id"] or transfer["scope"] != scope_digest(team):
             raise ValueError("Admin transfer scope changed")
         old.setdefault("embedded", {})["qa_origin_agent_ids"] = transfer["qa_history"]
+        if transfer.get("issue_history"):
+            old.setdefault("embedded", {})["issue_origin_agent_ids"] = transfer["issue_history"]
         if transfer.get("hold"):
             old["operator_hold"] = transfer["hold"]
         if transfer["quota"]:
@@ -383,7 +388,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                     codex_home=pinned["codex_home"] if pinned else None)
     for entry in (intake, scanner):
         entry.update({k: node[k] for k in ("model", "thinking_level") if k in node})
-    intake["preview_instructions"] = render_admin_node(scope, intake)
+    intake["preview_instructions"] = render_admin_node(scope, intake, SCOPE=scope_digest(scope))
     grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
     catalog = grant["scope"]["path"]
     if grant["publish"] not in ("allow", "split", "deny"):
@@ -452,7 +457,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             else:
                 print("Hide native control Issue", control, "blocked ->", CONTROL_STATUS)
     elif apply:
-        control_title = "MTW native dispatch " + scope["project"]
+        control_title = "mtw:MTW native dispatch " + scope["project"]
         ledger.begin("control_issue", control_title, description=description)
         item = cli("issue", "create", "--project", scope["project"], "--status", CONTROL_STATUS,
                    "--title", control_title, "--description-stdin", "--pr-auto-complete", "off", stdin=description)
@@ -480,8 +485,14 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                     workspace_mode="issue-shared", ci_workers=ci_workers,
                     dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"),
                     qa_bug_source_label=QA_BUG_SOURCE_LABEL,
+                    issue_bug_source_label=ISSUE_BUG_SOURCE_LABEL,
                     qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
                                               | {a["id"] for a in old.get("embedded", {}).get("pools", {}).get("qa", [])}),
+                    issue_origin_agent_ids=sorted(
+                        ({intake["agent_id"]} if intake.get("agent_id") else set())
+                        | set(old.get("embedded", {}).get("issue_origin_agent_ids", []))
+                        | ({previous_nodes[1]["agent_id"]} if len(previous_nodes) > 1 and previous_nodes[1].get("agent_id") else set())
+                    ),
                     excluded_labels=team.get("excluded_labels", ["ai-fix"]),
                     pools={r: [{"id": id_, "runtime_id": workers[id_]["runtime_id"], "name": workers[id_]["name"],
                                 "max_concurrent_tasks": workers[id_]["max_concurrent_tasks"]}
@@ -575,6 +586,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     ids = register(registration, registration["bindings"], True, checkpoint=checkpoint, **kwargs)
     dispatcher = ids[name]
     embedded["dispatcher_agent"] = dispatcher
+    embedded["issue_origin_agent_ids"] = sorted(set(embedded.get("issue_origin_agent_ids", [])) | {ids[issue_name]})
     final = render_dispatch(scope, name, embedded)
     Path(node["instructions"]).write_text(final, encoding="utf-8")
     # The final instructions embed the real ID and the server control Issue, not a local file path.

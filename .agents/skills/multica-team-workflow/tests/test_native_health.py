@@ -48,7 +48,7 @@ class NativeHealth(unittest.TestCase):
         self.assertNotIn("provider_quota:dev", self.summary(histories=rows)["blockers"])
 
     def test_backlog_and_invalid_or_stale_heartbeat_are_reported(self):
-        rows={"qa":[],"dev":[dict(id=str(i),created_at="2026-12-15T23:00:00Z",status="running") for i in range(3)]}
+        rows={"qa":[],"dev":[dict(id=str(i),created_at="2026-12-15T23:00:00Z",status="running") for i in range(7)]}
         result=self.summary(histories=rows,metadata=dict(mtw_native_heartbeat="invalid"))
         self.assertEqual(result["status"],"degraded")
         self.assertIn("dispatch_backlog",result["blockers"])
@@ -57,9 +57,14 @@ class NativeHealth(unittest.TestCase):
     def test_scan_has_a_separate_heartbeat_and_does_not_inflate_dispatch_backlog(self):
         now = datetime(2026, 12, 16, tzinfo=timezone.utc)
         plans = {lane:dict(data=dict(autopilot=dict(status="active"))) for lane in ("dev", "qa", "scan")}
-        runs = {lane:[dict(id=lane, created_at=now.isoformat(), status="running"),
-                      dict(id=lane+"-prior", created_at="2026-12-15T23:55:00Z", status="completed")]
-                for lane in plans}
+        runs = {
+            "dev": [dict(id=f"dev-{i}", created_at=now.isoformat(), status="running") for i in range(3)]
+                   + [dict(id="dev-prior", created_at="2026-12-15T23:55:00Z", status="completed")],
+            "qa": [dict(id=f"qa-{i}", created_at=now.isoformat(), status="running") for i in range(3)]
+                  + [dict(id="qa-prior", created_at="2026-12-15T23:55:00Z", status="completed")],
+            "scan": [dict(id="scan", created_at=now.isoformat(), status="running"),
+                     dict(id="scan-prior", created_at="2026-12-15T23:55:00Z", status="completed")],
+        }
         meta = dict(mtw_native_heartbeat=now.isoformat(), mtw_native_qa_heartbeat=now.isoformat())
         result = health.health_summary({}, plans, runs, meta, now)
         self.assertEqual(result["blockers"], ["missing_or_stale_heartbeat:scan"])
@@ -74,11 +79,25 @@ class NativeHealth(unittest.TestCase):
         runs = {k:[dict(id=k, created_at=now.isoformat(), status="running"),
                    dict(id=k+"-done", created_at="2026-12-15T23:58:00Z", status="completed")] for k in plans}
         meta = dict(mtw_native_heartbeat=now.isoformat(), mtw_native_qa_heartbeat=now.isoformat())
+        # One active run per Dispatch lane (total 3 <= 6) must not false-trigger backlog protection.
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["blockers"],
+                         ["missing_or_stale_heartbeat:ci"])
+        runs["dev"].extend(dict(id=f"dev-extra-{i}", created_at=now.isoformat(), status="running") for i in range(4))
         self.assertEqual(health.health_summary({}, plans, runs, meta, now)["blockers"],
                          ["missing_or_stale_heartbeat:ci", "dispatch_backlog"])
         meta["mtw_native_ci_heartbeat"] = now.isoformat()
         runs["ci"].pop(0)
         self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
+
+    def test_heartbeat_staleness_thresholds_match_dev_10m_and_ci_20m_schedules(self):
+        now = datetime(2026, 12, 16, 1, 0, 0, tzinfo=timezone.utc)
+        plans = {k: dict(data=dict(autopilot=dict(status="active"))) for k in ("dev", "ci")}
+        runs = {k: [dict(id=k + "-done", created_at="2026-12-15T23:00:00Z", status="completed")] for k in plans}
+        meta = dict(mtw_native_heartbeat="2026-12-16T00:30:01Z", mtw_native_ci_heartbeat="2026-12-16T00:00:01Z")
+        self.assertEqual(health.health_summary({}, plans, runs, meta, now)["blockers"], [])
+        stale = dict(mtw_native_heartbeat="2026-12-16T00:29:59Z", mtw_native_ci_heartbeat="2026-12-15T23:59:59Z")
+        self.assertEqual(set(health.health_summary({}, plans, runs, stale, now)["blockers"]),
+                         {"missing_or_stale_heartbeat:dev", "missing_or_stale_heartbeat:ci"})
 
     def test_new_rules_cannot_reuse_heartbeats_from_previous_admin(self):
         now = datetime(2026, 12, 16, tzinfo=timezone.utc)
