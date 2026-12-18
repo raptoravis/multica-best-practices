@@ -154,6 +154,9 @@ class BotDispatch(unittest.TestCase):
     def test_runtime_contract_covers_claim_assign_retry_and_inflight_handoffs(self):
         text = (ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
         self.assertIn(BOT_PAUSE_MARKER, text.splitlines())
-        for fragment in ("mtw_dispatch_pause.AgentUUID", "QA Session 创建前", "持久化新 claim 前", "实际 assign 前",
-                         "基础设施 retry", "quota 后重派", "保留已有 prepared/不确定 claim", "不能取消、抢单", "Dispatch 只能读取这些键"):
-            self.assertIn(fragment, text)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text.splitlines())
+        self.assertIn("native_dispatch.py", text)
+        py_text = (ROOT/"scripts/native_dispatch.py").read_text(encoding="utf-8")
+        for fragment in ("BOT_PAUSE_PREFIX", "_claim_and_assign", "_recover_or_wait_claim",
+                         "_handle_terminal_without_result", "mtw_native_superseded"):
+            self.assertIn(fragment, py_text)

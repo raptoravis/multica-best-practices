@@ -454,12 +454,15 @@ def release(home, config, path, args, choose, interactive, journal):
                     skill.unlink()
                     if not any(skill.parent.iterdir()):
                         skill.parent.rmdir()
-        # Only remove the three admin manifests. The portable data is pinned on CONTROL.
-        for filename in ("native.json", "team.json", "resources.json"):
+        # Only remove the admin manifests (including immutable dispatch-config.json). Portable data is pinned on CONTROL.
+        for filename in ("native.json", "team.json", "resources.json", "dispatch-config.json"):
             file = home / filename
             if file.exists():
+                if file.is_symlink() or file.resolve() != file:
+                    raise ValueError("管理员缓存路径异常，请保留并核实")
                 cached = load(file)
-                if any(cached.get(k) != config[k] for k in ("workspace", "project", "repo_dir", "repository")):
+                keys = ("workspace", "project", "repository") if filename == "dispatch-config.json" else ("workspace", "project", "repo_dir", "repository")
+                if any(cached.get(k) != config[k] for k in keys):
                     raise ValueError("管理员缓存归属变化，请保留并核实")
                 file.unlink()
         save(path, dict(config, installation_mode="member"))
@@ -518,7 +521,7 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
         raise ValueError("仅指定的接管账号和本机套件可以接管")
     if not any(r["id"] == plan["runtime"] and r["status"] == "online" for r in rows):
         raise ValueError("请在选定的接管设备上使用在线 Runtime")
-    if not journal and any((home / name).exists() for name in ("native.json", "resources.json", "team.json")):
+    if not journal and any((home / name).exists() for name in ("native.json", "resources.json", "team.json", "dispatch-config.json")):
         raise ValueError("目标缓存已有管理员资源，禁止覆盖")
     if set(plan["rules"].values()) & inventory():
         raise ValueError("原管理员的自动化尚未移除")

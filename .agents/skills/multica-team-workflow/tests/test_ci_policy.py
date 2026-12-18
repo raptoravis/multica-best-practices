@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import native
 import wizard
-from native_contract import branch_ci_failures, branch_ci_grant, ci_decision, ci_settings, transition
+from native_contract import base_drift_action, branch_ci_failures, branch_ci_grant, ci_decision, ci_settings, transition
 
 
 class CiPolicy(unittest.TestCase):
@@ -114,3 +114,89 @@ class CiPolicy(unittest.TestCase):
         local = self.select("verify-only")
         self.assertEqual(ci_decision(local, [], current=True), "not_requested")
         self.assertEqual(ci_decision(local, [], current=False), "outdated")
+
+    def test_base_drift_action_allows_clean_non_strict_and_fails_fast_on_conflict_or_strict(self):
+        # History rewrite is always human regardless of mode.
+        for mode in ("strict", "configured", "verify-only", None):
+            self.assertEqual(base_drift_action(mode, same_base=False, base_is_ancestor=False, clean_merge=True), "human")
+        # Exact BASE match is always ok when ancestor is valid.
+        for mode in ("strict", "configured", "verify-only"):
+            self.assertEqual(base_drift_action(mode, same_base=True, base_is_ancestor=True), "ok")
+        # CI repair pins exact failing SHA before first publish.
+        self.assertEqual(
+            base_drift_action("configured", same_base=False, base_is_ancestor=True, clean_merge=True, is_ci_repair=True),
+            "human",
+        )
+        # strict always requires TIP == BASE.
+        self.assertEqual(
+            base_drift_action("strict", same_base=False, base_is_ancestor=True, clean_merge=True),
+            "outdated",
+        )
+        # Missing/unknown ci_mode never silently downgrades.
+        self.assertEqual(
+            base_drift_action(None, same_base=False, base_is_ancestor=True, clean_merge=True),
+            "human",
+        )
+        # Non-strict pre-PR checks (Review, stage-1, deliver).
+        for mode in ("configured", "verify-only"):
+            self.assertEqual(base_drift_action(mode, same_base=False, base_is_ancestor=True, clean_merge=True), "ok")
+            self.assertEqual(base_drift_action(mode, same_base=False, base_is_ancestor=True, clean_merge=False), "outdated")
+            self.assertEqual(base_drift_action(mode, same_base=False, base_is_ancestor=True, clean_merge=None), "human")
+        # Non-strict PR checks (verify:ci, merge_slot, auto-merge).
+        for mode in ("configured", "verify-only"):
+            self.assertEqual(
+                base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="MERGEABLE", merge_state="CLEAN"),
+                "ok",
+            )
+            self.assertEqual(
+                base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="UNKNOWN", merge_state="UNKNOWN"),
+                "wait",
+            )
+            self.assertEqual(
+                base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="MERGEABLE", merge_state="UNKNOWN"),
+                "wait",
+            )
+            for mergeable, merge_state in (
+                ("CONFLICTING", "DIRTY"),
+                ("MERGEABLE", "DIRTY"),
+                ("MERGEABLE", "BEHIND"),
+            ):
+                self.assertEqual(
+                    base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable=mergeable, merge_state=merge_state),
+                    "outdated",
+                )
+            self.assertEqual(
+                base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="MERGEABLE", merge_state="CLEAN", clean_merge=False),
+                "outdated",
+            )
+            self.assertEqual(
+                base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="UNEXPECTED"),
+                "human",
+            )
+
+    def test_templates_enforce_clean_behind_policy_and_fail_fast_preflight(self):
+        templates = Path(__file__).resolve().parents[1] / "templates"
+        review = (templates / "skills" / "multica-reviewbot-reviewer" / "SKILL.md").read_text(encoding="utf-8")
+        verify = (templates / "skills" / "multica-verifybot-gatekeeper" / "SKILL.md").read_text(encoding="utf-8")
+        dev = (templates / "skills" / "multica-devbot-fixer" / "SKILL.md").read_text(encoding="utf-8")
+        dispatch = (templates / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
+        auto_merge = (templates / "auto-merge.md").read_text(encoding="utf-8")
+        ci_policy = (templates / "ci-policy.md").read_text(encoding="utf-8")
+        workspace = (templates / "issue-workspace.md").read_text(encoding="utf-8")
+
+        self.assertIn("git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE", review)
+        self.assertIn("claim.ci_mode", review)
+        self.assertIn("git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE", verify)
+        self.assertIn("git merge-tree --write-tree FETCH_HEAD COMMIT", verify)
+        self.assertIn("mergeable=MERGEABLE", verify)
+        self.assertIn("BEHIND", verify)
+        self.assertIn("Review 或 Verify 的 outdated", dev)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", dispatch)
+        py_dispatch = (Path(__file__).resolve().parents[1] / "scripts" / "native_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn("mtw:review:pending", py_dispatch)
+        self.assertIn("base_drift_action", py_dispatch)
+        self.assertIn("mergeable", py_dispatch)
+        self.assertIn("SHA=BASE", auto_merge)
+        self.assertIn("mergeable=MERGEABLE", auto_merge)
+        self.assertIn("mtw:verify:deliver", ci_policy)
+        self.assertIn("git merge-tree", workspace)

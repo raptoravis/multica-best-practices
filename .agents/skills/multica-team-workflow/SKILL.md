@@ -5,7 +5,7 @@ description: 安装、更新或 cleanup 清理 Multica 原生 Agent 与 Autopilo
 
 # Multica 团队工作流
 
-用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器，也不能把调用外部派单脚本的自动化称为原生调度。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Issuebot、Scanbot、Dispatch Agent、原生状态工单、QA 派发、开发派发与功能扫描 Autopilot。Python 仅用于安装、更新、测试与清理；派单和节点交接运行时只使用 Multica 原生命令，禁止调用 node.py/gate.py 或其他自编排程序。必须回读原生 Run 与 heartbeat 后才报告上线。
+用户要求调度采用 Multica 原生机制：使用原生 Agent、Workflow 和 Autopilot，不部署独立常驻 dispatcher.py、service.py、Windows 计划任务、systemd 或外部轮询器。现有 dispatcher.py/service.py 仅供旧安装诊断与清理。向导已实现四类原生执行节点、Issuebot、Scanbot、极薄壳 Dispatch Agent、原生状态工单、QA 派发、开发派发、CI 失败修复与功能扫描 Autopilot。Dispatch Agent 每次被 Autopilot 唤醒后调用无状态单轮脚本 `scripts/native_dispatch.py`，全部运行状态均直接存放在 Multica Issue（CONTROL 与业务单 metadata）上，不写本机可变状态文件；执行节点交接仍只使用 Multica 原生命令，禁止调用旧版 dispatcher.py/node.py/gate.py/service.py。必须回读原生 Run 与 heartbeat 后才报告上线。
 
 成员说“安装”“加入项目”“修改设置”“更新配置”“cleanup”或“卸载清理”时，由技能操作终端并在对话里提供选择。能读取的信息一律先自行读取，不要求成员查找 ID、复制 Token、编写 JSON、手动执行命令或从后台抄配置。仅评审代码时不要登录或部署。遵守目标仓库的 Git 授权规则。
 
@@ -195,7 +195,7 @@ postfix 是按原样附加的字符串，不自动补横线。推荐模板为 `-
 - 使用独立运行身份与权限，检查 Runtime 可以访问对应目录。普通成员首次加入（含从管理员模式转入）时，核实同一 Workspace、项目、仓库、分支的 QA 和 Dev 两条原生派发规则，包含暂停中的规则。两条规则须指向同一可见 Dispatch，且其所有者与两条规则创建者相同。自动授权仅接受服务端项目负责人（lead_type=member）或工作区 admin、owner，不能用本机选择的技术负责人代替。预览展示该账号，应用前复查规则、定时触发器、成员管理身份和 Agent 范围，仅向该账号开放本套执行节点，写入后回读并保存授权。无派发入口、私有 Dispatch 不可见或管理身份无法确认时新节点保持私有。身份冲突或已保存的自动授权无法复核时停止。切换为管理员时撤销原成员模式的自动授权，保留显式授权名单。
 - CLI 0.16 未返回定时触发器创建者时，依据本向导使用同一账号创建规则和触发器的约定，以两条规则的共同创建者为调度账号。若触发器由其他人重建，需核实实际调度账号。更新不自动替换已保存的派发身份，也不自动给旧安装补授权。节点所有者可用 `--allow-dispatcher <调度账号>` 明确指定或覆盖，重复传入完整名单。`--private` 可拒绝或撤销授权，后续更新沿用，亦检查本套已停用的托管节点。停用节点时改为私有，重新启用时应用当前授权名单。
 - 变更前暂停相关派单并等交接完成。新注册完成前不停用旧节点，全部成功后替换本机清单。若中断，保留 `local-node-*.json.new` 和原清单，用同一账号、同一组参数重跑，核对远端变更后再恢复派单。
-- Verify 在该 Issue 与 Dev/Review 共用的 worktree 中独立执行 checks.json 的可信命令，覆盖依赖准备、构建、全量与专项验证；不需要 Docker，不调用 gate.py/node.py。安装时若 `<CACHE_DIR>/checks.json` 缺失，由技能先读取目标仓库的 `MULTICA.md`、`.github/workflows/`、`package.json`、`pyproject.toml` 等真实构建/CI 配置，核对本机工具链后生成 host 模式 `checks.json` 再运行预览，禁止占位检查。旧 Docker 配置需先迁移为 host。代码、命令、状态和实测 SHA 必须来自本次真实执行。
+- Verify 在该 Issue 与 Dev/Review 共用的 worktree 中优先通过 `native_verify.py` 独立执行 `checks.json` 的可信命令，覆盖依赖准备、构建、全量与专项验证；不需要 Docker，不调用 gate.py/node.py。向导脚本不会主动改写已存在的 `checks.json`；安装或 `cleanup` 重装时若 `<CACHE_DIR>/checks.json` 缺失，由技能先读取目标仓库的 `MULTICA.md`、`.github/workflows/`、`package.json`、`pyproject.toml` 等真实构建/CI 配置，核对本机工具链并在目标分支基线实测全部退出 `0` 后再生成 host 模式 `checks.json`（禁止占位检查，禁止写入当前基线本身已失败的命令）。生成 `checks.json` 时：1）对含 PR diff 空白检查的仓库默认开启 `"diff_whitespace_check": true`（在 stage-1 自动前置 `git diff --cached --check`）；2）对前后端或多包仓库优先将公共轻量检查放 `"commands"`、将目录专属的重型依赖/构建/测试放 `"scoped_commands": [{"paths": [...], "commands": [...]}]`，避免纯后端/纯前端单互跑无关构建。旧 Docker 配置需先迁移为 host。代码、命令、状态和实测 SHA 必须来自本次真实执行。
 
 
 ## 执行节点并发设置与自动合并串行

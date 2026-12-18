@@ -1,0 +1,818 @@
+import base64
+import copy
+import json
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import native
+import native_dispatch as nd
+from native_autopilots import rule_specs
+from native_contract import (
+    BOT_PAUSE_PREFIX,
+    BRANCH_CI_MARKER,
+    CI_MARKER,
+    CI_REPAIR_LABEL,
+    CONTROL_LABEL,
+    DELIVERY_MARKER,
+    MERGE_SLOT_KEY,
+    MERGE_SLOT_MARKER,
+    QA_BUG_SOURCE_LABEL,
+    control_description,
+    scope_digest,
+)
+from setup_workflow import WORKFLOW_VERSION, scope_marker
+
+
+SHA_BASE = "a" * 40
+SHA_TIP = "b" * 40
+SHA_COMMIT = "c" * 40
+SHA_MERGED = "d" * 40
+SHA_TREE = "e" * 40
+
+
+class FakeIO:
+    def __init__(self, config, *, now=None):
+        self.config = config
+        self.scope = config["native_scope"]
+        self.now_dt = now or datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
+        self.calls = []
+        self.gh_calls = []
+        self.labels = [
+            {"id": f"lbl-{name}", "name": name, "resource_type": "issue"}
+            for name in (
+                "mtw:type:dispatch-control",
+                "mtw:type:qa-session",
+                "mtw:type:bug",
+                "mtw:type:optimization",
+                "mtw:type:feature",
+                "mtw:type:ci-repair",
+                "mtw:type:pr",
+                "mtw:source:qabot",
+                "mtw:source:issuebot",
+                "mtw:review:pending",
+                "mtw:verify:stage-1",
+                "mtw:verify:deliver",
+                "mtw:verify:ci",
+                "mtw:verify:stage-2",
+                "mtw:merge:pending",
+                "mtw:need-human",
+                "mtw:regression",
+                "mtw:attempt:0",
+                "mtw:attempt:1",
+                "mtw:attempt:2",
+                "mtw:attempt:3",
+            )
+        ]
+        self.runtimes = [
+            {"id": "rt-1", "daemon_id": "daemon-1", "provider": "antigravity", "status": "online", "owner_id": "owner-1"}
+        ]
+        ws_marker = 'MTW_ISSUE_WORKSPACE {"root":"/wt","common_dir":"/repo/.git"}'
+        self.agents = []
+        for role in ("qa", "dev", "review", "verify"):
+            aid = f"agent-{role}"
+            name = f"mtw:{role.capitalize()}-u"
+            lines = [
+                "MTW_NATIVE_WORKER 1",
+                "MTW_NATIVE_LABEL_PREFIX mtw:",
+                "MTW_NATIVE_QA_FINDINGS 1",
+                "MTW_NATIVE_CONCURRENCY 3",
+                scope_marker(dict(config, workflow_version=WORKFLOW_VERSION), name, role),
+            ]
+            if role == "qa":
+                lines.append("MTW_NATIVE_QA_BUDGET 3")
+            else:
+                lines.extend([
+                    "MTW_NATIVE_ISSUE_WORKTREE 1",
+                    DELIVERY_MARKER,
+                    BRANCH_CI_MARKER,
+                    ws_marker,
+                ])
+            if role == "verify":
+                lines.extend([
+                    CI_MARKER,
+                    MERGE_SLOT_MARKER,
+                    "MTW_VERIFY_DELIVERY allow",
+                    "MTW_VERIFY_MERGE allow",
+                    'MTW_VERIFY_OPTIMIZATION {"commit":"allow","push":"allow","merge":"allow"}',
+                    "MTW_VERIFY_BRANCH_CI auto",
+                ])
+            self.agents.append({
+                "id": aid,
+                "name": name,
+                "runtime_id": "rt-1",
+                "status": "idle",
+                "max_concurrent_tasks": 3,
+                "instructions": "\n".join(lines),
+            })
+
+        specs = rule_specs(config)
+        self.autopilots = {}
+        self.ap_runs = {}
+        for lane in ("dev", "qa", "ci"):
+            ap_id = f"ap-{lane}"
+            self.autopilots[ap_id] = {
+                "id": ap_id,
+                "workspace_id": config["workspace"],
+                "project_id": config["project"],
+                "title": specs[lane]["title"],
+                "description": specs[lane]["prompt"],
+                "execution_mode": "run_only",
+                "assignee_id": config["dispatcher_agent"],
+                "status": "active",
+            }
+            self.ap_runs[ap_id] = [
+                {
+                    "id": f"aprun-{lane}-1",
+                    "autopilot_id": ap_id,
+                    "status": "completed",
+                    "created_at": (self.now_dt - timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            ]
+
+        self.issues = {
+            config["control_issue"]: {
+                "id": config["control_issue"],
+                "identifier": "BMTX-4",
+                "project_id": config["project"],
+                "status": "cancelled",
+                "assignee_id": None,
+                "blocked_count": 0,
+                "description": control_description(self.scope),
+                "labels": [{"id": "lbl-mtw:type:dispatch-control", "name": CONTROL_LABEL}],
+                "metadata": {
+                    "mtw_native_scope": self.scope,
+                    "mtw_dispatcher_id": config["dispatcher_agent"],
+                    "mtw_native_version": "1",
+                },
+            }
+        }
+        self.runs = {}
+        self.agent_tasks = {a["id"]: [] for a in self.agents}
+        self.gh_responses = {}
+        self._seq = 100
+
+    def now(self):
+        return self.now_dt
+
+    def add_issue(self, iid, *, status="todo", assignee=None, creator_type="agent", creator_id="agent-qa",
+                  labels=(), metadata=None, title="Issue", description=""):
+        self.issues[iid] = {
+            "id": iid,
+            "identifier": iid.upper(),
+            "project_id": self.config["project"],
+            "status": status,
+            "assignee_id": assignee,
+            "assignee_type": "agent" if assignee else None,
+            "creator_type": creator_type,
+            "creator_id": creator_id,
+            "blocked_count": 0,
+            "created_at": "2026-12-18T10:00:00Z",
+            "updated_at": "2026-12-18T10:00:00Z",
+            "title": title,
+            "description": description,
+            "labels": [{"id": f"lbl-{name}", "name": name} for name in labels],
+            "metadata": dict(metadata or {}),
+        }
+        self.runs.setdefault(iid, [])
+        return self.issues[iid]
+
+    def cli(self, *args, stdin=None, json_output=True):
+        self.calls.append(args)
+        cmd = args[:2]
+        if cmd == ("label", "list"):
+            return copy.deepcopy(self.labels)
+        if cmd == ("agent", "list"):
+            return copy.deepcopy(self.agents)
+        if cmd == ("runtime", "list"):
+            return copy.deepcopy(self.runtimes)
+        if cmd == ("agent", "tasks"):
+            return {"tasks": copy.deepcopy(self.agent_tasks.get(args[2], [])), "has_more": False}
+        if cmd == ("autopilot", "list"):
+            rows = list(self.autopilots.values())
+            return {"autopilots": copy.deepcopy(rows), "total": len(rows)}
+        if cmd == ("autopilot", "get"):
+            return {"autopilot": copy.deepcopy(self.autopilots[args[2]])}
+        if cmd == ("autopilot", "update"):
+            self.autopilots[args[2]]["status"] = args[args.index("--status") + 1]
+            return copy.deepcopy(self.autopilots[args[2]])
+        if cmd == ("autopilot", "runs"):
+            rows = self.ap_runs.get(args[2], [])
+            return {"runs": copy.deepcopy(rows), "total": len(rows)}
+        if cmd == ("issue", "get"):
+            return copy.deepcopy(self.issues[args[2]])
+        if cmd == ("issue", "list"):
+            inc_closed = "--include-closed" in args
+            allowed = set(args[args.index("--status") + 1].split(",")) if "--status" in args else None
+            fields = set(args[args.index("--fields") + 1].split(",")) if "--fields" in args else None
+            rows = []
+            for item in self.issues.values():
+                if not inc_closed and allowed and item["status"] not in allowed:
+                    continue
+                row = copy.deepcopy(item)
+                if fields is not None:
+                    row = {k: v for k, v in row.items() if k in fields}
+                rows.append(row)
+            return {"issues": rows, "has_more": False}
+        if cmd == ("issue", "runs"):
+            rows = self.runs.get(args[2], [])
+            if "--active" in args:
+                rows = [r for r in rows if r["status"] not in nd.RUN_TERMINAL]
+            return copy.deepcopy(rows)
+        if cmd == ("issue", "metadata") and args[2] == "set":
+            iid = args[3]
+            key = args[args.index("--key") + 1]
+            val = args[args.index("--value") + 1]
+            self.issues[iid]["metadata"][key] = val
+            return copy.deepcopy(self.issues[iid]["metadata"])
+        if cmd == ("issue", "metadata") and args[2] == "delete":
+            iid = args[3]
+            key = args[args.index("--key") + 1]
+            self.issues[iid]["metadata"].pop(key, None)
+            return {}
+        if cmd == ("issue", "label") and args[2] == "add":
+            iid, lid = args[3], args[4]
+            name = next(l["name"] for l in self.labels if l["id"] == lid)
+            if not any(l["name"] == name for l in self.issues[iid]["labels"]):
+                self.issues[iid]["labels"].append({"id": lid, "name": name})
+            return {}
+        if cmd == ("issue", "label") and args[2] == "remove":
+            iid, lid = args[3], args[4]
+            self.issues[iid]["labels"] = [l for l in self.issues[iid]["labels"] if l["id"] != lid]
+            return {}
+        if cmd == ("issue", "status"):
+            self.issues[args[2]]["status"] = args[3]
+            return copy.deepcopy(self.issues[args[2]])
+        if cmd == ("issue", "update"):
+            return copy.deepcopy(self.issues[args[2]])
+        if cmd == ("issue", "assign"):
+            iid = args[2]
+            if "--unassign" in args:
+                self.issues[iid]["assignee_id"] = None
+                return {}
+            to_id = args[args.index("--to-id") + 1]
+            self.issues[iid]["assignee_id"] = to_id
+            if "--no-start" not in args:
+                self._seq += 1
+                rid = f"run-{self._seq}"
+                self.runs.setdefault(iid, []).append({
+                    "id": rid,
+                    "agent_id": to_id,
+                    "status": "running",
+                    "created_at": self.now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                })
+            return {}
+        if cmd == ("issue", "create"):
+            self._seq += 1
+            iid = f"issue-{self._seq}"
+            title = args[args.index("--title") + 1]
+            status = args[args.index("--status") + 1]
+            self.add_issue(iid, status=status, creator_id=self.config["dispatcher_agent"], title=title, description=stdin or "")
+            return copy.deepcopy(self.issues[iid])
+        raise AssertionError(f"Unexpected CLI call: {args}")
+
+    def gh(self, *args, parse_json=True):
+        self.gh_calls.append(args)
+        for key, value in self.gh_responses.items():
+            if isinstance(key, tuple) and args[:len(key)] == key:
+                return copy.deepcopy(value)
+            if isinstance(key, str) and any(key in str(a) for a in args):
+                return copy.deepcopy(value)
+        raise AssertionError(f"Unexpected gh call: {args}")
+
+
+def make_config():
+    base = dict(
+        workspace="ws-1",
+        project="proj-1",
+        repository="github.com/org/repo",
+        branch="dev",
+        tech_lead="lead-1",
+        merge_policy="auto",
+        ci_mode="configured",
+        ci_checks=["Skill validation"],
+        control_issue="ctrl-1",
+        dispatcher_agent="agent-dispatch",
+        excluded_labels=["ai-fix"],
+        qa_origin_agent_ids=["agent-qa"],
+        issue_origin_agent_ids=["agent-issue"],
+        ci_workers={"agent-dev": "dev", "agent-review": "review", "agent-verify": "auto"},
+        pools={
+            role: [{"id": f"agent-{role}", "runtime_id": "rt-1", "name": f"mtw:{role.capitalize()}-u", "max_concurrent_tasks": 3}]
+            for role in ("qa", "dev", "review", "verify")
+        },
+    )
+    base["native_scope"] = scope_digest(base)
+    return base
+
+
+class NativeDispatchTests(unittest.TestCase):
+    def test_dev_lane_claims_qabot_bug_and_ignores_qa_session(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.add_issue(
+            "bug-1",
+            status="todo",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0"),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+        io.add_issue(
+            "qa-1",
+            status="todo",
+            labels=("mtw:type:qa-session",),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["exit_reason"], "completed")
+        self.assertEqual(report["dispatched"], 1)
+        self.assertEqual(io.issues["bug-1"]["status"], "in_progress")
+        self.assertEqual(io.issues["bug-1"]["assignee_id"], "agent-dev")
+        claim = json.loads(io.issues["bug-1"]["metadata"]["mtw_native_claim"])
+        self.assertEqual(claim["state"], "assigned")
+        self.assertTrue(claim["run_id"])
+        self.assertEqual(io.issues["qa-1"]["status"], "todo")
+        self.assertIsNone(io.issues["qa-1"]["assignee_id"])
+        self.assertIn("mtw_native_health", io.issues["ctrl-1"]["metadata"])
+        self.assertEqual(io.issues["ctrl-1"]["metadata"]["mtw_native_activation"], "active")
+
+    def test_dev_lane_clean_behind_reserves_merge_slot_then_advances_to_stage2_on_merge(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        pub = f"100.n1.verify.agent-verify:909:{SHA_COMMIT}:90.n0.verify.agent-verify:80.n0.review.agent-review:70.n0.dev.agent-dev"
+        io.add_issue(
+            "bug-ci",
+            status="in_review",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0", "mtw:verify:ci"),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_pr": "909",
+                "mtw_published": pub,
+                "mtw_candidate": f"70.n0.dev.agent-dev:{SHA_BASE}:{SHA_COMMIT}:-:-:{SHA_TREE}",
+                "mtw_native_wait": "ci",
+                "mtw_ticket": "100.n1.verify.agent-verify",
+                "mtw_consumed": "100.n1.verify.agent-verify",
+            },
+        )
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            f"compare/{SHA_BASE}...{SHA_TIP}": {"status": "ahead"},
+            ("pr", "view"): {
+                "number": 909, "state": "OPEN", "isDraft": False, "baseRefName": "dev",
+                "headRefName": "fix/issue-bug-ci", "headRefOid": SHA_COMMIT,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeCommit": None,
+            },
+            ("pr", "checks"): [{"name": "Skill validation", "state": "SUCCESS"}],
+        }
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["dispatched"], 1)
+        self.assertIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        slot = json.loads(io.issues["ctrl-1"]["metadata"][MERGE_SLOT_KEY])
+        self.assertEqual(slot["pr"], 909)
+        self.assertEqual(slot["verify"], "agent-verify")
+        claim = json.loads(io.issues["bug-ci"]["metadata"]["mtw_native_claim"])
+        self.assertEqual(claim["merge_agent"], "agent-verify")
+        self.assertEqual(claim["ci_mode"], "configured")
+
+        # Now simulate Verify completing merge and reporting awaiting_merge, then Dispatch polling MERGED
+        ticket = claim["ticket"]
+        io.runs["bug-ci"][-1]["status"] = "completed"
+        io.issues["bug-ci"]["metadata"]["mtw_native_wait"] = "merge"
+        io.issues["bug-ci"]["metadata"]["mtw_result"] = f"{ticket}:awaiting_merge"
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertIsNone(io.issues["bug-ci"]["assignee_id"])
+
+        io.gh_responses[("pr", "view")]["state"] = "MERGED"
+        io.gh_responses[("pr", "view")]["mergeCommit"] = {"oid": SHA_MERGED}
+        io.gh_responses[f"compare/{SHA_MERGED}...{SHA_TIP}"] = {"status": "identical"}
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        self.assertEqual(io.issues["bug-ci"]["metadata"]["mtw_merged"], f"909:{SHA_MERGED}")
+        self.assertIn("mtw:verify:stage-2", {l["name"] for l in io.issues["bug-ci"]["labels"]})
+        self.assertNotIn("mtw:verify:ci", {l["name"] for l in io.issues["bug-ci"]["labels"]})
+
+    def test_qa_lane_fallback_closes_unconsumed_done_and_creates_clean_feature_session(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        ticket = "1700000000.abc.qa.agent-qa"
+        io.add_issue(
+            "qa-old",
+            status="in_progress",
+            assignee="agent-qa",
+            labels=("mtw:type:qa-session",),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_ticket": ticket,
+                "mtw_result": f"{ticket}:done",
+                "mtw_native_claim": json.dumps({
+                    "ticket": ticket, "agent": "agent-qa", "role": "qa",
+                    "since": 1700000000, "prior_run_ids": [], "run_id": "run-old",
+                    "state": "assigned", "misses": 0,
+                }),
+            },
+        )
+        io.runs["qa-old"] = [{"id": "run-old", "agent_id": "agent-qa", "status": "completed"}]
+
+        idx_json = json.dumps({
+            "format": "mtw-features-v2",
+            "scope": cfg["native_scope"],
+            "repository": cfg["repository"],
+            "branch": cfg["branch"],
+            "head": SHA_BASE,
+            "parts": {"gameplay/part-dialogue": "玩法·对话"},
+        }).encode()
+        part_json = json.dumps({
+            "format": "mtw-features-part-v1",
+            "scope": cfg["native_scope"],
+            "category": "玩法·对话",
+            "features": [{
+                "id": "v3-streaming-speech-reply-isolation",
+                "name": "V3 流式台词隔离",
+                "change": "fix",
+                "commit": SHA_BASE,
+                "focus": "进入 V3 剧本进行多轮对话",
+            }],
+        }).encode()
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            "contents/.mtw/features/index.json": {"type": "file", "content": base64.b64encode(idx_json).decode()},
+            "contents/.mtw/features/gameplay/part-dialogue.json": {"type": "file", "content": base64.b64encode(part_json).decode()},
+        }
+
+        report = nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertEqual(io.issues["qa-old"]["status"], "done")
+        self.assertEqual(io.issues["qa-old"]["metadata"]["mtw_consumed"], ticket)
+        self.assertGreaterEqual(report["dispatched"], 1)
+        self.assertNotIn("mtw_native_qa_session", io.issues["ctrl-1"]["metadata"])
+        created = [i for iid, i in io.issues.items() if iid.startswith("issue-")]
+        self.assertTrue(created)
+        self.assertIn("`v3-streaming-speech-reply-isolation`", created[0]["description"])
+        self.assertIn(SHA_TIP, created[0]["description"])
+        self.assertNotIn("$devSha", created[0]["description"])
+        self.assertNotIn("\x0b", created[0]["description"])
+
+    def test_ci_lane_fast_path_skips_pool_and_issue_list_when_green(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            "actions/runs": {"total_count": 1, "workflow_runs": [{
+                "id": 55, "workflow_id": 10, "run_number": 3, "run_attempt": 1,
+                "event": "push", "head_branch": "dev", "head_sha": SHA_TIP,
+                "status": "completed", "conclusion": "success",
+                "repository": {"full_name": "org/repo"},
+                "head_repository": {"full_name": "org/repo"},
+            }]},
+        }
+        report = nd.NativeDispatcher(cfg, mode="ci", io=io).run()
+        self.assertEqual(report["exit_reason"], "completed")
+        self.assertEqual(report["failed_runs"], [])
+        self.assertFalse(any(c[:2] == ("agent", "list") for c in io.calls))
+        self.assertFalse(any(c[:2] == ("issue", "list") for c in io.calls))
+        self.assertIn("mtw_native_ci_heartbeat", io.issues["ctrl-1"]["metadata"])
+
+    def test_guards_halt_on_backlog_protection_and_paused_bot(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        # Backlog > 6 triggers auto-protection hold + pauses all 3 autopilots
+        for i in range(7):
+            io.ap_runs["ap-dev"].append({
+                "id": f"pending-{i}",
+                "autopilot_id": "ap-dev",
+                "status": "running",
+                "created_at": io.now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["exit_reason"], "protection_paused")
+        self.assertEqual(io.issues["ctrl-1"]["metadata"]["mtw_native_operator_hold"], "protection")
+        for ap in io.autopilots.values():
+            self.assertEqual(ap["status"], "paused")
+
+    def test_bot_pause_blocks_new_dispatch_but_audit_makes_zero_writes(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.issues["ctrl-1"]["metadata"][BOT_PAUSE_PREFIX + "agent-dev"] = "paused"
+        io.add_issue(
+            "bug-2",
+            status="todo",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0"),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+        audit = nd.NativeDispatcher(cfg, mode="audit", io=io).run()
+        self.assertEqual(audit["exit_reason"], "audit_ok")
+        self.assertEqual(audit["writes"], 0)
+        self.assertTrue(audit["pools"]["dev"][0]["paused"])
+
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["dispatched"], 0)
+        self.assertEqual(io.issues["bug-2"]["status"], "todo")
+
+    def test_thin_dispatch_shell_is_compact_and_well_under_windows_limit(self):
+        cfg = make_config()
+        rendered = native.render_dispatch(
+            dict(cfg, workflow_version=WORKFLOW_VERSION),
+            "mtw:Dispatch-u",
+            cfg,
+            config_file="/cache/dispatch-config.json",
+        )
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", rendered.splitlines())
+        self.assertIn("native_dispatch.py", rendered)
+        self.assertIn("--mode dev", rendered)
+        self.assertIn("--mode qa", rendered)
+        self.assertIn("--mode ci", rendered)
+        self.assertIn("--mode audit", rendered)
+        self.assertLess(len(rendered.encode("utf-16-le")) // 2, 10000)
+
+    def test_poll_ci_skips_stage2_when_merged_tree_equals_commit_tree(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        cand = f"100.n1.dev.agent-dev:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
+        rev = f"200.n2.review.agent-review:{cand}"
+        tested = f"300.n3.verify.agent-verify:{rev}"
+        pub = f"400.n4.verify.agent-verify:905:{SHA_COMMIT}:{tested}"
+        io.add_issue(
+            "bug-same-tree",
+            status="in_review",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0", "mtw:verify:ci"),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_ticket": "500.n5.verify.agent-verify",
+                "mtw_pr": "905",
+                "mtw_candidate": cand,
+                "mtw_published": pub,
+                "mtw_native_wait": "merge",
+            },
+        )
+        io.gh_responses = {
+            ("pr", "view", "905"): {
+                "number": 905,
+                "state": "MERGED",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "baseRefName": "dev",
+                "headRefName": "fix/issue-bug-same-tree",
+                "headRefOid": SHA_COMMIT,
+                "mergeCommit": {"oid": SHA_MERGED},
+            },
+            ("api", "repos/org/repo/git/ref/heads/dev"): {"object": {"sha": SHA_MERGED}},
+            ("api", f"repos/org/repo/compare/{SHA_BASE}...{SHA_MERGED}"): {"status": "ahead"},
+            ("pr", "checks", "905"): [{"name": "Skill validation", "state": "SUCCESS"}],
+            ("api", f"repos/org/repo/git/commits/{SHA_COMMIT}"): {"sha": SHA_COMMIT, "tree": {"sha": SHA_TREE}},
+            ("api", f"repos/org/repo/git/commits/{SHA_MERGED}"): {"sha": SHA_MERGED, "tree": {"sha": SHA_TREE}},
+        }
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["closed"], 1)
+        self.assertEqual(io.issues["bug-same-tree"]["status"], "done")
+        self.assertIn("mtw_fast_forward", io.issues["bug-same-tree"]["metadata"])
+        self.assertNotIn("mtw:verify:stage-2", [l["name"] for l in io.issues["bug-same-tree"]["labels"]])
+
+    def test_stage2_evidence_accepts_metadata_only_mtw_tip_drift(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        ticket = "600.n6.verify.agent-verify"
+        cand = f"100.n1.dev.agent-dev:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
+        rev = f"200.n2.review.agent-review:{cand}"
+        tested = f"300.n3.verify.agent-verify:{rev}"
+        pub = f"400.n4.verify.agent-verify:907:{SHA_COMMIT}:{tested}"
+        io.add_issue(
+            "bug-mtw-drift",
+            status="in_review",
+            assignee="agent-verify",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0", "mtw:verify:stage-2"),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_ticket": ticket,
+                "mtw_native_claim": json.dumps({
+                    "ticket": ticket,
+                    "agent": "agent-verify",
+                    "role": "verify",
+                    "stage": "mtw:verify:stage-2",
+                    "run_id": "run-s2",
+                    "state": "assigned",
+                }),
+                "mtw_pr": "907",
+                "mtw_published": pub,
+                "mtw_merged": f"907:{SHA_MERGED}",
+                "mtw_verified": f"{ticket}:907:{SHA_MERGED}:{SHA_TIP}:{SHA_TREE}:2:{SHA_MERGED}",
+                "mtw_result": f"{ticket}:passed",
+            },
+        )
+        io.runs["bug-mtw-drift"] = [{"id": "run-s2", "agent_id": "agent-verify", "status": "completed"}]
+        io.gh_responses = {
+            ("pr", "view", "907"): {"state": "MERGED"},
+            ("api", "repos/org/repo/git/ref/heads/dev"): {"object": {"sha": SHA_TIP}},
+            ("api", f"repos/org/repo/compare/{SHA_MERGED}...{SHA_TIP}"): {
+                "status": "ahead",
+                "files": [{"filename": ".mtw/features/index.json"}],
+            },
+        }
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["closed"], 1)
+        self.assertEqual(io.issues["bug-mtw-drift"]["status"], "done")
+
+    def test_optional_deliver_pool_isolates_deliver_stage_from_verify_stage1(self):
+        cfg = make_config()
+        cfg["pools"]["deliver"] = [{"id": "agent-deliver", "name": "mtw:Deliver-u", "max_concurrent_tasks": 3}]
+        io = FakeIO(cfg)
+        ws_marker = 'MTW_ISSUE_WORKSPACE {"root":"/wt","common_dir":"/repo/.git"}'
+        io.agents.append({
+            "id": "agent-deliver",
+            "name": "mtw:Deliver-u",
+            "runtime_id": "rt-1",
+            "status": "idle",
+            "max_concurrent_tasks": 3,
+            "instructions": "\n".join([
+                "MTW_NATIVE_WORKER 1",
+                "MTW_NATIVE_LABEL_PREFIX mtw:",
+                "MTW_NATIVE_CONCURRENCY 3",
+                "MTW_NATIVE_ISSUE_WORKTREE 1",
+                DELIVERY_MARKER,
+                CI_MARKER,
+                MERGE_SLOT_MARKER,
+                ws_marker,
+                "MTW_VERIFY_DELIVERY allow",
+                "MTW_VERIFY_MERGE allow",
+                'MTW_VERIFY_OPTIMIZATION {"commit":"allow","push":"allow","merge":"allow"}',
+                "MTW_VERIFY_BRANCH_CI auto",
+                scope_marker(dict(cfg, workflow_version=WORKFLOW_VERSION), "mtw:Deliver-u", "deliver"),
+            ]),
+        })
+        io.agent_tasks["agent-deliver"] = []
+        cand = f"100.n1.dev.agent-dev:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
+        rev = f"200.n2.review.agent-review:{cand}"
+        tested = f"300.n3.verify.agent-verify:{rev}"
+        io.add_issue(
+            "bug-deliver-split",
+            status="in_review",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0", "mtw:verify:deliver"),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_candidate": cand,
+                "mtw_reviewed": rev,
+                "mtw_tested": tested,
+                "mtw_issue_workspace": json.dumps({"dev_runtime_id": "rt-1"}),
+            },
+        )
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["dispatched"], 1)
+        self.assertEqual(io.issues["bug-deliver-split"]["assignee_id"], "agent-deliver")
+
+    def test_merge_slot_released_on_non_merge_exit_and_preserved_on_inflight_request_human(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        cand = f"70.n0.dev.agent-dev:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
+        rev = f"80.n0.review.agent-review:{cand}"
+        tested = f"90.n0.verify.agent-verify:{rev}"
+        pub = f"100.n1.verify.agent-verify:909:{SHA_COMMIT}:{tested}"
+        ticket = "200.n2.verify.agent-verify"
+        slot = {
+            "scope": cfg["native_scope"], "issue": "bug-slot", "pr": 909,
+            "commit": SHA_COMMIT, "base": SHA_BASE, "ticket": ticket, "verify": "agent-verify",
+        }
+        io.issues["ctrl-1"]["metadata"][MERGE_SLOT_KEY] = json.dumps(slot)
+        io.add_issue(
+            "bug-slot",
+            status="in_review",
+            assignee="agent-verify",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0", "mtw:verify:ci"),
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_pr": "909",
+                "mtw_remote": "fix/issue-bug-slot",
+                "mtw_candidate": cand,
+                "mtw_published": pub,
+                "mtw_ticket": ticket,
+                "mtw_result": f"{ticket}:outdated",
+                "mtw_native_claim": json.dumps({
+                    "ticket": ticket, "agent": "agent-verify", "role": "verify",
+                    "stage": "mtw:verify:ci", "run_id": "run-ci-1", "state": "assigned",
+                }),
+            },
+        )
+        io.runs["bug-slot"] = [{"id": "run-ci-1", "agent_id": "agent-verify", "status": "completed"}]
+        io.gh_responses = {("pr", "view", "909"): {"state": "OPEN"}}
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        self.assertEqual(io.issues["bug-slot"]["status"], "todo")
+
+        # Now test inflight merge request + human -> merge slot MUST be preserved
+        ticket2 = "201.n3.verify.agent-verify"
+        slot2 = dict(slot, ticket=ticket2)
+        io.issues["ctrl-1"]["metadata"][MERGE_SLOT_KEY] = json.dumps(slot2)
+        io.issues["bug-slot"]["status"] = "in_review"
+        io.issues["bug-slot"]["assignee_id"] = "agent-verify"
+        io.issues["bug-slot"]["labels"].append({"id": "lbl-mtw:verify:ci", "name": "mtw:verify:ci"})
+        io.issues["bug-slot"]["metadata"].update({
+            "mtw_ticket": ticket2,
+            "mtw_result": f"{ticket2}:human",
+            "mtw_merge_request": f"{ticket2}|909|{SHA_COMMIT}|{SHA_BASE}",
+            "mtw_native_claim": json.dumps({
+                "ticket": ticket2, "agent": "agent-verify", "role": "verify",
+                "stage": "mtw:verify:ci", "run_id": "run-ci-2", "state": "assigned",
+            }),
+        })
+        io.runs["bug-slot"].append({"id": "run-ci-2", "agent_id": "agent-verify", "status": "completed"})
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+
+    def test_pr_merge_request_uses_fields_description_reserves_slot_and_closes_on_verified_merge(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.add_issue(
+            "pr-1",
+            status="todo",
+            creator_type="member",
+            creator_id=cfg["tech_lead"],
+            labels=("mtw:type:pr",),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+            description=f"MTW_PR_REQUEST org/repo#950 dev {SHA_COMMIT} nonce-pr1",
+        )
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_BASE}},
+            ("pr", "view", "950"): {
+                "number": 950, "state": "OPEN", "isDraft": False, "isCrossRepository": False,
+                "baseRefName": "dev", "headRefName": "feat/x", "headRefOid": SHA_COMMIT,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeCommit": None,
+            },
+            ("pr", "checks", "950"): [{"name": "Skill validation", "state": "SUCCESS"}],
+        }
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report["dispatched"], 1)
+        self.assertIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        claim = json.loads(io.issues["pr-1"]["metadata"]["mtw_native_claim"])
+        self.assertEqual(claim["stage"], "mtw:merge:pending")
+        self.assertEqual(claim["merge_policy"], "auto")
+        self.assertEqual(claim["merge_agent"], "agent-verify")
+        self.assertEqual(claim["control_issue"], "ctrl-1")
+
+        # Verify reports merged -> Dispatch validates GitHub MERGED + releases slot + closes issue
+        ticket = claim["ticket"]
+        io.runs["pr-1"][-1]["status"] = "completed"
+        io.issues["pr-1"]["metadata"]["mtw_merged"] = f"950:{SHA_MERGED}"
+        io.issues["pr-1"]["metadata"]["mtw_result"] = f"{ticket}:merged"
+        io.gh_responses[("pr", "view", "950")]["state"] = "MERGED"
+        io.gh_responses[("pr", "view", "950")]["mergeCommit"] = {"oid": SHA_MERGED}
+        io.gh_responses["git/ref/heads/dev"] = {"object": {"sha": SHA_MERGED}}
+        io.gh_responses[f"compare/{SHA_MERGED}...{SHA_MERGED}"] = {"status": "identical"}
+        report2 = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(report2["closed"], 1)
+        self.assertEqual(io.issues["pr-1"]["status"], "done")
+        self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+
+    def test_ci_lane_recovers_interrupted_intake_without_duplicate_and_paginates_runs(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.add_issue(
+            "ci-partial",
+            status="todo",
+            creator_type="agent",
+            creator_id=cfg["dispatcher_agent"],
+            labels=(),
+            metadata={},
+            description=f"MTW_BRANCH_CI {cfg['native_scope']} {SHA_TIP} nonce-ci-1\n\nfailed",
+        )
+        io.issues["ctrl-1"]["metadata"]["mtw_native_ci_intake"] = json.dumps({
+            "nonce": "nonce-ci-1", "since": 1700000000, "sha": SHA_TIP,
+            "failures": [{"workflow_id": 10, "run_id": 55, "attempt": 1, "job_id": 1}],
+            "issue_id": None,
+        })
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            "actions/runs": {"total_count": 1, "workflow_runs": [{
+                "id": 55, "workflow_id": 10, "run_number": 3, "run_attempt": 1,
+                "event": "push", "head_branch": "dev", "head_sha": SHA_TIP,
+                "status": "completed", "conclusion": "failure",
+                "repository": {"full_name": "org/repo"},
+                "head_repository": {"full_name": "org/repo"},
+            }]},
+        }
+        report = nd.NativeDispatcher(cfg, mode="ci", io=io).run()
+        self.assertNotIn("mtw_native_ci_intake", io.issues["ctrl-1"]["metadata"])
+        self.assertIn(CI_REPAIR_LABEL, {l["name"] for l in io.issues["ci-partial"]["labels"]})
+        self.assertEqual(io.issues["ci-partial"]["metadata"]["mtw_native_scope"], cfg["native_scope"])
+        self.assertEqual(report["deduped"], 1)
+        self.assertEqual(len([k for k in io.issues if k.startswith("issue-")]), 0)
+
+    def test_write_budget_exhaustion_still_writes_health_heartbeat(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.add_issue(
+            "bug-budget",
+            status="todo",
+            labels=("mtw:type:bug", QA_BUG_SOURCE_LABEL, "mtw:attempt:0"),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        disp.write_limit = 2  # Force WriteBudgetExhausted mid-claim
+        report = disp.run()
+        self.assertEqual(report["exit_reason"], "write_budget_reached")
+        self.assertIn("mtw_native_heartbeat", io.issues["ctrl-1"]["metadata"])
+        self.assertIn("mtw_native_health", io.issues["ctrl-1"]["metadata"])
+
+
+if __name__ == "__main__":
+    unittest.main()

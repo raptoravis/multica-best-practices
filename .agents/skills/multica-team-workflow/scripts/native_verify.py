@@ -1,0 +1,1478 @@
+"""Stateless, deterministic Verify runner invoked by the thin Verify / Deliver Agent shell.
+
+All durable state remains exclusively on Multica Issues, Git, and GitHub.
+No local mutable database or background scheduler is created.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+import multica_api
+from checks import load_checks_spec, select_commands_for_paths
+from native_contract import (
+    BRANCH_CI_GRANT,
+    CI_MARKER,
+    CI_REPAIR_LABEL,
+    DELIVERY_MARKER,
+    FEATURE_LABEL,
+    ISSUE_BUG_SOURCE_LABEL,
+    MERGE_SLOT_KEY,
+    MERGE_SLOT_MARKER,
+    POLICY,
+    PR_MERGE_LABEL,
+    PR_MERGE_STAGE,
+    QA_BUG_SOURCE_LABEL,
+    QA_OPTIMIZATION_LABEL,
+    base_drift_action,
+    branch_ci_grant,
+    ci_decision,
+    ci_settings,
+    is_metadata_only_paths,
+    matches_control,
+    optimization_grant,
+    parse_pr_request,
+    pr_merge_request_valid,
+    scope_digest,
+    verify_merge_grant,
+)
+from setup_workflow import WORKFLOW_VERSION, matches_scope
+
+SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+RUN_TERMINAL = {"completed", "failed", "cancelled", "canceled", "timed_out"}
+VERIFY_STAGES = frozenset({
+    "mtw:verify:stage-1",
+    "mtw:verify:deliver",
+    "mtw:verify:ci",
+    "mtw:verify:stage-2",
+    PR_MERGE_STAGE,
+})
+WORK_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CI_REPAIR_LABEL, PR_MERGE_LABEL})
+QA_TYPES = frozenset({"mtw:type:bug", QA_OPTIMIZATION_LABEL})
+ISSUEBOT_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL})
+AUTOCLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#[0-9]+\b", re.I)
+
+
+def valid_sha(value):
+    return isinstance(value, str) and bool(SHA_RE.fullmatch(value)) and bool(value.strip("0"))
+
+
+def parse_json_str(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
+def compact_json(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def repo_slug(repository):
+    return repository.removeprefix("github.com/").strip("/")
+
+
+def issue_labels(item):
+    return {l["name"] for l in (item.get("labels") or []) if isinstance(l, dict) and isinstance(l.get("name"), str)}
+
+
+def issue_meta(item):
+    meta = item.get("metadata")
+    return meta if isinstance(meta, dict) else {}
+
+
+def parse_ticket(ticket):
+    if not isinstance(ticket, str):
+        return None
+    parts = ticket.split(".")
+    if len(parts) != 4:
+        return None
+    ts, nonce, role, agent_id = parts
+    if not ts.isdigit() or not nonce or not role or not agent_id:
+        return None
+    return dict(since=int(ts), nonce=nonce, role=role, agent=agent_id, raw=ticket)
+
+
+def parse_candidate(raw):
+    """Parse mtw_candidate: DEV_TICKET:BASE:HEAD:MERGE:REMOTE:TREE."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":")
+    if len(parts) != 6:
+        return None
+    dev_ticket, base, head, merge, remote, tree = parts
+    if not parse_ticket(dev_ticket) or not valid_sha(base) or not valid_sha(head) or not valid_sha(tree):
+        return None
+    if merge != "-" and not valid_sha(merge):
+        return None
+    if remote != "-" and not valid_sha(remote):
+        return None
+    return dict(
+        raw=raw,
+        dev_ticket=dev_ticket,
+        base=base,
+        head=head,
+        merge=merge,
+        remote=remote,
+        tree=tree,
+    )
+
+
+def parse_tested(raw):
+    """Parse mtw_tested: V_TICKET:R_TICKET:C (C has 6 colon-separated fields)."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":", 2)
+    if len(parts) != 3:
+        return None
+    v_ticket, r_ticket, cand_raw = parts
+    if not parse_ticket(v_ticket) or not parse_ticket(r_ticket):
+        return None
+    cand = parse_candidate(cand_raw)
+    if not cand:
+        return None
+    return dict(raw=raw, verify_ticket=v_ticket, review_ticket=r_ticket, review_chain=f"{r_ticket}:{cand_raw}", candidate=cand)
+
+
+def parse_published(raw):
+    """Parse mtw_published: P:PR:COMMIT:V:R:C."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":", 3)
+    if len(parts) != 4:
+        return None
+    p_ticket, pr_str, commit, tested_raw = parts
+    if not parse_ticket(p_ticket) or not pr_str.isdigit() or int(pr_str) < 1 or not valid_sha(commit):
+        return None
+    tested = parse_tested(tested_raw)
+    if not tested:
+        return None
+    return dict(
+        raw=raw,
+        deliver_ticket=p_ticket,
+        pr=int(pr_str),
+        commit=commit,
+        tested_raw=tested_raw,
+        tested=tested,
+    )
+
+
+class VerifyIO:
+    """Thin boundary over multica CLI, gh CLI, git CLI, host commands, and wall-clock time."""
+
+    def __init__(self, *, workspace_id, profile=None, cli_fn=None, gh_fn=None, git_fn=None, run_cmd_fn=None, now_fn=None):
+        self.workspace_id = workspace_id
+        self.profile = profile
+        self._cli = cli_fn
+        self._gh = gh_fn or self._default_gh
+        self._git = git_fn or self._default_git
+        self._run_cmd = run_cmd_fn or self._default_run_cmd
+        self._now = now_fn or (lambda: datetime.now(timezone.utc))
+
+    def now(self):
+        return self._now()
+
+    def cli(self, *args, stdin=None, json_output=True):
+        if self._cli is not None:
+            return self._cli(*args, stdin=stdin, json_output=json_output)
+        ws_tok = multica_api.workspace_id.set(self.workspace_id)
+        prof_tok = multica_api.profile.set(self.profile or None)
+        try:
+            return multica_api.cli(*args, stdin=stdin, json_output=json_output)
+        finally:
+            multica_api.workspace_id.reset(ws_tok)
+            multica_api.profile.reset(prof_tok)
+
+    def _default_gh(self, *args, parse_json=True):
+        result = subprocess.run(
+            ["gh", *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+            stdin=subprocess.DEVNULL,
+        )
+        if result.returncode:
+            raise RuntimeError(f"gh {' '.join(args[:3])}: {result.stderr.strip() or result.stdout.strip()}")
+        if not parse_json:
+            return result.stdout.strip()
+        return json.loads(result.stdout) if result.stdout.strip() else None
+
+    def gh(self, *args, parse_json=True):
+        return self._gh(*args, parse_json=parse_json)
+
+    def _default_git(self, cwd, *args, check=True, timeout=120):
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+        )
+        if check and result.returncode:
+            raise RuntimeError(f"git {' '.join(args[:3])} (exit {result.returncode}): {result.stderr.strip() or result.stdout.strip()}")
+        return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+    def git(self, cwd, *args, check=True, timeout=120):
+        return self._git(cwd, *args, check=check, timeout=timeout)
+
+    def _default_run_cmd(self, cwd, command, log_file, timeout=3600):
+        start = time.monotonic()
+        log_path = Path(log_file)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("w", encoding="utf-8", errors="replace") as fh:
+            proc = subprocess.run(
+                command,
+                cwd=cwd,
+                stdout=fh,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+            )
+        elapsed = round(time.monotonic() - start, 2)
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        tail_lines = text.splitlines()[-20:]
+        return proc.returncode, elapsed, "\n".join(tail_lines)
+
+    def run_cmd(self, cwd, command, log_file, timeout=3600):
+        return self._run_cmd(cwd, command, log_file, timeout=timeout)
+
+
+class NativeVerifier:
+    """Deterministic implementation of Verify/Deliver protocol actions."""
+
+    def __init__(self, *, workspace, project, repository, branch, agent_id, tech_lead, issue_id, profile=None, io=None):
+        self.workspace = workspace
+        self.project = project
+        self.repository = repository
+        self.repo = repo_slug(repository)
+        self.branch = branch
+        self.agent_id = agent_id
+        self.tech_lead = tech_lead
+        self.issue_id = issue_id
+        self.profile = profile
+        self.scope_cfg = dict(
+            workspace=workspace,
+            project=project,
+            repository=repository,
+            branch=branch,
+            workflow_version=WORKFLOW_VERSION,
+        )
+        self.scope = scope_digest(self.scope_cfg)
+        self.io = io or VerifyIO(workspace_id=workspace, profile=profile)
+
+    # ------------------------------------------------------------------
+    # Metadata & Auth helpers
+    # ------------------------------------------------------------------
+    def _set_meta(self, issue_id, key, value):
+        self.io.cli("issue", "metadata", "set", issue_id, "--key", key, "--type", "string", "--value", str(value))
+        refreshed = self.io.cli("issue", "get", issue_id)
+        actual = issue_meta(refreshed).get(key)
+        if actual != str(value):
+            raise RuntimeError(f"Metadata readback mismatch for {key}: expected {value!r}, got {actual!r}")
+        return refreshed
+
+    def _report_result(self, ticket, outcome):
+        """Re-read issue to confirm ticket ownership before writing final mtw_result."""
+        fresh = self.io.cli("issue", "get", self.issue_id)
+        meta = issue_meta(fresh)
+        if (
+            fresh.get("assignee_id") != self.agent_id
+            or meta.get("mtw_ticket") != ticket
+            or meta.get("mtw_consumed") == ticket
+        ):
+            raise RuntimeError("Ticket ownership changed before reporting mtw_result")
+        self._set_meta(self.issue_id, "mtw_result", f"{ticket}:{outcome}")
+        return outcome
+
+    def _parse_grants(self, agent):
+        lines = (agent.get("instructions") or "").splitlines()
+        delivery_markers = [l for l in lines if l.startswith("MTW_VERIFY_DELIVERY ")]
+        delivery = delivery_markers == ["MTW_VERIFY_DELIVERY allow"]
+        if len(delivery_markers) > 1 or (delivery_markers and delivery_markers[0] not in ("MTW_VERIFY_DELIVERY allow", "MTW_VERIFY_DELIVERY deny")):
+            raise ValueError("Conflicting or invalid MTW_VERIFY_DELIVERY marker")
+        merge_allow = verify_merge_grant(lines)
+        opt = optimization_grant(lines)
+        ci_branch = branch_ci_grant(lines)
+        has_merge_slot = lines.count(MERGE_SLOT_MARKER) == 1
+        has_ci_marker = lines.count(CI_MARKER) == 1
+        has_precommit = [l for l in lines if l.startswith("MTW_NATIVE_PRECOMMIT ")] == [DELIVERY_MARKER]
+        is_deliver = matches_scope(self.scope_cfg, agent, "deliver")
+        is_verify = matches_scope(self.scope_cfg, agent, "verify")
+        scope_ok = is_verify or is_deliver
+        return dict(
+            delivery=delivery,
+            merge=merge_allow,
+            optimization=opt,
+            ci_branch=ci_branch,
+            merge_slot=has_merge_slot,
+            ci_marker=has_ci_marker,
+            precommit=has_precommit,
+            scope_ok=scope_ok,
+            is_deliver_agent=is_deliver and not is_verify,
+        )
+
+    def _can_commit_push(self, work_type, grants):
+        if work_type == CI_REPAIR_LABEL:
+            return grants["ci_branch"] in ("manual", "auto")
+        if work_type == QA_OPTIMIZATION_LABEL:
+            return grants["optimization"].get("commit") == "allow" and grants["optimization"].get("push") == "allow"
+        if work_type in ("mtw:type:bug", FEATURE_LABEL):
+            return grants["delivery"] is True
+        return False
+
+    def _can_merge(self, work_type, grants):
+        if work_type == CI_REPAIR_LABEL:
+            return grants["ci_branch"] == "auto"
+        if work_type == QA_OPTIMIZATION_LABEL:
+            return grants["optimization"].get("merge") == "allow"
+        if work_type in ("mtw:type:bug", FEATURE_LABEL, PR_MERGE_LABEL):
+            return grants["merge"] is True
+        return False
+
+    def _validate_source(self, issue, labels_set):
+        work_types = labels_set & WORK_TYPES
+        if len(work_types) != 1:
+            return None, "invalid_work_type_labels"
+        wtype = next(iter(work_types))
+        if wtype == PR_MERGE_LABEL:
+            ok = pr_merge_request_valid(
+                issue,
+                tech_lead_id=self.tech_lead,
+                scope=self.scope,
+                project=self.project,
+                repository=self.repository,
+                branch=self.branch,
+            )
+            return (wtype, None) if ok else (None, "invalid_pr_merge_request")
+        if wtype == CI_REPAIR_LABEL:
+            if labels_set & {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL}:
+                return None, "ci_repair_has_source_label"
+            if issue.get("creator_type") != "agent" or not parse_json_str(issue_meta(issue).get("mtw_ci_origin")):
+                return None, "invalid_ci_repair_origin"
+            return wtype, None
+
+        # Business work items: QAbot or Issuebot strictly paired
+        has_qa = QA_BUG_SOURCE_LABEL in labels_set
+        has_ib = ISSUE_BUG_SOURCE_LABEL in labels_set
+        if has_qa == has_ib:
+            return None, "missing_or_conflicting_source_label"
+        if issue.get("creator_type") != "agent" or not issue.get("creator_id"):
+            return None, "invalid_creator_type"
+        creator = self.io.cli("agent", "get", issue["creator_id"])
+        clines = (creator.get("instructions") or "").splitlines() if isinstance(creator, dict) else []
+        if has_qa:
+            if wtype not in QA_TYPES:
+                return None, "qabot_disallowed_type"
+            if "MTW_NATIVE_WORKER 1" not in clines or not matches_scope(self.scope_cfg, creator, "qa"):
+                return None, "qabot_creator_scope_mismatch"
+        else:
+            if wtype not in ISSUEBOT_TYPES:
+                return None, "issuebot_disallowed_type"
+            if "MTW_NATIVE_ISSUEBOT 1" not in clines or not matches_scope(self.scope_cfg, creator, "issue"):
+                return None, "issuebot_creator_scope_mismatch"
+        return wtype, None
+
+    def _load_context(self):
+        issue = self.io.cli("issue", "get", self.issue_id)
+        meta = issue_meta(issue)
+        labels_set = issue_labels(issue)
+        reasons = []
+
+        if issue.get("project_id") != self.project:
+            reasons.append("project_mismatch")
+        if issue.get("assignee_id") != self.agent_id:
+            reasons.append("assignee_mismatch")
+        if issue.get("status") != "in_review":
+            reasons.append(f"unexpected_status:{issue.get('status')}")
+        if issue.get("blocked_count") or "mtw:need-human" in labels_set or "ai-fix" in labels_set:
+            reasons.append("blocked_or_excluded")
+        if meta.get("mtw_native_scope") != self.scope:
+            reasons.append("scope_mismatch")
+
+        ticket = meta.get("mtw_ticket", "")
+        parsed_ticket = parse_ticket(ticket)
+        if not parsed_ticket or parsed_ticket["agent"] != self.agent_id or parsed_ticket["role"] != "verify":
+            reasons.append("invalid_ticket_owner")
+        if ticket and ticket == meta.get("mtw_consumed"):
+            reasons.append("ticket_already_consumed")
+
+        claim = parse_json_str(meta.get("mtw_native_claim"))
+        if (
+            not isinstance(claim, dict)
+            or claim.get("ticket") != ticket
+            or claim.get("agent") != self.agent_id
+            or claim.get("role") != "verify"
+        ):
+            reasons.append("claim_mismatch")
+            claim = {}
+
+        stages = labels_set & VERIFY_STAGES
+        stage = next(iter(stages), None) if len(stages) == 1 else None
+        if not stage or claim.get("stage") != stage:
+            reasons.append("stage_mismatch")
+
+        # Active runs and prior run termination check
+        active_runs = self.io.cli("issue", "runs", self.issue_id, "--active") or []
+        other_active = [r for r in active_runs if r.get("agent_id") != self.agent_id]
+        if other_active:
+            reasons.append("other_agent_run_active")
+        all_runs = self.io.cli("issue", "runs", self.issue_id) or []
+        runs_by_id = {r.get("id"): r for r in all_runs if isinstance(r, dict) and r.get("id")}
+        for prior_id in (claim.get("prior_run_ids") or [])[:5]:
+            prun = runs_by_id.get(prior_id)
+            if prun and prun.get("status") not in RUN_TERMINAL:
+                reasons.append(f"prior_run_not_terminal:{prior_id}")
+                break
+
+        work_type, src_err = self._validate_source(issue, labels_set)
+        if src_err:
+            reasons.append(src_err)
+
+        agent = self.io.cli("agent", "get", self.agent_id)
+        try:
+            grants = self._parse_grants(agent)
+            if not grants["scope_ok"]:
+                reasons.append("verify_agent_scope_mismatch")
+        except ValueError as exc:
+            grants = {}
+            reasons.append(f"invalid_grants:{exc}")
+
+        ws_meta = parse_json_str(meta.get("mtw_issue_workspace"))
+        worktree = ws_meta.get("path") if isinstance(ws_meta, dict) else None
+
+        return dict(
+            issue=issue,
+            meta=meta,
+            labels=labels_set,
+            ticket=ticket,
+            claim=claim,
+            stage=stage,
+            work_type=work_type,
+            grants=grants,
+            ws_meta=ws_meta,
+            worktree=worktree,
+            reasons=reasons,
+        )
+
+    def _inspect_worktree(self, worktree, *, expect_branch=None, expect_clean_unstaged=True):
+        if not worktree or not Path(worktree).is_dir():
+            return None, ["missing_worktree"]
+        errs = []
+        _, head, _ = self.io.git(worktree, "rev-parse", "HEAD")
+        _, tree, _ = self.io.git(worktree, "write-tree")
+        _, branch, _ = self.io.git(worktree, "branch", "--show-current")
+        rc_merge, merge_sha, _ = self.io.git(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)
+        merge_val = merge_sha if rc_merge == 0 and valid_sha(merge_sha) else "-"
+        rc_diff, _, _ = self.io.git(worktree, "diff", "--exit-code", "--quiet", check=False)
+        _, unmerged, _ = self.io.git(worktree, "ls-files", "-u")
+        _, untracked, _ = self.io.git(worktree, "ls-files", "--others", "--exclude-standard")
+        if expect_branch and branch != expect_branch:
+            errs.append(f"branch_mismatch:{branch}!={expect_branch}")
+        if expect_clean_unstaged and rc_diff != 0:
+            errs.append("unstaged_changes_present")
+        if unmerged:
+            errs.append("unmerged_index_entries")
+        if untracked:
+            errs.append("untracked_files_present")
+        return dict(
+            path=worktree,
+            branch=branch,
+            head=head,
+            merge=merge_val,
+            tree=tree,
+            unstaged_clean=(rc_diff == 0),
+            unmerged_empty=(not unmerged),
+            untracked_empty=(not untracked),
+        ), errs
+
+    def _check_target_drift_local(self, worktree, *, ci_mode, base, tree_or_commit, is_commit=False, is_ci_repair=False):
+        """Read-only fetch + ancestor + merge-tree preflight."""
+        self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{self.branch}")
+        _, fetch_head, _ = self.io.git(worktree, "rev-parse", "FETCH_HEAD")
+        rc_anc, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", base, fetch_head, check=False)
+        base_is_anc = (rc_anc == 0)
+        same_base = (fetch_head == base)
+        clean_merge = None
+        if base_is_anc and not same_base and ci_mode in ("configured", "verify-only") and not is_ci_repair:
+            if is_commit:
+                rc_mt, _, _ = self.io.git(worktree, "merge-tree", "--write-tree", fetch_head, tree_or_commit, check=False)
+            else:
+                rc_mt, _, _ = self.io.git(
+                    worktree, "merge-tree", "--write-tree", "--merge-base", base, fetch_head, tree_or_commit, check=False
+                )
+            if rc_mt == 0:
+                clean_merge = True
+            elif rc_mt == 1:
+                clean_merge = False
+            else:
+                clean_merge = None
+        action = base_drift_action(
+            ci_mode,
+            same_base=same_base,
+            base_is_ancestor=base_is_anc,
+            clean_merge=clean_merge,
+            is_ci_repair=is_ci_repair,
+        )
+        return dict(
+            action=action,
+            fetch_head=fetch_head,
+            base=base,
+            same_base=same_base,
+            base_is_ancestor=base_is_anc,
+            clean_merge=clean_merge,
+        )
+
+    def _remote_branch_name(self, issue_id, labels_set, meta):
+        if "mtw:regression" in labels_set and str(meta.get("mtw_pr", "")).isdigit():
+            return f"fix/issue-{issue_id}-after-{meta['mtw_pr']}"
+        return f"fix/issue-{issue_id}"
+
+    def _write_preflight(self, ticket, status, reasons):
+        payload = compact_json(dict(
+            ticket=ticket,
+            agent=self.agent_id,
+            checked_at=self.io.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            status=status,
+            reasons=list(reasons),
+        ))
+        self._set_meta(self.issue_id, "mtw_native_preflight", payload)
+        return payload
+
+    # ------------------------------------------------------------------
+    # Action: preflight
+    # ------------------------------------------------------------------
+    def preflight(self, *, auto_report=False):
+        ctx = self._load_context()
+        reasons = list(ctx["reasons"])
+        meta = ctx["meta"]
+        claim = ctx["claim"]
+        stage = ctx["stage"]
+        snapshot = None
+        drift = None
+        outcome = "ready"
+
+        if not reasons and stage in ("mtw:verify:stage-1", "mtw:verify:deliver"):
+            if not self._can_commit_push(ctx["work_type"], ctx["grants"]):
+                reasons.append("missing_delivery_authorization")
+            expected_branch = (ctx["ws_meta"] or {}).get("branch")
+            snapshot, wt_errs = self._inspect_worktree(ctx["worktree"], expect_branch=expected_branch)
+            reasons.extend(wt_errs)
+            if stage == "mtw:verify:stage-1":
+                reviewed = meta.get("mtw_reviewed", "")
+                if not reviewed or reviewed != meta.get("mtw_review_input") or reviewed != claim.get("input"):
+                    reasons.append("review_chain_mismatch")
+                cand = parse_candidate(meta.get("mtw_candidate", ""))
+                if not cand or not reviewed.endswith(":" + cand["raw"]):
+                    reasons.append("candidate_chain_mismatch")
+                elif snapshot and (
+                    snapshot["head"] != cand["head"]
+                    or snapshot["merge"] != cand["merge"]
+                    or snapshot["tree"] != cand["tree"]
+                ):
+                    reasons.append("worktree_snapshot_mismatch")
+                elif snapshot and not reasons:
+                    drift = self._check_target_drift_local(
+                        ctx["worktree"],
+                        ci_mode=claim.get("ci_mode"),
+                        base=cand["base"],
+                        tree_or_commit=cand["tree"],
+                        is_commit=False,
+                        is_ci_repair=(ctx["work_type"] == CI_REPAIR_LABEL),
+                    )
+                    if drift["action"] != "ok":
+                        outcome = drift["action"]
+            else:
+                tested = parse_tested(meta.get("mtw_tested", ""))
+                if (
+                    not tested
+                    or tested["raw"] != claim.get("input")
+                    or meta.get("mtw_reviewed") != tested["review_chain"]
+                    or meta.get("mtw_review_input") != tested["review_chain"]
+                ):
+                    reasons.append("tested_chain_mismatch")
+                elif not ctx["grants"].get("is_deliver_agent") and parse_ticket(tested["verify_ticket"])["agent"] != self.agent_id:
+                    reasons.append("stage1_verify_agent_mismatch")
+                elif snapshot and not reasons:
+                    cand = tested["candidate"]
+                    existing_deliv = meta.get("mtw_delivery", "")
+                    if not existing_deliv and (
+                        snapshot["head"] != cand["head"]
+                        or snapshot["merge"] != cand["merge"]
+                        or snapshot["tree"] != cand["tree"]
+                    ):
+                        reasons.append("worktree_snapshot_mismatch")
+                    else:
+                        drift = self._check_target_drift_local(
+                            ctx["worktree"],
+                            ci_mode=claim.get("ci_mode"),
+                            base=cand["base"],
+                            tree_or_commit=cand["tree"],
+                            is_commit=False,
+                            is_ci_repair=(ctx["work_type"] == CI_REPAIR_LABEL),
+                        )
+                        if drift["action"] != "ok":
+                            outcome = drift["action"]
+
+        pf_status = "blocked" if reasons else "ready"
+        unsafe_mutation_reasons = {
+            "project_mismatch",
+            "assignee_mismatch",
+            "invalid_ticket_owner",
+            "ticket_already_consumed",
+            "scope_mismatch",
+            "other_agent_run_active",
+            "blocked_or_excluded",
+        }
+        can_mutate = bool(ctx["ticket"]) and not any(
+            r in unsafe_mutation_reasons or r.startswith("prior_run_not_terminal:")
+            for r in reasons
+        )
+        if can_mutate:
+            self._write_preflight(ctx["ticket"], pf_status, reasons)
+            if auto_report and (reasons or outcome in ("outdated", "human")):
+                reported = "human" if reasons else outcome
+                self._report_result(ctx["ticket"], reported)
+                outcome = reported
+
+        return dict(
+            action="preflight",
+            status=pf_status,
+            outcome="human" if reasons else outcome,
+            stage=stage,
+            ticket=ctx["ticket"],
+            work_type=ctx["work_type"],
+            worktree=ctx["worktree"],
+            snapshot=snapshot,
+            drift=drift,
+            grants=ctx["grants"],
+            reasons=reasons,
+        )
+
+    # ------------------------------------------------------------------
+    # Action: run-checks
+    # ------------------------------------------------------------------
+    def run_checks(self, *, checks_file, evidence_dir, base_sha=None, scope_by_diff=False):
+        ctx = self._load_context()
+        if ctx["reasons"]:
+            return dict(action="run-checks", ok=False, reasons=ctx["reasons"])
+        worktree = ctx["worktree"]
+        if not worktree or not Path(worktree).is_dir():
+            return dict(action="run-checks", ok=False, reasons=["missing_worktree"])
+
+        spec = load_checks_spec(Path(checks_file))
+        if spec["executor"] != "host":
+            return dict(action="run-checks", ok=False, reasons=["non_host_executor_unsupported"])
+
+        changed_paths = None
+        if scope_by_diff and spec.get("scoped_commands"):
+            cand = parse_candidate(ctx["meta"].get("mtw_candidate", ""))
+            ref_base = base_sha or (cand["base"] if cand else None)
+            if ref_base and valid_sha(ref_base):
+                if ctx["stage"] == "mtw:verify:stage-1":
+                    _, diff_out, _ = self.io.git(worktree, "diff", "--cached", "--name-only", ref_base, "--")
+                else:
+                    _, diff_out, _ = self.io.git(worktree, "diff", "--name-only", f"{ref_base}..HEAD")
+                changed_paths = [l.strip() for l in diff_out.splitlines() if l.strip()]
+
+        commands = select_commands_for_paths(spec, changed_paths)
+        if spec.get("diff_whitespace_check") and ctx["stage"] == "mtw:verify:stage-1":
+            ws_cmd = ["git", "diff", "--cached", "--check"]
+            if ws_cmd not in commands:
+                commands = [ws_cmd, *commands]
+
+        before, _ = self._inspect_worktree(worktree, expect_clean_unstaged=False)
+        ev_dir = Path(evidence_dir)
+        ev_dir.mkdir(parents=True, exist_ok=True)
+        results = []
+        all_passed = True
+        for idx, cmd in enumerate(commands, 1):
+            log_file = ev_dir / f"{idx:02d}-check.log"
+            rc, elapsed, tail = self.io.run_cmd(worktree, cmd, str(log_file), timeout=3600)
+            passed = (rc == 0)
+            if not passed:
+                all_passed = False
+            results.append(dict(
+                index=idx,
+                command=cmd,
+                exit_code=rc,
+                passed=passed,
+                duration_seconds=elapsed,
+                log_file=str(log_file),
+                tail=tail if not passed else tail.splitlines()[-3:] if tail else [],
+            ))
+
+        after, after_errs = self._inspect_worktree(worktree, expect_clean_unstaged=True)
+        tree_unchanged = bool(before and after and before["tree"] == after["tree"] and before["head"] == after["head"])
+        return dict(
+            action="run-checks",
+            ok=all_passed and tree_unchanged and not after_errs,
+            all_passed=all_passed,
+            passed_count=sum(1 for r in results if r["passed"]),
+            failed_count=sum(1 for r in results if not r["passed"]),
+            changed_paths=changed_paths,
+            tree_unchanged=tree_unchanged,
+            workspace_errors=after_errs,
+            results=results,
+        )
+
+    # ------------------------------------------------------------------
+    # Action: deliver (100% deterministic mtw:verify:deliver)
+    # ------------------------------------------------------------------
+    def deliver(self, *, commit_message=None, pr_title=None, pr_body_file=None):
+        ctx = self._load_context()
+        if ctx["reasons"] or ctx["stage"] != "mtw:verify:deliver":
+            reasons = list(ctx["reasons"])
+            if ctx["stage"] != "mtw:verify:deliver":
+                reasons.append(f"wrong_stage:{ctx['stage']}")
+            return dict(action="deliver", outcome="human", reasons=reasons)
+
+        meta = ctx["meta"]
+        claim = ctx["claim"]
+        ticket = ctx["ticket"]
+        worktree = ctx["worktree"]
+        work_type = ctx["work_type"]
+
+        if not self._can_commit_push(work_type, ctx["grants"]):
+            self._write_preflight(ticket, "blocked", ["missing_delivery_authorization"])
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["missing_delivery_authorization"])
+
+        tested = parse_tested(meta.get("mtw_tested", ""))
+        if (
+            not tested
+            or tested["raw"] != claim.get("input")
+            or meta.get("mtw_reviewed") != tested["review_chain"]
+            or meta.get("mtw_review_input") != tested["review_chain"]
+        ):
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["delivery_chain_mismatch"])
+
+        cand = tested["candidate"]
+        v_ticket = tested["verify_ticket"]
+        if not ctx["grants"].get("is_deliver_agent") and parse_ticket(v_ticket)["agent"] != self.agent_id:
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["stage1_verify_agent_mismatch"])
+
+        expected_branch = (ctx["ws_meta"] or {}).get("branch")
+        snapshot, wt_errs = self._inspect_worktree(worktree, expect_branch=expected_branch)
+        if wt_errs:
+            self._write_preflight(ticket, "blocked", wt_errs)
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=wt_errs)
+
+        def _commit_matches_candidate(commit_sha_val):
+            _, c_tree, _ = self.io.git(worktree, "rev-parse", f"{commit_sha_val}^{{tree}}")
+            if c_tree != cand["tree"]:
+                return False
+            if cand["merge"] == "-" and commit_sha_val == cand["head"]:
+                # Pure reuse of existing HEAD commit when its tree already matches cand['tree'].
+                return True
+            _, p_raw, _ = self.io.git(worktree, "show", "-s", "--format=%P", commit_sha_val)
+            expected_p = [cand["head"]] if cand["merge"] == "-" else [cand["head"], cand["merge"]]
+            return p_raw.split() == expected_p
+
+        # Recovery check on existing mtw_delivery
+        existing_deliv = meta.get("mtw_delivery", "")
+        reused_commit = None
+        if existing_deliv:
+            dparts = existing_deliv.split(":")
+            if len(dparts) == 3 and dparts[1] == v_ticket and valid_sha(dparts[2]):
+                candidate_commit = dparts[2]
+                if snapshot["head"] == candidate_commit and _commit_matches_candidate(candidate_commit):
+                    reused_commit = candidate_commit
+                else:
+                    self._report_result(ticket, "human")
+                    return dict(action="deliver", outcome="human", reasons=["existing_delivery_mismatch"])
+            elif len(dparts) == 3 and dparts[1] == v_ticket and dparts[2] == "prepared":
+                self._report_result(ticket, "human")
+                return dict(action="deliver", outcome="human", reasons=["ambiguous_prepared_delivery"])
+
+        # Pre-commit target drift check
+        drift = self._check_target_drift_local(
+            worktree,
+            ci_mode=claim.get("ci_mode"),
+            base=cand["base"],
+            tree_or_commit=reused_commit or cand["tree"],
+            is_commit=bool(reused_commit),
+            is_ci_repair=(work_type == CI_REPAIR_LABEL),
+        )
+        if drift["action"] != "ok":
+            self._write_preflight(ticket, "ready", [])
+            self._report_result(ticket, drift["action"])
+            return dict(action="deliver", outcome=drift["action"], drift=drift)
+
+        self._write_preflight(ticket, "ready", [])
+
+        # Commit step (or safe reuse)
+        if reused_commit:
+            commit_sha = reused_commit
+            self._set_meta(self.issue_id, "mtw_delivery", f"{ticket}:{v_ticket}:{commit_sha}")
+        else:
+            if (
+                snapshot["head"] != cand["head"]
+                or snapshot["merge"] != cand["merge"]
+                or snapshot["tree"] != cand["tree"]
+            ):
+                self._report_result(ticket, "human")
+                return dict(action="deliver", outcome="human", reasons=["worktree_candidate_mismatch"])
+            self._set_meta(self.issue_id, "mtw_delivery", f"{ticket}:{v_ticket}:prepared")
+            _, head_tree, _ = self.io.git(worktree, "rev-parse", "HEAD^{tree}")
+            if cand["merge"] == "-" and head_tree == cand["tree"]:
+                commit_sha = snapshot["head"]
+            else:
+                ident = ctx["issue"].get("identifier") or self.issue_id
+                title = (ctx["issue"].get("title") or "fix issue").strip()
+                msg = commit_message or f"fix: {title} ({ident})"
+                self.io.git(worktree, "commit", "-m", msg)
+                _, commit_sha, _ = self.io.git(worktree, "rev-parse", "HEAD")
+            _, post_errs = self._inspect_worktree(worktree, expect_branch=expected_branch)
+            if not _commit_matches_candidate(commit_sha) or post_errs:
+                self._report_result(ticket, "human")
+                return dict(
+                    action="deliver",
+                    outcome="human",
+                    reasons=["post_commit_verification_failed", *post_errs],
+                    commit=commit_sha,
+                )
+            self._set_meta(self.issue_id, "mtw_delivery", f"{ticket}:{v_ticket}:{commit_sha}")
+
+        # Pre-push re-fetch & remote branch check
+        post_drift = self._check_target_drift_local(
+            worktree,
+            ci_mode=claim.get("ci_mode"),
+            base=cand["base"],
+            tree_or_commit=commit_sha,
+            is_commit=True,
+            is_ci_repair=(work_type == CI_REPAIR_LABEL),
+        )
+        if post_drift["action"] != "ok":
+            self._report_result(ticket, post_drift["action"])
+            return dict(action="deliver", outcome=post_drift["action"], commit=commit_sha, drift=post_drift)
+
+        rc_base_in, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", cand["base"], commit_sha, check=False)
+        if rc_base_in != 0:
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["base_not_in_commit"])
+
+        remote_branch = self._remote_branch_name(self.issue_id, ctx["labels"], meta)
+        _, ls_out, _ = self.io.git(worktree, "ls-remote", "--heads", "origin", f"refs/heads/{remote_branch}")
+        remote_sha = ls_out.split()[0] if ls_out.strip() else "-"
+        if remote_sha != "-" and not valid_sha(remote_sha):
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["invalid_remote_sha"])
+
+        if remote_sha != commit_sha:
+            if cand["remote"] != "-" and remote_sha == "-":
+                self._report_result(ticket, "human")
+                return dict(action="deliver", outcome="human", reasons=["remote_branch_deleted"], commit=commit_sha)
+            if remote_sha != cand["remote"]:
+                if remote_sha != "-":
+                    self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{remote_branch}")
+                    if cand["remote"] != "-":
+                        rc_hist, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", cand["remote"], remote_sha, check=False)
+                        if rc_hist != 0:
+                            self._report_result(ticket, "human")
+                            return dict(action="deliver", outcome="human", reasons=["remote_branch_rewritten"], commit=commit_sha)
+                self._report_result(ticket, "outdated")
+                return dict(action="deliver", outcome="outdated", reasons=["remote_branch_changed"], commit=commit_sha)
+            if remote_sha != "-":
+                self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{remote_branch}")
+                rc_rem, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", remote_sha, commit_sha, check=False)
+                if rc_rem != 0:
+                    self._report_result(ticket, "outdated")
+                    return dict(action="deliver", outcome="outdated", reasons=["remote_branch_diverged"], commit=commit_sha)
+            self.io.git(worktree, "push", "origin", f"{commit_sha}:refs/heads/{remote_branch}")
+
+        # Create or update single non-draft PR in same repo
+        existing_prs = self.io.gh(
+            "pr", "list", "--repo", self.repo, "--base", self.branch, "--head", remote_branch, "--state", "all",
+            "--json", "number,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,url,mergeCommit",
+        ) or []
+        open_or_merged = [p for p in existing_prs if p.get("state") in ("OPEN", "MERGED")]
+        if len(open_or_merged) > 1:
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["multiple_prs_for_branch"])
+
+        ident = ctx["issue"].get("identifier") or self.issue_id
+        title = pr_title or f"fix: {(ctx['issue'].get('title') or '').strip()} ({ident})"
+        if ident not in title:
+            title = f"{title} ({ident})"
+        if pr_body_file and Path(pr_body_file).is_file():
+            body = Path(pr_body_file).read_text(encoding="utf-8")
+        else:
+            body = (
+                f"## Issue\n- {ident} (`{self.issue_id}`)\n\n"
+                f"## Verification Chain\n- Commit: `{commit_sha}`\n- Tree: `{cand['tree']}`\n"
+                f"- Base: `{cand['base']}`\n- Review Ticket: `{tested['review_ticket']}`\n- Stage-1 Ticket: `{v_ticket}`\n"
+            )
+        if AUTOCLOSE_RE.search(body):
+            body = AUTOCLOSE_RE.sub("[ref]", body)
+
+        if not open_or_merged:
+            self.io.gh(
+                "pr", "create", "--repo", self.repo, "--base", self.branch, "--head", remote_branch,
+                "--title", title, "--body", body, parse_json=False,
+            )
+            created_list = self.io.gh(
+                "pr", "list", "--repo", self.repo, "--base", self.branch, "--head", remote_branch, "--state", "all",
+                "--json", "number,state",
+            ) or []
+            active_created = [p for p in created_list if p.get("state", "OPEN") in ("OPEN", "MERGED")]
+            if len(active_created) != 1:
+                self._report_result(ticket, "human")
+                return dict(action="deliver", outcome="human", reasons=["pr_create_readback_ambiguous"])
+            pr_num = active_created[0]["number"]
+        else:
+            pr_num = open_or_merged[0]["number"]
+            if open_or_merged[0].get("state") == "OPEN":
+                self.io.gh(
+                    "pr", "edit", str(pr_num), "--repo", self.repo, "--title", title, "--body", body, parse_json=False
+                )
+
+        pr = self.io.gh(
+            "pr", "view", str(pr_num), "--repo", self.repo,
+            "--json", "number,baseRefName,headRefName,headRefOid,isCrossRepository,state,isDraft,mergeCommit,url",
+        )
+        if (
+            not isinstance(pr, dict)
+            or pr.get("isCrossRepository")
+            or pr.get("isDraft")
+            or pr.get("baseRefName") != self.branch
+            or pr.get("headRefName") != remote_branch
+            or pr.get("headRefOid") != commit_sha
+            or pr.get("state") not in ("OPEN", "MERGED")
+        ):
+            self._report_result(ticket, "human")
+            return dict(action="deliver", outcome="human", reasons=["pr_readback_mismatch"], pr=pr)
+
+        if pr.get("state") == "MERGED":
+            merged_oid = (pr.get("mergeCommit") or {}).get("oid")
+            self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{self.branch}")
+            _, tip_sha, _ = self.io.git(worktree, "rev-parse", "FETCH_HEAD")
+            rc_in, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", merged_oid or "", tip_sha, check=False)
+            if not valid_sha(merged_oid) or rc_in != 0:
+                self._report_result(ticket, "human")
+                return dict(action="deliver", outcome="human", reasons=["early_merge_commit_not_in_target"])
+
+        published_val = f"{ticket}:{pr_num}:{commit_sha}:{tested['raw']}"
+        self._set_meta(self.issue_id, "mtw_pr", str(pr_num))
+        self._set_meta(self.issue_id, "mtw_remote", remote_branch)
+        self._set_meta(self.issue_id, "mtw_published", published_val)
+        self._report_result(ticket, "published")
+        return dict(
+            action="deliver",
+            outcome="published",
+            pr=pr_num,
+            url=pr.get("url", ""),
+            pr_state=pr.get("state"),
+            commit=commit_sha,
+            remote=remote_branch,
+            published=published_val,
+        )
+
+    # ------------------------------------------------------------------
+    # Action: ci (100% deterministic mtw:verify:ci & mtw:merge:pending)
+    # ------------------------------------------------------------------
+    def _verify_control_and_slot(self, claim, pr_num, commit_sha, base_sha, ticket):
+        ctrl_id = claim.get("control_issue")
+        if not ctrl_id:
+            return ["missing_control_issue"]
+        ctrl = self.io.cli("issue", "get", ctrl_id)
+        if not matches_control(ctrl, ctrl_id, self.project, self.scope):
+            return ["control_identity_mismatch"]
+        cmeta = issue_meta(ctrl)
+        if cmeta.get("mtw_native_scope") != self.scope or cmeta.get("mtw_dispatcher_id") != claim.get("dispatcher_agent"):
+            return ["control_dispatcher_mismatch"]
+        if cmeta.get("mtw_native_operator_hold") or cmeta.get("mtw_native_maintenance") or cmeta.get("mtw_admin_transfer"):
+            return ["control_paused_or_maintenance"]
+        policy = parse_json_str(cmeta.get("mtw_native_merge_policy"))
+        expected_policy = dict(
+            merge_policy="auto",
+            merge_role="verify",
+            ci_mode=claim.get("ci_mode"),
+            ci_checks=claim.get("ci_checks"),
+            merge_slot=MERGE_SLOT_KEY,
+            max_concurrent_merges=1,
+        )
+        if not isinstance(policy, dict) or any(policy.get(k) != v for k, v in expected_policy.items()):
+            return ["control_merge_policy_mismatch"]
+        slot = parse_json_str(cmeta.get(MERGE_SLOT_KEY))
+        expected_slot = dict(
+            scope=self.scope,
+            issue=self.issue_id,
+            pr=pr_num,
+            commit=commit_sha,
+            base=base_sha,
+            ticket=ticket,
+            verify=self.agent_id,
+        )
+        if slot != expected_slot:
+            return ["control_merge_slot_mismatch"]
+        ap_id = claim.get("autopilot_id")
+        if not ap_id:
+            return ["missing_autopilot_id"]
+        ap_resp = self.io.cli("autopilot", "get", ap_id)
+        ap = ap_resp.get("autopilot") if isinstance(ap_resp, dict) else None
+        if (
+            not isinstance(ap, dict)
+            or ap.get("id") != ap_id
+            or ap.get("status") != "active"
+            or ap.get("execution_mode") != "run_only"
+            or ap.get("assignee_id") != claim.get("dispatcher_agent")
+        ):
+            return ["dev_autopilot_inactive_or_mismatch"]
+        return []
+
+    def _gh_strict_branch_protected(self):
+        try:
+            prot = self.io.gh("api", f"repos/{self.repo}/branches/{quote(self.branch, safe='')}/protection")
+        except Exception:
+            return False
+        if not isinstance(prot, dict):
+            return False
+        rsc = prot.get("required_status_checks")
+        if not isinstance(rsc, dict) or rsc.get("strict") is not True:
+            return False
+        return bool(rsc.get("contexts") or rsc.get("checks"))
+
+    def ci(self):
+        ctx = self._load_context()
+        stage = ctx["stage"]
+        if ctx["reasons"] or stage not in ("mtw:verify:ci", PR_MERGE_STAGE):
+            reasons = list(ctx["reasons"])
+            if stage not in ("mtw:verify:ci", PR_MERGE_STAGE):
+                reasons.append(f"wrong_stage:{stage}")
+            return dict(action="ci", outcome="human", reasons=reasons)
+
+        meta = ctx["meta"]
+        claim = ctx["claim"]
+        ticket = ctx["ticket"]
+        work_type = ctx["work_type"]
+        is_pr_ticket = (stage == PR_MERGE_STAGE)
+
+        if is_pr_ticket:
+            req = parse_pr_request(ctx["issue"].get("description") or "")
+            if not req or req["repo"].lower() != self.repo.lower() or req["base"] != self.branch:
+                self._report_result(ticket, "human")
+                return dict(action="ci", outcome="human", reasons=["invalid_pr_request"])
+            pr_num = int(req["number"])
+            commit_sha = req["head"]
+            base_sha = claim.get("base") or ""
+        else:
+            pub = parse_published(meta.get("mtw_published", ""))
+            if not pub or pub["raw"] != claim.get("input") or str(pub["pr"]) != str(meta.get("mtw_pr", "")):
+                self._report_result(ticket, "human")
+                return dict(action="ci", outcome="human", reasons=["published_chain_mismatch"])
+            pr_num = pub["pr"]
+            commit_sha = pub["commit"]
+            base_sha = pub["tested"]["candidate"]["base"]
+
+        ci_policy = ci_settings(claim.get("ci_mode"), claim.get("ci_checks") or [])
+        pr = self.io.gh(
+            "pr", "view", str(pr_num), "--repo", self.repo,
+            "--json", "number,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,mergedAt,mergeCommit,url",
+        )
+        if not isinstance(pr, dict) or pr.get("isCrossRepository") or pr.get("isDraft") or pr.get("baseRefName") != self.branch:
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=["pr_identity_invalid"])
+        if not is_pr_ticket and meta.get("mtw_remote") and pr.get("headRefName") != meta.get("mtw_remote"):
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=["pr_head_branch_mismatch"])
+
+        if pr.get("headRefOid") != commit_sha:
+            self._report_result(ticket, "outdated")
+            return dict(action="ci", outcome="outdated", reasons=["pr_head_changed"])
+
+        ref = self.io.gh("api", f"repos/{self.repo}/git/ref/heads/{quote(self.branch, safe='')}")
+        tip_sha = (ref.get("object") or {}).get("sha") if isinstance(ref, dict) else ""
+        if not valid_sha(tip_sha):
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=["invalid_target_tip"])
+
+        def gh_is_ancestor(anc, desc):
+            if anc == desc:
+                return True
+            cmp_data = self.io.gh("api", f"repos/{self.repo}/compare/{anc}...{desc}")
+            return isinstance(cmp_data, dict) and cmp_data.get("status") in ("ahead", "identical")
+
+        base_is_anc = gh_is_ancestor(base_sha, tip_sha) if valid_sha(base_sha) else True
+
+        def fetch_checks():
+            args = ["pr", "checks", str(pr_num), "--repo", self.repo, "--json", "name,state,workflow,event,link"]
+            if ci_policy["ci_mode"] == "strict":
+                args.append("--required")
+            try:
+                return self.io.gh(*args)
+            except RuntimeError:
+                return None
+
+        rows = fetch_checks()
+        is_protected = self._gh_strict_branch_protected() if ci_policy["ci_mode"] == "strict" else False
+        ci_res = ci_decision(ci_policy, rows, current=True, protected=is_protected)
+        self._write_preflight(ticket, "ready", [])
+
+        pr_state = pr.get("state")
+        if pr_state == "MERGED":
+            merged_oid = (pr.get("mergeCommit") or {}).get("oid") or ""
+            if not valid_sha(merged_oid) or not gh_is_ancestor(merged_oid, tip_sha) or ci_res not in ("pass", "not_requested"):
+                self._report_result(ticket, "human")
+                return dict(action="ci", outcome="human", reasons=["merged_pr_verification_failed", f"ci={ci_res}"])
+            if is_pr_ticket:
+                self._set_meta(self.issue_id, "mtw_merged", f"{pr_num}:{merged_oid}")
+                self._report_result(ticket, "merged")
+                return dict(action="ci", outcome="merged", pr=pr_num, merged=merged_oid)
+            self._set_meta(self.issue_id, "mtw_native_wait", "merge")
+            self._report_result(ticket, "awaiting_merge")
+            return dict(action="ci", outcome="awaiting_merge", pr=pr_num, pr_state="MERGED", merged=merged_oid)
+
+        if pr_state != "OPEN":
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=[f"unexpected_pr_state:{pr_state}"])
+
+        mergeable_val = pr.get("mergeable")
+        merge_state_val = pr.get("mergeStateStatus")
+        if is_pr_ticket:
+            if mergeable_val == "UNKNOWN" or merge_state_val == "UNKNOWN":
+                drift_action = "wait"
+            elif mergeable_val == "CONFLICTING" or merge_state_val in ("DIRTY", "BEHIND"):
+                drift_action = "outdated"
+            elif mergeable_val not in (None, "MERGEABLE"):
+                drift_action = "human"
+            else:
+                drift_action = "ok"
+        else:
+            drift_action = base_drift_action(
+                ci_policy["ci_mode"],
+                same_base=(tip_sha == base_sha) if valid_sha(base_sha) else False,
+                base_is_ancestor=base_is_anc,
+                mergeable=mergeable_val,
+                merge_state=merge_state_val,
+                is_ci_repair=False,
+            )
+        if drift_action == "wait":
+            self._set_meta(self.issue_id, "mtw_native_wait", "ci")
+            self._report_result(ticket, "awaiting_ci")
+            return dict(action="ci", outcome="awaiting_ci", pr=pr_num, reasons=["mergeability_unknown"])
+        if drift_action != "ok":
+            self._report_result(ticket, drift_action)
+            return dict(action="ci", outcome=drift_action, pr=pr_num, reasons=[f"drift:{drift_action}"])
+
+        if ci_res == "awaiting_ci":
+            self._set_meta(self.issue_id, "mtw_native_wait", "ci")
+            self._report_result(ticket, "awaiting_ci")
+            return dict(action="ci", outcome="awaiting_ci", pr=pr_num)
+        if ci_res in ("reject", "human", "retry", "outdated"):
+            self._report_result(ticket, ci_res)
+            return dict(action="ci", outcome=ci_res, pr=pr_num, reasons=[f"ci:{ci_res}"])
+
+        # CI passed (or verify-only): decide auto-merge vs manual wait
+        auto_requested = (
+            claim.get("merge_policy") == "auto"
+            and claim.get("merge_agent") == self.agent_id
+            and claim.get("merge_role") == "verify"
+        )
+        if not auto_requested:
+            self._set_meta(self.issue_id, "mtw_native_wait", "merge")
+            self._report_result(ticket, "awaiting_merge")
+            return dict(action="ci", outcome="awaiting_merge", pr=pr_num, pr_state="OPEN", mode="manual")
+
+        if not self._can_merge(work_type, ctx["grants"]) or not ctx["grants"].get("merge_slot"):
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=["missing_merge_authorization"])
+
+        slot_errs = self._verify_control_and_slot(claim, pr_num, commit_sha, base_sha, ticket)
+        if slot_errs:
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=slot_errs)
+
+        # Idempotent mtw_merge_request guard
+        req_val = f"{ticket}|{pr_num}|{commit_sha}|{base_sha}"
+        prior_req = meta.get("mtw_merge_request", "")
+        if prior_req and prior_req != req_val:
+            pp = prior_req.split("|")
+            if len(pp) == 4 and pp[1] == str(pr_num) and pp[2] == commit_sha:
+                # Never re-send merge request for the same PR+COMMIT
+                self._report_result(ticket, "human")
+                return dict(action="ci", outcome="human", reasons=["duplicate_merge_request_same_commit"])
+        self._set_meta(self.issue_id, "mtw_merge_request", req_val)
+
+        # Final re-verify immediately before merge
+        slot_errs_2 = self._verify_control_and_slot(claim, pr_num, commit_sha, base_sha, ticket)
+        if slot_errs_2:
+            self._report_result(ticket, "human")
+            return dict(action="ci", outcome="human", reasons=slot_errs_2)
+
+        # Execute single merge
+        merge_err = None
+        try:
+            self.io.gh(
+                "pr", "merge", str(pr_num), "--repo", self.repo, "--merge", "--match-head-commit", commit_sha,
+                parse_json=False,
+            )
+        except RuntimeError as exc:
+            merge_err = str(exc)  # Always read back live PR state regardless of exit code
+
+        pr_after = self.io.gh(
+            "pr", "view", str(pr_num), "--repo", self.repo,
+            "--json", "number,state,headRefOid,mergeCommit,mergedAt,mergeable,mergeStateStatus,url",
+        )
+        if pr_after.get("state") == "MERGED":
+            merged_oid = (pr_after.get("mergeCommit") or {}).get("oid") or ""
+            ref_after = self.io.gh("api", f"repos/{self.repo}/git/ref/heads/{quote(self.branch, safe='')}")
+            tip_after = (ref_after.get("object") or {}).get("sha") if isinstance(ref_after, dict) else ""
+            if (
+                pr_after.get("headRefOid") != commit_sha
+                or not valid_sha(merged_oid)
+                or not valid_sha(tip_after)
+                or not gh_is_ancestor(merged_oid, tip_after)
+            ):
+                self._report_result(ticket, "human")
+                return dict(action="ci", outcome="human", reasons=["post_merge_readback_invalid"])
+            if is_pr_ticket:
+                self._set_meta(self.issue_id, "mtw_merged", f"{pr_num}:{merged_oid}")
+                self._report_result(ticket, "merged")
+                return dict(action="ci", outcome="merged", pr=pr_num, merged=merged_oid)
+            self._set_meta(self.issue_id, "mtw_native_wait", "merge")
+            self._report_result(ticket, "awaiting_merge")
+            return dict(action="ci", outcome="awaiting_merge", pr=pr_num, pr_state="MERGED", merged=merged_oid)
+
+        # Still OPEN after merge attempt
+        if pr_after.get("headRefOid") != commit_sha or pr_after.get("mergeable") == "CONFLICTING" or pr_after.get("mergeStateStatus") in ("DIRTY", "BEHIND"):
+            self._report_result(ticket, "outdated")
+            return dict(action="ci", outcome="outdated", pr=pr_num, reasons=["merge_rejected_outdated"])
+        fail_reasons = ["merge_failed_still_open"]
+        if merge_err:
+            fail_reasons.append(merge_err)
+        self._report_result(ticket, "human")
+        return dict(action="ci", outcome="human", pr=pr_num, reasons=fail_reasons)
+
+    # ------------------------------------------------------------------
+    # Action: stage2-plan (avoids double-running when TIP drift is .mtw/-only)
+    # ------------------------------------------------------------------
+    def stage2_plan(self):
+        ctx = self._load_context()
+        if ctx["reasons"] or ctx["stage"] != "mtw:verify:stage-2":
+            return dict(action="stage2-plan", outcome="human", reasons=ctx["reasons"] + [f"stage={ctx['stage']}"])
+        meta = ctx["meta"]
+        claim = ctx["claim"]
+        pub = parse_published(meta.get("mtw_published", ""))
+        if not pub or pub["raw"] != claim.get("input"):
+            return dict(action="stage2-plan", outcome="human", reasons=["published_chain_mismatch"])
+        pr_num = pub["pr"]
+        commit_sha = pub["commit"]
+        pr = self.io.gh(
+            "pr", "view", str(pr_num), "--repo", self.repo,
+            "--json", "number,state,headRefOid,mergeCommit,baseRefName,isCrossRepository",
+        )
+        merged_oid = (pr.get("mergeCommit") or {}).get("oid") or ""
+        if (
+            not isinstance(pr, dict)
+            or pr.get("isCrossRepository")
+            or pr.get("baseRefName") != self.branch
+            or pr.get("state") != "MERGED"
+            or pr.get("headRefOid") != commit_sha
+            or not valid_sha(merged_oid)
+        ):
+            return dict(action="stage2-plan", outcome="human", reasons=["stage2_pr_not_merged"])
+        if merged_oid == commit_sha:
+            return dict(action="stage2-plan", outcome="human", reasons=["stage2_unexpected_fast_forward"])
+
+        worktree = ctx["worktree"]
+        self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{self.branch}")
+        _, tip_sha, _ = self.io.git(worktree, "rev-parse", "FETCH_HEAD")
+        _, merged_tree, _ = self.io.git(worktree, "rev-parse", f"{merged_oid}^{{tree}}")
+        rc_anc, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", merged_oid, tip_sha, check=False)
+        if rc_anc != 0:
+            return dict(action="stage2-plan", outcome="human", reasons=["merged_not_ancestor_of_tip"])
+
+        metadata_only_drift = False
+        if tip_sha == merged_oid:
+            targets = [merged_oid]
+        else:
+            _, diff_files, _ = self.io.git(worktree, "diff", "--name-only", f"{merged_oid}..{tip_sha}")
+            changed = [l.strip() for l in diff_files.splitlines() if l.strip()]
+            if is_metadata_only_paths(changed):
+                metadata_only_drift = True
+                targets = [merged_oid]
+            else:
+                targets = [merged_oid, tip_sha]
+
+        self._write_preflight(ctx["ticket"], "ready", [])
+        return dict(
+            action="stage2-plan",
+            outcome="ready",
+            pr=pr_num,
+            commit=commit_sha,
+            merged=merged_oid,
+            tip=tip_sha,
+            merged_tree=merged_tree,
+            metadata_only_drift=metadata_only_drift,
+            targets=targets,
+        )
+
+    # ------------------------------------------------------------------
+    # Action: finalize (stage-1 tested or stage-2 passed)
+    # ------------------------------------------------------------------
+    def finalize(self, *, tested_shas=None):
+        ctx = self._load_context()
+        if ctx["reasons"]:
+            return dict(action="finalize", outcome="human", reasons=ctx["reasons"])
+        meta = ctx["meta"]
+        claim = ctx["claim"]
+        ticket = ctx["ticket"]
+        stage = ctx["stage"]
+        worktree = ctx["worktree"]
+
+        if stage == "mtw:verify:stage-1":
+            expected_branch = (ctx["ws_meta"] or {}).get("branch")
+            snapshot, errs = self._inspect_worktree(worktree, expect_branch=expected_branch)
+            cand = parse_candidate(meta.get("mtw_candidate", ""))
+            reviewed = meta.get("mtw_reviewed", "")
+            if (
+                errs
+                or not cand
+                or reviewed != meta.get("mtw_review_input")
+                or reviewed != claim.get("input")
+                or snapshot["head"] != cand["head"]
+                or snapshot["merge"] != cand["merge"]
+                or snapshot["tree"] != cand["tree"]
+            ):
+                self._report_result(ticket, "human")
+                return dict(action="finalize", outcome="human", reasons=["stage1_finalize_mismatch", *errs])
+            tested_val = f"{ticket}:{reviewed}"
+            self._set_meta(self.issue_id, "mtw_tested", tested_val)
+            self._report_result(ticket, "tested")
+            return dict(action="finalize", outcome="tested", mtw_tested=tested_val)
+
+        if stage == "mtw:verify:stage-2":
+            pub = parse_published(meta.get("mtw_published", ""))
+            if not pub or pub["raw"] != claim.get("input"):
+                self._report_result(ticket, "human")
+                return dict(action="finalize", outcome="human", reasons=["published_chain_mismatch"])
+            pr_num = pub["pr"]
+            pr = self.io.gh(
+                "pr", "view", str(pr_num), "--repo", self.repo,
+                "--json", "state,headRefOid,mergeCommit,baseRefName,isCrossRepository",
+            )
+            merged_oid = (pr.get("mergeCommit") or {}).get("oid") or ""
+            if (
+                not isinstance(pr, dict)
+                or pr.get("isCrossRepository")
+                or pr.get("baseRefName") != self.branch
+                or pr.get("state") != "MERGED"
+                or pr.get("headRefOid") != pub["commit"]
+                or not valid_sha(merged_oid)
+            ):
+                self._report_result(ticket, "human")
+                return dict(action="finalize", outcome="human", reasons=["stage2_pr_mismatch"])
+
+            self.io.git(worktree, "fetch", "--no-tags", "origin", f"refs/heads/{self.branch}")
+            _, live_tip, _ = self.io.git(worktree, "rev-parse", "FETCH_HEAD")
+            _, merged_tree, _ = self.io.git(worktree, "rev-parse", f"{merged_oid}^{{tree}}")
+            _, wt_errs = self._inspect_worktree(worktree, expect_clean_unstaged=True)
+            if wt_errs:
+                self._report_result(ticket, "human")
+                return dict(action="finalize", outcome="human", reasons=wt_errs)
+
+            shas_list = [s.strip() for s in (tested_shas or "").split(",") if s.strip()]
+            if not shas_list or not all(valid_sha(s) for s in shas_list) or shas_list[0] != merged_oid:
+                return dict(action="finalize", outcome="human", reasons=["invalid_tested_shas"])
+
+            rc_m_anc, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", merged_oid, live_tip, check=False)
+            rc_t_anc, _, _ = self.io.git(worktree, "merge-base", "--is-ancestor", shas_list[-1], live_tip, check=False)
+            if rc_m_anc != 0 or rc_t_anc != 0:
+                self._report_result(ticket, "human")
+                return dict(action="finalize", outcome="human", reasons=["target_history_rewritten"])
+
+            if live_tip != shas_list[-1]:
+                _, diff_files, _ = self.io.git(worktree, "diff", "--name-only", f"{shas_list[-1]}..{live_tip}")
+                changed = [l.strip() for l in diff_files.splitlines() if l.strip()]
+                if not is_metadata_only_paths(changed):
+                    self._report_result(ticket, "reverify")
+                    return dict(action="finalize", outcome="reverify", live_tip=live_tip, tested_shas=shas_list)
+
+            dedup = list(dict.fromkeys(shas_list))
+            verified_val = f"{ticket}:{pr_num}:{merged_oid}:{live_tip}:{merged_tree}:2:{','.join(dedup)}"
+            self._set_meta(self.issue_id, "mtw_merged", f"{pr_num}:{merged_oid}")
+            self._set_meta(self.issue_id, "mtw_verified", verified_val)
+            self._report_result(ticket, "passed")
+            return dict(action="finalize", outcome="passed", mtw_verified=verified_val)
+
+        return dict(action="finalize", outcome="human", reasons=[f"unsupported_finalize_stage:{stage}"])
+
+
+def main(argv=None):
+    if sys.platform == "win32":
+        os.environ.setdefault("GODEBUG", "tlsmlkem=0")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--action", required=True, choices=("preflight", "run-checks", "deliver", "ci", "stage2-plan", "finalize"))
+    parser.add_argument("--issue", required=True)
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--agent", required=True)
+    parser.add_argument("--tech-lead", required=True)
+    parser.add_argument("--profile")
+    parser.add_argument("--checks-file")
+    parser.add_argument("--evidence-dir")
+    parser.add_argument("--base-sha")
+    parser.add_argument("--scope-by-diff", action="store_true")
+    parser.add_argument("--commit-message")
+    parser.add_argument("--pr-title")
+    parser.add_argument("--pr-body-file")
+    parser.add_argument("--tested-shas")
+    parser.add_argument("--auto-report", action="store_true")
+    args = parser.parse_args(argv)
+
+    verifier = NativeVerifier(
+        workspace=args.workspace,
+        project=args.project,
+        repository=args.repository,
+        branch=args.branch,
+        agent_id=args.agent,
+        tech_lead=args.tech_lead,
+        issue_id=args.issue,
+        profile=args.profile,
+    )
+    if args.action == "preflight":
+        result = verifier.preflight(auto_report=args.auto_report)
+    elif args.action == "run-checks":
+        if not args.checks_file or not args.evidence_dir:
+            parser.error("--checks-file and --evidence-dir are required for run-checks")
+        result = verifier.run_checks(
+            checks_file=args.checks_file,
+            evidence_dir=args.evidence_dir,
+            base_sha=args.base_sha,
+            scope_by_diff=args.scope_by_diff,
+        )
+    elif args.action == "deliver":
+        result = verifier.deliver(
+            commit_message=args.commit_message,
+            pr_title=args.pr_title,
+            pr_body_file=args.pr_body_file,
+        )
+    elif args.action == "ci":
+        result = verifier.ci()
+    elif args.action == "stage2-plan":
+        result = verifier.stage2_plan()
+    else:
+        result = verifier.finalize(tested_shas=args.tested_shas)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

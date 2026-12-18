@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import uuid
+from pathlib import Path
 
 from multica_api import load
 
@@ -25,17 +26,7 @@ def docker(*args, timeout=60, capture=False, check=True):
         )
 
 
-def load_checks(manifest):
-    path = manifest.resolve().parent / "checks.json"
-    if path.is_symlink() or path.resolve() != path or not path.is_file():
-        raise ValueError(
-            f"Missing or redirected trusted checks configuration: {path}. "
-            'Create host checks JSON, e.g. {"executor":"host","commands":[["python","-m","unittest"]]} '
-            "from the target repository's verified test/CI commands."
-        )
-    data = load(path)
-    image = data.get("image") if isinstance(data, dict) else os.getenv("MTW_CHECK_IMAGE")
-    commands = data.get("commands") if isinstance(data, dict) else data
+def _validate_commands(commands, path):
     if (
         not isinstance(commands, list)
         or not commands
@@ -50,11 +41,67 @@ def load_checks(manifest):
         raise ValueError(f"Expected non-empty argument arrays in {path}")
     if any(cmd[0] in {"true", "echo", ":", "exit"} for cmd in commands):
         raise ValueError(f"Replace placeholder checks in {path}")
+
+
+def _validate_scoped_commands(scoped, path):
+    if scoped is None:
+        return []
+    if not isinstance(scoped, list):
+        raise ValueError(f"Expected scoped_commands list in {path}")
+    cleaned = []
+    for idx, entry in enumerate(scoped):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid scoped_commands[{idx}] in {path}")
+        paths = entry.get("paths")
+        cmds = entry.get("commands")
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(isinstance(p, str) and p.strip() and "\0" not in p for p in paths)
+        ):
+            raise ValueError(f"Invalid scoped_commands[{idx}].paths in {path}")
+        _validate_commands(cmds, path)
+        cleaned.append({"paths": [p.replace("\\", "/").lstrip("./") for p in paths], "commands": cmds})
+    return cleaned
+
+
+def load_checks_spec(path_or_manifest):
+    """Load full trusted checks spec (executor, commands, optional scoped_commands & diff_whitespace_check)."""
+    raw = Path(path_or_manifest)
+    if raw.name == "checks.json":
+        if raw.is_symlink():
+            raise ValueError(
+                f"Missing or redirected trusted checks configuration: {raw}. "
+                'Create host checks JSON, e.g. {"executor":"host","commands":[["python","-m","unittest"]]} '
+                "from the target repository's verified test/CI commands."
+            )
+        path = raw.parent.resolve() / raw.name
+    else:
+        path = raw.resolve().parent / "checks.json"
+    if path.is_symlink() or path.resolve() != path or not path.is_file():
+        raise ValueError(
+            f"Missing or redirected trusted checks configuration: {path}. "
+            'Create host checks JSON, e.g. {"executor":"host","commands":[["python","-m","unittest"]]} '
+            "from the target repository's verified test/CI commands."
+        )
+    data = load(path)
+    image = data.get("image") if isinstance(data, dict) else os.getenv("MTW_CHECK_IMAGE")
+    commands = data.get("commands") if isinstance(data, dict) else data
+    _validate_commands(commands, path)
+    scoped = _validate_scoped_commands(data.get("scoped_commands") if isinstance(data, dict) else None, path)
+    diff_ws = bool(data.get("diff_whitespace_check", False)) if isinstance(data, dict) else False
     executor = data.get("executor", "docker" if image else "host") if isinstance(data, dict) else "docker"
     if executor == "host":
         if image:
             raise ValueError("Host checks must not specify a Docker image")
-        return None, commands
+        return {
+            "executor": "host",
+            "image": None,
+            "commands": commands,
+            "scoped_commands": scoped,
+            "diff_whitespace_check": diff_ws,
+            "path": str(path),
+        }
     if executor != "docker":
         raise ValueError(f"Unknown checks executor: {executor}")
     if not isinstance(image, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]*", image):
@@ -65,7 +112,53 @@ def load_checks(manifest):
     match = re.fullmatch(r"linux (sha256:[a-f0-9]{64})", result.stdout.strip())
     if result.returncode or not match:
         raise ValueError(f"Local Docker Linux image unavailable: {image}. {result.stderr.strip()}")
-    return match[1], commands
+    return {
+        "executor": "docker",
+        "image": match[1],
+        "commands": commands,
+        "scoped_commands": scoped,
+        "diff_whitespace_check": diff_ws,
+        "path": str(path),
+    }
+
+
+def select_commands_for_paths(spec, changed_paths=None):
+    """Return commands to execute given changed repo-relative paths.
+
+    Always includes spec['commands']. When spec['scoped_commands'] is configured:
+    - If changed_paths is None (unknown/unfiltered), run all scoped commands defensively.
+    - Otherwise include a scoped group iff any changed path matches one of its prefixes/exact paths.
+    """
+    selected = list(spec.get("commands") or [])
+    scoped = spec.get("scoped_commands") or []
+    if not scoped:
+        return selected
+    if changed_paths is None:
+        for group in scoped:
+            selected.extend(group["commands"])
+        return selected
+    norm_changed = [p.replace("\\", "/").lstrip("./") for p in changed_paths if isinstance(p, str) and p.strip()]
+    for group in scoped:
+        prefixes = group["paths"]
+        matched = False
+        for cp in norm_changed:
+            for pref in prefixes:
+                if pref.endswith("/") and cp.startswith(pref):
+                    matched = True
+                    break
+                if cp == pref or cp.startswith(pref.rstrip("/") + "/"):
+                    matched = True
+                    break
+            if matched:
+                break
+        if matched:
+            selected.extend(group["commands"])
+    return selected
+
+
+def load_checks(manifest):
+    spec = load_checks_spec(manifest)
+    return spec["image"], spec["commands"]
 
 
 def run_checks(snapshot, sha, checks, check_owner):

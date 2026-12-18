@@ -90,4 +90,12 @@ multica issue list --workspace-id __WORKSPACE__ --project __PROJECT__ --sort cre
 
 完整查重且未命中后，用本次 QA 身份通过原生 `issue create` 创建未分配 Todo，关闭 PR 自动结单。先保存返回 UUID，补齐实测证据、`mtw:type:optimization`、`mtw:attempt:0` 与 `mtw_native_scope=__NATIVE_SCOPE__`；最后添加专用来源标签 `__QA_ORIGIN_LABEL__`，回读创建者、项目、范围与三个标签。不得同时添加 `mtw:type:bug`，不继承 Bug 的 Verify Git 授权，不指派 Dev 或擅自启动修复。优化项由 Dispatch 按独立性能优化授权派入 Dev → Review → Verify，QA 不自行派发；缺交付授权按门禁转人工。步骤失败只恢复同一工单，不重复创建。
 
-报告覆盖范围，分列新建 Bug、新建性能优化项和重复项的原单链接与数量；重复项不计入新建数。探索完成且没有阻塞时写 `mtw_result=TICKET:done` 并结束，即使全部命中旧单也可完成。因部署版本同步中停止时按上文写入 `mtw_native_wait=deploy` 并上报 `mtw_result=TICKET:awaiting_deploy`。探索未完成或仍有查重、发布等非部署同步阻塞时不能报 done，说明原因后上报 human。
+报告覆盖范围，分列新建 Bug、新建性能优化项和重复项的原单链接与数量；重复项不计入新建数。探索完成且没有阻塞时（即使全部命中旧单也可完成），仅限本张无阶段 `mtw:type:qa-session` 按以下顺序完成直接结单，不得修改 `CONTROL`、负责人或其他业务单状态：
+
+1. 发布带完整证据的探索报告评论。
+2. 重新 `issue get` 核对项目、`mtw_native_scope=__NATIVE_SCOPE__`、本人 assignee、仅含 `mtw:type:qa-session`、无 `mtw:need-human`/阻塞、`mtw_ticket` 仍属本人且不等于 `mtw_consumed`，以及 `mtw_native_claim` 中 `state=assigned` 且 `run_id` 已固定（若 `claim` 尚未固定或身份漂移，只写 `mtw_result` 交由 Dispatch 处理，不强行关单）。
+3. 写并回读 `mtw_result=TICKET:done`。
+4. 先执行 `multica issue status ISSUE done --workspace-id __WORKSPACE__ --no-start --output json` 并回读确认 `status=done`。
+5. 最后写并回读 `mtw_consumed=TICKET`，随后结束 Run。若第 4 步失败，保留未消费的 `mtw_result=TICKET:done` 并结束 Run，由 Dispatch 自动兜底关单；若第 4 步已成 `done` 但第 5 步写 `mtw_consumed` 失败，重读确认仍为本人票据后最多补写一次，仍失败则在最终输出如实记录。
+
+因部署版本同步中停止时按上文写入 `mtw_native_wait=deploy` 并上报 `mtw_result=TICKET:awaiting_deploy`，不得自关单或写 `mtw_consumed`。探索未完成或仍有查重、发布等非部署同步阻塞时不能报 done，说明原因后上报 human（同样不得自关单或写 `mtw_consumed`）。

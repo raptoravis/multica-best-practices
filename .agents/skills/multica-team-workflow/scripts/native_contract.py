@@ -7,6 +7,8 @@ import re
 PROTOCOL = 1
 DELIVERY_MARKER = "MTW_NATIVE_PRECOMMIT 2"
 CI_MARKER = "MTW_NATIVE_CI_POLICY 1"
+VERIFY_PY_MARKER = "MTW_NATIVE_PY_VERIFY 1"
+MTW_METADATA_PREFIX = ".mtw/"
 VERIFY_MERGE = "MTW_VERIFY_MERGE "
 CI_MODES = ("configured", "strict", "verify-only")
 LABEL_PREFIX = "mtw:"
@@ -283,6 +285,41 @@ def ci_settings(mode, checks):
     return dict(ci_mode=mode, ci_checks=sorted(checks))
 
 
+def base_drift_action(ci_mode, *, same_base, base_is_ancestor, clean_merge=None,
+                      mergeable=None, merge_state=None, is_ci_repair=False):
+    """Spec for deciding whether a target-branch advance invalidates a candidate or PR.
+
+    - Any non-ancestor base means history rewrite -> human.
+    - ci-repair before first publish pins exact failing SHA -> human on advance.
+    - strict mode requires target TIP == BASE -> outdated on advance.
+    - configured / verify-only allow clean fast-forward advance when no merge conflict
+      or GitHub BEHIND/DIRTY block exists; post-merge stage-2 verifies MERGED and TIP.
+    """
+    if base_is_ancestor is not True:
+        return "human"
+    if same_base is True:
+        return "ok"
+    if is_ci_repair is True:
+        return "human"
+    if ci_mode == "strict":
+        return "outdated"
+    if ci_mode not in ("configured", "verify-only"):
+        return "human"
+    if mergeable is not None or merge_state is not None:
+        if mergeable == "UNKNOWN" or merge_state == "UNKNOWN":
+            return "wait"
+        if mergeable == "CONFLICTING" or merge_state in ("DIRTY", "BEHIND"):
+            return "outdated"
+        if mergeable != "MERGEABLE":
+            return "human"
+        return "outdated" if clean_merge is False else "ok"
+    if clean_merge is True:
+        return "ok"
+    if clean_merge is False:
+        return "outdated"
+    return "human"
+
+
 def ci_decision(settings, rows, *, current, protected=False):
     """Spec for a complete, current PR check snapshot. Strict rows are required checks only."""
     mode = settings["ci_mode"]
@@ -350,9 +387,32 @@ def qa_deploy_action(*, available, matched, deploy_state="unknown", wait_count=0
     return "human"
 
 
+def is_metadata_only_paths(paths):
+    """Return True when paths is a non-empty list of repo-relative paths strictly inside .mtw/."""
+    if not isinstance(paths, (list, tuple)) or not paths:
+        return False
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.strip():
+            return False
+        norm = raw.replace("\\", "/")
+        if norm.startswith("/") or (len(norm) >= 2 and norm[1] == ":"):
+            return False
+        while norm.startswith("./"):
+            norm = norm[2:]
+        parts = [p for p in norm.split("/") if p]
+        if len(parts) < 2 or parts[0] != ".mtw" or ".." in parts:
+            return False
+    return True
+
+
 def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, in_target,
-                    published_verified, ci_passed):
-    """Dispatch decision after a valid awaiting_merge handoff, including recovery."""
+                    published_verified, ci_passed, commit_tree=None, merged_tree=None):
+    """Dispatch decision after a valid awaiting_merge handoff, including recovery.
+
+    When a merge commit preserves the exact tree SHA of the already-verified head commit
+    (e.g. `gh pr merge --merge` onto an unchanged base), it settles directly as fast_forward
+    instead of scheduling a redundant stage-2 re-verification run.
+    """
     if pr_state == "OPEN":
         return {"action": "wait"}
     shas = (base, commit, head, merged)
@@ -362,8 +422,19 @@ def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, i
                        and sha.strip("0") for sha in shas)
             or len({len(sha) for sha in shas}) != 1 or head != commit or base in (commit, merged)):
         return {"action": "human"}
-    kind = "fast_forward" if merged == commit else "new_commit"
-    return dict(POLICY["post_merge"][kind], action=kind)
+    same_tree = False
+    if commit_tree is not None or merged_tree is not None:
+        trees = (commit_tree, merged_tree)
+        if (not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", sha)
+                    and sha.strip("0") for sha in trees)
+                or len({len(sha) for sha in (*shas, *trees)}) != 1):
+            return {"action": "human"}
+        same_tree = merged_tree == commit_tree
+    kind = "fast_forward" if (merged == commit or same_tree) else "new_commit"
+    result = dict(POLICY["post_merge"][kind], action=kind)
+    if same_tree and merged != commit:
+        result["same_tree"] = True
+    return result
 
 
 MERGE_TRANSITIONS = {

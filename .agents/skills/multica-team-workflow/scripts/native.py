@@ -110,12 +110,15 @@ def saved_ci(old, transfer=None):
     return ci_settings(source["ci_mode"], source.get("ci_checks", []))
 
 
-def render_dispatch(config, name, native_config):
+def render_dispatch(config, name, native_config, *, scripts_dir=None, config_file=None):
     content = (ROOT / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
     # Skill catalog metadata is not part of the operational instructions.
     content = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", content, count=1, flags=re.S)
     values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], BRANCH=config["branch"],
+                  REPOSITORY=config.get("repository", ""),
                   TECH_LEAD=config["tech_lead"],
+                  SCRIPTS=str(scripts_dir or (ROOT / "scripts")),
+                  DISPATCH_CONFIG=str(config_file or "<DISPATCH_CONFIG>"),
                   CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
                   SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
                   POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
@@ -417,7 +420,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         if ignore.is_symlink() or ignore.resolve() != ignore:
             raise ValueError("Redirected cache ignore file")
         current_ignore = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
-        missing = [line for line in ("native.json", "resources.json") if line not in current_ignore.splitlines()]
+        missing = [line for line in ("native.json", "resources.json", "dispatch-config.json") if line not in current_ignore.splitlines()]
         if missing:
             with ignore.open("a", encoding="utf-8") as stream:
                 stream.write(("\n" if current_ignore and not current_ignore.endswith("\n") else "") + "\n".join(missing) + "\n")
@@ -499,7 +502,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                                for id_ in team[r]] for r in ROLES})
     if scope.get("profile"):
         embedded["profile"] = scope["profile"]
-    instructions = render_dispatch(scope, name, embedded)
+    dispatch_config_path = home / "dispatch-config.json"
+    instructions = render_dispatch(scope, name, embedded, config_file=dispatch_config_path)
     node["preview_instructions"] = instructions
     scanner["preview_instructions"] = render_admin_node(
         scope, scanner, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
@@ -587,7 +591,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     dispatcher = ids[name]
     embedded["dispatcher_agent"] = dispatcher
     embedded["issue_origin_agent_ids"] = sorted(set(embedded.get("issue_origin_agent_ids", [])) | {ids[issue_name]})
-    final = render_dispatch(scope, name, embedded)
+    if dispatch_config_path.is_symlink() or (dispatch_config_path.exists() and dispatch_config_path.resolve() != dispatch_config_path):
+        raise ValueError("Redirected dispatch config file")
+    save(dispatch_config_path, embedded)
+    final = render_dispatch(scope, name, embedded, config_file=dispatch_config_path)
     Path(node["instructions"]).write_text(final, encoding="utf-8")
     # The final instructions embed the real ID and the server control Issue, not a local file path.
     register(dict(registration, agents=[node]), registration["bindings"], True, **dict(kwargs, renames={}))

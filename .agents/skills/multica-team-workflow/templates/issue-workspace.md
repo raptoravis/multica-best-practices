@@ -37,7 +37,7 @@ CI 单从 mtw_ci_origin 读取身份线索。核实描述首行 MTW_BRANCH_CI __
 
 核实目录、origin、分支、HEAD、索引和前一 Run 终态。初次接手须干净。仅允许精确匹配已登记 C 的暂存变更和其中记录的单一已解冲突合并，修复退回也先核对此快照。用 `git diff --exit-code`、`git ls-files -u`、`git ls-files --others --exclude-standard`、`git write-tree`、实际 MERGE_HEAD 和状态核实，无未暂存、冲突、未知 untracked 或隐藏改动。任何未知变更、意外 Git 操作、目录或证据漂移均保留现场报 human，不 reset、clean、强制检出、stash 或覆盖。ignored 服务、存档和数据库不得作为上阶段的隐式测试输入。
 
-Review 和 stage-1 在原地只读检查候选，禁止切换分支、检出 detached HEAD、改动索引内容或提交。执行检查前后重算快照。只有 Verify 在交付票据下可提交并推送。交付重试或退回 Dev 同步时，已提交的版本按 mtw_delivery 核对实际 COMMIT、父列表、树和干净状态，不再要求提交前的 HEAD。交付后的 CI 核对和首次 stage-2 要求干净且 HEAD 与交付记录匹配，stage-2 才可 detached HEAD 依次检出 MERGED/TIP，重试核对上次实际检出位置。每个高成本动作及 Git 写入前复核 Owner、票据和 Run 互斥，改派或新 Run 出现即停止。
+Review 和 stage-1 在原地只读检查候选，禁止切换分支、检出 detached HEAD、改动索引内容或提交；允许只读 `git fetch --no-tags origin refs/heads/__BRANCH__` 并用 `git merge-base` / `git merge-tree --write-tree --merge-base` 预检目标分支漂移与冲突，不得改动本地分支、HEAD、索引或工作区。执行检查前后重算快照。只有 Verify 在交付票据下可提交并推送。交付重试或退回 Dev 同步时，已提交的版本按 mtw_delivery 核对实际 COMMIT、父列表、树和干净状态，不再要求提交前的 HEAD。交付后的 CI 核对和首次 stage-2 要求干净且 HEAD 与交付记录匹配，stage-2 才可 detached HEAD 依次检出 MERGED/TIP，重试核对上次实际检出位置。每个高成本动作及 Git 写入前复核 Owner、票据和 Run 互斥，改派或新 Run 出现即停止。
 
 同 Issue 各阶段严格串行。Dev、Review 和 Verify 可按各自 MTW_NATIVE_CONCURRENCY 上限并行处理不同 Issue，每个 Run 只操作本单登记目录。验收与复验可并行，所有自动合并共用项目唯一合并名额。各单隔离端口、临时文件、测试数据和进程，不修改其他工作树或依赖全局当前分支，不清理其他 Run 的服务。无法隔离时保留现场报告阻塞。运行结束要停止本次创建的测试进程、保存日志/证据并报告 HEAD/TREE、工作目录与干净状态；不能清理未核实的进程或文件。生成物只在可信忽略目录，不能修改被测代码来“修好”验收。一个阶段的测试通过不能替代下一阶段的独立证据。
 

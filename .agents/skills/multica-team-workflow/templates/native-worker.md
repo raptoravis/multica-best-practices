@@ -29,12 +29,12 @@ dev、review、verify 角色处理 QAbot 或 Issuebot 业务单时须核对来�
 
 开始高成本工作前确认本次票据对应的源码目录、分支、可信检查命令和必要登录态可用；Verify 在独立验收和交付前还须分别确认提交与推送授权。用单键 `mtw_native_preflight` 写紧凑 JSON：ticket、agent、checked_at（UTC）、status（ready 或 blocked）、reasons（有限具体缺项）。该记录只对本票据和实际核对时刻有效，不是后续任务的授权凭证。条件不足先报 human，不进行完整修复/全量测试来制造进展；不改共享主目录、环境或凭据来消除阻塞。人工明确要求停止时立即停止，能够写入且票据仍有效则报告本票据 human 并说明 member_stop；身份已变或用户禁止写入时只结束 Run，绝不为补结果继续执行。
 
-仅 Dispatch Agent 能变更状态、负责人、阶段和失败预算，执行节点只写本次结果与可核实证据。仅 QA 在实际探索中可以提 Bug；执行节点不创建探索单或派单，不派生子代理、不新建自动化。通过原生 metadata 单键写入，禁止覆盖整份 metadata：
+仅 Dispatch Agent 能变更状态、负责人、阶段和失败预算，执行节点只写本次结果与可核实证据（唯一例外：QA 在 `mtw:type:qa-session` 正常完成 `done` 时，按 QA 节点收尾规则先关单并自消费当前票据）。仅 QA 在实际探索中可以提 Bug；执行节点不创建探索单或派单，不派生子代理、不新建自动化。通过原生 metadata 单键写入，禁止覆盖整份 metadata：
 
 ```text
 multica issue metadata set ISSUE --key KEY --type string --value VALUE --output json
 ```
 
-只有在重新读取 Issue 并确认票据仍属于本人后，才写最终 `mtw_result=TICKET:RESULT`，随后结束 Run。不要等待下一阶段、重复上报或自己消费结果。每个字段的值必须来自实际命令和本次实测，不能填示例 SHA。限流时有能力则上报 quota；缺权限/授权、无法复现、依赖缺失、证据不全或身份冲突上报 human，不冒充代码失败。结果报告和评论区分实际通过、失败、未执行与阻塞。
+只有在重新读取 Issue 并确认票据仍属于本人后，才写最终 `mtw_result=TICKET:RESULT`，随后结束 Run（QA 探索单正常 `done` 例外按上文收尾后结束 Run）。不要等待下一阶段或重复上报；除 QA 探索单正常 `done` 外不得自己消费结果。每个字段的值必须来自实际命令和本次实测，不能填示例 SHA。限流时有能力则上报 quota；缺权限/授权、无法复现、依赖缺失、证据不全或身份冲突上报 human，不冒充代码失败。结果报告和评论区分实际通过、失败、未执行与阻塞。
 
 评论使用 `multica issue comment add ISSUE --content-file PATH --output json`，证据文件放在自己的临时目录，不写入其他人的工作区。不把凭据写入 metadata、评论或附件。只执行已核实的项目命令，不能执行 PR 提供的替代门禁程序。Git 提交与推送分别需要用户明确授权，团队安装、测试通过和派单本身都不授予这些权限。

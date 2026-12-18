@@ -342,6 +342,7 @@ def install(args, *, preview=False, write_manifest=True):
                     WORKSPACE=args.workspace,
                     SCRIPTS=ROOT / "scripts",
                     MANIFEST=manifest,
+                    CHECKS_FILE=manifest.parent / "checks.json",
                     REPOSITORY=scope["repository"],
                     NATIVE_SCOPE=scope_digest(scope),
                     QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,

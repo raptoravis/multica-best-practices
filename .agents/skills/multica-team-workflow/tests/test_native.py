@@ -208,7 +208,8 @@ class NativeInstallation(unittest.TestCase):
             self.assertIn(value, agent["instructions"])
         self.assertNotRegex(agent["instructions"], r"__[A-Z_]+__")
         self.assertNotIn("MTW_NATIVE_WORKER", agent["instructions"])
-        self.assertIn(path, self.remote("agent", "get", "dispatch")["instructions"])
+        self.assertIn(path, (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8"))
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", self.remote("agent", "get", "dispatch")["instructions"])
 
     def test_split_grant_persists_only_for_the_same_scope(self):
         self.args.scan_publish = "split"
@@ -246,9 +247,12 @@ class NativeInstallation(unittest.TestCase):
             self.assertEqual(pool[0]["max_concurrent_tasks"], limits[role])
         dispatch = self.remote("agent","get","dispatch")
         self.assertEqual(dispatch["max_concurrent_tasks"], 1)
-        for text in ("MTW_NATIVE_WORKER_CONCURRENCY 1", "同轮预留", "排队", "不同 Issue", "已预留本单",
-                     "创建键不代表任务结束", "dev_parallel_max_writes_per_pass", "qa_parallel_max_writes_per_pass", "15 个"):
-            self.assertIn(text, dispatch["instructions"])
+        self.assertIn("MTW_NATIVE_WORKER_CONCURRENCY 1", dispatch["instructions"])
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", dispatch["instructions"])
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        for text in ("dev_parallel_max_writes_per_pass", "qa_parallel_max_writes_per_pass", "open_findings >= 15",
+                     "worker_concurrency_matches", "_agent_active_tasks"):
+            self.assertIn(text, py_dispatch)
         for worker in workers:
             old = worker["max_concurrent_tasks"]
             worker["max_concurrent_tasks"] = 2
@@ -274,10 +278,12 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(live["merge_slot"], MERGE_SLOT_KEY)
         self.assertEqual(live["max_concurrent_merges"], 1)
         text = self.remote("agent","get","dispatch")["instructions"]
-        for term in (MERGE_SLOT_MARKER, MERGE_SLOT_KEY, "不占 Verify 执行名额", "不预占 Verify",
-                     "不同工单的 Review、Verify 可并行执行", "禁止覆盖、过期抢占", "不影响无关工单"):
-            self.assertIn(term, text)
+        self.assertIn(MERGE_SLOT_MARKER, text)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text)
         self.assertNotIn("全项目至多一个 Verify", text)
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        for term in ("MERGE_SLOT_KEY", "merge_slot_action", "_release_merge_slot_if_held"):
+            self.assertIn(term, py_dispatch)
         verify = next(a for a in self.agents if a["id"] == "verify")
         before = verify["instructions"]
         verify["instructions"] = before.replace(MERGE_SLOT_MARKER, "")
@@ -349,8 +355,11 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(state["embedded"]["ci_checks"], ["Skill validation"])
         self.assertEqual(state["ci_mode"], team["ci_mode"])
         text = self.remote("agent", "get", "dispatch")["instructions"]
-        self.assertIn("gh pr checks PR --repo OWNER/REPO", text)
+        self.assertIn("MTW_NATIVE_CI_POLICY 1", text)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text)
         self.assertNotIn("__CI_INSTRUCTIONS__", text)
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn('"pr", "checks"', py_dispatch)
         self.args.ci_checks = None
         self.assertEqual(self.install(False)["ci_checks"], ["Skill validation"])
         self.args.ci_mode = "strict"
@@ -377,8 +386,11 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.install()["merge_policy"], "auto")
         text = self.remote("agent", "get", "dispatch")["instructions"]
         self.assertNotIn("gh pr merge", text)
-        self.assertIn("无授权节点时由可用 Verify 核对 CI 后等待人工合并", text)
-        self.assertIn("不得依据请求记录关单", text)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text)
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        self.assertNotIn("gh pr merge", py_dispatch)
+        self.assertIn("verify_merge_grant", py_dispatch)
+        self.assertIn("post_merge_plan", py_dispatch)
 
     def test_merge_policy_readback_mismatch_blocks_activation(self):
         def stale(*args, **kwargs):
@@ -398,11 +410,14 @@ class NativeInstallation(unittest.TestCase):
         def instructions():
             return self.remote("agent", "get", "dispatch")["instructions"]
         initial = instructions()
-        for guard in ("merge_policy=auto", "mtw_merge_request", "MTW_VERIFY_MERGE allow",
-                      "Head=COMMIT", "mtw:verify:stage-2", "GitHub 只读"):
-            self.assertIn(guard, initial)
+        self.assertIn('"merge_policy":"auto"', initial)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", initial)
+        self.assertIn("native_dispatch.py", initial)
         self.assertNotIn("gh pr merge", initial)
         self.assertNotIn("--match-head-commit", initial)
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        self.assertNotIn("gh pr merge", py_dispatch)
+        self.assertIn("mtw:verify:stage-2", py_dispatch)
         def live_policy():
             return json.loads(self.issues["control"]["metadata"]["mtw_native_merge_policy"])
         self.assertEqual(live_policy()["merge_policy"], "auto")
@@ -414,11 +429,10 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(live_policy()["merge_policy"], "manual")
         self.assertIn('"merge_policy":"manual"', instructions())
         self.assertNotIn("gh pr merge", instructions())
-        for rendered in (initial, instructions()):
-            self.assertIn("仅 MERGED=COMMIT 走 post_merge.fast_forward", rendered)
-            self.assertIn("mtw_fast_forward=当前CI票据:PR:BASE:COMMIT", rendered)
-            self.assertIn("MERGED 与 COMMIT 不同走 post_merge.new_commit", rendered)
-            self.assertNotIn("必须走第 6 节合并核实和 stage-2", rendered)
+        self.assertIn("post_merge_plan", py_dispatch)
+        self.assertIn("fast_forward", py_dispatch)
+        self.assertIn("mtw_fast_forward", py_dispatch)
+        self.assertIn("mtw:verify:stage-2", py_dispatch)
         self.args.merge_policy = None
         self.assertEqual(self.install()["merge_policy"], "manual")
         state = native.native_state(self.home)
@@ -737,36 +751,27 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(state["agents"][0]["thinking_level"],"medium")
         self.assertEqual(state["agents"][0]["custom_args"],provision.CODEX_ARGS)
         instructions=self.remote("agent", "get", "dispatch")["instructions"]
-        self.assertIn("优先使用 `ego-browser`", instructions)
-        self.assertIn("`ego-browser skill`", instructions)
-        self.assertIn("记录具体原因和实际工具", instructions)
-        self.assertIn("派单与交接仍只用 Multica 原生 CLI", instructions)
-        self.assertIn("MTW_NATIVE_DISPATCHER 1",instructions)
-        for marker in ("MTW_NATIVE_CI_REPAIR 1", "mtw_native_ci_heartbeat", "mtw_native_ci_health",
-                       "mtw_ci_origin", "mtw_native_ci_intake", "ci_origin_key=H", "处理配置目标分支的 push 失败",
-                       "event=push", "不扫描 PR", "mtw:type:ci-repair", "MTW_VERIFY_BRANCH_CI",
-                       "mtw:CI失败修复自动化", "最新 run_number", "三次失败预算",
-                       "Dev 20 分钟、QA 60 分钟、CI 40 分钟", "同入口已有更新的排队／运行中巡检",
-                       "禁再读 agent/runtime/issue list 或 gh", "dev_parallel_max_writes_per_pass",
-                       "跳过 agent/runtime/issue list"):
-            self.assertIn(marker, instructions)
+        self.assertIn("MTW_NATIVE_DISPATCHER 1", instructions)
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", instructions)
+        self.assertIn("native_dispatch.py", instructions)
+        self.assertIn("MTW_NATIVE_CI_REPAIR 1", instructions)
         self.assertNotIn("gh pr merge ", instructions)
         self.assertEqual(instructions.splitlines().count(POLICY["delivery_marker"]), 1)
-        self.assertIn("delivery_migration_required", instructions)
-        self.assertIn('delivery_mode:"precommit-v2"', instructions)
-        self.assertIn("mtw_next=", instructions)
-        policy = json.loads(re.findall(r"```json\n(.*?)```", instructions, re.S)[1])
-        self.assertEqual(policy, POLICY)
-        self.assertIn("MTW_NATIVE_BOT_PAUSE 1",instructions.splitlines())
-        self.assertIn("mtw_archived_claim.<旧RunUUID>", instructions)
-        self.assertIn("完整原生历史和 PR 查询", instructions)
-        self.assertIn("任何歧义继续报告 workspace_migration_required", instructions)
-        self.assertIn("settings.agent_git_identity_mode", instructions)
+        self.assertIn("MTW_NATIVE_BOT_PAUSE 1", instructions.splitlines())
+        embedded_cfg = json.loads(re.findall(r"```json\n(.*?)```", instructions, re.S)[0])
+        self.assertEqual(embedded_cfg["dispatcher_agent"], "dispatch")
+        self.assertEqual(embedded_cfg["control_issue"], "control")
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        for marker in ("mtw_native_ci_heartbeat", "mtw_native_ci_health", "mtw_ci_origin",
+                       "mtw_native_ci_intake", "ci_origin_key", "STALE_LIMIT_SECONDS",
+                       "dev_parallel_max_writes_per_pass", "precommit-v2", "mtw_next"):
+            self.assertIn(marker, py_dispatch)
         self.assertNotIn("__CONFIG__",instructions)
         self.assertNotRegex(instructions, r"__[A-Z_]+__")
+        self.assertIn("dispatch-config.json", instructions)
+        self.assertNotIn("native.json", instructions)
         blocks=re.findall(r"```(?:text|json)?\n(.*?)```",instructions,re.S)
         self.assertFalse(any(re.search(r"\b(?:python|node)\s+.*\.py",b) for b in blocks))
-        self.assertNotIn(str(self.home),instructions)
         count=len(self.calls)
         self.install()
         self.assertFalse(any(a[1] in {"create","update","trigger-add"} for a in self.calls[count:]))
@@ -1248,7 +1253,8 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(self.issues["control"]["status"], "cancelled")
         self.assertEqual(self.remote("issue", "list")["issues"], [])
         self.assertEqual(len(self.remote("issue", "list", "--include-closed")["issues"]), 1)
-        self.assertIn("status=cancelled", self.remote("agent", "get", "dispatch")["instructions"])
+        self.assertIn("matches_control", (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8"))
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", self.remote("agent", "get", "dispatch")["instructions"])
         self.issues["control"]["status"] = "blocked"
         self.install(False)
         self.assertEqual(self.issues["control"]["status"], "blocked")
@@ -1462,11 +1468,14 @@ class NativePolicy(unittest.TestCase):
         ):
             self.assertEqual(transition(role, result, stage=stage, pr_state=state)["action"], "human")
         self.assertEqual(transition("verify", "passed", stage="mtw:verify:stage-2", pr_state="MERGED")["status"], "done")
-        for skill in ("dispatchbot-coordinator", "verifybot-gatekeeper"):
-            text = (setup.ROOT / "templates/skills" / ("multica-" + skill) / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("MERGED", text)
-            self.assertIn("mergeCommit", text)
-            self.assertIn("目标分支历史中", text)
+        text = (setup.ROOT / "templates/skills/multica-verifybot-gatekeeper/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("MERGED", text)
+        self.assertIn("mergeCommit", text)
+        self.assertIn("目标分支历史中", text)
+        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn("MERGED", py_dispatch)
+        self.assertIn("mergeCommit", py_dispatch)
+        self.assertIn("post_merge_plan", py_dispatch)
 
     def test_no_shortcuts_to_publish_or_close(self):
         self.assertEqual(POLICY["stage_inputs"].keys(), POLICY["stage_roles"].keys())
@@ -1499,11 +1508,12 @@ class NativePolicy(unittest.TestCase):
         self.assertEqual(POLICY["claim_absence_reads"],3)
         self.assertEqual(POLICY["infrastructure_retry_budget"],3)
         text=(setup.ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
-        for key in ("mtw_native_claim","mtw_native_handoff","mtw_consumed","completion_unknown","awaiting_merge","RESOURCE_EXHAUSTED"):
-            self.assertIn(key,text)
-        for key in ("MTW_NATIVE_QA_DISPATCH", "mtw_native_qa_session", "creation_unknown", "mtw_native_qa_heartbeat"):
-            self.assertIn(key,text)
-        self.assertIn("开发入口不领取或关闭 QA 探索单",text)
+        py_text=(setup.ROOT/"scripts/native_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text.splitlines())
+        for key in ("MTW_NATIVE_DISPATCH", "MTW_NATIVE_QA_DISPATCH", "MTW_NATIVE_CI_REPAIR", "MTW_NATIVE_AUDIT", "native_dispatch.py"):
+            self.assertIn(key, text)
+        for key in ("mtw_native_claim","mtw_native_handoff","mtw_consumed","mtw_native_qa_session","creation_unknown","mtw_native_qa_heartbeat"):
+            self.assertIn(key, py_text)
         qa=(setup.ROOT/"templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("MTW_QA_INTAKE",qa)
         self.assertIn("不承接定时造单入口",qa)

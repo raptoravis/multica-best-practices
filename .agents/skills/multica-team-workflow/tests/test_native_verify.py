@@ -1,0 +1,728 @@
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import checks as checks_mod
+import native_verify as nv
+from native_contract import (
+    CI_MARKER,
+    CONTROL_LABEL,
+    DELIVERY_MARKER,
+    MERGE_SLOT_KEY,
+    MERGE_SLOT_MARKER,
+    PR_MERGE_LABEL,
+    PR_MERGE_STAGE,
+    QA_BUG_SOURCE_LABEL,
+    control_description,
+    is_metadata_only_paths,
+    post_merge_plan,
+    scope_digest,
+)
+from setup_workflow import WORKFLOW_VERSION, scope_marker
+
+SHA_BASE = "1" * 40
+SHA_TIP = "2" * 40
+SHA_TREE = "3" * 40
+SHA_COMMIT = "4" * 40
+SHA_MERGED = "5" * 40
+SHA_MERGED_TREE = "6" * 40
+SHA_TIP2 = "7" * 40
+
+WS = "ws-1"
+PROJ = "proj-1"
+REPO = "github.com/acme/demo"
+BRANCH = "dev"
+TECH_LEAD = "member-lead"
+CTRL_ID = "ctrl-1"
+DISP_ID = "agent-dispatch"
+QA_ID = "agent-qa"
+DEV_ID = "agent-dev"
+REV_ID = "agent-review"
+VER_ID = "agent-verify"
+AP_DEV_ID = "ap-dev"
+ISSUE_ID = "01a28726-90c7-734f-854c-dfcc9c7c3d60"
+
+
+def make_scope_cfg():
+    return dict(
+        workspace=WS,
+        project=PROJ,
+        repository=REPO,
+        branch=BRANCH,
+        workflow_version=WORKFLOW_VERSION,
+    )
+
+
+class FakeVerifyIO:
+    def __init__(self, worktree_path):
+        self.worktree = str(worktree_path)
+        self.scope_cfg = make_scope_cfg()
+        self.scope = scope_digest(self.scope_cfg)
+        self.now_dt = datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
+        self.issues = {}
+        self.agents = {}
+        self.runs = {}
+        self.autopilots = {
+            AP_DEV_ID: {
+                "id": AP_DEV_ID,
+                "status": "active",
+                "execution_mode": "run_only",
+                "assignee_id": DISP_ID,
+            }
+        }
+        self.git_state = {
+            "branch": f"mtw/issue-{ISSUE_ID}",
+            "head": SHA_BASE,
+            "head_tree": SHA_BASE,
+            "tree": SHA_TREE,
+            "merge": "-",
+            "unstaged_clean": True,
+            "unmerged": "",
+            "untracked": "",
+            "fetch_head": SHA_BASE,
+            "ancestors": {(SHA_BASE, SHA_BASE), (SHA_BASE, SHA_TIP), (SHA_BASE, SHA_COMMIT), (SHA_MERGED, SHA_MERGED), (SHA_MERGED, SHA_TIP)},
+            "merge_tree_rc": 0,
+            "remote_sha": "",
+            "commits": {
+                SHA_COMMIT: {"tree": SHA_TREE, "parents": [SHA_BASE]},
+                SHA_MERGED: {"tree": SHA_MERGED_TREE, "parents": [SHA_BASE, SHA_COMMIT]},
+            },
+            "diff_names": {},
+            "pushed": [],
+            "committed": [],
+        }
+        self.gh_state = {
+            "prs": [],
+            "pr_view": {},
+            "pr_checks": [],
+            "ref_sha": SHA_BASE,
+            "compare": {},
+            "merged_calls": [],
+            "created_prs": [],
+        }
+        self.cmd_results = {}
+        self._init_default_agents_and_control()
+
+    def _init_default_agents_and_control(self):
+        self.agents[QA_ID] = {
+            "id": QA_ID,
+            "name": "mtw:QA-u",
+            "instructions": "\n".join([
+                "MTW_NATIVE_WORKER 1",
+                scope_marker(self.scope_cfg, "mtw:QA-u", "qa"),
+            ]),
+        }
+        self.agents[VER_ID] = {
+            "id": VER_ID,
+            "name": "mtw:Verify-u",
+            "instructions": "\n".join([
+                "MTW_NATIVE_WORKER 1",
+                "MTW_NATIVE_PY_VERIFY 1",
+                DELIVERY_MARKER,
+                CI_MARKER,
+                MERGE_SLOT_MARKER,
+                "MTW_VERIFY_DELIVERY allow",
+                "MTW_VERIFY_MERGE allow",
+                'MTW_VERIFY_OPTIMIZATION {"commit":"allow","push":"allow","merge":"allow"}',
+                "MTW_VERIFY_BRANCH_CI auto",
+                scope_marker(self.scope_cfg, "mtw:Verify-u", "verify"),
+            ]),
+        }
+        self.issues[CTRL_ID] = {
+            "id": CTRL_ID,
+            "project_id": PROJ,
+            "status": "cancelled",
+            "assignee_id": None,
+            "description": control_description(self.scope),
+            "labels": [{"name": CONTROL_LABEL}],
+            "metadata": {
+                "mtw_native_scope": self.scope,
+                "mtw_dispatcher_id": DISP_ID,
+                "mtw_native_merge_policy": json.dumps({
+                    "merge_policy": "auto",
+                    "merge_role": "verify",
+                    "ci_mode": "configured",
+                    "ci_checks": ["Skill validation"],
+                    "merge_slot": MERGE_SLOT_KEY,
+                    "max_concurrent_merges": 1,
+                }),
+            },
+        }
+
+    def now(self):
+        return self.now_dt
+
+    def cli(self, *args, stdin=None, json_output=True):
+        cmd = args[:2]
+        if cmd == ("issue", "get"):
+            return copy.deepcopy(self.issues[args[2]])
+        if cmd == ("agent", "get"):
+            return copy.deepcopy(self.agents[args[2]])
+        if cmd == ("autopilot", "get"):
+            return {"autopilot": copy.deepcopy(self.autopilots[args[2]])}
+        if cmd == ("issue", "runs"):
+            rows = list(self.runs.get(args[2], []))
+            if "--active" in args:
+                rows = [r for r in rows if r["status"] not in nv.RUN_TERMINAL]
+            return copy.deepcopy(rows)
+        if cmd == ("issue", "metadata") and args[2] == "set":
+            iid = args[3]
+            key = args[args.index("--key") + 1]
+            val = args[args.index("--value") + 1]
+            self.issues[iid]["metadata"][key] = val
+            return copy.deepcopy(self.issues[iid]["metadata"])
+        raise AssertionError(f"Unexpected cli call: {args}")
+
+    def git(self, cwd, *args, check=True, timeout=120):
+        st = self.git_state
+        if args == ("rev-parse", "HEAD"):
+            return 0, st["head"], ""
+        if args == ("rev-parse", "HEAD^{tree}"):
+            return 0, st["head_tree"], ""
+        if args == ("rev-parse", "FETCH_HEAD"):
+            return 0, st["fetch_head"], ""
+        if len(args) == 2 and args[0] == "rev-parse" and args[1].endswith("^{tree}"):
+            sha = args[1].removesuffix("^{tree}")
+            return 0, st["commits"][sha]["tree"], ""
+        if args == ("write-tree",):
+            return 0, st["tree"], ""
+        if args == ("branch", "--show-current"):
+            return 0, st["branch"], ""
+        if args == ("rev-parse", "-q", "--verify", "MERGE_HEAD"):
+            return (0, st["merge"], "") if st["merge"] != "-" else (1, "", "")
+        if args[:2] == ("diff", "--exit-code"):
+            return (0, "", "") if st["unstaged_clean"] else (1, "M file", "")
+        if args == ("ls-files", "-u"):
+            return 0, st["unmerged"], ""
+        if args == ("ls-files", "--others", "--exclude-standard"):
+            return 0, st["untracked"], ""
+        if args[0] == "fetch":
+            return 0, "", ""
+        if args[:2] == ("merge-base", "--is-ancestor"):
+            ok = (args[2], args[3]) in st["ancestors"] or args[2] == args[3]
+            return (0, "", "") if ok else (1, "", "")
+        if args[:2] == ("merge-tree", "--write-tree"):
+            return st["merge_tree_rc"], SHA_TREE if st["merge_tree_rc"] == 0 else "", ""
+        if args[:2] == ("commit", "-m"):
+            st["committed"].append(args[2])
+            st["head"] = SHA_COMMIT
+            st["head_tree"] = st["tree"]
+            st["commits"][SHA_COMMIT] = {"tree": st["tree"], "parents": [SHA_BASE] if st["merge"] == "-" else [SHA_BASE, st["merge"]]}
+            return 0, "[branch commit]", ""
+        if args[:3] == ("show", "-s", "--format=%P"):
+            return 0, " ".join(st["commits"][args[3]]["parents"]), ""
+        if args[:2] == ("ls-remote", "--heads"):
+            out = f"{st['remote_sha']}\t{args[3]}" if st["remote_sha"] else ""
+            return 0, out, ""
+        if args[0] == "push":
+            st["pushed"].append(args)
+            st["remote_sha"] = args[2].split(":")[0]
+            return 0, "", ""
+        if args[:2] == ("diff", "--cached") and "--name-only" in args:
+            return 0, "\n".join(st["diff_names"].get("staged", [])), ""
+        if args[:2] == ("diff", "--name-only"):
+            return 0, "\n".join(st["diff_names"].get(args[2], [])), ""
+        raise AssertionError(f"Unexpected git call: {args}")
+
+    def gh(self, *args, parse_json=True):
+        gh = self.gh_state
+        if args[:2] == ("pr", "list"):
+            return copy.deepcopy(gh["prs"])
+        if args[:2] == ("pr", "create"):
+            gh["created_prs"].append(args)
+            pr_num = 910
+            pr = {
+                "number": pr_num,
+                "state": "OPEN",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "baseRefName": BRANCH,
+                "headRefName": f"fix/issue-{ISSUE_ID}",
+                "headRefOid": SHA_COMMIT,
+                "url": f"https://github.com/acme/demo/pull/{pr_num}",
+                "mergeCommit": None,
+            }
+            gh["prs"] = [*gh["prs"], pr]
+            gh["pr_view"][str(pr_num)] = pr
+            return f"https://github.com/acme/demo/pull/{pr_num}"
+        if args[:2] == ("pr", "edit"):
+            return ""
+        if args[:2] == ("pr", "view"):
+            return copy.deepcopy(gh["pr_view"][args[2]])
+        if args[:2] == ("pr", "checks"):
+            return copy.deepcopy(gh["pr_checks"])
+        if args[:2] == ("pr", "merge"):
+            gh["merged_calls"].append(args)
+            pr_num = args[2]
+            gh["pr_view"][pr_num]["state"] = "MERGED"
+            gh["pr_view"][pr_num]["mergeCommit"] = {"oid": SHA_MERGED}
+            gh["ref_sha"] = SHA_MERGED
+            gh["compare"][f"{SHA_MERGED}...{SHA_MERGED}"] = {"status": "identical"}
+            return ""
+        if args[0] == "api" and "/branches/" in args[1] and args[1].endswith("/protection"):
+            if "protection" in gh:
+                if gh["protection"] is None:
+                    raise RuntimeError("404 Branch not protected")
+                return copy.deepcopy(gh["protection"])
+            raise RuntimeError("404 Branch not protected")
+        if args[0] == "api" and "/git/ref/heads/" in args[1]:
+            return {"object": {"sha": gh["ref_sha"]}}
+        if args[0] == "api" and "/compare/" in args[1]:
+            pair = args[1].split("/compare/", 1)[1]
+            return copy.deepcopy(gh["compare"].get(pair, {"status": "ahead"}))
+        raise AssertionError(f"Unexpected gh call: {args}")
+
+    def run_cmd(self, cwd, command, log_file, timeout=3600):
+        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+        Path(log_file).write_text("ok\n", encoding="utf-8")
+        key = tuple(command)
+        rc = self.cmd_results.get(key, 0)
+        return rc, 0.2, "ok" if rc == 0 else "failed"
+
+
+class NativeVerifyTests(unittest.TestCase):
+    def _make_verifier(self, io):
+        return nv.NativeVerifier(
+            workspace=WS,
+            project=PROJ,
+            repository=REPO,
+            branch=BRANCH,
+            agent_id=VER_ID,
+            tech_lead=TECH_LEAD,
+            issue_id=ISSUE_ID,
+            io=io,
+        )
+
+    def _seed_issue(self, io, *, stage, ticket, extra_meta=None, labels=None, creator_id=QA_ID, creator_type="agent", description=""):
+        cand = f"100.n1.dev.{DEV_ID}:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
+        rev = f"200.n2.review.{REV_ID}:{cand}"
+        tested = f"300.n3.verify.{VER_ID}:{rev}"
+        pub = f"400.n4.verify.{VER_ID}:910:{SHA_COMMIT}:{tested}"
+        stage_input = {
+            "mtw:verify:stage-1": rev,
+            "mtw:verify:deliver": tested,
+            "mtw:verify:ci": pub,
+            "mtw:verify:stage-2": pub,
+            PR_MERGE_STAGE: f"MTW_PR_REQUEST acme/demo#910 {BRANCH} {SHA_COMMIT} nonce1",
+        }[stage]
+        claim = {
+            "ticket": ticket,
+            "agent": VER_ID,
+            "role": "verify",
+            "stage": stage,
+            "input": stage_input,
+            "ci_mode": "configured",
+            "ci_checks": ["Skill validation"],
+            "prior_run_ids": ["run-prev"],
+            "control_issue": CTRL_ID,
+            "dispatcher_agent": DISP_ID,
+            "autopilot_id": AP_DEV_ID,
+            "merge_policy": "auto",
+            "merge_role": "verify",
+            "merge_agent": VER_ID,
+            "merge_slot": MERGE_SLOT_KEY,
+        }
+        meta = {
+            "mtw_native_scope": io.scope,
+            "mtw_ticket": ticket,
+            "mtw_native_claim": json.dumps(claim),
+            "mtw_issue_workspace": json.dumps({"path": io.worktree, "branch": f"mtw/issue-{ISSUE_ID}"}),
+            "mtw_candidate": cand,
+            "mtw_review_input": rev,
+            "mtw_reviewed": rev,
+            "mtw_tested": tested,
+            "mtw_pr": "910",
+            "mtw_remote": f"fix/issue-{ISSUE_ID}",
+            "mtw_published": pub,
+        }
+        if extra_meta:
+            meta.update(extra_meta)
+        io.issues[ISSUE_ID] = {
+            "id": ISSUE_ID,
+            "identifier": "BMTX-99",
+            "title": "Fix CORS header on SWR hit",
+            "description": description,
+            "project_id": PROJ,
+            "status": "in_review",
+            "assignee_id": VER_ID,
+            "creator_type": creator_type,
+            "creator_id": creator_id,
+            "blocked_count": 0,
+            "labels": [{"name": l} for l in (labels or ("mtw:type:bug", QA_BUG_SOURCE_LABEL, stage))],
+            "metadata": meta,
+        }
+        io.runs[ISSUE_ID] = [{"id": "run-prev", "agent_id": REV_ID, "status": "completed"}]
+        return claim, meta
+
+    def test_post_merge_plan_skips_stage2_when_merge_commit_preserves_exact_tree(self):
+        plan = post_merge_plan(
+            pr_state="MERGED",
+            base=SHA_BASE,
+            commit=SHA_COMMIT,
+            head=SHA_COMMIT,
+            merged=SHA_MERGED,
+            base_is_ancestor=True,
+            in_target=True,
+            published_verified=True,
+            ci_passed=True,
+            commit_tree=SHA_TREE,
+            merged_tree=SHA_TREE,
+        )
+        self.assertEqual(plan["action"], "fast_forward")
+        self.assertEqual(plan["status"], "done")
+        self.assertIsNone(plan["stage"])
+        self.assertTrue(plan["same_tree"])
+
+        diff_plan = post_merge_plan(
+            pr_state="MERGED",
+            base=SHA_BASE,
+            commit=SHA_COMMIT,
+            head=SHA_COMMIT,
+            merged=SHA_MERGED,
+            base_is_ancestor=True,
+            in_target=True,
+            published_verified=True,
+            ci_passed=True,
+            commit_tree=SHA_TREE,
+            merged_tree=SHA_MERGED_TREE,
+        )
+        self.assertEqual(diff_plan["action"], "new_commit")
+        self.assertEqual(diff_plan["stage"], "mtw:verify:stage-2")
+
+        bad_tree = post_merge_plan(
+            pr_state="MERGED",
+            base=SHA_BASE,
+            commit=SHA_COMMIT,
+            head=SHA_COMMIT,
+            merged=SHA_MERGED,
+            base_is_ancestor=True,
+            in_target=True,
+            published_verified=True,
+            ci_passed=True,
+            commit_tree=SHA_TREE,
+            merged_tree="not-a-sha",
+        )
+        self.assertEqual(bad_tree["action"], "human")
+
+    def test_is_metadata_only_paths_strictly_matches_mtw_dir(self):
+        self.assertTrue(is_metadata_only_paths([".mtw/features/index.json", ".mtw/features/part-auth.json"]))
+        self.assertTrue(is_metadata_only_paths([r".\.mtw\features\index.json"]))
+        for bad in (
+            [],
+            [".mtw"],
+            [".mtw/features/index.json", "backend/app/main.py"],
+            [".mtw/../backend/app/main.py"],
+            ["/.mtw/features/index.json"],
+            ["C:/repo/.mtw/features/index.json"],
+        ):
+            self.assertFalse(is_metadata_only_paths(bad), msg=f"expected False for {bad}")
+
+    def test_checks_scoped_selection_and_whitespace_prepend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "checks.json"
+            p.write_text(json.dumps({
+                "executor": "host",
+                "diff_whitespace_check": True,
+                "commands": [["python", "-m", "unittest"]],
+                "scoped_commands": [
+                    {"paths": ["frontend/"], "commands": [["npm", "--prefix", "frontend", "run", "build"]]},
+                    {"paths": ["backend/"], "commands": [["pytest", "-q"]]},
+                ],
+            }), encoding="utf-8")
+            spec = checks_mod.load_checks_spec(p)
+            self.assertEqual(
+                checks_mod.select_commands_for_paths(spec, ["backend/app/main.py"]),
+                [["python", "-m", "unittest"], ["pytest", "-q"]],
+            )
+            self.assertEqual(
+                checks_mod.select_commands_for_paths(spec, ["frontend/src/App.tsx"]),
+                [["python", "-m", "unittest"], ["npm", "--prefix", "frontend", "run", "build"]],
+            )
+            # Unknown paths runs all scoped commands defensively
+            self.assertEqual(len(checks_mod.select_commands_for_paths(spec, None)), 3)
+
+            io = FakeVerifyIO(tmp)
+            ticket = f"500.n5.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-1", ticket=ticket)
+            io.git_state["diff_names"]["staged"] = ["backend/app/main.py"]
+            res = self._make_verifier(io).run_checks(
+                checks_file=str(p),
+                evidence_dir=str(Path(tmp) / "ev"),
+                scope_by_diff=True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(
+                [r["command"] for r in res["results"]],
+                [["git", "diff", "--cached", "--check"], ["python", "-m", "unittest"], ["pytest", "-q"]],
+            )
+
+    def test_preflight_allows_clean_behind_and_fails_fast_on_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"500.n5.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-1", ticket=ticket)
+            io.git_state["fetch_head"] = SHA_TIP
+            io.git_state["merge_tree_rc"] = 0
+            res = self._make_verifier(io).preflight(auto_report=True)
+            self.assertEqual(res["outcome"], "ready")
+            self.assertIn("mtw_native_preflight", io.issues[ISSUE_ID]["metadata"])
+            self.assertNotIn("mtw_result", io.issues[ISSUE_ID]["metadata"])
+
+            io.git_state["merge_tree_rc"] = 1
+            res2 = self._make_verifier(io).preflight(auto_report=True)
+            self.assertEqual(res2["outcome"], "outdated")
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:outdated")
+
+    def test_deliver_commits_pushes_creates_pr_and_sanitizes_autoclose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"600.n6.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:deliver", ticket=ticket)
+            body_file = Path(tmp) / "body.md"
+            body_file.write_text("Summary. Closes #42 and fixes #99.", encoding="utf-8")
+            res = self._make_verifier(io).deliver(pr_body_file=str(body_file))
+            self.assertEqual(res["outcome"], "published")
+            self.assertEqual(res["pr"], 910)
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:published")
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_pr"], "910")
+            self.assertTrue(io.git_state["pushed"])
+            create_args = io.gh_state["created_prs"][0]
+            body_val = create_args[create_args.index("--body") + 1]
+            self.assertNotIn("Closes #42", body_val)
+            self.assertNotIn("fixes #99", body_val)
+
+    def test_ci_auto_merge_enforces_slot_and_merges_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"700.n7.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:ci", ticket=ticket)
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910,
+                "state": "OPEN",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "baseRefName": BRANCH,
+                "headRefName": f"fix/issue-{ISSUE_ID}",
+                "headRefOid": SHA_COMMIT,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "mergeCommit": None,
+                "url": "https://github.com/acme/demo/pull/910",
+            }
+            io.gh_state["pr_checks"] = [{"name": "Skill validation", "state": "SUCCESS"}]
+            io.issues[CTRL_ID]["metadata"][MERGE_SLOT_KEY] = json.dumps({
+                "scope": io.scope,
+                "issue": ISSUE_ID,
+                "pr": 910,
+                "commit": SHA_COMMIT,
+                "base": SHA_BASE,
+                "ticket": ticket,
+                "verify": VER_ID,
+            })
+
+            res = self._make_verifier(io).ci()
+            self.assertEqual(res["outcome"], "awaiting_merge")
+            self.assertEqual(res["merged"], SHA_MERGED)
+            self.assertEqual(len(io.gh_state["merged_calls"]), 1)
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_native_wait"], "merge")
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:awaiting_merge")
+
+    def test_ci_rejects_merge_when_slot_mismatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"701.n7.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:ci", ticket=ticket)
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910,
+                "state": "OPEN",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "baseRefName": BRANCH,
+                "headRefName": f"fix/issue-{ISSUE_ID}",
+                "headRefOid": SHA_COMMIT,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "mergeCommit": None,
+            }
+            io.gh_state["pr_checks"] = [{"name": "Skill validation", "state": "SUCCESS"}]
+            # Missing merge_slot on CONTROL -> must refuse merge and report human
+            res = self._make_verifier(io).ci()
+            self.assertEqual(res["outcome"], "human")
+            self.assertEqual(io.gh_state["merged_calls"], [])
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:human")
+
+    def test_stage2_plan_and_finalize_skip_tip_when_only_mtw_metadata_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"800.n8.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-2", ticket=ticket)
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910,
+                "state": "MERGED",
+                "headRefOid": SHA_COMMIT,
+                "mergeCommit": {"oid": SHA_MERGED},
+                "baseRefName": BRANCH,
+                "isCrossRepository": False,
+            }
+            io.git_state["fetch_head"] = SHA_TIP
+            io.git_state["diff_names"][f"{SHA_MERGED}..{SHA_TIP}"] = [".mtw/features/index.json", ".mtw/features/part-i18n.json"]
+
+            plan = self._make_verifier(io).stage2_plan()
+            self.assertEqual(plan["outcome"], "ready")
+            self.assertTrue(plan["metadata_only_drift"])
+            self.assertEqual(plan["targets"], [SHA_MERGED])
+
+            fin = self._make_verifier(io).finalize(tested_shas=SHA_MERGED)
+            self.assertEqual(fin["outcome"], "passed")
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:passed")
+
+            # Real code drift on TIP must trigger reverify
+            io.git_state["fetch_head"] = SHA_TIP2
+            io.git_state["diff_names"][f"{SHA_MERGED}..{SHA_TIP2}"] = ["backend/app/main.py"]
+            io.git_state["ancestors"].add((SHA_MERGED, SHA_TIP2))
+            io.issues[ISSUE_ID]["metadata"].pop("mtw_result", None)
+            fin2 = self._make_verifier(io).finalize(tested_shas=SHA_MERGED)
+            self.assertEqual(fin2["outcome"], "reverify")
+            self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:reverify")
+
+    def test_verify_io_cli_sets_and_resets_multica_api_contextvars(self):
+        import multica_api
+        seen = {}
+
+        def fake_cli(*args, stdin=None, json_output=True):
+            seen["ws"] = multica_api.workspace_id.get()
+            seen["profile"] = multica_api.profile.get()
+            seen["args"] = args
+            return {"ok": True}
+
+        io = nv.VerifyIO(workspace_id="ws-real", profile="work")
+        with patch.object(multica_api, "cli", side_effect=fake_cli):
+            res = io.cli("issue", "get", ISSUE_ID)
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(seen, {"ws": "ws-real", "profile": "work", "args": ("issue", "get", ISSUE_ID)})
+        self.assertIsNone(multica_api.workspace_id.get())
+        self.assertIsNone(multica_api.profile.get())
+
+    def test_load_checks_spec_rejects_symlinked_checks_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "checks.json"
+            p.write_text(json.dumps({"executor": "host", "commands": [["python", "-m", "unittest"]]}), encoding="utf-8")
+            with patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaisesRegex(ValueError, "Missing or redirected trusted checks"):
+                    checks_mod.load_checks_spec(p)
+
+    def test_deliver_reuses_existing_head_commit_and_ignores_prior_closed_pr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            # Existing HEAD commit already has tree == SHA_TREE (pure reuse, no new commit)
+            io.git_state["head"] = SHA_COMMIT
+            io.git_state["head_tree"] = SHA_TREE
+            io.git_state["commits"][SHA_COMMIT] = {"tree": SHA_TREE, "parents": [SHA_BASE]}
+            # Prior CLOSED PR exists on the same remote branch
+            io.gh_state["prs"] = [{"number": 800, "state": "CLOSED"}]
+            ticket = f"610.n6.verify.{VER_ID}"
+            cand = f"100.n1.dev.{DEV_ID}:{SHA_BASE}:{SHA_COMMIT}:-:-:{SHA_TREE}"
+            rev = f"200.n2.review.{REV_ID}:{cand}"
+            tested = f"300.n3.verify.{VER_ID}:{rev}"
+            self._seed_issue(io, stage="mtw:verify:deliver", ticket=ticket, extra_meta={
+                "mtw_candidate": cand,
+                "mtw_review_input": rev,
+                "mtw_reviewed": rev,
+                "mtw_tested": tested,
+            })
+            claim = json.loads(io.issues[ISSUE_ID]["metadata"]["mtw_native_claim"])
+            claim["input"] = tested
+            io.issues[ISSUE_ID]["metadata"]["mtw_native_claim"] = json.dumps(claim)
+
+            res = self._make_verifier(io).deliver()
+            self.assertEqual(res["outcome"], "published")
+            self.assertEqual(res["commit"], SHA_COMMIT)
+            self.assertEqual(res["pr"], 910)
+            self.assertEqual(io.git_state["committed"], [])
+
+            # Recovery pass with mtw_delivery already pointing to reused HEAD commit
+            ticket2 = f"611.n6.verify.{VER_ID}"
+            claim["ticket"] = ticket2
+            io.issues[ISSUE_ID]["metadata"]["mtw_ticket"] = ticket2
+            io.issues[ISSUE_ID]["metadata"]["mtw_native_claim"] = json.dumps(claim)
+            io.issues[ISSUE_ID]["metadata"].pop("mtw_result", None)
+            res2 = self._make_verifier(io).deliver()
+            self.assertEqual(res2["outcome"], "published")
+            self.assertEqual(res2["commit"], SHA_COMMIT)
+
+    def test_ci_strict_requires_real_branch_protection_and_pr_ticket_checks_mergeability(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"710.n7.verify.{VER_ID}"
+            claim, _ = self._seed_issue(io, stage="mtw:verify:ci", ticket=ticket)
+            claim["ci_mode"] = "strict"
+            claim["ci_checks"] = []
+            io.issues[ISSUE_ID]["metadata"]["mtw_native_claim"] = json.dumps(claim)
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910, "state": "OPEN", "isDraft": False, "isCrossRepository": False,
+                "baseRefName": BRANCH, "headRefName": f"fix/issue-{ISSUE_ID}", "headRefOid": SHA_COMMIT,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeCommit": None,
+            }
+            io.gh_state["pr_checks"] = [{"name": "ci", "state": "SUCCESS"}]
+            io.gh_state["protection"] = None  # Unprotected branch!
+            res = self._make_verifier(io).ci()
+            self.assertEqual(res["outcome"], "human")
+            self.assertEqual(io.gh_state["merged_calls"], [])
+
+            # mtw:merge:pending must not ignore CONFLICTING / BEHIND
+            ticket2 = f"711.n7.verify.{VER_ID}"
+            self._seed_issue(
+                io,
+                stage=PR_MERGE_STAGE,
+                ticket=ticket2,
+                labels=(PR_MERGE_LABEL, PR_MERGE_STAGE),
+                creator_id=TECH_LEAD,
+                creator_type="member",
+                description=f"MTW_PR_REQUEST acme/demo#910 {BRANCH} {SHA_COMMIT} nonce1",
+            )
+            io.gh_state["pr_view"]["910"]["mergeable"] = "CONFLICTING"
+            io.gh_state["pr_view"]["910"]["mergeStateStatus"] = "DIRTY"
+            res2 = self._make_verifier(io).ci()
+            self.assertEqual(res2["outcome"], "outdated")
+            self.assertEqual(io.gh_state["merged_calls"], [])
+
+    def test_preflight_does_not_mutate_when_other_run_active_and_stage2_finalize_checks_ancestors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"810.n8.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-1", ticket=ticket)
+            io.runs[ISSUE_ID].append({"id": "run-other", "agent_id": DEV_ID, "status": "running"})
+            res = self._make_verifier(io).preflight(auto_report=True)
+            self.assertEqual(res["status"], "blocked")
+            self.assertIn("other_agent_run_active", res["reasons"])
+            self.assertNotIn("mtw_native_preflight", io.issues[ISSUE_ID]["metadata"])
+            self.assertNotIn("mtw_result", io.issues[ISSUE_ID]["metadata"])
+
+            # stage-2 finalize rejects tested_shas that omit merged_oid or non-ancestor history rewrite
+            ticket2 = f"811.n8.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-2", ticket=ticket2)
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910, "state": "MERGED", "headRefOid": SHA_COMMIT,
+                "mergeCommit": {"oid": SHA_MERGED}, "baseRefName": BRANCH, "isCrossRepository": False,
+            }
+            io.git_state["fetch_head"] = SHA_TIP2  # Not in ancestors for SHA_MERGED!
+            bad_missing = self._make_verifier(io).finalize(tested_shas=SHA_TIP2)
+            self.assertEqual(bad_missing["outcome"], "human")
+            self.assertIn("invalid_tested_shas", bad_missing["reasons"])
+
+            bad_rewrite = self._make_verifier(io).finalize(tested_shas=SHA_MERGED)
+            self.assertEqual(bad_rewrite["outcome"], "human")
+            self.assertIn("target_history_rewritten", bad_rewrite["reasons"])
+
+
+if __name__ == "__main__":
+    unittest.main()

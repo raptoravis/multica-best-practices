@@ -97,21 +97,21 @@ class Isolation(unittest.TestCase):
             "- `qa_mode=standard` 常规探索最多 60 分钟、80 次工具调用、8 张截图读取。到 55 分钟或 68 次调用即停止探索。",
             "- `qa_mode=story` 剧本试玩最多 120 分钟、160 次工具调用、10 张截图读取。到 110 分钟或 140 次调用即停止探索。",
         ]
-        for instructions in (qa, dispatch):
-            self.assertEqual(instructions.splitlines().count("MTW_NATIVE_QA_BUDGET 3"), 1)
-            self.assertEqual([s for s in instructions.splitlines() if s.startswith("- `qa_mode=")], budgets)
-            for rule in ("一个功能的一条路径", "默认常规预算", "剧本、起点和目标节点",
-                         "qa_budget_exhausted", ".mtw/features/index.json",
-                         "regression", "功能 ID", "用例 ID"):
-                self.assertIn(rule, instructions)
+        self.assertEqual(qa.splitlines().count("MTW_NATIVE_QA_BUDGET 3"), 1)
+        self.assertEqual(dispatch.splitlines().count("MTW_NATIVE_QA_BUDGET 3"), 1)
+        self.assertEqual(dispatch.splitlines().count("MTW_NATIVE_PY_DISPATCH 1"), 1)
+        self.assertEqual([s for s in qa.splitlines() if s.startswith("- `qa_mode=")], budgets)
+        for rule in ("一个功能的一条路径", "默认常规预算", "剧本、起点和目标节点",
+                     "qa_budget_exhausted", ".mtw/features/index.json",
+                     "regression", "功能 ID", "用例 ID"):
+            self.assertIn(rule, qa)
         for rule in ("禁止自行升档", "同一剧情分支", "等待生成也计时", "不再读图", "不改测其他功能",
                      "mtw_result=TICKET:human", "不启动发布"):
             self.assertIn(rule, qa)
-        before_create = dispatch.split("multica issue create --project id --status todo --title \"mtw:[QA Session]", 1)
-        self.assertEqual(len(before_create), 2)
-        for rule in ("缺失则跳过该节点", "同一 SHA 下相同阻塞", "不自动拆单续跑", "须有恢复证据",
-                     "仅多轮剧情推进", "仅检查开场仍用常规预算"):
-            self.assertIn(rule, before_create[0])
+        py_dispatch = (ROOT / "scripts" / "native_dispatch.py").read_text(encoding="utf-8")
+        for rule in ("MTW_NATIVE_QA_BUDGET 3", "_build_qa_session_description", ".mtw/features/index.json",
+                     "qa_mode=standard", "mtw_native_qa_session"):
+            self.assertIn(rule, py_dispatch)
 
     def test_qa_checks_all_project_issues_before_creating_a_bug(self):
         self.args.dev_engines = self.args.review_engines = self.args.verify_engines = ""
