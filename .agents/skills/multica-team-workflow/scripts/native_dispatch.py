@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import multica_api
 from feature_catalog import PART_KEY, RESERVED_AREA, part_path, unique_keys
+from feishu_notify import FeishuNotifier
 from native_autopilots import TERMINAL, dispatch_specs, execution_history, rule_specs
 from native_contract import (
     BOT_PAUSE_PREFIX,
@@ -36,22 +37,28 @@ from native_contract import (
     PR_MERGE_STAGE,
     QA_BUG_SOURCE_LABEL,
     QA_OPTIMIZATION_LABEL,
+    WORK_WINDOW_HOLD_VALUE,
+    WORK_WINDOW_KEY,
     base_drift_action,
     branch_ci_failures,
     branch_ci_grant,
     ci_decision,
     ci_settings,
+    encode_work_window,
+    format_utc,
     is_metadata_only_paths,
     matches_control,
     merge_slot_action,
     optimization_grant,
     parse_pr_request,
+    parse_work_window,
     post_merge_plan,
     pr_merge_request_valid,
     qa_deploy_action,
     transition,
     verify_merge_grant,
     work_item_source_valid,
+    work_window_summary,
     worker_concurrency_matches,
 )
 from native_health import DISPATCH_BACKLOG_LIMIT, quota_failure, run_time
@@ -213,13 +220,14 @@ class DispatcherIO:
 class NativeDispatcher:
     """Deterministic, stateless single-pass coordinator backed solely by Multica Issues."""
 
-    def __init__(self, config, *, mode, io=None, task_id=None, dry_run=False):
+    def __init__(self, config, *, mode, io=None, task_id=None, dry_run=False, notifier=None):
         self.config = dict(config)
         self.config.setdefault("workflow_version", WORKFLOW_VERSION)
         self.mode = mode
         self.io = io or DispatcherIO()
         self.task_id = task_id
         self.dry_run = dry_run
+        self.notifier = notifier
         self.workspace = config["workspace"]
         self.project = config["project"]
         self.repository = config["repository"]
@@ -258,13 +266,16 @@ class NativeDispatcher:
             "pending_or_running": 0,
             "exit_reason": "completed",
             "writes": 0,
+            "notifications": {"sent": 0, "skipped_dedupe": 0, "failed": 0, "dry_run": 0, "events": []},
         }
         self._autopilots = {}
+        self._scan_autopilot = None
         self._agents_by_id = {}
         self._runtimes_by_id = {}
         self._pool_status = {}
         self._control_meta = {}
         self._maintenance = ""
+        self._role_pool_alerted = set()
 
     def _compute_write_limit(self):
         if self.mode == "qa":
@@ -285,6 +296,164 @@ class NativeDispatcher:
     def _block(self, item_id, reason):
         if len(self.report["blocked"]) < 50:
             self.report["blocked"].append({"id": item_id, "reason": reason})
+
+    # ------------------------------------------------------------------
+    # Feishu human-intervention notifications (strictly non-blocking)
+    # ------------------------------------------------------------------
+    def _agent_owner_id(self, agent_id):
+        if not agent_id:
+            return None
+        agent = self._agents_by_id.get(agent_id)
+        if not agent:
+            return None
+        if agent.get("owner_id"):
+            return agent["owner_id"]
+        rt = self._runtimes_by_id.get(agent.get("runtime_id"))
+        return rt.get("owner_id") if rt else None
+
+    def _agent_name(self, agent_id):
+        if not agent_id:
+            return None
+        agent = self._agents_by_id.get(agent_id)
+        if agent and agent.get("name"):
+            return agent["name"]
+        for members in self.pools.values():
+            for entry in members:
+                if entry.get("id") == agent_id:
+                    return entry.get("name") or agent_id
+        return agent_id
+
+    def _dispatcher_owner_id(self):
+        if self.config.get("owner"):
+            return self.config["owner"]
+        owner = self._agent_owner_id(self.dispatcher_id)
+        if owner:
+            return owner
+        for ap in self._autopilots.values():
+            if ap.get("created_by"):
+                return ap["created_by"]
+            if ap.get("owner_id"):
+                return ap["owner_id"]
+        return self.tech_lead
+
+    def _is_agent_id(self, uid):
+        if not uid:
+            return False
+        if uid == self.dispatcher_id or uid in self._agents_by_id:
+            return True
+        if uid in self.qa_origin_ids or uid in self.issue_origin_ids:
+            return True
+        return any(entry.get("id") == uid for members in self.pools.values() for entry in members)
+
+    @staticmethod
+    def _ticket_agent_id(ticket):
+        if not isinstance(ticket, str) or "." not in ticket:
+            return None
+        parts = ticket.split(".")
+        return parts[-1] if len(parts) >= 4 and parts[-1] else None
+
+    def _notify(self, *, event_type, reason, target_user_ids=(), fallback_user_ids=(),
+                dedupe_key=None, issue=None, pr_number=None, pr_url=None, commit_sha=None,
+                agent_name=None, details=None, action_hint=None):
+        if self.notifier is None:
+            return None
+        clean_targets = [uid for uid in target_user_ids if uid and not self._is_agent_id(uid)]
+        clean_fallbacks = [uid for uid in fallback_user_ids if uid and not self._is_agent_id(uid)]
+        if self.tech_lead and self.tech_lead not in clean_fallbacks:
+            clean_fallbacks.append(self.tech_lead)
+        try:
+            res = self.notifier.notify(
+                event_type=event_type,
+                repository=self.repository,
+                branch=self.branch,
+                reason=reason,
+                target_user_ids=clean_targets,
+                fallback_user_ids=clean_fallbacks,
+                dedupe_key=dedupe_key,
+                issue=issue,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                commit_sha=commit_sha,
+                agent_name=agent_name,
+                details=details,
+                action_hint=action_hint,
+            )
+        except Exception as exc:
+            res = {"status": "failed", "event_type": event_type, "reason": reason, "error": str(exc)}
+        if not isinstance(res, dict):
+            return None
+        st = res.get("status")
+        bucket = self.report["notifications"]
+        if st in ("sent", "skipped_dedupe", "failed", "dry_run"):
+            bucket[st] += 1
+        if len(bucket["events"]) < 50:
+            compact = {k: v for k, v in res.items() if k != "card"}
+            bucket["events"].append(compact)
+        return res
+
+    def _notify_system_block(self, target_id, reason, *, issue=None, agent_id=None, details=None):
+        targets = []
+        if agent_id:
+            owner = self._agent_owner_id(agent_id)
+            if owner:
+                targets.append(owner)
+        admin = self._dispatcher_owner_id()
+        if admin:
+            targets.append(admin)
+        if self.tech_lead:
+            targets.append(self.tech_lead)
+        self._notify(
+            event_type="system_block",
+            reason=reason,
+            target_user_ids=targets,
+            fallback_user_ids=[self.tech_lead],
+            dedupe_key=f"system_block:{self.scope}:{target_id}:{reason}",
+            issue=issue,
+            agent_name=self._agent_name(agent_id) if agent_id else None,
+            details=details,
+        )
+
+    def _check_role_pool_alert(self, role, *, item=None, extra_roles=()):
+        roles_to_check = [role, *extra_roles]
+        members = []
+        for r in roles_to_check:
+            members.extend(self._pool_status.get(r, []))
+        active = [w for w in members if not w["paused"]]
+        if not active:
+            return
+        # If any non-paused worker is healthy and not cooling, it is merely busy/filtered; do not alert.
+        if any(not w["reasons"] and w["cooldown_until"] == 0 for w in active):
+            return
+        all_cooling = all(w["cooldown_until"] > 0 for w in active)
+        condition = "all_workers_cooling" if all_cooling else "all_workers_unavailable"
+        if (role, condition) in self._role_pool_alerted:
+            return
+        self._role_pool_alerted.add((role, condition))
+        targets = []
+        details = [f"受影响角色池：{role}"]
+        fp_parts = []
+        for w in sorted(active, key=lambda x: x["id"]):
+            owner = self._agent_owner_id(w["id"])
+            if owner:
+                targets.append(owner)
+            status_bits = []
+            if w["cooldown_until"] > 0:
+                cd_utc = datetime.fromtimestamp(w["cooldown_until"], tz=timezone.utc).astimezone(ZoneInfo(POLICY["quota_reset_timezone"])).strftime("%Y-%m-%d %H:%M %Z")
+                status_bits.append(f"冷却至 {cd_utc}")
+            if w["reasons"]:
+                status_bits.append("异常=" + ",".join(w["reasons"]))
+            details.append(f"节点 `{w['name']}`：{'；'.join(status_bits) or '不可用'}")
+            fp_parts.append(f"{w['id']}:{w['cooldown_until']}:{','.join(w['reasons'])}")
+        targets.append(self.tech_lead)
+        self._notify(
+            event_type="worker_alert",
+            reason=condition,
+            target_user_ids=targets,
+            fallback_user_ids=[self.tech_lead],
+            dedupe_key=f"pool_unavailable:{self.scope}:{role}:{condition}:{'|'.join(fp_parts)}",
+            issue=item,
+            details=details,
+        )
 
     def _consume_write(self, count=1):
         if self.dry_run:
@@ -495,8 +664,85 @@ class NativeDispatcher:
                 raise ValueError(f"Autopilot {lane} identity mismatch")
             detail = self.io.cli("autopilot", "get", rule["id"])
             found[lane] = detail["autopilot"]
+        scan_spec = specs["scan"]
+        scan_prefix = scan_spec["prompt"].split(" ", 1)[0] + " "
+        scan_matches = [
+            r for r in rules
+            if r.get("project_id") == self.project
+            and (r.get("description") or "").startswith(scan_prefix)
+        ]
+        if len(scan_matches) > 1:
+            raise ValueError(f"Expected unique scan autopilot, found {len(scan_matches)}")
+        if len(scan_matches) == 1:
+            rule = scan_matches[0]
+            if (
+                rule.get("workspace_id") != self.workspace
+                or rule.get("execution_mode") != "run_only"
+                or rule.get("description") != scan_spec["prompt"]
+            ):
+                raise ValueError("Autopilot scan identity mismatch")
+            self._scan_autopilot = self.io.cli("autopilot", "get", rule["id"])["autopilot"]
+        else:
+            self._scan_autopilot = None
         self._autopilots = found
         return found
+
+    def _managed_autopilots(self, found):
+        items = list(found.items())
+        if self._scan_autopilot:
+            items.append(("scan", self._scan_autopilot))
+        return items
+
+    def _pause_managed_autopilots(self, found):
+        paused_ids = []
+        for lane, ap in self._managed_autopilots(found):
+            if ap.get("status") == "active":
+                self.io.cli("autopilot", "update", ap["id"], "--status", "paused")
+                if self.io.cli("autopilot", "get", ap["id"])["autopilot"].get("status") != "paused":
+                    self._block(ap["id"], f"pause_not_confirmed:{lane}")
+                    self._notify_system_block(ap["id"], f"pause_not_confirmed:{lane}", details=[f"未能确认暂停自动化：{lane} ({ap['id']})"])
+                else:
+                    paused_ids.append(ap["id"])
+        return paused_ids
+
+    def _check_work_window_pause(self, found, now):
+        raw = self._control_meta.get(WORK_WINDOW_KEY)
+        if raw is None or raw == "":
+            return None
+        try:
+            window = parse_work_window(raw)
+        except ValueError as exc:
+            self._block(self.control_id, "invalid_work_window")
+            self._note("invalid_work_window", error=str(exc))
+            self._notify_system_block(self.control_id, "invalid_work_window", details=[str(exc)])
+            return "invalid_work_window"
+        if window["state"] == "paused":
+            return "work_window_paused"
+        if self._maintenance == "handoff-only":
+            return None
+        pause_dt = parse_iso(window["pause_at"])
+        if pause_dt is None:
+            self._block(self.control_id, "invalid_work_window")
+            self._notify_system_block(self.control_id, "invalid_work_window", details=[f"无效的 pause_at：{window.get('pause_at')}"])
+            return "invalid_work_window"
+        if now < pause_dt:
+            return None
+        self._note("work_window_pause", pause_at=window["pause_at"], now=format_utc(now))
+        if not self.dry_run:
+            # Pause stops only new triggers/dispatches; never cancel or kill in-flight runs.
+            self._set_meta(self.control_id, "mtw_native_operator_hold", WORK_WINDOW_HOLD_VALUE, count_budget=False)
+            paused_ids = self._pause_managed_autopilots(found)
+            updated = dict(
+                window,
+                state="paused",
+                paused_at=format_utc(now),
+                paused_by="dispatch",
+                paused_autopilot_ids=paused_ids,
+            )
+            self._set_meta(self.control_id, WORK_WINDOW_KEY, encode_work_window(updated), count_budget=False)
+            self._set_meta(self.control_id, "mtw_native_activation", "paused", count_budget=False)
+            self.report["work_window"] = work_window_summary(updated, now=now)
+        return "work_window_paused"
 
     def _check_autopilot_protection_and_staleness(self):
         found = self._discover_autopilots()
@@ -505,6 +751,7 @@ class NativeDispatcher:
         else:
             self.report["autopilot_status"] = "audit"
         now = self.io.now()
+        self.report["work_window"] = work_window_summary(self._control_meta.get(WORK_WINDOW_KEY), now=now)
         total_pending = 0
         quota_breach = None
         lane_runs = {}
@@ -532,13 +779,18 @@ class NativeDispatcher:
             reason = f"quota:{quota_breach}" if quota_breach else f"backlog:{total_pending}"
             self._note("protection_pause", reason=reason)
             if not self.dry_run:
-                self._set_meta(self.control_id, "mtw_native_operator_hold", "protection")
-                for lane, ap in found.items():
-                    if ap.get("status") == "active":
-                        self.io.cli("autopilot", "update", ap["id"], "--status", "paused")
-                        if self.io.cli("autopilot", "get", ap["id"])["autopilot"].get("status") != "paused":
-                            self._block(ap["id"], f"pause_not_confirmed:{lane}")
+                self._set_meta(self.control_id, "mtw_native_operator_hold", "protection", count_budget=False)
+                self._pause_managed_autopilots(found)
+            self._notify_system_block(
+                self.control_id,
+                "protection_paused",
+                details=[f"触发详情：{reason}", f"受管巡检模式：{self.mode}"],
+            )
             return "protection_paused"
+
+        window_stop = self._check_work_window_pause(found, now)
+        if window_stop:
+            return window_stop
 
         # Check paused or hold
         ap = found[self.mode]
@@ -737,10 +989,29 @@ class NativeDispatcher:
             for w in members:
                 if w["id"] == agent_id:
                     w["cooldown_until"] = until_ts
+        owner = self._agent_owner_id(agent_id)
+        until_local = datetime.fromtimestamp(until_ts, tz=timezone.utc).astimezone(ZoneInfo(POLICY["quota_reset_timezone"])).strftime("%Y-%m-%d %H:%M %Z")
+        details = [f"冷却至：{until_local} ({until_utc})"]
+        if issue_id:
+            details.append(f"关联工单 ID：`{issue_id}`")
+        if run_id:
+            details.append(f"关联 Run：`{run_id}`")
+        self._notify(
+            event_type="worker_alert",
+            reason=f"worker_cooldown:{reason}",
+            target_user_ids=[owner, self.tech_lead],
+            fallback_user_ids=[self.tech_lead],
+            dedupe_key=f"worker_cooldown:{self.scope}:{agent_id}:{reason}:{until_ts}",
+            agent_name=self._agent_name(agent_id),
+            details=details,
+        )
 
     def _escalate_human(self, item, reason, *, ticket=None, consume=False):
         iid = item["id"]
         labels_set = issue_labels(item)
+        meta = issue_meta(item)
+        claim = parse_json_str(meta.get("mtw_native_claim"))
+        prev_assignee = item.get("assignee_id")
         self._note("escalate_human", issue=item.get("identifier", iid), reason=reason)
         if NEED_HUMAN_LABEL not in labels_set:
             self._add_label(iid, NEED_HUMAN_LABEL)
@@ -749,6 +1020,59 @@ class NativeDispatcher:
         self._assign(iid, self.tech_lead, no_start=True)
         self._block(iid, reason)
         self.report["handoffs"] += 1
+
+        # Determine relevant people to @mention in Feishu
+        agent_id = (
+            self._ticket_agent_id(ticket)
+            or (claim.get("agent") if isinstance(claim, dict) else None)
+            or (prev_assignee if self._is_agent_id(prev_assignee) else None)
+        )
+        targets = []
+        if prev_assignee and not self._is_agent_id(prev_assignee):
+            targets.append(prev_assignee)
+        if self.tech_lead:
+            targets.append(self.tech_lead)
+        if agent_id:
+            worker_owner = self._agent_owner_id(agent_id)
+            if worker_owner:
+                targets.append(worker_owner)
+        creator = item.get("creator_id")
+        if creator and not self._is_agent_id(creator):
+            targets.append(creator)
+
+        pr_number = None
+        pr_url = None
+        commit_sha = None
+        pub = meta.get("mtw_published", "")
+        if isinstance(pub, str) and ":" in pub:
+            pub_parts = pub.split(":")
+            if len(pub_parts) >= 2 and pub_parts[1].isdigit():
+                pr_number = int(pub_parts[1])
+                pr_url = f"https://github.com/{self.repo}/pull/{pr_number}"
+            if len(pub_parts) >= 3 and valid_sha(pub_parts[2]):
+                commit_sha = pub_parts[2]
+        if pr_number is None and isinstance(meta.get("mtw_pr"), str) and meta["mtw_pr"].isdigit():
+            pr_number = int(meta["mtw_pr"])
+            pr_url = f"https://github.com/{self.repo}/pull/{pr_number}"
+        if pr_number is None:
+            pr_req = parse_json_str(meta.get("mtw_pr_request"))
+            if isinstance(pr_req, dict) and isinstance(pr_req.get("pr"), int):
+                pr_number = pr_req["pr"]
+                pr_url = f"https://github.com/{self.repo}/pull/{pr_number}"
+
+        self._notify(
+            event_type="need_human",
+            reason=reason,
+            target_user_ids=targets,
+            fallback_user_ids=[self.tech_lead],
+            dedupe_key=f"need_human:{self.scope}:{iid}:{reason}",
+            issue=item,
+            pr_number=pr_number,
+            pr_url=pr_url,
+            commit_sha=commit_sha,
+            agent_name=self._agent_name(agent_id) if agent_id else None,
+            details=[f"工单已自动贴标 `{NEED_HUMAN_LABEL}` 并指派给技术负责人。"],
+        )
 
     def _complete_handoff(self, item, *, ticket, next_status, add_labels=(), remove_labels=(),
                           next_key=None, unassign=False, extra_meta=None, clear_meta=()):
@@ -867,6 +1191,13 @@ class NativeDispatcher:
             started = parse_iso(active[0].get("started_at") or active[0].get("created_at"))
             if started and (self.io.now() - started).total_seconds() > POLICY["silent_run_seconds"]:
                 self._block(iid, f"silent_run:{active[0]['id']}")
+                self._notify_system_block(
+                    iid,
+                    f"silent_run:{active[0]['id']}",
+                    issue=item,
+                    agent_id=claim.get("agent"),
+                    details=[f"Run `{active[0]['id']}` 运行超过 {POLICY['silent_run_seconds']} 秒无终态更新。"],
+                )
             self.report["waiting"] += 1
             return "active", active[0]
 
@@ -900,6 +1231,13 @@ class NativeDispatcher:
         run = next((r for r in runs if r.get("id") == claim.get("run_id")), None)
         if not run:
             self._block(iid, f"missing_claimed_run:{claim.get('run_id')}")
+            self._notify_system_block(
+                iid,
+                f"missing_claimed_run:{claim.get('run_id')}",
+                issue=item,
+                agent_id=claim.get("agent"),
+                details=[f"工单声明的 Run `{claim.get('run_id')}` 未在平台历史中找到。"],
+            )
             return "uncertain", None
         if run.get("status") not in RUN_TERMINAL:
             self.report["waiting"] += 1
@@ -1487,7 +1825,20 @@ class NativeDispatcher:
             return True
 
         # CI passed (or verify-only): check if auto-merge slot can be granted
+        pr_url = f"https://github.com/{self.repo}/pull/{pr_num}"
         if self.merge_policy != "auto":
+            self._notify(
+                event_type="manual_merge",
+                reason="merge_policy_manual",
+                target_user_ids=[self.tech_lead, item.get("creator_id")],
+                fallback_user_ids=[self.tech_lead],
+                dedupe_key=f"manual_merge:{self.scope}:{iid}:{pr_num}:{commit}",
+                issue=item,
+                pr_number=pr_num,
+                pr_url=pr_url,
+                commit_sha=commit,
+                details=[f"CI 检查已满足（策略：`{self.ci_policy['ci_mode']}`），当前合并策略为 `manual`。"],
+            )
             self.report["waiting"] += 1
             return True
         ws_meta = parse_json_str(meta.get("mtw_issue_workspace"))
@@ -1509,6 +1860,35 @@ class NativeDispatcher:
         deliverer = parts[0].split(".")[-1] if "." in parts[0] else None
         verify_w = self._select_delivery_worker(preferred_id=deliverer, daemon_id=daemon_id, ws_root=ws_root, predicate=can_merge)
         if not verify_w:
+            merge_pool = list(self._pool_status.get("deliver", [])) + list(self._pool_status.get("verify", []))
+            scoped_pool = [
+                w for w in merge_pool
+                if (not daemon_id or w["daemon_id"] == daemon_id)
+                and (not ws_root or (w["ws_policy"] or {}).get("root") == ws_root)
+            ]
+            authorized = [w for w in scoped_pool if can_merge(w)]
+            # Only ask humans to merge when no authorized worker is healthy & non-cooling (not merely busy).
+            has_healthy_authorized = any(not w["reasons"] and not w["paused"] and w["cooldown_until"] == 0 for w in authorized)
+            if not has_healthy_authorized:
+                mm_reason = "no_authorized_auto_merge_verify" if not authorized else "auto_merge_verify_unavailable"
+                mm_targets = [self.tech_lead]
+                if deliverer:
+                    mm_targets.append(self._agent_owner_id(deliverer))
+                for w in authorized:
+                    mm_targets.append(self._agent_owner_id(w["id"]))
+                self._notify(
+                    event_type="manual_merge",
+                    reason=mm_reason,
+                    target_user_ids=mm_targets,
+                    fallback_user_ids=[self.tech_lead],
+                    dedupe_key=f"manual_merge:{self.scope}:{iid}:{pr_num}:{commit}:{mm_reason}",
+                    issue=item,
+                    pr_number=pr_num,
+                    pr_url=pr_url,
+                    commit_sha=commit,
+                    agent_name=self._agent_name(deliverer) if deliverer else None,
+                    details=[f"CI 检查已通过，但当前无可自动合并的 Verify 节点（原因：`{mm_reason}`）。"],
+                )
             self.report["waiting"] += 1
             return True
 
@@ -1675,6 +2055,8 @@ class NativeDispatcher:
                 else:
                     w = self._select_worker(role, preferred_id=preferred, daemon_id=daemon_id, ws_root=ws_root, predicate=stage_worker_ok)
                 if not w:
+                    extra = ("deliver",) if stage == "mtw:verify:deliver" and self._pool_status.get("deliver") else ()
+                    self._check_role_pool_alert(role, item=item, extra_roles=extra)
                     self.report["waiting"] += 1
                     continue
                 extra_claim = None
@@ -1721,6 +2103,7 @@ class NativeDispatcher:
 
                 dev_w = self._select_worker("dev", daemon_id=daemon_id, ws_root=ws_root, predicate=dev_has_shared_companions)
                 if not dev_w:
+                    self._check_role_pool_alert("dev", item=item)
                     self.report["waiting"] += 1
                     continue
                 extra_claim = None
@@ -1989,6 +2372,7 @@ class NativeDispatcher:
         rec = parse_json_str(raw)
         if not isinstance(rec, dict) or not rec.get("nonce"):
             self._block(self.control_id, "invalid_qa_session_creation_record")
+            self._notify_system_block(self.control_id, "invalid_qa_session_creation_record")
             return False
         iid = rec.get("issue_id")
         if iid:
@@ -2006,6 +2390,7 @@ class NativeDispatcher:
                 self._delete_meta(self.control_id, "mtw_native_qa_session")
                 return True
             self._block(iid, "unfinished_qa_session_creation")
+            self._notify_system_block(iid, "unfinished_qa_session_creation", issue=item)
             return False
         # Search for created issue by scope + nonce
         matches = [
@@ -2018,11 +2403,13 @@ class NativeDispatcher:
             return False
         if len(matches) > 1:
             self._block(self.control_id, "duplicate_qa_session_creation")
+            self._notify_system_block(self.control_id, "duplicate_qa_session_creation")
             return False
         age = int(self.io.now().timestamp()) - int(rec.get("since") or 0)
         misses = int(rec.get("misses") or 0) + 1
         if age >= POLICY["claim_grace_seconds"] and misses >= POLICY["claim_absence_reads"]:
             self._block(self.control_id, "creation_unknown")
+            self._notify_system_block(self.control_id, "creation_unknown")
             return False
         rec["misses"] = misses
         self._set_meta(self.control_id, "mtw_native_qa_session", compact_json(rec))
@@ -2137,6 +2524,7 @@ class NativeDispatcher:
             self.report["eligible"] += 1
             qa_w = self._select_worker("qa")
             if not qa_w:
+                self._check_role_pool_alert("qa", item=item)
                 self.report["waiting"] += 1
                 break
             if not issue_meta(item).get("mtw_native_scope"):
@@ -2161,6 +2549,7 @@ class NativeDispatcher:
         while (self.write_limit - self.writes) >= 12:
             qa_w = self._select_worker("qa")
             if not qa_w:
+                self._check_role_pool_alert("qa")
                 break
             if tip is None:
                 tip = self._gh_branch_tip()
@@ -2218,6 +2607,7 @@ class NativeDispatcher:
         rec = parse_json_str(raw)
         if not isinstance(rec, dict) or not rec.get("nonce") or not valid_sha(rec.get("sha")):
             self._block(self.control_id, "invalid_ci_intake_record")
+            self._notify_system_block(self.control_id, "invalid_ci_intake_record")
             return False
         iid = rec.get("issue_id")
         if not iid:
@@ -2229,12 +2619,14 @@ class NativeDispatcher:
                 self._set_meta(self.control_id, "mtw_native_ci_intake", compact_json(rec))
             elif len(matches) > 1:
                 self._block(self.control_id, "duplicate_ci_intake_creation")
+                self._notify_system_block(self.control_id, "duplicate_ci_intake_creation")
                 return False
             else:
                 age = int(self.io.now().timestamp()) - int(rec.get("since") or 0)
                 misses = int(rec.get("misses") or 0) + 1
                 if age >= POLICY["claim_grace_seconds"] and misses >= POLICY["claim_absence_reads"]:
                     self._block(self.control_id, "ci_intake_creation_unknown")
+                    self._notify_system_block(self.control_id, "ci_intake_creation_unknown")
                     return False
                 rec["misses"] = misses
                 self._set_meta(self.control_id, "mtw_native_ci_intake", compact_json(rec))
@@ -2374,6 +2766,7 @@ class NativeDispatcher:
 
         dev_w = self._select_worker("dev", predicate=ci_dev_ok)
         if not dev_w:
+            self._check_role_pool_alert("dev")
             self.report["waiting_reason"] = "no_available_ci_workers"
             self.report["waiting"] += 1
             return
@@ -2564,9 +2957,28 @@ def main(argv=None):
     parser.add_argument("--config-stdin", action="store_true", help="Read installation config JSON from stdin.")
     parser.add_argument("--task-id", help="Optional current Autopilot task/run ID for stale-trigger checking.")
     parser.add_argument("--dry-run", action="store_true", help="Compute decisions without performing writes.")
+    parser.add_argument("--feishu-config", help="Optional path to local feishu-notify.json (auto-discovered beside --config-file when omitted).")
     args = parser.parse_args(argv)
     config = load_dispatch_config(args)
-    dispatcher = NativeDispatcher(config, mode=args.mode, task_id=args.task_id, dry_run=args.dry_run)
+    io = DispatcherIO()
+    notifier = None
+    notifier_error = None
+    feishu_cfg_path = args.feishu_config or os.environ.get("MTW_FEISHU_CONFIG")
+    cache_dir = Path(args.config_file).expanduser().resolve().parent if args.config_file else None
+    try:
+        notifier = FeishuNotifier.from_cache_dir(
+            cache_dir,
+            config_path=feishu_cfg_path,
+            cli_fn=io.cli,
+            now_fn=io.now,
+            dry_run=args.dry_run,
+        )
+    except Exception as exc:
+        notifier = None
+        notifier_error = str(exc)
+    dispatcher = NativeDispatcher(config, mode=args.mode, io=io, task_id=args.task_id, dry_run=args.dry_run, notifier=notifier)
+    if notifier_error:
+        dispatcher.report["notifications"]["config_error"] = notifier_error
     result = dispatcher.run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

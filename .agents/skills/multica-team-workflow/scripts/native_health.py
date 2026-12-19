@@ -7,10 +7,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from multica_api import check_scope, cli
+from feishu_notify import FeishuNotifier
 from native import native_agents, native_state
 from feature_catalog import catalog_summary
 from native_autopilots import TERMINAL, execution_history, plan_rules, validate_schedule
-from native_contract import MERGE_SLOT_KEY, matches_control, scope_digest
+from native_contract import (
+    MERGE_SLOT_KEY,
+    WORK_WINDOW_KEY,
+    matches_control,
+    parse_work_window,
+    scope_digest,
+    work_window_summary,
+)
 from resources import save
 from setup_workflow import matches_scope
 
@@ -35,10 +43,13 @@ def run_time(row):
 
 def health_summary(state, plans, histories, metadata, now=None):
     now = now or datetime.now(timezone.utc)
+    window = work_window_summary(metadata.get(WORK_WINDOW_KEY), now=now)
     result = dict(observed_at=now.isoformat(), operator_hold=state.get("operator_hold") or metadata.get("mtw_native_operator_hold"),
-                  merge_slot_held=MERGE_SLOT_KEY in metadata, lanes={})
+                  merge_slot_held=MERGE_SLOT_KEY in metadata, work_window=window, lanes={})
     pending = dispatch_pending = 0
     blockers = []
+    if window and window.get("state") == "invalid":
+        blockers.append("invalid_work_window")
     for lane, plan in plans.items():
         ap = plan["data"]["autopilot"]
         rows = histories[lane]
@@ -105,17 +116,30 @@ def quota_activation(state, plans, paused):
     return activation
 
 
-def release_hold(home, state, plans, identity, resume):
+def _window_resume_ids_and_expired(metadata, now=None):
+    raw = metadata.get(WORK_WINDOW_KEY)
+    if raw is None or raw == "":
+        return set(), False
+    window = parse_work_window(raw)
+    if window["state"] == "paused":
+        return set(window.get("paused_autopilot_ids") or []), True
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    pause_dt = datetime.fromisoformat(window["pause_at"].replace("Z", "+00:00")).astimezone(timezone.utc)
+    return set(), pause_dt <= now_utc
+
+
+def release_hold(home, state, plans, identity, resume, *, extra_resume_ids=(), now=None):
     """Keep CONTROL guarded until the last rule is confirmed and undo uncertain writes."""
     control = state["control_issue"]
     key = "mtw_native_operator_hold"
-    wanted = set(state.get("pause_protection", {}).get("paused_here", [])) if resume else set()
+    metadata = identity()
+    window_ids, clear_window = _window_resume_ids_and_expired(metadata, now=now)
+    wanted = (set(state.get("pause_protection", {}).get("paused_here", [])) | window_ids | set(extra_resume_ids)) if resume else set()
     if wanted - {plan["id"] for plan in plans.values()}:
         raise ValueError("Held automation identity changed; re-inspect before resuming")
     for plan in plans.values():
         if plan["id"] in wanted:
             validate_schedule(plan["data"].get("triggers"), plan["spec"])
-    metadata = identity()
     hold = metadata.get(key)
     if hold and state.get("operator_hold", hold) != hold:
         raise ValueError("Operator hold changed; re-inspect before proceeding")
@@ -157,6 +181,11 @@ def release_hold(home, state, plans, identity, resume):
         metadata = identity()
         if metadata.get(key) != hold:
             raise ValueError("Operator hold changed during resume")
+        if clear_window and WORK_WINDOW_KEY in metadata:
+            cli("issue", "metadata", "delete", control, "--key", WORK_WINDOW_KEY)
+            metadata = identity()
+            if WORK_WINDOW_KEY in metadata:
+                raise ValueError("Work window removal was not confirmed")
         if key in metadata:
             cli("issue", "metadata", "delete", control, "--key", key)
             metadata = identity()
@@ -164,6 +193,8 @@ def release_hold(home, state, plans, identity, resume):
                 raise ValueError("Operator hold removal was not confirmed")
         updated = dict(state)
         updated.pop("operator_hold", None)
+        if clear_window:
+            updated.pop("work_window", None)
         if resume:
             updated.pop("pause_protection", None)
         if wanted:
@@ -199,7 +230,7 @@ def release_hold(home, state, plans, identity, resume):
     return updated, metadata, [rule_id for _, rule_id in attempted]
 
 
-def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, apply=False):
+def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, apply=False, notifier=None):
     if unhold and (hold or protect):
         raise ValueError("--unhold cannot be combined with --hold or --protect")
     if resume and not unhold:
@@ -312,6 +343,32 @@ def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, appl
         summary["operator_hold"] = state.get("operator_hold")
         for data in summary["lanes"].values():
             data["status"] = "paused"
+        if protect and reasons and not hold:
+            feishu = notifier
+            if feishu is None:
+                try:
+                    feishu = FeishuNotifier.from_cache_dir(home, cli_fn=cli, dry_run=False)
+                except Exception as exc:
+                    summary["feishu_notification"] = {"status": "failed", "error": str(exc)}
+                    feishu = None
+            if feishu is not None:
+                try:
+                    targets = [x for x in (state.get("owner"), state.get("tech_lead")) if x]
+                    summary["feishu_notification"] = feishu.notify(
+                        event_type="system_block",
+                        repository=state.get("repository", ""),
+                        branch=state.get("branch", ""),
+                        reason="native_health_protection_pause",
+                        target_user_ids=targets,
+                        fallback_user_ids=[state["tech_lead"]] if state.get("tech_lead") else (),
+                        dedupe_key=f"system_block:{scope_digest(state)}:native_health_protection_pause:{','.join(sorted(reasons))}",
+                        details=[
+                            f"触发阻塞原因：{', '.join(reasons)}",
+                            f"已暂停自动化数量：{len(paused_here)}",
+                        ],
+                    )
+                except Exception as exc:
+                    summary["feishu_notification"] = {"status": "failed", "error": str(exc)}
     return summary
 
 

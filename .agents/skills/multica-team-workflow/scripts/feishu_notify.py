@@ -1,0 +1,1190 @@
+"""Feishu (Lark) human-intervention notifications with smart @mentions (Webhook & Self-built App)."""
+
+import argparse
+import base64
+import copy
+import hashlib
+import hmac
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import multica_api
+from native_contract import FEISHU_NOTIFY_MARKER
+from resources import save
+
+
+FEISHU_CONFIG_FILENAME = "feishu-notify.json"
+FEISHU_STATE_FILENAME = "feishu-notify-state.json"
+EVENT_TYPES = ("need_human", "manual_merge", "system_block", "worker_alert")
+MODES = ("auto", "webhook", "app")
+RECEIVE_ID_TYPES = ("chat_id", "open_id", "user_id")
+DEFAULT_RECEIVE_ID_TYPE = "chat_id"
+DEFAULT_BASE_URL = "https://open.feishu.cn"
+DEFAULT_DEDUPE_SECONDS = 21600  # 6 hours
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+PY_DISPATCH_MARKER = "MTW_NATIVE_PY_DISPATCH 1"
+
+EVENT_STYLE = {
+    "need_human": ("red", "🚨 [MTW] 工单需要人工介入"),
+    "manual_merge": ("blue", "🔀 [MTW] PR 已通过 CI，等待人工合并"),
+    "system_block": ("red", "⛔ [MTW] 调度/系统异常需要人工处理"),
+    "worker_alert": ("orange", "⚠️ [MTW] 节点异常/额度冷却提醒"),
+}
+
+REASON_HINTS = {
+    "uncertain_claim_budget_exceeded": "派单确认连续超时，已达最大重试次数，请核查工单负责人与在途 Run。",
+    "ci_reject_budget_exhausted": "CI 失败修复已达最大重试次数，请人工排查失败用例或环境问题。",
+    "ci_check_policy_human": "PR 的 CI 检查策略无法自动放行（可能缺少预期检查、被跳过或存在未识别检查），请人工核查。",
+    "base_drift_human": "目标分支历史发生改写或基线异常漂移，无法安全自动推进，请人工核查 Git 历史。",
+    "conflicting_stage_labels": "工单同时存在多个冲突的阶段标签，请清理至唯一有效阶段后再恢复。",
+    "post_merge_verification_failed": "PR 合并后的版本校验未通过，请核查目标分支提交与合并状态。",
+    "pr_identity_mismatch": "工单记录的 PR 身份或仓库/分支与远端不一致，请人工核对。",
+    "incomplete_ci_published_chain": "工单缺少完整的发布与验收链证据，已停止自动流转。",
+    "invalid_base_or_commit_sha": "工单记录的基线或提交 SHA 无效，请人工核对。",
+    "invalid_pr_request": "人工 PR 合并请求格式或前置校验未通过，请核对工单描述与权限。",
+    "pr_request_identity_mismatch": "PR 合并请求的身份或仓库与工单声明不一致。",
+    "pr_request_merged_verification_failed": "PR 合并请求已合并但未能通过合并后核验。",
+    "pr_request_outdated_or_closed": "PR 合并请求对应的 PR 已关闭或基线过期。",
+    "pr_request_conflicting_or_behind": "PR 存在冲突或落后于目标分支，无法直接合并。",
+    "pr_request_unmergeable": "GitHub 返回该 PR 当前不可合并，请人工处理。",
+    "qa_deploy_wait_exceeded": "QA 等待测试站部署同步超时，请检查发布流水线。",
+    "qa_reported_human": "QAbot 主动上报需要人工介入，请查看工单评论详情。",
+    "deploy_workflow_failed": "目标分支部署工作流失败，请排查部署流水线后重试。",
+    "merge_policy_manual": "项目当前配置为人工合并策略（manual），请在 GitHub 审查并合并该 PR。",
+    "no_authorized_auto_merge_verify": "当前项目虽为自动合并模式，但没有获授权且可用的 Verify 节点可执行合并，请人工合并或补齐 Verify 合并授权。",
+    "auto_merge_verify_unavailable": "具备自动合并授权的 Verify 节点当前离线、冷却或配置不匹配，请人工合并或恢复对应节点。",
+    "invalid_work_window": "CONTROL 工单中的工作窗口配置格式异常，调度已停止写入，请人工修复。",
+    "protection_paused": "检测到额度耗尽或派单队列积压，自动化已触发保护暂停，请核查并在确认恢复后人工解冻。",
+    "native_health_protection_pause": "健康检查保护已暂停全部受管自动化，请确认额度与运行队列恢复后再手动恢复。",
+    "all_workers_cooling": "该角色池中所有未手动暂停的节点均已进入冷却期，待处理工单无法继续派发。",
+    "all_workers_unavailable": "该角色池中所有未手动暂停的节点当前离线、冷却或配置异常，待处理工单无法继续派发。",
+}
+
+
+def default_config():
+    return {
+        "version": 1,
+        "enabled": True,
+        "mode": "auto",
+        "webhook": {
+            "url": "",
+            "secret": "",
+        },
+        "app": {
+            "app_id": "",
+            "app_secret": "",
+            "chat_id": "",
+            "receive_id_type": DEFAULT_RECEIVE_ID_TYPE,
+            "base_url": DEFAULT_BASE_URL,
+        },
+        "members": {},
+        "default_mentions": [],
+        "fallback_mention_all": False,
+        "dedupe_seconds": DEFAULT_DEDUPE_SECONDS,
+        "events": {name: True for name in EVENT_TYPES},
+        "multica_app_url": "",
+    }
+
+
+def _check_safe_file(path):
+    path = Path(path)
+    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+        raise ValueError(f"Refusing symlinked Feishu file: {path}")
+    if path.exists() and path.resolve() != path.absolute():
+        raise ValueError(f"Redirected Feishu file: {path}")
+    return path
+
+
+def _resolve_secret_value(raw, env_fallback=None):
+    val = (raw or "").strip() if isinstance(raw, str) else ""
+    if val.startswith("env:"):
+        var_name = val[4:].strip()
+        if not var_name:
+            return ""
+        return os.environ.get(var_name, "").strip()
+    if val:
+        return val
+    if env_fallback:
+        return os.environ.get(env_fallback, "").strip()
+    return ""
+
+
+def _validate_url(url, label):
+    if not url:
+        return ""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host:
+        return url
+    if parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return url
+    raise ValueError(f"Invalid {label}: must be an https:// URL")
+
+
+def _mask_secret(value):
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    s = value.strip()
+    if s.startswith("env:"):
+        return s
+    if s.startswith("http://") or s.startswith("https://"):
+        parsed = urllib.parse.urlparse(s)
+        parts = parsed.path.rstrip("/").split("/")
+        if parts and parts[-1]:
+            tail = parts[-1]
+            masked_tail = ("****" + tail[-4:]) if len(tail) > 4 else "****"
+            parts[-1] = masked_tail
+        return parsed._replace(path="/".join(parts), query="", fragment="").geturl()
+    if len(s) <= 6:
+        return "****"
+    return s[:2] + "****" + s[-4:]
+
+
+def redact_config(config):
+    out = copy.deepcopy(config)
+    if isinstance(out.get("webhook"), dict):
+        out["webhook"]["url"] = _mask_secret(out["webhook"].get("url", ""))
+        out["webhook"]["secret"] = _mask_secret(out["webhook"].get("secret", ""))
+    if isinstance(out.get("app"), dict):
+        out["app"]["app_id"] = _mask_secret(out["app"].get("app_id", ""))
+        out["app"]["app_secret"] = _mask_secret(out["app"].get("app_secret", ""))
+    return out
+
+
+def normalize_config(raw):
+    cfg = default_config()
+    if not isinstance(raw, dict):
+        return cfg
+    if "enabled" in raw:
+        cfg["enabled"] = bool(raw["enabled"])
+    mode = raw.get("mode", "auto")
+    if mode not in MODES:
+        raise ValueError(f"Unsupported Feishu notify mode: {mode!r}; expected one of {', '.join(MODES)}")
+    cfg["mode"] = mode
+
+    if isinstance(raw.get("webhook"), dict):
+        cfg["webhook"]["url"] = str(raw["webhook"].get("url") or "").strip()
+        cfg["webhook"]["secret"] = str(raw["webhook"].get("secret") or "").strip()
+    if isinstance(raw.get("app"), dict):
+        cfg["app"]["app_id"] = str(raw["app"].get("app_id") or "").strip()
+        cfg["app"]["app_secret"] = str(raw["app"].get("app_secret") or "").strip()
+        cfg["app"]["chat_id"] = str(raw["app"].get("chat_id") or "").strip()
+        rid_type = str(raw["app"].get("receive_id_type") or DEFAULT_RECEIVE_ID_TYPE).strip()
+        if rid_type not in RECEIVE_ID_TYPES:
+            raise ValueError(f"Unsupported receive_id_type: {rid_type!r}")
+        cfg["app"]["receive_id_type"] = rid_type
+        cfg["app"]["base_url"] = str(raw["app"].get("base_url") or DEFAULT_BASE_URL).strip().rstrip("/")
+
+    if isinstance(raw.get("members"), dict):
+        cleaned_members = {}
+        for uid, entry in raw["members"].items():
+            if not isinstance(uid, str) or not uid.strip():
+                continue
+            if isinstance(entry, str):
+                e = entry.strip()
+                if e.startswith("ou_"):
+                    cleaned_members[uid] = {"name": "", "open_id": e, "user_id": "", "email": "", "mobile": ""}
+                else:
+                    cleaned_members[uid] = {"name": "", "open_id": "", "user_id": e, "email": "", "mobile": ""}
+            elif isinstance(entry, dict):
+                cleaned_members[uid] = {
+                    "name": str(entry.get("name") or "").strip(),
+                    "open_id": str(entry.get("open_id") or "").strip(),
+                    "user_id": str(entry.get("user_id") or "").strip(),
+                    "email": str(entry.get("email") or "").strip(),
+                    "mobile": str(entry.get("mobile") or "").strip(),
+                }
+        cfg["members"] = cleaned_members
+
+    if isinstance(raw.get("default_mentions"), list):
+        cfg["default_mentions"] = [x for x in raw["default_mentions"] if isinstance(x, (str, dict)) and x]
+    cfg["fallback_mention_all"] = bool(raw.get("fallback_mention_all", False))
+    dedupe = raw.get("dedupe_seconds", DEFAULT_DEDUPE_SECONDS)
+    if not isinstance(dedupe, int) or isinstance(dedupe, bool) or dedupe < 0:
+        raise ValueError("dedupe_seconds must be a non-negative integer")
+    cfg["dedupe_seconds"] = dedupe
+
+    if isinstance(raw.get("events"), dict):
+        for name in EVENT_TYPES:
+            if name in raw["events"]:
+                cfg["events"][name] = bool(raw["events"][name])
+
+    cfg["multica_app_url"] = str(raw.get("multica_app_url") or "").strip().rstrip("/")
+    return cfg
+
+
+def load_config(path):
+    p = _check_safe_file(path)
+    if not p.exists():
+        return None
+    data = json.loads(p.read_text(encoding="utf-8-sig"))
+    return normalize_config(data)
+
+
+def load_state(path):
+    p = _check_safe_file(path)
+    if not p.exists():
+        return {"version": 1, "sent": {}, "open_id_cache": {}}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (ValueError, OSError):
+        return {"version": 1, "sent": {}, "open_id_cache": {}}
+    if not isinstance(data, dict):
+        return {"version": 1, "sent": {}, "open_id_cache": {}}
+    sent = data.get("sent") if isinstance(data.get("sent"), dict) else {}
+    cache = data.get("open_id_cache") if isinstance(data.get("open_id_cache"), dict) else {}
+    return {"version": 1, "sent": dict(sent), "open_id_cache": dict(cache)}
+
+
+def resolve_effective_mode(config):
+    """Return ('webhook'|'app'|None, resolved_credentials_dict)."""
+    wh_url = _resolve_secret_value(config["webhook"].get("url"), "MTW_FEISHU_WEBHOOK_URL")
+    wh_secret = _resolve_secret_value(config["webhook"].get("secret"), "MTW_FEISHU_WEBHOOK_SECRET")
+    app_id = _resolve_secret_value(config["app"].get("app_id"), "MTW_FEISHU_APP_ID")
+    app_secret = _resolve_secret_value(config["app"].get("app_secret"), "MTW_FEISHU_APP_SECRET")
+    chat_id = _resolve_secret_value(config["app"].get("chat_id"), "MTW_FEISHU_CHAT_ID")
+    base_url = (config["app"].get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    receive_id_type = config["app"].get("receive_id_type") or DEFAULT_RECEIVE_ID_TYPE
+
+    mode = config.get("mode", "auto")
+    if mode == "webhook":
+        if not wh_url:
+            return None, {}
+        return "webhook", {"url": _validate_url(wh_url, "webhook.url"), "secret": wh_secret}
+    if mode == "app":
+        if not (app_id and app_secret and chat_id):
+            return None, {}
+        return "app", {
+            "app_id": app_id,
+            "app_secret": app_secret,
+            "chat_id": chat_id,
+            "receive_id_type": receive_id_type,
+            "base_url": _validate_url(base_url, "app.base_url"),
+        }
+    # mode == "auto": prefer app when fully configured, else webhook
+    if app_id and app_secret and chat_id:
+        return "app", {
+            "app_id": app_id,
+            "app_secret": app_secret,
+            "chat_id": chat_id,
+            "receive_id_type": receive_id_type,
+            "base_url": _validate_url(base_url, "app.base_url"),
+        }
+    if wh_url:
+        return "webhook", {"url": _validate_url(wh_url, "webhook.url"), "secret": wh_secret}
+    return None, {}
+
+
+def generate_webhook_sign(timestamp, secret):
+    """Feishu Custom Bot Webhook HMAC-SHA256 signature."""
+    string_to_sign = f"{int(timestamp)}\n{secret}"
+    hmac_code = hmac.new(string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
+    return base64.b64encode(hmac_code).decode("utf-8")
+
+
+def _default_http_post(url, payload, headers=None, timeout=15):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req_headers = {"Content-Type": "application/json; charset=utf-8"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        except OSError:
+            pass
+        raise RuntimeError(f"Feishu HTTP {exc.code}: {err_body or exc.reason}") from None
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Feishu network error: {exc.reason}") from None
+
+
+def _reason_hint(reason):
+    if not reason:
+        return ""
+    if reason in REASON_HINTS:
+        return REASON_HINTS[reason]
+    prefix = reason.split(":", 1)[0]
+    if prefix == "worker_reported_human":
+        return "执行节点主动上报需要人工介入，请查看工单最新评论。"
+    if prefix == "transition_human":
+        return "工单已达到失败上限或状态机判定需人工接手，请排查工单历史评论与尝试记录。"
+    if prefix == "infrastructure_retry_exhausted":
+        return "执行节点基础设施重试次数耗尽，请检查对应机器环境、网络或额度。"
+    if prefix == "merge_request_outcome_unknown":
+        return "自动合并请求结果不明，为防止冲突已暂停合并槽位，请立即核实 GitHub PR 实际状态。"
+    if prefix == "missing_stage_input":
+        return "工单缺少当前阶段必需的交接输入元数据，请人工核查。"
+    if prefix == "unexpected_pr_state":
+        return "远端 PR 状态不符合预期，请前往 GitHub 核实。"
+    if prefix == "pr_request_ci_reject" or prefix == "pr_request_ci_human":
+        return "PR 合并请求的 CI 未通过或无法自动判定，请人工核实。"
+    if prefix == "worker_cooldown":
+        sub = reason.split(":", 1)[1] if ":" in reason else ""
+        if sub == "quota":
+            return "该节点触发了模型额度限制，已自动冷却至次日 00:05（上海时间），期间将由其他可用节点接替。"
+        return "该节点因执行失败/超时进入冷却，请检查对应机器的运行环境与日志。"
+    if prefix == "silent_run":
+        return "执行节点的 Run 长时间无响应或状态异常，请人工核查。"
+    if prefix == "missing_claimed_run":
+        return "工单声明的 Run 无法在平台查到，请人工核查负责人与运行记录。"
+    if prefix == "pause_not_confirmed":
+        return "自动暂停规则后回读未确认生效，请人工在 Multica 确认自动化状态。"
+    return "请查看 Multica 工单或控制台日志确认原因并处理。"
+
+
+def _escape_md(text):
+    return str(text or "").replace("\r\n", "\n").strip()
+
+
+def build_card(*, event_type, repository, branch, reason, mentions, unmapped_names,
+               issue=None, pr_number=None, pr_url=None, commit_sha=None,
+               agent_name=None, details=None, action_hint=None,
+               multica_app_url="", now_utc=None):
+    color, title = EVENT_STYLE.get(event_type, ("orange", "⚠️ [MTW] 需要人工干预"))
+    now_dt = (now_utc or datetime.now(timezone.utc)).astimezone(SHANGHAI_TZ)
+    time_str = now_dt.strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    mention_tokens = []
+    for m in mentions:
+        fid = m.get("feishu_id")
+        if fid == "all":
+            mention_tokens.append('<at id="all"></at>')
+        elif fid:
+            mention_tokens.append(f'<at id="{fid}"></at>')
+    for name in unmapped_names:
+        mention_tokens.append(f"@{name}（未绑定飞书ID）")
+    mention_line = " ".join(mention_tokens) if mention_tokens else "（未配置相关人员飞书映射）"
+
+    lines = [
+        f"**相关人员**：{mention_line}",
+        f"**仓库 / 分支**：`{_escape_md(repository)}` (`{_escape_md(branch)}`)",
+    ]
+    if issue:
+        ident = issue.get("identifier") or issue.get("id") or ""
+        ititle = _escape_md(issue.get("title") or "")
+        label_str = f"`{ident}` {ititle}".strip() if ident else ititle
+        if label_str:
+            lines.append(f"**关联工单**：{label_str}")
+    if pr_number:
+        pr_text = f"#{pr_number}"
+        if pr_url:
+            pr_text = f"[#{pr_number}]({pr_url})"
+        if commit_sha:
+            pr_text += f" (`{commit_sha[:10]}`)"
+        lines.append(f"**关联 PR**：{pr_text}")
+    if agent_name:
+        lines.append(f"**关联节点**：`{_escape_md(agent_name)}`")
+    if reason:
+        lines.append(f"**触发原因**：`{_escape_md(reason)}`")
+    hint = action_hint or _reason_hint(reason)
+    if hint:
+        lines.append(f"**说明与建议**：{_escape_md(hint)}")
+    for item in (details or []):
+        if item:
+            lines.append(f"- {_escape_md(item)}")
+    lines.append(f"\n_触发时间：{time_str}_")
+
+    elements = [{"tag": "markdown", "content": "\n".join(lines)}]
+
+    actions = []
+    if pr_url:
+        actions.append({
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": f"查看 PR #{pr_number}" if pr_number else "查看 PR"},
+            "type": "primary",
+            "url": pr_url,
+        })
+    if issue and multica_app_url:
+        issue_ref = issue.get("identifier") or issue.get("id")
+        if issue_ref:
+            actions.append({
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": f"查看工单 {issue_ref}"},
+                "type": "default",
+                "url": f"{multica_app_url.rstrip('/')}/issues/{issue_ref}",
+            })
+    if actions:
+        elements.append({"tag": "action", "actions": actions})
+
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {"tag": "plain_text", "content": title},
+            "template": color,
+        },
+        "elements": elements,
+    }
+
+
+class FeishuNotifier:
+    """Handles Feishu Webhook / Self-built App notifications with dedupe and @mention resolution."""
+
+    def __init__(self, config, *, state_path=None, cli_fn=None, http_post=None, now_fn=None, dry_run=False):
+        self.config = normalize_config(config) if config is not None else None
+        self.state_path = Path(state_path) if state_path else None
+        self._cli = cli_fn
+        self._http_post = http_post or _default_http_post
+        self._now = now_fn or (lambda: datetime.now(timezone.utc))
+        self.dry_run = dry_run
+        self._state = load_state(self.state_path) if self.state_path else {"version": 1, "sent": {}, "open_id_cache": {}}
+        self._state_dirty = False
+        self._tenant_token = None
+        self._members_index = None
+
+    @classmethod
+    def from_cache_dir(cls, cache_dir, *, config_path=None, cli_fn=None, http_post=None, now_fn=None, dry_run=False):
+        if config_path:
+            cfg_path = Path(config_path)
+            st_path = cfg_path.parent / FEISHU_STATE_FILENAME
+        elif cache_dir:
+            base = Path(cache_dir)
+            cfg_path = base / FEISHU_CONFIG_FILENAME
+            st_path = base / FEISHU_STATE_FILENAME
+        else:
+            return None
+        cfg = load_config(cfg_path)
+        if cfg is None:
+            return None
+        return cls(cfg, state_path=st_path, cli_fn=cli_fn, http_post=http_post, now_fn=now_fn, dry_run=dry_run)
+
+    def _load_workspace_members(self):
+        if self._members_index is not None:
+            return self._members_index
+        self._members_index = {}
+        if not self._cli:
+            return self._members_index
+        try:
+            rows = self._cli("workspace", "member", "list")
+        except Exception:
+            return self._members_index
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                uid = row.get("user_id") or row.get("id")
+                if uid:
+                    self._members_index[uid] = {
+                        "id": uid,
+                        "name": str(row.get("name") or row.get("display_name") or row.get("email") or uid).strip(),
+                        "email": str(row.get("email") or "").strip(),
+                    }
+        return self._members_index
+
+    def _get_tenant_access_token(self, creds):
+        if self._tenant_token:
+            return self._tenant_token
+        url = f"{creds['base_url']}/open-apis/auth/v3/tenant_access_token/internal"
+        _, data = self._http_post(url, {"app_id": creds["app_id"], "app_secret": creds["app_secret"]})
+        if data.get("code") != 0 or not data.get("tenant_access_token"):
+            raise RuntimeError(f"Feishu tenant_access_token failed: code={data.get('code')} msg={data.get('msg')}")
+        self._tenant_token = data["tenant_access_token"]
+        return self._tenant_token
+
+    def _resolve_open_ids_via_app(self, creds, emails=(), mobiles=()):
+        """Resolve open_id from email/mobile via Feishu Contact API and cache locally."""
+        clean_emails = sorted({e.strip() for e in emails if e and e.strip()})
+        clean_mobiles = sorted({m.strip() for m in mobiles if m and m.strip()})
+        if not clean_emails and not clean_mobiles:
+            return {}
+        token = self._get_tenant_access_token(creds)
+        url = f"{creds['base_url']}/open-apis/contact/v3/users/batch_get_id?user_id_type=open_id"
+        payload = {}
+        if clean_emails:
+            payload["emails"] = clean_emails
+        if clean_mobiles:
+            payload["mobiles"] = clean_mobiles
+        _, data = self._http_post(url, payload, headers={"Authorization": f"Bearer {token}"})
+        if data.get("code") != 0:
+            raise RuntimeError(f"Feishu batch_get_id failed: code={data.get('code')} msg={data.get('msg')}")
+        resolved = {}
+        for row in (data.get("data") or {}).get("user_list") or []:
+            oid = row.get("user_id")
+            if not oid:
+                continue
+            if row.get("email"):
+                key = f"email:{row['email'].strip().lower()}"
+                resolved[key] = oid
+                self._state["open_id_cache"][key] = oid
+                self._state_dirty = True
+            if row.get("mobile"):
+                key = f"mobile:{row['mobile'].strip()}"
+                resolved[key] = oid
+                self._state["open_id_cache"][key] = oid
+                self._state_dirty = True
+        return resolved
+
+    def _lookup_member(self, ref, ws_members):
+        """Return dict(multica_id, name, feishu_id, email, mobile)."""
+        if isinstance(ref, dict):
+            uid = str(ref.get("user_id") or ref.get("id") or "").strip()
+            explicit_oid = str(ref.get("open_id") or "").strip()
+            explicit_fid = str(ref.get("feishu_id") or "").strip()
+            name = str(ref.get("name") or "").strip()
+            email = str(ref.get("email") or "").strip()
+            mobile = str(ref.get("mobile") or "").strip()
+        else:
+            raw = str(ref or "").strip()
+            if raw == "all":
+                return {"multica_id": "", "name": "所有人", "feishu_id": "all", "email": "", "mobile": ""}
+            if raw.startswith("ou_"):
+                return {"multica_id": "", "name": raw, "feishu_id": raw, "email": "", "mobile": ""}
+            uid, explicit_oid, explicit_fid, name, email, mobile = raw, "", "", "", "", ""
+
+        cfg_entry = (self.config.get("members") or {}).get(uid) if uid else None
+        ws_entry = ws_members.get(uid) if uid else None
+
+        final_name = (
+            name
+            or (cfg_entry or {}).get("name")
+            or (ws_entry or {}).get("name")
+            or uid
+        )
+        final_email = email or (cfg_entry or {}).get("email") or (ws_entry or {}).get("email") or ""
+        final_mobile = mobile or (cfg_entry or {}).get("mobile") or ""
+        feishu_id = (
+            explicit_fid
+            or explicit_oid
+            or (cfg_entry or {}).get("open_id")
+            or (cfg_entry or {}).get("user_id")
+            or ""
+        )
+        if not feishu_id and final_email:
+            feishu_id = self._state.get("open_id_cache", {}).get(f"email:{final_email.lower()}", "")
+        if not feishu_id and final_mobile:
+            feishu_id = self._state.get("open_id_cache", {}).get(f"mobile:{final_mobile}", "")
+        return {
+            "multica_id": uid,
+            "name": final_name,
+            "feishu_id": feishu_id,
+            "email": final_email,
+            "mobile": final_mobile,
+        }
+
+    def resolve_mentions(self, target_user_ids, *, fallback_user_ids=(), mode=None, creds=None, allow_remote_lookup=True):
+        """Resolve ordered, deduplicated Feishu mentions and unmapped display names."""
+        ws_members = self._load_workspace_members()
+        ordered_refs = []
+        seen_keys = set()
+
+        def add_ref(ref):
+            if not ref:
+                return
+            key = ref if isinstance(ref, str) else (ref.get("user_id") or ref.get("id") or ref.get("open_id") or json.dumps(ref, sort_keys=True))
+            if key and key not in seen_keys:
+                seen_keys.add(key)
+                ordered_refs.append(ref)
+
+        for r in target_user_ids or ():
+            add_ref(r)
+        for r in self.config.get("default_mentions") or ():
+            add_ref(r)
+
+        records = [self._lookup_member(r, ws_members) for r in ordered_refs]
+
+        # In app mode, attempt remote open_id lookup for unresolved members with email/mobile.
+        if allow_remote_lookup and mode == "app" and creds and not self.dry_run:
+            need_emails = [r["email"] for r in records if not r["feishu_id"] and r["email"]]
+            need_mobiles = [r["mobile"] for r in records if not r["feishu_id"] and r["mobile"]]
+            if need_emails or need_mobiles:
+                try:
+                    self._resolve_open_ids_via_app(creds, emails=need_emails, mobiles=need_mobiles)
+                except Exception:
+                    pass
+                for r in records:
+                    if not r["feishu_id"] and r["email"]:
+                        r["feishu_id"] = self._state.get("open_id_cache", {}).get(f"email:{r['email'].lower()}", "")
+                    if not r["feishu_id"] and r["mobile"]:
+                        r["feishu_id"] = self._state.get("open_id_cache", {}).get(f"mobile:{r['mobile']}", "")
+
+        def split_records(recs):
+            mapped, unmapped = [], []
+            seen_fids, seen_names = set(), set()
+            for r in recs:
+                if r["feishu_id"]:
+                    if r["feishu_id"] not in seen_fids:
+                        seen_fids.add(r["feishu_id"])
+                        mapped.append(r)
+                elif r["name"] and r["name"] not in seen_names:
+                    seen_names.add(r["name"])
+                    unmapped.append(r["name"])
+            return mapped, unmapped
+
+        mapped, unmapped = split_records(records)
+
+        # Fallback to tech_lead / fallback_user_ids if no target could be mapped to a Feishu ID.
+        if not mapped and fallback_user_ids:
+            fb_records = []
+            for fb in fallback_user_ids:
+                if fb and fb not in seen_keys:
+                    seen_keys.add(fb)
+                    fb_records.append(self._lookup_member(fb, ws_members))
+            if allow_remote_lookup and mode == "app" and creds and not self.dry_run and fb_records:
+                need_emails = [r["email"] for r in fb_records if not r["feishu_id"] and r["email"]]
+                need_mobiles = [r["mobile"] for r in fb_records if not r["feishu_id"] and r["mobile"]]
+                if need_emails or need_mobiles:
+                    try:
+                        self._resolve_open_ids_via_app(creds, emails=need_emails, mobiles=need_mobiles)
+                    except Exception:
+                        pass
+                    for r in fb_records:
+                        if not r["feishu_id"] and r["email"]:
+                            r["feishu_id"] = self._state.get("open_id_cache", {}).get(f"email:{r['email'].lower()}", "")
+                        if not r["feishu_id"] and r["mobile"]:
+                            r["feishu_id"] = self._state.get("open_id_cache", {}).get(f"mobile:{r['mobile']}", "")
+            fb_mapped, fb_unmapped = split_records(fb_records)
+            mapped.extend(fb_mapped)
+            for name in fb_unmapped:
+                if name not in unmapped:
+                    unmapped.append(name)
+
+        if not mapped and self.config.get("fallback_mention_all"):
+            mapped.append({"multica_id": "", "name": "所有人", "feishu_id": "all", "email": "", "mobile": ""})
+
+        return mapped, unmapped
+
+    def _is_deduped(self, dedupe_key, now_ts):
+        dedupe_seconds = self.config.get("dedupe_seconds", DEFAULT_DEDUPE_SECONDS)
+        if not dedupe_key or dedupe_seconds <= 0:
+            return False
+        prev = self._state.get("sent", {}).get(dedupe_key)
+        if not isinstance(prev, dict):
+            return False
+        prev_ts = prev.get("at")
+        return isinstance(prev_ts, (int, float)) and (now_ts - prev_ts) < dedupe_seconds
+
+    def _record_sent(self, dedupe_key, now_dt, event_type, reason):
+        now_ts = int(now_dt.timestamp())
+        if dedupe_key:
+            self._state["sent"][dedupe_key] = {
+                "at": now_ts,
+                "at_utc": now_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "event_type": event_type,
+                "reason": reason,
+            }
+            self._state_dirty = True
+        # Prune stale dedupe entries so state stays bounded.
+        retention = max(self.config.get("dedupe_seconds", DEFAULT_DEDUPE_SECONDS) * 4, 7 * 86400)
+        stale = [k for k, v in self._state["sent"].items() if not isinstance(v, dict) or (now_ts - v.get("at", 0)) > retention]
+        for k in stale:
+            del self._state["sent"][k]
+            self._state_dirty = True
+        self.flush_state()
+
+    def flush_state(self):
+        if self.dry_run or not self._state_dirty or not self.state_path:
+            return
+        _check_safe_file(self.state_path)
+        save(self.state_path, self._state)
+        self._state_dirty = False
+
+    def _send_webhook(self, creds, card, now_ts):
+        payload = {"msg_type": "interactive", "card": card}
+        if creds.get("secret"):
+            payload["timestamp"] = str(int(now_ts))
+            payload["sign"] = generate_webhook_sign(int(now_ts), creds["secret"])
+        _, data = self._http_post(creds["url"], payload)
+        ok = (data.get("code") == 0) or (data.get("StatusCode") == 0)
+        if not ok:
+            raise RuntimeError(f"Feishu webhook rejected: code={data.get('code', data.get('StatusCode'))} msg={data.get('msg', data.get('StatusMessage'))}")
+        return data
+
+    def _send_app(self, creds, card):
+        token = self._get_tenant_access_token(creds)
+        q = urllib.parse.urlencode({"receive_id_type": creds["receive_id_type"]})
+        url = f"{creds['base_url']}/open-apis/im/v1/messages?{q}"
+        payload = {
+            "receive_id": creds["chat_id"],
+            "msg_type": "interactive",
+            "content": json.dumps(card, ensure_ascii=False),
+        }
+        _, data = self._http_post(url, payload, headers={"Authorization": f"Bearer {token}"})
+        if data.get("code") != 0:
+            raise RuntimeError(f"Feishu app send rejected: code={data.get('code')} msg={data.get('msg')}")
+        return data
+
+    def notify(self, *, event_type, repository, branch, reason, target_user_ids=(),
+               fallback_user_ids=(), dedupe_key=None, issue=None, pr_number=None,
+               pr_url=None, commit_sha=None, agent_name=None, details=None,
+               action_hint=None, force=False):
+        if not self.config or not self.config.get("enabled"):
+            return {"status": "disabled", "event_type": event_type, "reason": reason}
+        if event_type in EVENT_TYPES and not self.config["events"].get(event_type, True) and not force:
+            return {"status": "event_disabled", "event_type": event_type, "reason": reason}
+
+        try:
+            mode, creds = resolve_effective_mode(self.config)
+        except ValueError as exc:
+            return {"status": "failed", "event_type": event_type, "reason": reason, "error": str(exc)}
+        if not mode:
+            return {"status": "unconfigured", "event_type": event_type, "reason": reason}
+
+        now_dt = self._now().astimezone(timezone.utc)
+        now_ts = int(now_dt.timestamp())
+        if not force and self._is_deduped(dedupe_key, now_ts):
+            return {"status": "skipped_dedupe", "event_type": event_type, "reason": reason, "dedupe_key": dedupe_key}
+
+        mentions, unmapped = self.resolve_mentions(
+            target_user_ids, fallback_user_ids=fallback_user_ids, mode=mode, creds=creds
+        )
+        card = build_card(
+            event_type=event_type,
+            repository=repository,
+            branch=branch,
+            reason=reason,
+            mentions=mentions,
+            unmapped_names=unmapped,
+            issue=issue,
+            pr_number=pr_number,
+            pr_url=pr_url,
+            commit_sha=commit_sha,
+            agent_name=agent_name,
+            details=details,
+            action_hint=action_hint,
+            multica_app_url=self.config.get("multica_app_url", ""),
+            now_utc=now_dt,
+        )
+
+        result = {
+            "status": "dry_run" if self.dry_run else "sent",
+            "mode": mode,
+            "event_type": event_type,
+            "reason": reason,
+            "dedupe_key": dedupe_key,
+            "mentions": [m["feishu_id"] for m in mentions],
+            "unmapped_mentions": unmapped,
+        }
+        if self.dry_run:
+            result["card"] = card
+            return result
+
+        try:
+            if mode == "webhook":
+                self._send_webhook(creds, card, now_ts)
+            else:
+                self._send_app(creds, card)
+            self._record_sent(dedupe_key, now_dt, event_type, reason)
+            return result
+        except Exception as exc:
+            self.flush_state()
+            result["status"] = "failed"
+            result["error"] = str(exc)
+            return result
+
+
+# ------------------------------------------------------------------
+# CLI helpers & management commands (preview by default, --apply to execute)
+# ------------------------------------------------------------------
+def _parse_bind_spec(spec):
+    if "=" not in spec:
+        raise ValueError(f"Invalid --bind-member value {spec!r}; expected '<member>=<feishu_open_id_or_id>'")
+    member_ref, target = spec.split("=", 1)
+    member_ref = member_ref.strip()
+    target = target.strip()
+    if not member_ref or not target:
+        raise ValueError(f"Invalid --bind-member value {spec!r}; both member and Feishu ID are required")
+    if target.startswith("open_id:"):
+        return member_ref, {"open_id": target[8:].strip()}
+    if target.startswith("user_id:"):
+        return member_ref, {"user_id": target[8:].strip()}
+    if target.startswith("email:"):
+        return member_ref, {"email": target[6:].strip()}
+    if target.startswith("mobile:"):
+        return member_ref, {"mobile": target[7:].strip()}
+    if target.startswith("ou_"):
+        return member_ref, {"open_id": target}
+    if "@" in target:
+        return member_ref, {"email": target}
+    return member_ref, {"user_id": target}
+
+
+def _resolve_multica_member(ref, ws_members):
+    ref_s = ref.strip()
+    if ref_s in ws_members:
+        return ws_members[ref_s]
+    low = ref_s.lower()
+    exact = [m for m in ws_members.values() if m["name"].lower() == low or m["email"].lower() == low]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        raise ValueError(f"Ambiguous workspace member {ref!r}; pass exact user UUID")
+    # Allow direct UUID even if offline or not listed
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", ref_s):
+        return {"id": ref_s, "name": ref_s, "email": ""}
+    raise ValueError(f"Workspace member not found: {ref!r}")
+
+
+def _load_native_context(home):
+    for name in ("native.json", "dispatch-config.json", "team.json"):
+        p = home / name
+        if p.exists():
+            data = json.loads(p.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def _dispatch_support_status(native_ctx, cli_fn):
+    dispatch_id = native_ctx.get("dispatch") or native_ctx.get("dispatcher_agent")
+    if not dispatch_id:
+        for a in native_ctx.get("agents") or []:
+            if a.get("role") == "Dispatchbot" and a.get("agent_id"):
+                dispatch_id = a["agent_id"]
+                break
+    if not dispatch_id or not cli_fn:
+        return "unknown"
+    try:
+        agent = cli_fn("agent", "get", dispatch_id)
+    except Exception:
+        return "unknown"
+    lines = (agent.get("instructions") or "").splitlines()
+    if FEISHU_NOTIFY_MARKER in lines:
+        return "feishu_notify_marker"
+    if PY_DISPATCH_MARKER in lines:
+        return "py_dispatch"
+    return "unsupported"
+
+
+def configure(
+    home,
+    *,
+    enable=False,
+    disable=False,
+    mode=None,
+    webhook_url=None,
+    webhook_secret=None,
+    app_id=None,
+    app_secret=None,
+    chat_id=None,
+    receive_id_type=None,
+    base_url=None,
+    bind_members=(),
+    unbind_members=(),
+    sync_members=False,
+    default_mentions=(),
+    clear_default_mentions=False,
+    fallback_mention_all=None,
+    events=(),
+    dedupe_seconds=None,
+    multica_app_url=None,
+    clear_state=False,
+    test=False,
+    test_member=None,
+    apply=False,
+    cli_fn=None,
+    http_post=None,
+    now_fn=None,
+):
+    if enable and disable:
+        raise ValueError("Cannot combine --enable and --disable")
+    home = Path(home).expanduser().resolve()
+    if not home.exists():
+        raise ValueError(f"State directory does not exist: {home}")
+    if (home / "cleanup-state.json").exists():
+        raise ValueError("Cleanup is in progress")
+
+    cfg_path = _check_safe_file(home / FEISHU_CONFIG_FILENAME)
+    state_path = _check_safe_file(home / FEISHU_STATE_FILENAME)
+    existing = load_config(cfg_path)
+    cfg = copy.deepcopy(existing) if existing is not None else default_config()
+
+    native_ctx = _load_native_context(home)
+    ws_token = None
+    prof_token = None
+    use_cli = cli_fn or multica_api.cli
+    if native_ctx.get("workspace"):
+        ws_token = multica_api.workspace_id.set(native_ctx["workspace"])
+    if "profile" in native_ctx:
+        prof_token = multica_api.profile.set(native_ctx.get("profile") or None)
+
+    try:
+        has_mutations = any([
+            enable,
+            disable,
+            mode is not None,
+            webhook_url is not None,
+            webhook_secret is not None,
+            app_id is not None,
+            app_secret is not None,
+            chat_id is not None,
+            receive_id_type is not None,
+            base_url is not None,
+            bool(bind_members),
+            bool(unbind_members),
+            sync_members,
+            bool(default_mentions),
+            clear_default_mentions,
+            fallback_mention_all is not None,
+            bool(events),
+            dedupe_seconds is not None,
+            multica_app_url is not None,
+        ])
+
+        if enable:
+            cfg["enabled"] = True
+        if disable:
+            cfg["enabled"] = False
+        if mode is not None:
+            cfg["mode"] = mode
+        if webhook_url is not None:
+            cfg["webhook"]["url"] = webhook_url.strip()
+        if webhook_secret is not None:
+            cfg["webhook"]["secret"] = webhook_secret.strip()
+        if app_id is not None:
+            cfg["app"]["app_id"] = app_id.strip()
+        if app_secret is not None:
+            cfg["app"]["app_secret"] = app_secret.strip()
+        if chat_id is not None:
+            cfg["app"]["chat_id"] = chat_id.strip()
+        if receive_id_type is not None:
+            cfg["app"]["receive_id_type"] = receive_id_type.strip()
+        if base_url is not None:
+            cfg["app"]["base_url"] = base_url.strip().rstrip("/")
+        if dedupe_seconds is not None:
+            cfg["dedupe_seconds"] = dedupe_seconds
+        if multica_app_url is not None:
+            cfg["multica_app_url"] = multica_app_url.strip().rstrip("/")
+        if fallback_mention_all is not None:
+            cfg["fallback_mention_all"] = fallback_mention_all == "on"
+
+        for spec in events:
+            if "=" not in spec:
+                raise ValueError(f"Invalid --event {spec!r}; expected '<event>=on|off'")
+            ev_name, ev_val = (x.strip() for x in spec.split("=", 1))
+            if ev_name not in EVENT_TYPES:
+                raise ValueError(f"Unknown event {ev_name!r}; expected one of {', '.join(EVENT_TYPES)}")
+            if ev_val not in ("on", "off"):
+                raise ValueError(f"Invalid toggle for {ev_name}: {ev_val!r}; expected on|off")
+            cfg["events"][ev_name] = (ev_val == "on")
+
+        # Validate normalized config early
+        cfg = normalize_config(cfg)
+
+        need_ws_members = bool(bind_members or unbind_members or sync_members or default_mentions or test_member)
+        ws_members = {}
+        if need_ws_members or (not has_mutations and not test and not clear_state):
+            try:
+                rows = use_cli("workspace", "member", "list")
+                if isinstance(rows, list):
+                    for row in rows:
+                        uid = row.get("user_id") or row.get("id")
+                        if uid:
+                            ws_members[uid] = {
+                                "id": uid,
+                                "name": str(row.get("name") or row.get("display_name") or row.get("email") or uid).strip(),
+                                "email": str(row.get("email") or "").strip(),
+                            }
+            except Exception:
+                if bind_members or unbind_members or sync_members or test_member:
+                    ws_members = {}
+
+        for spec in bind_members:
+            member_ref, fields = _parse_bind_spec(spec)
+            member = _resolve_multica_member(member_ref, ws_members)
+            uid = member["id"]
+            entry = dict(cfg["members"].get(uid) or {"name": "", "open_id": "", "user_id": "", "email": "", "mobile": ""})
+            if not entry["name"] and member.get("name"):
+                entry["name"] = member["name"]
+            if not entry["email"] and member.get("email"):
+                entry["email"] = member["email"]
+            entry.update(fields)
+            cfg["members"][uid] = entry
+
+        for ref in unbind_members:
+            try:
+                member = _resolve_multica_member(ref, ws_members)
+                uid = member["id"]
+            except ValueError:
+                uid = ref.strip()
+            cfg["members"].pop(uid, None)
+
+        if clear_default_mentions:
+            cfg["default_mentions"] = []
+        for ref in default_mentions:
+            r = ref.strip()
+            if r in ("all",) or r.startswith("ou_"):
+                if r not in cfg["default_mentions"]:
+                    cfg["default_mentions"].append(r)
+            else:
+                member = _resolve_multica_member(r, ws_members)
+                if member["id"] not in cfg["default_mentions"]:
+                    cfg["default_mentions"].append(member["id"])
+
+        sync_summary = None
+        if sync_members:
+            resolved_count = 0
+            unresolved = []
+            for uid, info in ws_members.items():
+                entry = dict(cfg["members"].get(uid) or {"name": "", "open_id": "", "user_id": "", "email": "", "mobile": ""})
+                if info.get("name"):
+                    entry["name"] = info["name"]
+                if info.get("email"):
+                    entry["email"] = info["email"]
+                cfg["members"][uid] = entry
+            eff_mode, creds = resolve_effective_mode(cfg)
+            if eff_mode == "app" and apply:
+                tmp_notifier = FeishuNotifier(cfg, state_path=state_path, cli_fn=use_cli, http_post=http_post, now_fn=now_fn, dry_run=False)
+                emails = [e["email"] for e in cfg["members"].values() if not e.get("open_id") and e.get("email")]
+                mobiles = [e["mobile"] for e in cfg["members"].values() if not e.get("open_id") and e.get("mobile")]
+                if emails or mobiles:
+                    res = tmp_notifier._resolve_open_ids_via_app(creds, emails=emails, mobiles=mobiles)
+                    for uid, entry in cfg["members"].items():
+                        if not entry.get("open_id"):
+                            oid = (
+                                res.get(f"email:{entry['email'].lower()}") if entry.get("email") else None
+                            ) or (
+                                res.get(f"mobile:{entry['mobile']}") if entry.get("mobile") else None
+                            )
+                            if oid:
+                                entry["open_id"] = oid
+                                resolved_count += 1
+                    tmp_notifier.flush_state()
+            for uid, entry in cfg["members"].items():
+                if not entry.get("open_id") and not entry.get("user_id"):
+                    unresolved.append({"id": uid, "name": entry.get("name") or uid, "email": entry.get("email", "")})
+            sync_summary = {
+                "workspace_members": len(ws_members),
+                "resolved_open_ids": resolved_count,
+                "unresolved": unresolved,
+            }
+
+        eff_mode, creds = resolve_effective_mode(cfg)
+        if apply and has_mutations:
+            save(cfg_path, cfg)
+            ignore = home / ".gitignore"
+            if ignore.exists() and not ignore.is_symlink() and ignore.resolve() == ignore:
+                existing_lines = ignore.read_text(encoding="utf-8-sig").splitlines()
+                missing_ignore = [n for n in (FEISHU_CONFIG_FILENAME, FEISHU_STATE_FILENAME) if n not in existing_lines]
+                if missing_ignore:
+                    suffix = ("\n" if existing_lines and not ignore.read_text(encoding="utf-8-sig").endswith("\n") else "") + "\n".join(missing_ignore) + "\n"
+                    with ignore.open("a", encoding="utf-8") as stream:
+                        stream.write(suffix)
+        if apply and clear_state and state_path.exists():
+            state_path.unlink()
+
+        test_result = None
+        if test:
+            target_ids = []
+            if test_member:
+                m = _resolve_multica_member(test_member, ws_members)
+                target_ids.append(m["id"])
+            elif native_ctx.get("tech_lead"):
+                target_ids.append(native_ctx["tech_lead"])
+            notifier = FeishuNotifier(
+                cfg,
+                state_path=state_path,
+                cli_fn=use_cli,
+                http_post=http_post,
+                now_fn=now_fn,
+                dry_run=(not apply),
+            )
+            test_result = notifier.notify(
+                event_type="need_human",
+                repository=native_ctx.get("repository", "unknown-repo"),
+                branch=native_ctx.get("branch", "main"),
+                reason="manual_test_notification",
+                target_user_ids=target_ids,
+                fallback_user_ids=[native_ctx["tech_lead"]] if native_ctx.get("tech_lead") else (),
+                dedupe_key=None,
+                action_hint="这是一条人工触发的飞书提醒测试消息，用于确认通道与 @ 提醒正常工作。",
+                force=True,
+            )
+
+        state_data = load_state(state_path)
+        return {
+            "apply": apply,
+            "configured": existing is not None or (apply and has_mutations),
+            "config_path": str(cfg_path),
+            "effective_mode": eff_mode,
+            "dispatch_support": _dispatch_support_status(native_ctx, use_cli),
+            "config": redact_config(cfg),
+            "dedupe_entries": len(state_data.get("sent", {})),
+            "cached_open_ids": len(state_data.get("open_id_cache", {})),
+            "sync": sync_summary,
+            "clear_state": clear_state,
+            "test": test_result,
+        }
+    finally:
+        if ws_token is not None:
+            multica_api.workspace_id.reset(ws_token)
+        if prof_token is not None:
+            multica_api.profile.reset(prof_token)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", required=True, help="Local MTW cache directory containing native.json / dispatch-config.json")
+    parser.add_argument("--enable", action="store_true", help="Enable Feishu notifications")
+    parser.add_argument("--disable", action="store_true", help="Disable Feishu notifications")
+    parser.add_argument("--mode", choices=MODES, help="Delivery mode: webhook, app, or auto")
+    parser.add_argument("--webhook-url", help="Feishu custom bot webhook URL or env:VAR_NAME")
+    parser.add_argument("--webhook-secret", help="Optional Feishu webhook signing secret or env:VAR_NAME (pass '' to clear)")
+    parser.add_argument("--app-id", help="Feishu self-built app_id or env:VAR_NAME")
+    parser.add_argument("--app-secret", help="Feishu self-built app_secret or env:VAR_NAME")
+    parser.add_argument("--chat-id", help="Target Feishu chat_id (or open_id/user_id) for app mode")
+    parser.add_argument("--receive-id-type", choices=RECEIVE_ID_TYPES, help="Target ID type for app mode (default: chat_id)")
+    parser.add_argument("--base-url", help="Feishu/Lark Open API base URL (default: https://open.feishu.cn)")
+    parser.add_argument("--bind-member", action="append", default=[], help="Bind Multica member to Feishu ID: '<member>=<ou_xxx|user_id|email:...|mobile:...>'")
+    parser.add_argument("--unbind-member", action="append", default=[], help="Remove a member's Feishu binding")
+    parser.add_argument("--sync-members", action="store_true", help="Sync Multica workspace members (and resolve Feishu open_ids in app mode with --apply)")
+    parser.add_argument("--default-mention", action="append", default=[], help="Always @mention this member/open_id/all")
+    parser.add_argument("--clear-default-mentions", action="store_true", help="Clear default_mentions list")
+    parser.add_argument("--fallback-mention-all", choices=("on", "off"), help="Fallback to @all when no target has a Feishu ID")
+    parser.add_argument("--event", action="append", default=[], help="Toggle event category: '<need_human|manual_merge|system_block|worker_alert>=on|off'")
+    parser.add_argument("--dedupe-seconds", type=int, help="Deduplication window in seconds (0 disables dedupe)")
+    parser.add_argument("--multica-app-url", help="Optional Multica web app base URL for issue link buttons")
+    parser.add_argument("--clear-state", action="store_true", help="Clear local dedupe and open_id cache state")
+    parser.add_argument("--test", action="store_true", help="Preview (or with --apply, send) a test Feishu card")
+    parser.add_argument("--test-member", help="Optional member to @mention in --test")
+    parser.add_argument("--apply", action="store_true", help="Persist configuration changes or send the --test message")
+    args = parser.parse_args(argv)
+    try:
+        from contextlib import nullcontext
+        from installation_lock import installation_lock
+
+        with installation_lock(args.state_dir, "feishu notify apply") if args.apply else nullcontext():
+            result = configure(
+                args.state_dir,
+                enable=args.enable,
+                disable=args.disable,
+                mode=args.mode,
+                webhook_url=args.webhook_url,
+                webhook_secret=args.webhook_secret,
+                app_id=args.app_id,
+                app_secret=args.app_secret,
+                chat_id=args.chat_id,
+                receive_id_type=args.receive_id_type,
+                base_url=args.base_url,
+                bind_members=args.bind_member,
+                unbind_members=args.unbind_member,
+                sync_members=args.sync_members,
+                default_mentions=args.default_mention,
+                clear_default_mentions=args.clear_default_mentions,
+                fallback_mention_all=args.fallback_mention_all,
+                events=args.event,
+                dedupe_seconds=args.dedupe_seconds,
+                multica_app_url=args.multica_app_url,
+                clear_state=args.clear_state,
+                test=args.test,
+                test_member=args.test_member,
+                apply=args.apply,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+    except (ValueError, RuntimeError, OSError) as error:
+        parser.exit(1, f"{error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9,6 +9,8 @@ MTW_NATIVE_DISPATCHER 1
 MTW_NATIVE_PY_DISPATCH 1
 MTW_NATIVE_PRECOMMIT 2
 MTW_NATIVE_BOT_PAUSE 1
+MTW_NATIVE_WORK_WINDOW 1
+MTW_NATIVE_FEISHU_NOTIFY 1
 MTW_NATIVE_DISPATCH_GUARDS 1
 MTW_NATIVE_WORKER_CONCURRENCY 1
 MTW_NATIVE_CI_REPAIR 1
@@ -46,6 +48,7 @@ MTW_NATIVE_MERGE_SLOT 1
 3. 命令成功返回 JSON 后，用简洁中文汇报本轮结果，必须严格区分：
    - 巡检退出原因（`exit_reason`）与扫描数（`scanned`）；
    - 已完成交接（`handoffs`）、新派发（`dispatched`）、实际关单（`closed`）、等待中（`waiting`）与阻塞项（`blocked`）；
+   - 如本机配置了飞书人工干预提醒（`feishu-notify.json`），一并简报 `notifications` 中的发送/去重/失败数；
    - 不得把巡检完成或 Run `completed` 冒充为 Bug 闭环或已合入；不要在工单里发表例行评论。
 
 ## 安装配置快照（只读参考）

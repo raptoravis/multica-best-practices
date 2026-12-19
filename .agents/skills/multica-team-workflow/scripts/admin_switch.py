@@ -15,9 +15,9 @@ from native import (bootstrap_scan_if_needed, check_admin, merge_policy, native_
                     print_scan_bootstrap, provision_native, saved_ci)
 from native_autopilots import TERMINAL, execution_history, plan_rules, rule_specs
 from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, LABEL_PREFIX, matches_control,
-                             QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant,
-                             canonical_text, scope_digest, valid_concurrency, verify_merge_grant,
-                             worker_concurrency_matches)
+                             QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, WORK_WINDOW_KEY,
+                             branch_ci_grant, canonical_text, parse_work_window, scope_digest, valid_concurrency,
+                             verify_merge_grant, worker_concurrency_matches)
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
 from provision import WORKSPACE_ACCESS, can_invoke, permission_args, permission_targets, permissions_need_update, team
 from resources import SCOPE, save
@@ -297,6 +297,14 @@ def prepare(home, config, args, choose, interactive):
     if meta.get(KEY):
         raise ValueError("已有切换记录，不能重复交出")
     plan["hold"] = meta.get("mtw_native_operator_hold") or plan["hold"]
+    if meta.get(WORK_WINDOW_KEY):
+        try:
+            win = parse_work_window(meta[WORK_WINDOW_KEY])
+            if win and win.get("state") == "paused":
+                win_lanes = [k for k, r in rules.items() if r["id"] in set(win.get("paused_autopilot_ids") or [])]
+                plan["held_lanes"] = sorted(set(plan["held_lanes"]) | set(win_lanes))
+        except ValueError:
+            pass
     if len(meta) >= 50 or len(encode(dict(meta, **{KEY:marker(plan, "releasing")})).encode()) > 8192:
         raise ValueError("CONTROL 没有足够空间保存交接记录，尚未暂停或移除任何资源")
     print("接管成员", plan["to"], "目标节点", target["name"], "原管理员转为普通成员")

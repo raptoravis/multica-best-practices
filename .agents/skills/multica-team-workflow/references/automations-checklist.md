@@ -13,6 +13,7 @@
 - 当前项目保存 `.multica/cache/<目标仓库代号>/`，每次显式传入 --repo-dir、--state-dir。不要在目标代码仓库保存管理缓存。Token 由 CLI 保管，不复制进配置或日志。
 - 首次选择 member、admin 或 cleanup。普通成员只注册本机执行节点。管理员还注册 Dispatch、Issuebot 和 Scanbot，使用本人当前机器的在线 coding Runtime。不提供仅调度模式，拒绝 --mode dispatcher / --team-only。旧 dispatcher 缓存先重新选模式，再沿用原安装身份迁移。
 - [Issuebot](../SKILL.md#issuebot-聊天建单) 只接聊天，检查 native.json 中三个独立 Agent ID 和各自权限，两条派单自动化均指向 Dispatch。按需扫码绑定飞书，核对私聊和群聊 @ 的上下文、查重与回执，普通 Backlog 单不进入 QA 来源名单。
+- 如需在工单转人工、PR 待人工合并、系统/调度阻塞或节点异常/全员额度冷却时于飞书群 `@` 相关人员，按[飞书人工干预提醒](../SKILL.md#飞书人工干预提醒与--相关人员)在调度机通过 `scripts/feishu_notify.py` 配置本机 `<CACHE_DIR>/feishu-notify.json`（支持 Webhook 加签与自建应用自动解析 `open_id`）；凭据仅存本机且自动脱敏，不写入 `native.json`、CONTROL metadata 或 Git，飞书接口故障不阻断正常派单。
 - 项目已有原生派单入口（含暂停规则）时，后加入者自动转为 member，预览说明原因，保存最终模式；不改已有团队资源。原管理员必须持有匹配账号、项目和准确 ID 的安装记录才可更新。应用前复查；重复入口或归属不明时停止，不按名字接管。客户端无法保证同时首次安装的原子唯一性，应避免并发初始化。
 - 当前账号必须能访问目标项目和调用队列中的节点。普通成员首次加入时确认 QA 和 Dev 派发规则指向同一可见 Dispatch，规则创建者兼 Dispatch 所有者是项目负责人或工作区管理员。无法核实时保持私有，确认账号后可用 `--allow-dispatcher` 指定完整名单，拒绝或撤销用 `--private`。应用后回读执行节点的 `invocation_targets`。切换到管理员模式时检查旧自动授权已撤销。管理员随后同步团队队列。
 - Bug 准入要求 mtw:type:bug + mtw:source:qabot、服务端 QA 创建者在已验证名单、且 scope 匹配；标签最后发布，人工旧单不补标冒充。Dispatch 与执行节点都复核来源。升级可用状态工单 handoff-only 维护标记，由原生协调完成真实终态交接，不启动新任务；已在跑的任务等结束，不取消。

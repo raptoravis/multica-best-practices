@@ -250,6 +250,54 @@ python "<SKILL_DIR>/scripts/bot_dispatch.py" --state-dir "<CACHE_DIR>" --resume-
 
 只给已包含独立行 `MTW_NATIVE_BOT_PAUSE 1` 的原生 Dispatch 写暂停键；旧部署缺少标记时拒绝操作，并说明需要先按管理员更新流程升级指令，不能把写键成功当作已有派单器支持。本地技能改动不代表在线节点已升级。升级保留 CONTROL 及其所有暂停键；运行时 Dispatch 每轮、claim 前和 assign 前读取控制键，仍处理暂停节点的在途交接。仅要求实现此功能不等于要求暂停任何实际 bot，也不擅自打断在线协调 Run。
 
+## 工作时长与定时暂停
+
+管理员需要限定本次团队自动化运行多久，或指定到点自动暂停（避免长时间运行耗尽 token 额度）时，使用所选原管理员套件的准确缓存调用 `scripts/work_window.py`。它是一次性原生管理入口，不部署任何外部计划任务或常驻轮询进程，全部状态保存在原生 CONTROL metadata 的 `mtw_native_work_window` 键中，由原生 `native_dispatch.py` 在每次唤醒时强制检查并自动暂停受管自动化。
+
+```text
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>"
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --run-for 3h
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --pause-at "18:00"
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --pause-at "2026-12-19 18:00"
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --run-for 4h --resume
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --pause-now
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --clear
+python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --resume
+```
+
+- **默认只读预览**，核对解析后的暂停时间（默认 `Asia/Shanghai`，可用 `--timezone` 指定）、当前自动化状态与提示后追加 `--apply` 执行；`--apply` 复用 `installation_lock.py` 互斥锁，并在写前核对原管理员账号、Dispatch、Scanbot 与 CONTROL 精确身份。
+- **参数规则**：
+  - `--run-for <时长>`：从当前时间起运行指定时长后自动暂停，支持 `90m`、`2h`、`1.5h`、`2h30m`、`1d`（范围 1 分钟至 30 天，必须带单位）。
+  - `--pause-at <时间>`：到达指定时刻后自动暂停，支持 `HH:MM`（按所选时区解析为当天该时刻，若已过则顺延至次日并在预览中标明 `rolled_to_next_day: true`）、`YYYY-MM-DD HH:MM` 或带偏移量的 ISO-8601 时间戳；显式日期时间必须在未来。
+  - `--pause-now`：立即将全部活跃受管自动化暂停并写入 `mtw_native_operator_hold=scheduled_pause`。
+  - `--clear`：清除 CONTROL 与本机缓存中的定时暂停计划（不自动恢复已暂停的自动化，除非同时传 `--resume`）。
+  - `--resume`：可单独使用，或与 `--run-for` / `--pause-at` / `--clear` 组合使用，解除非配额类 hold（含 `scheduled_pause`）并仅恢复由 hold / 上次定时暂停停掉的受管规则，保留原有手动暂停；若处于 `quota_blocked` 或存在未被较新 completed 覆盖的额度失败则拒绝恢复。
+- **严格边界——暂停只停新派单，不强杀在途 Run**：到达暂停时间（或执行 `--pause-now`）时，仅写入 `mtw_native_operator_hold=scheduled_pause` 并将所有活跃的受管 Autopilot（Dev、QA、CI 与 Scanbot）更新为 `paused`，阻止后续新触发与新派单；**绝不取消、强杀正在运行的 Run，不清空工单负责人、票据或合并名额**，在途任务自然完成后其结果会在后续恢复派单时无缝消费交接。
+- **触发精度与支持条件**：到期检查在原生 Dispatch 每次被 Autopilot 唤醒时执行（Dev 每 10 分钟、CI 每 20 分钟、QA 每 30 分钟），到点后最多滞后一个巡检间隔即自停，之后 4 条自动化保持 `paused` 不再消耗 token。配置 `--run-for` / `--pause-at` 要求已安装 Dispatch 具备 `MTW_NATIVE_WORK_WINDOW 1` 或 `MTW_NATIVE_PY_DISPATCH 1` 标记；旧版非脚本 Dispatch 须先升级指令。`native_health.py` 只读报告会同步展示 `work_window` 状态，且 `--unhold --resume --apply` 同样支持恢复由 `scheduled_pause` 暂停的规则。
+
+## 飞书人工干预提醒与 @ 相关人员
+
+当工作流出现需要人工介入的情况时，原管理员机器上的 `native_dispatch.py`（以及 `native_health.py --protect --apply`）可自动向飞书群发送交互卡片并精确 `@` 相关人员。配置文件保存在本机套件缓存目录的 `<CACHE_DIR>/feishu-notify.json`（本地去重与 `open_id` 缓存在 `<CACHE_DIR>/feishu-notify-state.json`），**绝不写入 `native.json`、`dispatch-config.json`、Dispatchbot 指令或任何 Multica Issue metadata，也不提交到 Git**。
+
+```text
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>"
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode webhook --webhook-url "env:MTW_FEISHU_WEBHOOK_URL" --webhook-secret "env:MTW_FEISHU_WEBHOOK_SECRET" --bind-member "张三=ou_xxxxxxxx"
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode app --app-id "env:MTW_FEISHU_APP_ID" --app-secret "env:MTW_FEISHU_APP_SECRET" --chat-id "oc_xxxxxxxx" --sync-members
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --test
+```
+
+- **默认只读预览**，输出中自动脱敏所有 Webhook Token、加签 Secret 与 App Secret；核对后追加 `--apply` 保存配置或发送测试消息。**仅在获得用户明确授权后才能运行 `--test --apply` 向飞书群发测试卡片。**
+- **两种发送模式（`--mode auto|webhook|app`）**：
+  - `webhook`：飞书群自定义机器人 Webhook，支持可选 HMAC-SHA256 加签 secret；凭据可直接填入或使用 `env:VAR_NAME` 引用环境变量。通过 `--bind-member "<Multica成员名或UUID>=<ou_xxx或user_id>"` 绑定个人飞书 ID。
+  - `app`：飞书自建应用（`app_id` + `app_secret` + `chat_id`），支持通过 `--sync-members --apply` 或运行时按工作区成员邮箱/手机号自动调用飞书通讯录接口解析 `open_id` 并缓存到本地。
+  - `auto`（默认）：同时配置完整自建应用凭据时优先使用 `app`，否则回退到 `webhook`。
+- **四类人工干预触发场景与自动 `@` 路由**（均可通过 `--event <类型>=on|off` 单独开关，且默认 6 小时按事件键去重避免巡检刷屏）：
+  1. `need_human`（工单转人工 `mtw:need-human`）：`@` 原人类指派人（如有）、`tech_lead`、触发异常的执行节点所属成员，以及人类建单人（如人工 PR 合并请求校验失败）。
+  2. `manual_merge`（PR 已通过 CI 等待人工合并）：`manual` 合并模式或缺少可用/获授权自动合并 Verify 节点时（不因 Verify 临时忙碌而打扰），`@` `tech_lead` 及相关交付/验收节点所属成员，卡片附 GitHub PR 跳转按钮。
+  3. `system_block`（调度/系统级异常）：`protection_paused`、`native_health --protect --apply` 暂停、`invalid_work_window`、`CONTROL` 建单/恢复阻塞、`silent_run` / `missing_claimed_run` 等，`@` 管理员、`tech_lead` 及关联节点所属成员。
+  4. `worker_alert`（单节点进入额度/重试冷却，或某角色池全部非暂停节点均进入冷却/离线/异常导致任务无法派发）：`@` 对应节点所属成员及 `tech_lead`。
+- **兜底与非阻塞边界**：目标成员尚未绑定飞书 ID 时自动回退到 `tech_lead` 的飞书 ID；若仍未绑定，按 `--fallback-mention-all on|off` 决定是否回退 `@all`，并在卡片中明示未绑定成员姓名。任何飞书网络或接口错误均只记入巡检报告的 `notifications`，**绝不阻断或回滚工单状态流转与心跳写入**。管理员切换时不迁移本地飞书凭据，需在新管理员机器重新配置。
+
 ## 健康检查、优化保持与恢复前检查
 
 同套件的向导应用与健康管理应用必须使用 `installation_lock.py` 的非阻塞 OS 互斥锁，第二个写入操作直接退出并报告占用，不能一边更新一边解除 hold 或恢复规则。锁按解析后的 state-dir 隔离，文件位于系统临时目录 `mtw-management-locks`，进程退出后 OS 自动释放；不靠删除锁文件强制接管。执行更新前核实没有其他会话在应用同一套件。更新遇忙碌节点或网络故障后保留准确暂停记录和断点，不自动循环重试；交由同一管理会话串行核实并完成更新／恢复。恢复前检查活动安装进程和 `.new` 断点，不能把维护暂停误报为额度熔断或仅凭 completed 宣称业务已恢复。

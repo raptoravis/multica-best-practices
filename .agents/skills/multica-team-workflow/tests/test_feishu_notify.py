@@ -1,0 +1,729 @@
+import base64
+import copy
+import hashlib
+import hmac
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+TESTS = Path(__file__).resolve().parent
+for p in (SCRIPTS, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import cleanup
+import feishu_notify as fn
+import native_dispatch as nd
+import native_health
+from native_contract import FEISHU_NOTIFY_MARKER, WORK_WINDOW_KEY, scope_digest
+from test_native_dispatch import FakeIO, SHA_BASE, SHA_COMMIT, SHA_TREE, make_config
+
+
+class FakeFeishuServer:
+    def __init__(self, *, fail=False, email_to_open_id=None, mobile_to_open_id=None):
+        self.fail = fail
+        self.email_to_open_id = dict(email_to_open_id or {})
+        self.mobile_to_open_id = dict(mobile_to_open_id or {})
+        self.requests = []
+
+    def post(self, url, payload, headers=None, timeout=15):
+        self.requests.append({"url": url, "payload": copy.deepcopy(payload), "headers": dict(headers or {})})
+        if self.fail:
+            raise RuntimeError("Feishu network error: simulated outage")
+        if url.endswith("/open-apis/auth/v3/tenant_access_token/internal"):
+            return 200, {"code": 0, "tenant_access_token": "t-fake-token", "expire": 7200}
+        if "/open-apis/contact/v3/users/batch_get_id" in url:
+            user_list = []
+            for email in payload.get("emails") or []:
+                oid = self.email_to_open_id.get(email.lower())
+                if oid:
+                    user_list.append({"email": email, "user_id": oid})
+            for mobile in payload.get("mobiles") or []:
+                oid = self.mobile_to_open_id.get(mobile)
+                if oid:
+                    user_list.append({"mobile": mobile, "user_id": oid})
+            return 200, {"code": 0, "data": {"user_list": user_list}}
+        if "/open-apis/im/v1/messages" in url:
+            return 200, {"code": 0, "data": {"message_id": "om_test_1"}}
+        if "/open-apis/bot/v2/hook/" in url:
+            return 200, {"code": 0, "msg": "success"}
+        raise AssertionError(f"Unexpected Feishu URL: {url}")
+
+
+class FeishuNotifyUnitTests(unittest.TestCase):
+    def test_webhook_signature_and_card_mentions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / fn.FEISHU_STATE_FILENAME
+            server = FakeFeishuServer()
+            now_dt = datetime(2026, 12, 19, 2, 0, 0, tzinfo=timezone.utc)
+            cfg = {
+                "enabled": True,
+                "mode": "webhook",
+                "webhook": {
+                    "url": "https://open.feishu.cn/open-apis/bot/v2/hook/secret-token-1234",
+                    "secret": "my-signing-secret",
+                },
+                "members": {
+                    "lead-1": {"name": "TechLead", "open_id": "ou_lead_001"},
+                    "dev-owner": {"name": "Alice", "open_id": "ou_alice_002"},
+                },
+                "multica_app_url": "https://app.multica.ai/ws",
+            }
+            notifier = fn.FeishuNotifier(cfg, state_path=state_path, http_post=server.post, now_fn=lambda: now_dt)
+            res = notifier.notify(
+                event_type="need_human",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="transition_human:dev:fail",
+                target_user_ids=["lead-1", "dev-owner", "lead-1"],
+                dedupe_key="need_human:scope:iss-1:transition_human:dev:fail",
+                issue={"id": "iss-1", "identifier": "DOK-42", "title": "Double click saves twice"},
+                pr_number=99,
+                pr_url="https://github.com/org/repo/pull/99",
+                commit_sha=SHA_COMMIT,
+                agent_name="mtw:Dev-alice",
+            )
+            self.assertEqual(res["status"], "sent")
+            self.assertEqual(res["mode"], "webhook")
+            self.assertEqual(res["mentions"], ["ou_lead_001", "ou_alice_002"])
+            self.assertEqual(len(server.requests), 1)
+            req = server.requests[0]["payload"]
+            self.assertEqual(req["msg_type"], "interactive")
+            ts = int(now_dt.timestamp())
+            expected_sign = base64.b64encode(
+                hmac.new(f"{ts}\nmy-signing-secret".encode("utf-8"), digestmod=hashlib.sha256).digest()
+            ).decode("utf-8")
+            self.assertEqual(req["timestamp"], str(ts))
+            self.assertEqual(req["sign"], expected_sign)
+            md = req["card"]["elements"][0]["content"]
+            self.assertIn('<at id="ou_lead_001"></at>', md)
+            self.assertIn('<at id="ou_alice_002"></at>', md)
+            self.assertIn("DOK-42", md)
+            self.assertIn("#99", md)
+            # Action buttons for PR and Multica issue
+            actions = req["card"]["elements"][1]["actions"]
+            self.assertEqual(len(actions), 2)
+            self.assertEqual(actions[0]["url"], "https://github.com/org/repo/pull/99")
+            self.assertEqual(actions[1]["url"], "https://app.multica.ai/ws/issues/DOK-42")
+
+            # Dedupe within window
+            res2 = notifier.notify(
+                event_type="need_human",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="transition_human:dev:fail",
+                target_user_ids=["lead-1"],
+                dedupe_key="need_human:scope:iss-1:transition_human:dev:fail",
+            )
+            self.assertEqual(res2["status"], "skipped_dedupe")
+            self.assertEqual(len(server.requests), 1)
+
+            # After dedupe window expires, sends again
+            later = now_dt + timedelta(seconds=fn.DEFAULT_DEDUPE_SECONDS + 10)
+            notifier._now = lambda: later
+            res3 = notifier.notify(
+                event_type="need_human",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="transition_human:dev:fail",
+                target_user_ids=["lead-1"],
+                dedupe_key="need_human:scope:iss-1:transition_human:dev:fail",
+            )
+            self.assertEqual(res3["status"], "sent")
+            self.assertEqual(len(server.requests), 2)
+
+    def test_app_mode_auto_resolves_open_id_from_workspace_member_email_and_caches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / fn.FEISHU_STATE_FILENAME
+            server = FakeFeishuServer(email_to_open_id={"bob@example.com": "ou_bob_resolved"})
+
+            def fake_cli(*args, **kwargs):
+                if args[:3] == ("workspace", "member", "list"):
+                    return [{"user_id": "uid-bob", "name": "Bob", "email": "bob@example.com"}]
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            cfg = {
+                "enabled": True,
+                "mode": "auto",
+                "app": {
+                    "app_id": "cli_test_app",
+                    "app_secret": "sec_test_app",
+                    "chat_id": "oc_group_123",
+                },
+            }
+            notifier = fn.FeishuNotifier(cfg, state_path=state_path, cli_fn=fake_cli, http_post=server.post)
+            res = notifier.notify(
+                event_type="manual_merge",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="merge_policy_manual",
+                target_user_ids=["uid-bob"],
+                dedupe_key="manual_merge:k1",
+            )
+            self.assertEqual(res["status"], "sent")
+            self.assertEqual(res["mode"], "app")
+            self.assertEqual(res["mentions"], ["ou_bob_resolved"])
+            # Token + batch_get_id + im/v1/messages
+            self.assertEqual(len(server.requests), 3)
+            send_req = server.requests[2]
+            self.assertIn("receive_id_type=chat_id", send_req["url"])
+            self.assertEqual(send_req["headers"]["Authorization"], "Bearer t-fake-token")
+            self.assertEqual(send_req["payload"]["receive_id"], "oc_group_123")
+            card = json.loads(send_req["payload"]["content"])
+            self.assertIn('<at id="ou_bob_resolved"></at>', card["elements"][0]["content"])
+
+            # Verify open_id was persisted in state cache; next instance skips batch_get_id
+            notifier2 = fn.FeishuNotifier(cfg, state_path=state_path, cli_fn=fake_cli, http_post=server.post)
+            res2 = notifier2.notify(
+                event_type="manual_merge",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="merge_policy_manual",
+                target_user_ids=["uid-bob"],
+                dedupe_key="manual_merge:k2",
+            )
+            self.assertEqual(res2["status"], "sent")
+            self.assertEqual(res2["mentions"], ["ou_bob_resolved"])
+            # Only token + im/v1/messages (no second batch_get_id call)
+            self.assertEqual(len(server.requests), 5)
+            self.assertNotIn("batch_get_id", server.requests[4]["url"])
+
+    def test_fallback_to_tech_lead_and_optional_mention_all_and_env_redaction(self):
+        server = FakeFeishuServer()
+        with mock.patch.dict(os.environ, {"TEST_FEISHU_WH": "https://open.feishu.cn/open-apis/bot/v2/hook/abc12345"}):
+            cfg = {
+                "enabled": True,
+                "mode": "webhook",
+                "webhook": {"url": "env:TEST_FEISHU_WH", "secret": "rawsecret999"},
+                "members": {"lead-1": {"name": "Lead", "open_id": "ou_lead"}},
+                "fallback_mention_all": False,
+            }
+            redacted = fn.redact_config(cfg)
+            self.assertEqual(redacted["webhook"]["url"], "env:TEST_FEISHU_WH")
+            self.assertNotIn("rawsecret999", redacted["webhook"]["secret"])
+
+            # Target unmapped -> falls back to tech_lead Feishu ID
+            notifier = fn.FeishuNotifier(cfg, http_post=server.post)
+            res = notifier.notify(
+                event_type="need_human",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="qa_reported_human",
+                target_user_ids=["unknown-user"],
+                fallback_user_ids=["lead-1"],
+            )
+            self.assertEqual(res["mentions"], ["ou_lead"])
+            self.assertEqual(res["unmapped_mentions"], ["unknown-user"])
+
+            # Neither target nor fallback mapped + fallback_mention_all=True -> @all
+            cfg2 = copy.deepcopy(cfg)
+            cfg2["members"] = {}
+            cfg2["fallback_mention_all"] = True
+            notifier2 = fn.FeishuNotifier(cfg2, http_post=server.post)
+            res2 = notifier2.notify(
+                event_type="system_block",
+                repository="github.com/org/repo",
+                branch="dev",
+                reason="protection_paused",
+                target_user_ids=["unknown-user"],
+                fallback_user_ids=["lead-1"],
+            )
+            self.assertEqual(res2["mentions"], ["all"])
+            card_md = server.requests[-1]["payload"]["card"]["elements"][0]["content"]
+            self.assertIn('<at id="all"></at>', card_md)
+
+    def test_rejects_plain_http_external_webhook(self):
+        cfg = fn.normalize_config({"mode": "webhook", "webhook": {"url": "http://evil.example.com/hook"}})
+        with self.assertRaisesRegex(ValueError, "https://"):
+            fn.resolve_effective_mode(cfg)
+
+
+class NativeDispatchFeishuIntegrationTests(unittest.TestCase):
+    def _make_notifier(self, tmp, server, members=None, *, dry_run=False):
+        cfg = {
+            "enabled": True,
+            "mode": "webhook",
+            "webhook": {"url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook-9999"},
+            "members": members or {
+                "lead-1": {"name": "TechLead", "open_id": "ou_lead"},
+                "owner-dev": {"name": "DevOwner", "open_id": "ou_dev_owner"},
+                "owner-verify": {"name": "VerifyOwner", "open_id": "ou_verify_owner"},
+                "admin-1": {"name": "Admin", "open_id": "ou_admin"},
+                "human-creator": {"name": "PM", "open_id": "ou_pm"},
+            },
+        }
+        return fn.FeishuNotifier(
+            cfg,
+            state_path=Path(tmp) / fn.FEISHU_STATE_FILENAME,
+            http_post=server.post,
+            dry_run=dry_run,
+        )
+
+    def _wire_agent_owners(self, io):
+        owner_map = {
+            "agent-qa": "owner-dev",
+            "agent-dev": "owner-dev",
+            "agent-review": "owner-dev",
+            "agent-verify": "owner-verify",
+        }
+        for a in io.agents:
+            a["owner_id"] = owner_map.get(a["id"], "admin-1")
+
+    def test_need_human_mentions_tech_lead_and_worker_owner_and_is_fault_tolerant(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        self._wire_agent_owners(io)
+        ticket = "1700000000.abcdef.dev.agent-dev"
+        io.add_issue(
+            "iss-1",
+            status="in_progress",
+            assignee="agent-dev",
+            creator_id="agent-qa",
+            labels=["mtw:type:bug", "mtw:source:qabot", "mtw:attempt:0"],
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_ticket": ticket,
+                "mtw_result": f"{ticket}:human",
+                "mtw_native_claim": json.dumps({"ticket": ticket, "agent": "agent-dev", "role": "dev", "run_id": "run-1", "state": "assigned"}),
+            },
+        )
+        io.runs["iss-1"] = [{"id": "run-1", "agent_id": "agent-dev", "status": "completed"}]
+        # Also a bug with conflicting stage labels and an existing published PR -> includes PR #77 link button
+        io.add_issue(
+            "iss-conflict",
+            status="in_review",
+            creator_id="agent-qa",
+            labels=["mtw:type:bug", "mtw:source:qabot", "mtw:review:pending", "mtw:verify:stage-1", "mtw:attempt:0"],
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_published": f"100.n1.verify.agent-verify:77:{SHA_COMMIT}:90.n0.verify.agent-verify",
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = FakeFeishuServer()
+            notifier = self._make_notifier(tmp, server)
+            report = nd.NativeDispatcher(cfg, mode="dev", io=io, notifier=notifier).run()
+            self.assertEqual(report["exit_reason"], "completed")
+            self.assertEqual(report["notifications"]["sent"], 2)
+            self.assertEqual(len(server.requests), 2)
+            md_bug = server.requests[0]["payload"]["card"]["elements"][0]["content"]
+            self.assertIn('<at id="ou_lead"></at>', md_bug)
+            self.assertIn('<at id="ou_dev_owner"></at>', md_bug)
+            self.assertIn("worker_reported_human:dev", md_bug)
+            card_conflict = server.requests[1]["payload"]["card"]
+            md_conflict = card_conflict["elements"][0]["content"]
+            self.assertIn('<at id="ou_lead"></at>', md_conflict)
+            self.assertIn("conflicting_stage_labels", md_conflict)
+            self.assertIn("#77", md_conflict)
+            self.assertEqual(card_conflict["elements"][1]["actions"][0]["url"], "https://github.com/org/repo/pull/77")
+
+            # Verify Feishu outage NEVER breaks escalation or dispatch heartbeat
+            io2 = FakeIO(cfg)
+            self._wire_agent_owners(io2)
+            io2.add_issue(
+                "iss-2",
+                status="in_progress",
+                assignee="agent-dev",
+                labels=["mtw:type:bug", "mtw:source:qabot", "mtw:attempt:0"],
+                metadata={
+                    "mtw_native_scope": cfg["native_scope"],
+                    "mtw_ticket": ticket,
+                    "mtw_result": f"{ticket}:human",
+                    "mtw_native_claim": json.dumps({"ticket": ticket, "agent": "agent-dev", "role": "dev", "run_id": "run-2", "state": "assigned"}),
+                },
+            )
+            io2.runs["iss-2"] = [{"id": "run-2", "agent_id": "agent-dev", "status": "completed"}]
+            failing_server = FakeFeishuServer(fail=True)
+            notifier_fail = self._make_notifier(tmp, failing_server)
+            report2 = nd.NativeDispatcher(cfg, mode="dev", io=io2, notifier=notifier_fail).run()
+            self.assertEqual(report2["exit_reason"], "completed")
+            self.assertEqual(report2["notifications"]["failed"], 1)
+            self.assertIn("mtw:need-human", {lbl["name"] for lbl in io2.issues["iss-2"]["labels"]})
+            self.assertEqual(io2.issues["iss-2"]["assignee_id"], "lead-1")
+            self.assertIn("mtw_native_heartbeat", io2.issues["ctrl-1"]["metadata"])
+
+    def test_manual_merge_notifies_on_manual_policy_and_missing_auto_grant_not_when_busy(self):
+        cfg = make_config()
+        cfg["merge_policy"] = "manual"
+        io = FakeIO(cfg)
+        self._wire_agent_owners(io)
+        pub = f"100.n1.verify.agent-verify:42:{SHA_COMMIT}:90.n0.verify.agent-verify:80.n0.review.agent-review:70.n0.dev.agent-dev"
+        io.add_issue(
+            "iss-mm",
+            status="in_review",
+            labels=["mtw:type:bug", "mtw:source:qabot", "mtw:verify:ci", "mtw:attempt:0"],
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_pr": "42",
+                "mtw_published": pub,
+                "mtw_candidate": f"70.n0.dev.agent-dev:{SHA_BASE}:{SHA_COMMIT}:-:-:{SHA_TREE}",
+                "mtw_native_wait": "ci",
+                "mtw_ticket": "100.n1.verify.agent-verify",
+                "mtw_consumed": "100.n1.verify.agent-verify",
+            },
+        )
+        pr_view = {
+            "number": 42,
+            "state": "OPEN",
+            "isDraft": False,
+            "headRefOid": SHA_COMMIT,
+            "headRefName": "fix/issue-iss-mm",
+            "baseRefName": "dev",
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "mergeCommit": None,
+        }
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_BASE}},
+            ("pr", "view"): pr_view,
+            ("pr", "checks"): [{"name": "Skill validation", "state": "SUCCESS"}],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = FakeFeishuServer()
+            notifier = self._make_notifier(tmp, server)
+            r1 = nd.NativeDispatcher(cfg, mode="dev", io=io, notifier=notifier).run()
+            self.assertEqual(r1["notifications"]["sent"], 1)
+            md = server.requests[0]["payload"]["card"]["elements"][0]["content"]
+            self.assertIn('<at id="ou_lead"></at>', md)
+            self.assertIn("#42", md)
+            self.assertIn("merge_policy_manual", md)
+
+            # Second pass for same PR & commit SHA is deduped
+            r2 = nd.NativeDispatcher(cfg, mode="dev", io=io, notifier=notifier).run()
+            self.assertEqual(r2["notifications"]["skipped_dedupe"], 1)
+            self.assertEqual(len(server.requests), 1)
+
+            # Auto merge mode with busy authorized Verify -> must NOT spam manual_merge
+            cfg_auto = make_config()
+            cfg_auto["merge_policy"] = "auto"
+            io_busy = FakeIO(cfg_auto)
+            self._wire_agent_owners(io_busy)
+            pub43 = f"100.n1.verify.agent-verify:43:{SHA_COMMIT}:90.n0.verify.agent-verify:80.n0.review.agent-review:70.n0.dev.agent-dev"
+            io_busy.add_issue(
+                "iss-mm",
+                status="in_review",
+                labels=["mtw:type:bug", "mtw:source:qabot", "mtw:verify:ci", "mtw:attempt:0"],
+                metadata={
+                    "mtw_native_scope": cfg_auto["native_scope"],
+                    "mtw_pr": "43",
+                    "mtw_published": pub43,
+                    "mtw_candidate": f"70.n0.dev.agent-dev:{SHA_BASE}:{SHA_COMMIT}:-:-:{SHA_TREE}",
+                    "mtw_native_wait": "ci",
+                    "mtw_ticket": "100.n1.verify.agent-verify",
+                    "mtw_consumed": "100.n1.verify.agent-verify",
+                },
+            )
+            io_busy.gh_responses = {
+                "git/ref/heads/dev": {"object": {"sha": SHA_BASE}},
+                ("pr", "view"): dict(pr_view, number=43),
+                ("pr", "checks"): [{"name": "Skill validation", "state": "SUCCESS"}],
+            }
+            io_busy.agent_tasks["agent-verify"] = [
+                {"id": f"t-{i}", "issue_id": f"other-{i}", "status": "running"} for i in range(3)
+            ]
+            r_busy = nd.NativeDispatcher(cfg_auto, mode="dev", io=io_busy, notifier=notifier).run()
+            self.assertEqual(r_busy["notifications"]["sent"], 0)
+
+            # Auto merge mode with NO merge-authorized Verify -> MUST notify manual_merge with deliverer owner
+            io_noauth = FakeIO(cfg_auto)
+            self._wire_agent_owners(io_noauth)
+            for a in io_noauth.agents:
+                if a["id"] == "agent-verify":
+                    a["instructions"] = a["instructions"].replace("MTW_VERIFY_MERGE allow", "MTW_VERIFY_MERGE deny")
+            pub44 = f"100.n1.verify.agent-verify:44:{SHA_COMMIT}:90.n0.verify.agent-verify:80.n0.review.agent-review:70.n0.dev.agent-dev"
+            io_noauth.add_issue(
+                "iss-mm",
+                status="in_review",
+                labels=["mtw:type:bug", "mtw:source:qabot", "mtw:verify:ci", "mtw:attempt:0"],
+                metadata={
+                    "mtw_native_scope": cfg_auto["native_scope"],
+                    "mtw_pr": "44",
+                    "mtw_published": pub44,
+                    "mtw_candidate": f"70.n0.dev.agent-dev:{SHA_BASE}:{SHA_COMMIT}:-:-:{SHA_TREE}",
+                    "mtw_native_wait": "ci",
+                    "mtw_ticket": "100.n1.verify.agent-verify",
+                    "mtw_consumed": "100.n1.verify.agent-verify",
+                },
+            )
+            io_noauth.gh_responses = {
+                "git/ref/heads/dev": {"object": {"sha": SHA_BASE}},
+                ("pr", "view"): dict(pr_view, number=44),
+                ("pr", "checks"): [{"name": "Skill validation", "state": "SUCCESS"}],
+            }
+            r_noauth = nd.NativeDispatcher(cfg_auto, mode="dev", io=io_noauth, notifier=notifier).run()
+            self.assertEqual(r_noauth["notifications"]["sent"], 1)
+            md_noauth = server.requests[-1]["payload"]["card"]["elements"][0]["content"]
+            self.assertIn("no_authorized_auto_merge_verify", md_noauth)
+            self.assertIn('<at id="ou_lead"></at>', md_noauth)
+            self.assertIn('<at id="ou_verify_owner"></at>', md_noauth)
+
+    def test_system_block_protection_pause_and_invalid_work_window(self):
+        cfg = make_config()
+        cfg["owner"] = "admin-1"
+        io = FakeIO(cfg)
+        io.ap_runs["ap-dev"] = [{"id": "r-q", "autopilot_id": "ap-dev", "status": "failed", "failure_reason": "provider usage limit exceeded", "created_at": "2026-12-18T11:50:00Z"}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = FakeFeishuServer()
+            notifier = self._make_notifier(tmp, server)
+            report = nd.NativeDispatcher(cfg, mode="dev", io=io, notifier=notifier).run()
+            self.assertEqual(report["exit_reason"], "protection_paused")
+            self.assertEqual(report["notifications"]["sent"], 1)
+            md = server.requests[0]["payload"]["card"]["elements"][0]["content"]
+            self.assertIn('<at id="ou_admin"></at>', md)
+            self.assertIn('<at id="ou_lead"></at>', md)
+            self.assertIn("protection_paused", md)
+
+            # Invalid work window on CONTROL
+            io2 = FakeIO(cfg)
+            io2.issues["ctrl-1"]["metadata"][WORK_WINDOW_KEY] = "{broken json"
+            report2 = nd.NativeDispatcher(cfg, mode="dev", io=io2, notifier=notifier).run()
+            self.assertEqual(report2["exit_reason"], "invalid_work_window")
+            self.assertEqual(report2["notifications"]["sent"], 1)
+            self.assertIn("invalid_work_window", server.requests[-1]["payload"]["card"]["elements"][0]["content"])
+
+    def test_worker_cooldown_and_all_workers_cooling_or_offline_alerts(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        self._wire_agent_owners(io)
+        # Dev worker hits quota -> triggers worker_cooldown:quota alert AND then all_workers_cooling when Todo cannot be dispatched
+        ticket = "1700000000.abcdef.dev.agent-dev"
+        io.add_issue(
+            "iss-q",
+            status="in_progress",
+            assignee="agent-dev",
+            labels=["mtw:type:bug", "mtw:source:qabot", "mtw:attempt:0"],
+            metadata={
+                "mtw_native_scope": cfg["native_scope"],
+                "mtw_ticket": ticket,
+                "mtw_result": f"{ticket}:quota",
+                "mtw_native_claim": json.dumps({"ticket": ticket, "agent": "agent-dev", "role": "dev", "run_id": "run-q", "state": "assigned"}),
+            },
+        )
+        io.runs["iss-q"] = [{"id": "run-q", "agent_id": "agent-dev", "status": "completed"}]
+        io.add_issue(
+            "iss-wait",
+            status="todo",
+            labels=["mtw:type:bug", "mtw:source:qabot", "mtw:attempt:0"],
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = FakeFeishuServer()
+            notifier = self._make_notifier(tmp, server)
+            report = nd.NativeDispatcher(cfg, mode="dev", io=io, notifier=notifier).run()
+            self.assertEqual(report["exit_reason"], "completed")
+            reasons = [ev["reason"] for ev in report["notifications"]["events"]]
+            self.assertIn("worker_cooldown:quota", reasons)
+            self.assertIn("all_workers_cooling", reasons)
+            for req in server.requests:
+                md = req["payload"]["card"]["elements"][0]["content"]
+                self.assertIn('<at id="ou_dev_owner"></at>', md)
+                self.assertIn('<at id="ou_lead"></at>', md)
+
+            # Runtime offline with waiting Todo -> triggers all_workers_unavailable
+            io_off = FakeIO(cfg)
+            self._wire_agent_owners(io_off)
+            io_off.runtimes[0]["status"] = "offline"
+            io_off.add_issue(
+                "iss-wait2",
+                status="todo",
+                labels=["mtw:type:bug", "mtw:source:qabot", "mtw:attempt:0"],
+                metadata={"mtw_native_scope": cfg["native_scope"]},
+            )
+            r_off = nd.NativeDispatcher(cfg, mode="dev", io=io_off, notifier=notifier).run()
+            reasons_off = [ev["reason"] for ev in r_off["notifications"]["events"]]
+            self.assertIn("all_workers_unavailable", reasons_off)
+
+
+class FeishuCliHealthAndCleanupTests(unittest.TestCase):
+    def test_cli_preview_apply_bind_sync_test_and_gitignore_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            home = root / ".multica" / "cache" / "proj"
+            home.mkdir(parents=True)
+            (home / ".gitignore").write_text("native.json\n", encoding="utf-8")
+            (home / "native.json").write_text(json.dumps({
+                "workspace": "ws-1",
+                "project": "proj-1",
+                "tech_lead": "uid-lead",
+                "owner": "uid-lead",
+                "repository": "github.com/org/repo",
+                "branch": "dev",
+                "dispatch": "agent-disp",
+            }), encoding="utf-8")
+
+            ws_members = [
+                {"user_id": "uid-lead", "name": "张三", "email": "zhangsan@example.com"},
+                {"user_id": "uid-dev", "name": "李四", "email": "lisi@example.com"},
+            ]
+
+            def fake_cli(*args, **kwargs):
+                if args[:3] == ("workspace", "member", "list"):
+                    return ws_members
+                if args[:2] == ("agent", "get"):
+                    return {"id": "agent-disp", "instructions": f"MTW_NATIVE_DISPATCHER 1\n{FEISHU_NOTIFY_MARKER}"}
+                raise AssertionError(f"Unexpected cli: {args}")
+
+            server = FakeFeishuServer(email_to_open_id={"zhangsan@example.com": "ou_zs", "lisi@example.com": "ou_ls"})
+
+            # Preview mode does NOT write file and masks secrets
+            preview = fn.configure(
+                home,
+                mode="webhook",
+                webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/secret-token-9999",
+                webhook_secret="topsecret123",
+                bind_members=["张三=ou_zs"],
+                apply=False,
+                cli_fn=fake_cli,
+                http_post=server.post,
+            )
+            self.assertFalse((home / fn.FEISHU_CONFIG_FILENAME).exists())
+            self.assertEqual(preview["dispatch_support"], "feishu_notify_marker")
+            self.assertNotIn("secret-token-9999", preview["config"]["webhook"]["url"])
+            self.assertNotIn("topsecret123", preview["config"]["webhook"]["secret"])
+
+            # Apply in app mode with --sync-members resolves open_ids and updates .gitignore
+            applied = fn.configure(
+                home,
+                mode="app",
+                app_id="cli_app_1",
+                app_secret="cli_secret_9876",
+                chat_id="oc_chat_1",
+                sync_members=True,
+                apply=True,
+                cli_fn=fake_cli,
+                http_post=server.post,
+            )
+            self.assertTrue((home / fn.FEISHU_CONFIG_FILENAME).exists())
+            self.assertEqual(applied["sync"]["resolved_open_ids"], 2)
+            self.assertEqual(applied["config"]["members"]["uid-lead"]["open_id"], "ou_zs")
+            self.assertEqual(applied["config"]["members"]["uid-dev"]["open_id"], "ou_ls")
+            gitignore_text = (home / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn(fn.FEISHU_CONFIG_FILENAME, gitignore_text)
+            self.assertIn(fn.FEISHU_STATE_FILENAME, gitignore_text)
+
+            # --test without --apply is dry_run (no message sent)
+            req_before = len(server.requests)
+            dry_test = fn.configure(home, test=True, apply=False, cli_fn=fake_cli, http_post=server.post)
+            self.assertEqual(dry_test["test"]["status"], "dry_run")
+            self.assertEqual(len(server.requests), req_before)
+
+            # --test with --apply sends real Feishu card
+            real_test = fn.configure(home, test=True, apply=True, cli_fn=fake_cli, http_post=server.post)
+            self.assertEqual(real_test["test"]["status"], "sent")
+            self.assertEqual(real_test["test"]["mentions"], ["ou_zs"])
+
+            # cleanup.safe_home permits feishu-notify.json and feishu-notify-state.json
+            self.assertEqual(cleanup.safe_home(home, repo), home.resolve())
+
+    def test_native_health_protect_apply_sends_feishu_system_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state = {
+                "workspace": "ws-1",
+                "project": "proj-1",
+                "tech_lead": "uid-lead",
+                "owner": "uid-admin",
+                "repository": "github.com/org/repo",
+                "branch": "dev",
+                "workflow_version": 3,
+                "control_issue": "ctrl-1",
+                "autopilot_id": "ap-dev",
+                "qa_autopilot_id": "ap-qa",
+                "ci_autopilot_id": "ap-ci",
+                "agents": [{
+                    "agent_id": "ag-disp",
+                    "agent_name": "mtw:Dispatch-u",
+                    "role": "Dispatchbot",
+                }],
+                "bindings": {"mtw:Dispatch-u": "rt-1"},
+            }
+            (home / "native.json").write_text(json.dumps(state), encoding="utf-8")
+            server = FakeFeishuServer()
+            notifier = fn.FeishuNotifier(
+                {
+                    "enabled": True,
+                    "mode": "webhook",
+                    "webhook": {"url": "https://open.feishu.cn/open-apis/bot/v2/hook/health-hook"},
+                    "members": {
+                        "uid-admin": {"name": "Admin", "open_id": "ou_admin"},
+                        "uid-lead": {"name": "Lead", "open_id": "ou_lead"},
+                    },
+                },
+                state_path=home / fn.FEISHU_STATE_FILENAME,
+                http_post=server.post,
+            )
+            sc = scope_digest(state)
+            ap_status = {"ap-dev": "active", "ap-qa": "active", "ap-ci": "active"}
+            ctrl_meta = {"mtw_native_scope": sc, "mtw_dispatcher_id": "ag-disp"}
+
+            def fake_cli(*args, **kwargs):
+                if args[:3] == ("user", "profile", "get"):
+                    return {"id": "uid-admin"}
+                if args[:2] == ("agent", "get"):
+                    return {
+                        "id": "ag-disp",
+                        "name": "mtw:Dispatch-u",
+                        "owner_id": "uid-admin",
+                        "runtime_id": "rt-1",
+                        "instructions": "MTW_NATIVE_DISPATCH_GUARDS 1",
+                    }
+                if args[:2] == ("issue", "get"):
+                    return {"id": "ctrl-1", "project_id": "proj-1", "status": "cancelled",
+                            "description": f"MTW_NATIVE_CONTROL {sc}", "metadata": dict(ctrl_meta)}
+                if args[:3] == ("issue", "metadata", "set"):
+                    k = args[args.index("--key") + 1]
+                    v = args[args.index("--value") + 1]
+                    ctrl_meta[k] = v
+                    return {"ok": True}
+                if args[:2] == ("autopilot", "update"):
+                    ap_status[args[2]] = args[args.index("--status") + 1]
+                    return {"ok": True}
+                if args[:2] == ("autopilot", "get"):
+                    return {"autopilot": {"id": args[2], "status": ap_status[args[2]]}}
+                raise AssertionError(f"Unexpected cli: {args}")
+
+            with (
+                mock.patch.object(native_health, "check_scope"),
+                mock.patch.object(native_health, "cli", side_effect=fake_cli),
+                mock.patch.object(native_health, "matches_scope", return_value=True),
+                mock.patch.object(native_health, "matches_control", return_value=True),
+                mock.patch.object(native_health, "plan_rules", side_effect=lambda *a, **k: {
+                    **{
+                        lane: {"id": f"ap-{lane}", "data": {"autopilot": {"id": f"ap-{lane}", "status": ap_status[f"ap-{lane}"]}}}
+                        for lane in ("dev", "qa", "ci")
+                    },
+                    "scan": {"id": None, "data": None},
+                }),
+                mock.patch.object(native_health, "execution_history", side_effect=lambda c, ap_id: (
+                    [{"id": "r-1", "status": "failed", "failure_reason": "quota exhausted", "created_at": "2026-12-18T11:00:00Z"}]
+                    if ap_id == "ap-dev" else []
+                )),
+            ):
+                summary = native_health.inspect(home, protect=True, apply=True, notifier=notifier)
+                self.assertEqual(summary["status"], "paused")
+                self.assertEqual(summary["feishu_notification"]["status"], "sent")
+                self.assertEqual(len(server.requests), 1)
+                md = server.requests[0]["payload"]["card"]["elements"][0]["content"]
+                self.assertIn('<at id="ou_admin"></at>', md)
+                self.assertIn('<at id="ou_lead"></at>', md)
+                self.assertIn("native_health_protection_pause", md)
+
+    def test_dispatch_template_declares_feishu_notify_marker(self):
+        tpl = (Path(__file__).resolve().parents[1] / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(FEISHU_NOTIFY_MARKER, tpl.splitlines())
+
+
+if __name__ == "__main__":
+    unittest.main()

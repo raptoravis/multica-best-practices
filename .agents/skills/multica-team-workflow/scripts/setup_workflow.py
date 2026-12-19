@@ -188,7 +188,8 @@ def initialize_home(home):
         with ignore.open("x", encoding="utf-8") as f:
             f.write(
                 "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
-                "resources.json\nnative.json\nset.json\ncleanup-state.json\nadmin-switch.json\ndispatcher-service.json\n*.log\ninstall-dispatcher.ps1\n"
+                "resources.json\nnative.json\nset.json\ncleanup-state.json\nadmin-switch.json\ndispatcher-service.json\n"
+                "feishu-notify.json\nfeishu-notify-state.json\n*.log\ninstall-dispatcher.ps1\n"
             )
 
 

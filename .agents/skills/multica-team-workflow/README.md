@@ -22,6 +22,10 @@ QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-b
 
 单个 bot 需要暂时离开时，可让技能“暂停 Dev-某成员 的派发”或“恢复 QA-某成员 接单”。管理员管理入口 `scripts/bot_dispatch.py --state-dir <CACHE_DIR> --pause-bot <准确名字或UUID>` / `--resume-bot <准确名字或UUID>` 默认预览，`--apply` 执行；不带操作查看当前状态。标记保存在原生控制工单，重跑保留；在途或已排队的任务继续，后续新派单跳过该 bot。恢复不改变原模型、权限或工作目录。旧部署须先升级 Dispatch 指令才能使用，入口会核对能力标记，详见 [单 bot 暂停与恢复](SKILL.md#单个-bot-暂停派发和恢复接单)。
 
+需要限定本次工作时长或指定到点暂停（避免一直运行耗尽 token 额度）时，管理员可使用原生工作窗口入口 `scripts/work_window.py --state-dir <CACHE_DIR>`：例如 `--run-for 3h --apply`（运行 3 小时后自动暂停）、`--pause-at "18:00" --apply`（到点自动暂停，默认上海时区）、`--pause-now --apply`（立即暂停）、`--clear --apply`（取消定时）或 `--run-for 4h --resume --apply`（解除上次定时暂停并再运行 4 小时）。**暂停只阻止后续新触发和新派单，绝不强杀或取消在途 Run**，在途任务自然收尾并在下次恢复时自动交接。详见 [工作时长与定时暂停](SKILL.md#工作时长与定时暂停)。
+
+需要在工单转人工（`mtw:need-human`）、PR 等待人工合并、调度/系统阻塞（含额度保护暂停）或节点异常/全员额度冷却时自动在飞书群里 `@` 相关人员，管理员可在调度机上运行 `scripts/feishu_notify.py --state-dir <CACHE_DIR>` 配置飞书群自定义机器人 Webhook（支持加签 secret）或飞书自建应用（支持按邮箱/手机号自动解析 `open_id`）。配置保存在本机 `<CACHE_DIR>/feishu-notify.json`（不进 Git、不进 Multica metadata），默认预览、`--apply` 生效，内置防刷屏去重且发送失败不影响正常派单。详见 [飞书人工干预提醒与 @ 相关人员](SKILL.md#飞书人工干预提醒与--相关人员)。
+
 健康检查可直接运行 `scripts/native_health.py --state-dir <CACHE_DIR>`，报告真实暂停状态、最近失败、心跳和积压；`--protect --apply` 在观察到额度失败或超过 6 个未终态派单巡检时暂停全部受管规则。优化期间用 `--hold --apply` 保存保持暂停标记，普通更新或额度恢复参数不会自动启用。恢复前先处理旧交接和人工停止单，并核对 Dev 的目录、分支以及 Verify 的提交/推送授权与测试条件。开工条件缺失时先报告阻塞，避免昂贵修复后才发现无法提 PR。平台启动前熔断和队列合并不由提示词保证，详见 [健康与恢复规则](SKILL.md#健康检查优化保持与恢复前检查)。
 
 ## 选择 CI 模式

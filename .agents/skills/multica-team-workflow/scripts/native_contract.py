@@ -3,6 +3,8 @@
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 PROTOCOL = 1
 DELIVERY_MARKER = "MTW_NATIVE_PRECOMMIT 2"
@@ -46,6 +48,13 @@ WORKFLOW_LABELS = frozenset({
 })
 BOT_PAUSE_MARKER = "MTW_NATIVE_BOT_PAUSE 1"
 BOT_PAUSE_PREFIX = "mtw_dispatch_pause."
+WORK_WINDOW_KEY = "mtw_native_work_window"
+WORK_WINDOW_MARKER = "MTW_NATIVE_WORK_WINDOW 1"
+WORK_WINDOW_HOLD_VALUE = "scheduled_pause"
+FEISHU_NOTIFY_MARKER = "MTW_NATIVE_FEISHU_NOTIFY 1"
+WORK_WINDOW_DEFAULT_TIMEZONE = "Asia/Shanghai"
+WORK_WINDOW_MIN_SECONDS = 60
+WORK_WINDOW_MAX_SECONDS = 30 * 86400
 DEV_FOLLOWERS = ("review", "verify")
 PARALLEL_ROLES = ("qa", "dev", *DEV_FOLLOWERS)
 MERGE_SLOT_KEY = "mtw_native_merge_slot"
@@ -506,3 +515,174 @@ def transition(role, result, attempts=0, *, stage=None, pr_state=None):
     if count >= POLICY["failure_budget"]:
         return dict(action="human", attempts=count)
     return dict(rule, action="wait" if "wait" in rule else "handoff", attempts=count)
+
+
+_DURATION_DECIMAL_RE = re.compile(r"^(?P<value>[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>d|days?|h|hrs?|hours?|m|mins?|minutes?)$", re.I)
+_DURATION_TOKEN_RE = re.compile(r"(?P<value>[0-9]+)\s*(?P<unit>d|days?|h|hrs?|hours?|m|mins?|minutes?)", re.I)
+_TIME_ONLY_RE = re.compile(r"^(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?::(?P<second>[0-9]{2}))?$")
+_UNIT_SECONDS = {"d": 86400, "h": 3600, "m": 60}
+
+
+def _unit_key(unit):
+    low = unit.lower()
+    if low.startswith("d"):
+        return "d"
+    if low.startswith("h"):
+        return "h"
+    if low.startswith("m"):
+        return "m"
+    raise ValueError(f"Unsupported duration unit: {unit}")
+
+
+def parse_duration_seconds(spec):
+    """Parse a positive working duration like '2h', '90m', '1.5h', or '2h30m' into integer seconds."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("Duration must be a non-empty string such as 90m, 2h, or 2h30m")
+    text = spec.strip()
+    m = _DURATION_DECIMAL_RE.fullmatch(text)
+    if m:
+        seconds = int(round(float(m.group("value")) * _UNIT_SECONDS[_unit_key(m.group("unit"))]))
+    else:
+        pos = 0
+        seen = set()
+        seconds = 0
+        for tok in _DURATION_TOKEN_RE.finditer(text):
+            if text[pos:tok.start()].strip():
+                raise ValueError(f"Invalid duration {spec!r}; use units such as 90m, 2h, 1.5h, or 2h30m")
+            key = _unit_key(tok.group("unit"))
+            if key in seen:
+                raise ValueError(f"Duplicate duration unit in {spec!r}")
+            seen.add(key)
+            seconds += int(tok.group("value")) * _UNIT_SECONDS[key]
+            pos = tok.end()
+        if not seen or text[pos:].strip():
+            raise ValueError(f"Invalid duration {spec!r}; use units such as 90m, 2h, 1.5h, or 2h30m")
+    if seconds < WORK_WINDOW_MIN_SECONDS:
+        raise ValueError(f"Duration must be at least {WORK_WINDOW_MIN_SECONDS // 60} minute(s)")
+    if seconds > WORK_WINDOW_MAX_SECONDS:
+        raise ValueError(f"Duration cannot exceed {WORK_WINDOW_MAX_SECONDS // 86400} days")
+    return seconds
+
+
+def parse_pause_at(spec, *, now=None, timezone_name=WORK_WINDOW_DEFAULT_TIMEZONE):
+    """Parse an explicit pause timestamp (HH:MM, YYYY-MM-DD HH:MM, or ISO-8601) into UTC."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("Pause time must be a non-empty timestamp such as '18:00' or '2026-12-19 18:00'")
+    try:
+        tz = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid timezone: {timezone_name!r}") from exc
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
+    text = spec.strip()
+    rolled = False
+    tm = _TIME_ONLY_RE.fullmatch(text)
+    if tm:
+        hour, minute, second = int(tm.group("hour")), int(tm.group("minute")), int(tm.group("second") or 0)
+        if not (0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59):
+            raise ValueError(f"Invalid time of day: {spec!r}")
+        local_now = now_utc.astimezone(tz)
+        candidate = local_now.replace(hour=hour, minute=minute, second=second, microsecond=0)
+        if candidate.astimezone(timezone.utc) <= now_utc:
+            candidate = candidate + timedelta(days=1)
+            rolled = True
+        pause_utc = candidate.astimezone(timezone.utc)
+    else:
+        normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        try:
+            parsed = datetime.fromisoformat(normalized)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid pause time {spec!r}; use 'HH:MM', 'YYYY-MM-DD HH:MM', or ISO-8601 with offset"
+            ) from exc
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=tz)
+        pause_utc = parsed.astimezone(timezone.utc).replace(microsecond=0)
+        if pause_utc <= now_utc:
+            raise ValueError(f"Pause time must be in the future: {spec!r}")
+    delta = int((pause_utc - now_utc).total_seconds())
+    if delta < WORK_WINDOW_MIN_SECONDS:
+        raise ValueError(f"Pause time must be at least {WORK_WINDOW_MIN_SECONDS // 60} minute(s) in the future")
+    if delta > WORK_WINDOW_MAX_SECONDS:
+        raise ValueError(f"Pause time cannot be more than {WORK_WINDOW_MAX_SECONDS // 86400} days in the future")
+    return pause_utc, timezone_name, rolled
+
+
+def format_utc(dt):
+    return dt.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_work_window(raw):
+    """Validate and parse CONTROL mtw_native_work_window metadata. Returns None if unset."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError("Malformed mtw_native_work_window JSON") from exc
+    elif isinstance(raw, dict):
+        data = dict(raw)
+    else:
+        raise ValueError("Malformed mtw_native_work_window value")
+    if not isinstance(data, dict):
+        raise ValueError("Malformed mtw_native_work_window object")
+    state = data.get("state")
+    if state not in ("armed", "paused"):
+        raise ValueError(f"Invalid work window state: {state!r}")
+    tz_name = data.get("timezone") or WORK_WINDOW_DEFAULT_TIMEZONE
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid work window timezone: {tz_name!r}") from exc
+    pause_at_raw = data.get("pause_at")
+    if state == "armed" or pause_at_raw is not None:
+        if not isinstance(pause_at_raw, str) or not pause_at_raw:
+            raise ValueError("Missing or invalid work window pause_at")
+        try:
+            dt = datetime.fromisoformat(pause_at_raw.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("Invalid work window pause_at timestamp") from exc
+        if dt.tzinfo is None:
+            raise ValueError("Work window pause_at must include timezone offset")
+    ids = data.get("paused_autopilot_ids")
+    if ids is not None:
+        if not isinstance(ids, list) or any(not isinstance(x, str) or not x for x in ids):
+            raise ValueError("Invalid work window paused_autopilot_ids")
+    return dict(data, timezone=tz_name)
+
+
+def work_window_summary(raw, now=None):
+    """Return a JSON-safe summary of mtw_native_work_window, or None if absent."""
+    if raw is None or raw == "":
+        return None
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    try:
+        data = parse_work_window(raw)
+    except ValueError as exc:
+        return dict(state="invalid", error=str(exc))
+    tz = ZoneInfo(data["timezone"])
+    out = dict(
+        state=data["state"],
+        timezone=data["timezone"],
+        mode=data.get("mode"),
+        pause_at=data.get("pause_at"),
+        armed_at=data.get("armed_at"),
+        paused_at=data.get("paused_at"),
+        paused_by=data.get("paused_by"),
+        paused_autopilot_ids=list(data.get("paused_autopilot_ids") or []),
+    )
+    if data.get("duration_seconds") is not None:
+        out["duration_seconds"] = data["duration_seconds"]
+    if data.get("pause_at"):
+        dt = datetime.fromisoformat(data["pause_at"].replace("Z", "+00:00")).astimezone(timezone.utc)
+        out["pause_at_local"] = dt.astimezone(tz).isoformat()
+        if data["state"] == "armed":
+            remaining = int((dt - now_utc).total_seconds())
+            out["remaining_seconds"] = max(0, remaining)
+            out["expired"] = remaining <= 0
+    return out
+
+
+def encode_work_window(record):
+    parsed = parse_work_window(record)
+    return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

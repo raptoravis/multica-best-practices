@@ -37,7 +37,8 @@ def safe_home(home, repo):
             or (home / ".git").exists()):
         raise ValueError("Unsafe cleanup cache path")
     allowed = {".gitignore", "resources.json", "cleanup-state.json", "bindings.json", "checks.json",
-               "team.json", "native.json", "set.json", "dispatcher-service.json", "dispatcher.log", "install-dispatcher.ps1", "skills"}
+               "team.json", "native.json", "set.json", "dispatcher-service.json", "dispatcher.log", "install-dispatcher.ps1", "skills",
+               "feishu-notify.json", "feishu-notify-state.json"}
     for entry in home.iterdir():
         if entry.name not in allowed and not re.fullmatch(
             r"local-node-[A-Za-z0-9_-]+\.json(?:\.new)?|dispatch-[A-Za-z0-9_-]+\.(?:json|lock)(?:-journal)?|.+\.tmp", entry.name
