@@ -30,6 +30,8 @@ from native_contract import (
     CI_REPAIR_LABEL,
     CONTROL_LABEL,
     DELIVERY_MARKER,
+    DISPATCH_TRIGGERS,
+    dispatch_mode,
     ISSUE_BUG_SOURCE_LABEL,
     MERGE_SLOT_KEY,
     MERGE_SLOT_MARKER,
@@ -56,6 +58,9 @@ from native_contract import (
     matches_control,
     merge_slot_action,
     optimization_grant,
+    parse_candidate,
+    parse_ticket,
+    valid_sha,
     parse_pr_request,
     parse_work_window,
     post_merge_plan,
@@ -78,7 +83,6 @@ ISSUE_LIST_FIELDS = (
 )
 STALE_LIMIT_SECONDS = {"dev": 2 * DEV_INTERVAL_MINUTES * 60, "qa": 3600, "ci": 2400}
 ATTEMPT_RE = re.compile(r"^mtw:attempt:([0-9]+)$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 NON_CODE_CI_FAIL_RE = re.compile(
     r"cancel|timeout|timed out|quota|429|resource_exhausted|rate limit|"
     r"runner|network|dns|connection reset|permission denied|unauthorized|deploy",
@@ -143,10 +147,6 @@ TYPE_LABELS = {
 SOURCE_LABELS = {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL}
 
 
-def valid_sha(value):
-    return isinstance(value, str) and bool(SHA_RE.fullmatch(value)) and bool(value.strip("0"))
-
-
 def _is_refactor_qa_session(item):
     title = item.get("title") or ""
     desc = item.get("description") or ""
@@ -200,18 +200,6 @@ def parse_attempt(labels_set):
         if m:
             nums.append(int(m.group(1)))
     return max(nums) if nums else 0
-
-
-def parse_ticket(ticket):
-    if not isinstance(ticket, str):
-        return None
-    parts = ticket.split(".")
-    if len(parts) != 4:
-        return None
-    ts, nonce, role, agent_id = parts
-    if not ts.isdigit() or not nonce or not role or not agent_id:
-        return None
-    return dict(since=int(ts), nonce=nonce, role=role, agent=agent_id, raw=ticket)
 
 
 def parse_issue_workspace_marker(lines):
@@ -1826,13 +1814,15 @@ class NativeDispatcher:
         meta = issue_meta(item)
         if role == "dev" and result == "review":
             cand = meta.get("mtw_candidate", "")
-            parts = cand.split(":")
-            if len(parts) != 6 or parts[0] != ticket or not valid_sha(parts[1]) or not valid_sha(parts[2]) or not valid_sha(parts[5]):
+            parsed = parse_candidate(cand)
+            if not parsed or parsed["dev_ticket"] != ticket:
                 return None, "invalid_candidate_evidence"
             return cand, None
         if role == "review" and result == "approved":
             reviewed = meta.get("mtw_reviewed", "")
-            if not reviewed or reviewed != meta.get("mtw_review_input") or not reviewed.startswith(ticket + ":"):
+            candidate = meta.get("mtw_candidate")
+            if (not candidate or reviewed != meta.get("mtw_review_input") or reviewed != f"{ticket}:{candidate}"
+                    or (claim and claim.get("input") != candidate)):
                 return None, "invalid_review_evidence"
             return reviewed, None
         if role == "verify" and result == "tested":
@@ -2985,26 +2975,13 @@ class NativeDispatcher:
         return (
             f"MTW_QA_SESSION {self.scope} {nonce}\n\n"
             f"## 重构审计目标（单模块单视角只读代码审计）\n"
-            f"- **重构目标 ID**：`{tid}`\n"
+            f"- 重构目标 ID：`{tid}`\n"
             f"- **审计代码范围**：`{mod}`（必要时对照兄弟模块排查重复/并行系统：{siblings}）\n"
             f"- **主审计视角**：`{lid}` — {lname}\n"
             f"- **审计重点**：{lfocus}\n"
             f"- **目标仓库与分支**：`{self.repository}` @ `{self.branch}`（派单时 HEAD：`{sha}`）\n\n"
-            f"## 通过条件\n"
-            f"1. 基于目标分支最新完整 SHA 只读核实 `{mod}` 及关联调用链，区分真实可落地的重构优化机会与误报。\n"
-            f"2. 对确认的高价值重构机会完成全项目查重并规范发布 `mtw:type:optimization` 工单，或确认本范围当前无高价值重构项。\n\n"
-            f"## 前置条件与只读约束\n"
-            f"- 本任务为纯只读代码重构审计，**无需等待或核对线上网页部署 `/api/deploy-info`**；但开始前、提单前和结束前仍须用 `git ls-remote --exit-code origin refs/heads/{self.branch}` 取得最新完整 SHA，所有代码证据均须来自该实测 SHA。\n"
-            f"- 严禁修改源码、配置、Git 引用或索引，仅用本地只读对象（`git ls-tree`、`git show`、`git grep <模式> <SHA>`）或只读 `gh api` 查证。\n\n"
-            f"## 探索模式与预算\n"
-            f"{budget_line('refactor')}\n\n"
-            f"## 重构发现标准与报告要求\n"
-            f"- 重点识别：遗留代码/死代码、多套系统并行未收敛、模块边界与架构不合理、可减少代码量且不影响功能甚至改善性能/降低内存占用的结构问题。\n"
-            f"- 每条提单须提供实测 SHA 下的精确文件路径、符号/调用点证据、功能等价边界（不破坏现有行为）、可独立交付的改造范围、预期收益（减量/收敛/性能或内存改善，不编造数据）与验证方式；拒绝纯代码风格偏好或无证据泛泛重构。\n"
-            f"- 报告明确记录实际审计 SHA、重构目标 ID（`{tid}`）、已核实目录/文件范围、新建重构优化单、命中重复单与未覆盖区域。\n\n"
-            f"## 提单查重与来源规范\n"
-            f"- 提任何新优化单（含重构优化与性能优化）或 Bug 前，必须分页查重本项目（`{self.project}`）所有未关闭 Issue：同问题仅引用原单不重复创建，有新证据时补充评论；查重不完整时禁止新建工单。\n"
-            f"- 新建重构优化单使用 `mtw:type:optimization`（与 `mtw:type:bug` 互斥），保留 QA 创建者与 `mtw_native_scope={self.scope}`，关闭 PR 自动结单（`--pr-auto-complete off`），并在最后添加 `{QA_BUG_SOURCE_LABEL}`；不给人工重复单补标。\n"
+            f"{budget_line('refactor')}\n"
+            f"无需等待或核对线上网页部署。仅有可核实收益时提 {QA_OPTIMIZATION_LABEL}，附实测 SHA、路径、符号、等价边界和验证方式。\n"
         )
 
     def _select_next_qa_target(self, sha, all_qa_sessions):
@@ -3053,24 +3030,14 @@ class NativeDispatcher:
             f"MTW_QA_SESSION {self.scope} {nonce}\n\n"
             f"## 探索目标（单功能单路径）\n"
             f"- **功能分类**：{cat}（`{p_path}`）\n"
-            f"- **功能 ID**：`{fid}`（{fname}）\n"
+            f"- 功能 ID：`{fid}`（{fname}）\n"
             f"{reg_line}"
             f"- **目标仓库与分支**：`{self.repository}` @ `{self.branch}`（派单时 HEAD：`{sha}`）\n"
             f"- **实测路径**：{focus}\n\n"
             f"## 通过条件\n"
             f"1. {expected}\n"
             f"2. 页面与接口无未捕获控制台错误或 4xx/5xx 异常。\n\n"
-            f"## 前置条件与隔离要求\n"
-            f"- 先核实线上部署版本与 `{self.branch}` 最新 SHA 一致；若部署同步中写入 `mtw_native_wait=deploy` 并报 `awaiting_deploy`，不得跨目标探索。\n"
-            f"- 必须使用隔离的浏览器上下文与独立测试会话，不复用并发会话状态。\n\n"
-            f"## 探索模式与预算\n"
-            f"{budget_line('standard')}\n\n"
-            f"## 功能清单与报告要求\n"
-            f"- 从实际测试 SHA 只读 `.mtw/features/index.json`（仅确认索引不存在时才回退同 SHA 的 `.mtw/features/{self.scope}.json`，读取失败或校验不通过不回退）；v2 按 QA 协议读取同 SHA 分类分文件 `{p_path}`。\n"
-            f"- 报告明确记录实际测试 SHA、功能 ID（`{fid}`）、适用用例 ID 与覆盖结果。\n\n"
-            f"## 提单查重与来源规范\n"
-            f"- 提任何新 Bug 或优化单（含性能优化与重构优化）前，必须分页查重本项目（`{self.project}`）所有未关闭 Issue：同问题仅引用原单不重复创建，有新证据时补充评论；查重不完整时禁止新建工单。\n"
-            f"- 新建 Bug/优化单保留 QA 创建者与 `mtw_native_scope={self.scope}`，关闭 PR 自动结单（`--pr-auto-complete off`），并在最后添加 `{QA_BUG_SOURCE_LABEL}`；不给人工重复单补标。\n"
+            f"{budget_line('standard')}\n"
         )
 
     def _recover_pending_qa_creation(self, open_issues):
@@ -3662,7 +3629,9 @@ def main(argv=None):
     if sys.platform == "win32":
         os.environ.setdefault("GODEBUG", "tlsmlkem=0")
     parser = argparse.ArgumentParser(description="Stateless single-pass Multica native dispatcher.")
-    parser.add_argument("--mode", required=True, choices=("dev", "qa", "ci", "audit"))
+    route = parser.add_mutually_exclusive_group(required=True)
+    route.add_argument("--mode", choices=tuple(DISPATCH_TRIGGERS))
+    route.add_argument("--trigger", nargs=2, metavar=("EVENT", "SCOPE"))
     parser.add_argument("--config-file", help="Path to immutable installation config JSON (or native.json).")
     parser.add_argument("--config-stdin", action="store_true", help="Read installation config JSON from stdin.")
     parser.add_argument("--task-id", help="Optional current Autopilot task/run ID for stale-trigger checking.")
@@ -3670,6 +3639,8 @@ def main(argv=None):
     parser.add_argument("--feishu-config", help="Optional path to local feishu-notify.json (auto-discovered beside --config-file when omitted).")
     args = parser.parse_args(argv)
     config = load_dispatch_config(args)
+    if args.trigger:
+        args.mode = dispatch_mode(*args.trigger, config["native_scope"])
     io = DispatcherIO()
     notifier = None
     notifier_error = None

@@ -285,20 +285,12 @@ def has_existing_loop_agents(target_dir, loop):
 def playwright_loop_guide(engine, *, playwright_root="", playwright_test_dir=DEFAULT_TEST_DIR):
     """Render engine-specific instructions for operating Playwright Test Agents."""
     loop = playwright_loop_for_engine(engine)
-    root_note = f"在子目录 `{playwright_root}` 中" if playwright_root else "在仓库根目录中"
+    root = normalize_rel_dir(playwright_root, allow_empty=True, field="playwright_root") or "."
     tdir = normalize_rel_dir(playwright_test_dir or DEFAULT_TEST_DIR, allow_empty=False, field="playwright_test_dir")
-    if loop:
-        return (
-            f"当前节点引擎为 `{engine}`，对应官方 Playwright Test Agents `--loop={loop}`。\n"
-            f"- 若 Claude 目录已有 `.mcp.json`，保留原文件，禁止直接运行会覆盖它的初始化命令。若目标目录已存在项目定制的代理定义（如 `.codex/agents/playwright_test_*.toml`、`.codex/config.toml` 或 `.claude/agents/playwright-test-*.md`），**直接沿用并遵守项目定制参数，严禁覆盖成默认配置**；仅在缺失或明确升级 `@playwright/test` 后按项目说明重新初始化（所有引擎配置文件仅保留在本地工作树，严禁提交 `.claude/`、`.codex/`、`.mcp.json`、`.vscode/` 或 `.opencode/` 到目标分支）。\n"
-            f"- 允许在本地执行 Playwright 官方内建的三个测试子代理（`playwright-test-planner`、`playwright-test-generator`、`playwright-test-healer`），但严禁派生新的 Multica 节点、自动化或业务派单。\n"
-            f"- Planner 负责探索最新部署并写入 `specs/*.md`；Generator 负责按计划在 `{tdir}/` 生成可运行的 `*.spec.ts`；Healer 仅在合法 UI/结构改版时修复定位器与等待。"
-        )
-    return (
-        f"当前节点引擎为 `{engine}`（Playwright 官方尚未提供 `--loop={engine}` 子代理生成器），采用 **Playwright Test MCP (`npx playwright run-test-mcp-server`) + 内嵌三阶段规程** 方式运行：\n"
-        f"- 若当前运行时已挂载 `playwright-test` MCP（`npx playwright run-test-mcp-server`），直接按顺序调用 `planner_setup_page` / 浏览器快照、`generator_setup_page` / `generator_read_log` / `generator_write_test`、`test_list` / `test_run` / `test_debug` 完成 Planner → Generator → Healer 闭环。\n"
-        f"- 若仓库内已有项目 Playwright 代理文档或定制配置（如 `.codex/agents/playwright_test_*.toml`、`.yunxing/agents/playwright-test-agents.md`），可只读参考其约定并与 `codex` 引擎共享同一套 `.mtw/tests/manifest.json`、`specs/` 与 `{tdir}/`；若运行时未预挂载 MCP，{root_note}直接结合 `npx playwright test`、`seed.spec.*` 与实时部署核验完成三阶段闭环，严禁把临时报告或引擎配置文件提交进目标分支。"
-    )
+    runner = (f"本机 Playwright --loop={loop}" if loop else
+              "已挂载的 Playwright MCP (npx playwright run-test-mcp-server)，缺失时用 npx playwright test")
+    return (f"在 {root} 使用{runner}。沿用项目配置，不覆盖、不提交、不派生 Multica 节点。"
+            f"Planner 写 specs/*.md，Generator 写 {tdir}/*.spec.ts，Healer 仅按确认的 UI 改版修正定位和等待。")
 
 
 def _playwright_command(repo_dir, root):

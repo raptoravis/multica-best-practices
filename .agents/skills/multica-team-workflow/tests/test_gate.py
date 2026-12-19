@@ -362,7 +362,7 @@ class GateHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(checks, "docker") as docker:
             root = Path(tmp).resolve()
             manifest = root / "node.json"
-            command = [sys.executable, "-c", "from pathlib import Path; assert Path('README.md').is_file()"]
+            command = [sys.executable, "-c", "from pathlib import Path; assert Path('.gitignore').is_file()"]
             (root / "checks.json").write_text(json.dumps(dict(executor="host", commands=[command])))
             loaded = checks.load_checks(manifest)
             self.assertIsNone(loaded[0])
@@ -386,7 +386,7 @@ class GateHelpers(unittest.TestCase):
             git(ROOT, "clone", "--no-local", "--depth", "1",
                 git(ROOT, "rev-parse", "--show-toplevel"), str(repo))
             sha = git(repo, "rev-parse", "HEAD")
-            dirty = (None, [[sys.executable, "-c", "from pathlib import Path; Path('README.md').write_text('changed')"]])
+            dirty = (None, [[sys.executable, "-c", "from pathlib import Path; Path('.gitignore').write_text('changed')"]])
             with self.assertRaisesRegex(ValueError, "changed the tested revision"):
                 gate.test_revision(repo, sha, dirty, lambda: None)
             gate.clean(repo)

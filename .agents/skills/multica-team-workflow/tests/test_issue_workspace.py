@@ -70,7 +70,11 @@ class IssueWorkspace(unittest.TestCase):
             policies.append(policy)
             self.assertNotIn('__ISSUE_WORKSPACE_POLICY__',text)
             if node['role']=='Verifybot':
-                self.assertIn('不新建 Verify worktree 或临时源码副本',text)
+                record = dict(self.record(), state="ready")
+                self.assertEqual(validate_record(record, policy, ISSUE, "machine"), issue_path(policy, ISSUE))
+                for other in (node["working_directory"], str(self.repo.parent / "verify-copy")):
+                    with self.assertRaises(ValueError):
+                        validate_record(dict(record, path=other), policy, ISSUE, "machine")
         self.assertTrue(all(p==self.policy for p in policies))
 
     def test_reuse_cannot_orphan_an_existing_issue_worktree(self):

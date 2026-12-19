@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from multica_api import load
-from native_contract import scope_digest
+from native_contract import DISPATCH_TRIGGERS, scope_digest
 from resources import SCOPE, save
 from setup_workflow import matches_scope
 
@@ -68,14 +68,18 @@ def known_titles(lane, project):
     return names
 
 
+def dev_prompt(scope: str) -> str:
+    return DISPATCH_TRIGGERS["dev"] + " " + scope + " Execute one bounded native pass using your installed instructions."
+
+
 def dispatch_specs(config):
     scope = scope_digest(config)
     return {
         "dev": dict(title=TITLES["dev"],
-                    prompt="MTW_NATIVE_DISPATCH " + scope + " Execute one bounded native pass using your installed instructions.",
+                    prompt=dev_prompt(scope),
                     cron=f"*/{DEV_INTERVAL_MINUTES} * * * *", legacy_crons=("* * * * *", "*/10 * * * *"), state_key="autopilot_id"),
         "qa": dict(title=TITLES["qa"],
-                   prompt="MTW_NATIVE_QA_DISPATCH " + scope + " Select an available QA bot, dispatch one play session, and follow its reports using your installed instructions.",
+                   prompt=DISPATCH_TRIGGERS["qa"] + " " + scope + " Select an available QA bot, dispatch one play session, and follow its reports using your installed instructions.",
                    cron="7,37 * * * *", legacy_crons=("0 */2 * * *", "*/30 * * * *"), state_key="qa_autopilot_id"),
     }
 
@@ -93,7 +97,7 @@ def rule_specs(config):
                 state_key="test_autopilot_id")
     ci = dict(title=TITLES["ci"], cron="5,25,45 * * * *",
               legacy_crons=("2,12,22,32,42,52 * * * *",),
-              prompt="MTW_NATIVE_CI_REPAIR " + scope_digest(config) +
+              prompt=DISPATCH_TRIGGERS["ci"] + " " + scope_digest(config) +
                      " Inspect only failed push workflows at the target branch tip. Never intake pull request failures.",
               state_key="ci_autopilot_id")
     return dict(dispatch_specs(config), scan=scan, test=test, ci=ci)

@@ -480,6 +480,28 @@ class NativeVerifyTests(unittest.TestCase):
                 [["git", "diff", "--cached", "--check"], ["python", "-m", "unittest"], ["pytest", "-q"]],
             )
 
+    def test_check_scope_and_trusted_config_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "checks.json"
+            spec.write_text(json.dumps(dict(executor="host", commands=[["python", "-V"]],
+                scoped_commands=[dict(paths=["src/"], commands=[["pytest"]])])), encoding="utf8")
+            for stage, flags, error in (
+                ("stage-2", dict(scope_by_diff=True), "invalid_check_scope"),
+                ("deliver", {}, "invalid_check_scope"),
+                ("stage-1", dict(scope_by_diff=True, base_sha=SHA_TIP), "invalid_check_base"),
+                ("stage-1", {}, "untrusted_checks_file"),
+            ):
+                with self.subTest(stage=stage, error=error):
+                    io = FakeVerifyIO(tmp)
+                    self._seed_issue(io, stage="mtw:verify:" + stage, ticket=f"500.n5.verify.{VER_ID}")
+                    verifier = self._make_verifier(io)
+                    verifier.runtime_home = Path(tmp)
+                    path = Path(tmp) / "pr.json" if error == "untrusted_checks_file" else spec
+                    result = verifier.run_checks(checks_file=path, evidence_dir=Path(tmp) / "ev", **flags)
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["reasons"], [error])
+                    self.assertFalse((Path(tmp) / "ev").exists())
+
     def test_preflight_allows_clean_behind_and_fails_fast_on_conflict(self):
         with tempfile.TemporaryDirectory() as tmp:
             io = FakeVerifyIO(tmp)

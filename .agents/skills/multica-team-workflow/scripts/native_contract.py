@@ -3,11 +3,27 @@
 import hashlib
 import json
 import re
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 PROTOCOL = 1
+DISPATCH_TRIGGERS = {
+    "dev": "MTW_NATIVE_DISPATCH",
+    "qa": "MTW_NATIVE_QA_DISPATCH",
+    "ci": "MTW_NATIVE_CI_REPAIR",
+    "audit": "MTW_NATIVE_AUDIT",
+}
+
+
+def dispatch_mode(trigger: str, scope: str, expected_scope: str) -> str:
+    if scope and scope == expected_scope:
+        for mode, name in DISPATCH_TRIGGERS.items():
+            if trigger == name:
+                return mode
+    raise ValueError("Unknown trigger or mismatched dispatch scope")
+
+
 RUN_TERMINAL = frozenset({"completed", "failed", "cancelled", "canceled", "timed_out"})
 PROVIDER_RESULTS = {
     "usage_limit": "quota",
@@ -53,6 +69,8 @@ PR_TYPE_LABELS = frozenset({
 # Pure orchestration records, shared by installation views and their tests.
 # Bugs and CI repair issues carry real work and must remain on business boards.
 INTERNAL_ISSUE_LABELS = ("mtw:type:qa-session", CONTROL_LABEL)
+CONTROL_HOLDS = ("mtw_native_operator_hold", "mtw_admin_transfer", "mtw_native_maintenance")
+CATALOG_FORMAT = {"allow": "mtw-features-v1", "split": "mtw-features-v2"}
 CONTROL_STATUS = "cancelled"
 CONTROL_ALLOWED_STATUSES = frozenset({CONTROL_STATUS, "blocked"})
 WORKFLOW_LABELS = frozenset({
@@ -206,6 +224,64 @@ def active_claim_run(claim, active, history=None):
             and new[0].get("status") not in RUN_TERMINAL):
         return rid
     return None
+
+
+SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+
+
+def valid_sha(value):
+    return isinstance(value, str) and bool(SHA_RE.fullmatch(value)) and bool(value.strip("0"))
+
+
+def parse_ticket(ticket):
+    if not isinstance(ticket, str):
+        return None
+    parts = ticket.split(".")
+    if len(parts) != 4:
+        return None
+    ts, nonce, role, agent_id = parts
+    if not ts.isdigit() or not nonce or not role or not agent_id:
+        return None
+    return dict(since=int(ts), nonce=nonce, role=role, agent=agent_id, raw=ticket)
+
+
+class Candidate(TypedDict):
+    raw: str
+    dev_ticket: str
+    base: str
+    head: str
+    merge: str
+    remote: str
+    tree: str | None
+
+
+def parse_candidate(raw: object, *, allow_legacy: bool = False) -> Candidate | None:
+    """Parse mtw_candidate: DEV_TICKET:BASE:HEAD:MERGE:REMOTE:TREE."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":")
+    # Only post-merge verification can use a candidate predating TREE.
+    if len(parts) != 6 and not (allow_legacy and len(parts) == 5):
+        return None
+    dev_ticket, base, head, merge, remote = parts[:5]
+    tree = parts[5] if len(parts) == 6 else None
+    if not parse_ticket(dev_ticket) or not valid_sha(base) or not valid_sha(head):
+        return None
+    if tree is not None and not valid_sha(tree):
+        return None
+    if merge != "-" and not valid_sha(merge):
+        return None
+    if remote != "-" and not valid_sha(remote):
+        return None
+    return Candidate(
+        raw=raw,
+        dev_ticket=dev_ticket,
+        base=base,
+        head=head,
+        merge=merge,
+        remote=remote,
+        tree=tree,
+    )
 
 
 def scope_digest(config):

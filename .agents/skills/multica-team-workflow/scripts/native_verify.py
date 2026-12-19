@@ -41,6 +41,9 @@ from native_contract import (
     is_metadata_only_paths,
     matches_control,
     optimization_grant,
+    parse_candidate,
+    parse_ticket,
+    valid_sha,
     parse_pr_request,
     pr_merge_request_valid,
     scope_digest,
@@ -48,7 +51,6 @@ from native_contract import (
 )
 from setup_workflow import WORKFLOW_VERSION, matches_scope
 
-SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 VERIFY_STAGES = frozenset({
     "mtw:verify:stage-1",
     "mtw:verify:deliver",
@@ -58,10 +60,6 @@ VERIFY_STAGES = frozenset({
 })
 WORK_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CI_REPAIR_LABEL, PR_MERGE_LABEL})
 AUTOCLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#[0-9]+\b", re.I)
-
-
-def valid_sha(value):
-    return isinstance(value, str) and bool(SHA_RE.fullmatch(value)) and bool(value.strip("0"))
 
 
 def parse_json_str(value):
@@ -88,48 +86,6 @@ def issue_labels(item):
 def issue_meta(item):
     meta = item.get("metadata")
     return meta if isinstance(meta, dict) else {}
-
-
-def parse_ticket(ticket):
-    if not isinstance(ticket, str):
-        return None
-    parts = ticket.split(".")
-    if len(parts) != 4:
-        return None
-    ts, nonce, role, agent_id = parts
-    if not ts.isdigit() or not nonce or not role or not agent_id:
-        return None
-    return dict(since=int(ts), nonce=nonce, role=role, agent=agent_id, raw=ticket)
-
-
-def parse_candidate(raw, *, allow_legacy=False):
-    """Parse mtw_candidate: DEV_TICKET:BASE:HEAD:MERGE:REMOTE:TREE."""
-    if not isinstance(raw, str):
-        return None
-    parts = raw.split(":")
-    # Only post-merge verification can use a candidate predating TREE.
-    if allow_legacy and len(parts) == 5:
-        parts.append(None)
-    if len(parts) != 6:
-        return None
-    dev_ticket, base, head, merge, remote, tree = parts
-    if not parse_ticket(dev_ticket) or not valid_sha(base) or not valid_sha(head):
-        return None
-    if tree is not None and not valid_sha(tree):
-        return None
-    if merge != "-" and not valid_sha(merge):
-        return None
-    if remote != "-" and not valid_sha(remote):
-        return None
-    return dict(
-        raw=raw,
-        dev_ticket=dev_ticket,
-        base=base,
-        head=head,
-        merge=merge,
-        remote=remote,
-        tree=tree,
-    )
 
 
 def parse_tested(raw, *, allow_legacy=False):
@@ -737,20 +693,23 @@ class NativeVerifier:
         if not worktree or not Path(worktree).is_dir():
             return dict(action="run-checks", ok=False, reasons=["missing_worktree"])
 
-        spec = load_checks_spec(Path(checks_file))
+        stage_one = ctx["stage"] == "mtw:verify:stage-1"
+        if not stage_one and (ctx["stage"] != "mtw:verify:stage-2" or scope_by_diff or base_sha):
+            return dict(action="run-checks", ok=False, reasons=["invalid_check_scope"])
+        path = Path(checks_file).absolute()
+        if self.runtime_home and (path != Path(self.runtime_home) / "checks.json" or path.resolve() != path):
+            return dict(action="run-checks", ok=False, reasons=["untrusted_checks_file"])
+        spec = load_checks_spec(path)
         if spec["executor"] != "host":
             return dict(action="run-checks", ok=False, reasons=["non_host_executor_unsupported"])
 
         changed_paths = None
         if scope_by_diff and spec.get("scoped_commands"):
             cand = parse_candidate(ctx["meta"].get("mtw_candidate", ""))
-            ref_base = base_sha or (cand["base"] if cand else None)
-            if ref_base and valid_sha(ref_base):
-                if ctx["stage"] == "mtw:verify:stage-1":
-                    _, diff_out, _ = self.io.git(worktree, "diff", "--cached", "--name-only", ref_base, "--")
-                else:
-                    _, diff_out, _ = self.io.git(worktree, "diff", "--name-only", f"{ref_base}..HEAD")
-                changed_paths = [path.strip() for path in diff_out.splitlines() if path.strip()]
+            if not cand or (base_sha is not None and base_sha != cand["base"]):
+                return dict(action="run-checks", ok=False, reasons=["invalid_check_base"])
+            _, diff_out, _ = self.io.git(worktree, "diff", "--cached", "--name-only", cand["base"], "--")
+            changed_paths = [path.strip() for path in diff_out.splitlines() if path.strip()]
 
         commands = select_commands_for_paths(spec, changed_paths)
         if spec.get("diff_whitespace_check") and ctx["stage"] == "mtw:verify:stage-1":

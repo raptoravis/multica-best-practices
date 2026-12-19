@@ -11,7 +11,8 @@ import time
 from check_runtime import CheckCache, FRONTEND, supported
 from checks import load_checks_spec, select_commands_for_paths
 from native_contract import active_claim_run, scope_digest
-from native_verify import parse_candidate, parse_json_str, valid_sha
+from native_contract import parse_candidate, valid_sha
+from native_verify import parse_json_str
 from runtime_bundle import installed_home
 from setup_workflow import WORKFLOW_VERSION
 

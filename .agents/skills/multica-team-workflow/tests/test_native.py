@@ -238,12 +238,16 @@ class NativeInstallation(unittest.TestCase):
         folder = ".mtw/features"
         self.assertEqual(grant["scope"]["parts_dir"], folder)
         text = self.remote("agent", "get", "scanbot")["instructions"]
-        for marker in ("选择为 `split`", folder + "/", "MTW_NATIVE_SCAN_PARTS 1", "mtw-features-v2",
-                       "MTW_NATIVE_SCAN_FEATURE_DIRS 1", folder + "/gameplay/part-dialogue.json",
-                       "gameplay/part-combat", "禁止通配符", "不删磁盘文件",
-                       "优先使用 `ego-browser`", "`ego-browser skill`", "status=cancelled", "不得因 cancelled",
-                       "mtw_native_operator_hold", "mtw_native_maintenance", "mtw_admin_transfer"):
+        for marker in ("选择为 `split`", folder + "/", "MTW_NATIVE_SCAN_PARTS 1",
+                       "MTW_NATIVE_SCAN_FEATURE_DIRS 1", "--mode split", "禁止通配符"):
             self.assertIn(marker, text)
+        policy, = [json.loads(line.split(" ", 1)[1]) for line in text.splitlines()
+                   if line.startswith("MTW_PUBLISH_POLICY ")]
+        self.assertEqual(policy["format"]["split"], "mtw-features-v2")
+        self.assertEqual(policy["browser"], "ego-browser skill")
+        self.assertEqual(set(policy["allowed_status"]), {"cancelled", "blocked"})
+        self.assertEqual(set(policy["stop_if_set"]),
+                         {"mtw_native_operator_hold", "mtw_native_maintenance", "mtw_admin_transfer"})
         self.args.scan_publish = None
         self.assertEqual(wizard.select_scan_publish(self.args, self.team, "owner", state), "split")
         self.assertIsNone(native.scan_authorization(self.team, "other", state, None)["publish"])
@@ -502,7 +506,10 @@ class NativeInstallation(unittest.TestCase):
             self.assertEqual(native.native_state(self.home)["scan_git_authorization"], grant)
             text = self.remote("agent", "get", "scanbot")["instructions"]
             self.assertIn(legacy + ".json", text)
-            self.assertIn(legacy + "/gameplay/part-dialogue.json", text)
+            from feature_catalog import part_path
+            self.assertIn(legacy + "/", text)
+            self.assertEqual(part_path(grant["scope"]["path"], "gameplay/part-dialogue"),
+                             legacy + "/gameplay/part-dialogue.json")
             self.assertNotIn(".mtw/features/index.json", text)
             self.assertIsNone(native.scan_authorization(self.team, "other", state, None)["publish"])
         self.args.scan_publish = "split"
@@ -1554,7 +1561,7 @@ class NativePolicy(unittest.TestCase):
         self.assertEqual(POLICY["infrastructure_retry_budget"],3)
         text=(setup.ROOT/"templates/multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text.splitlines())
-        for key in ("MTW_NATIVE_DISPATCH", "MTW_NATIVE_QA_DISPATCH", "MTW_NATIVE_CI_REPAIR", "MTW_NATIVE_AUDIT", "native_dispatch.py"):
+        for key in ("--trigger EVENT SCOPE", "--task-id TASK_ID", "native_dispatch.py"):
             self.assertIn(key, text)
         qa=(setup.ROOT/"templates/multica-qabot-runner.tmpl").read_text(encoding="utf-8")
         self.assertNotIn("MTW_QA_INTAKE",qa)

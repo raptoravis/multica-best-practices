@@ -1,4 +1,11 @@
+import contextlib
+import io
 import itertools
+import runpy
+import shlex
+import subprocess
+import tempfile
+from unittest.mock import patch
 import json
 import sys
 import unittest
@@ -15,8 +22,94 @@ ROOT = Path(__file__).resolve().parents[1]
 class InstructionContracts(unittest.TestCase):
     def test_runtime_templates_are_not_discoverable_skills(self):
         self.assertEqual(list(ROOT.rglob("SKILL.md")), [ROOT / "SKILL.md"])
-        self.assertLessEqual((ROOT / "SKILL.md").stat().st_size, 1536)
-        self.assertLessEqual(sum(p.stat().st_size for p in instructions.TEMPLATES.glob("*.tmpl")), 28000)
+        discovery = (ROOT / "SKILL.md").read_text(encoding="utf8").splitlines()
+        self.assertEqual(discovery[:2], ["---", "name: " + ROOT.name])
+        self.assertTrue(discovery[2].startswith("description: "))
+        self.assertEqual(discovery[3], "---")
+        self.assertLessEqual(sum(len(p.read_text(encoding="utf8").encode())
+                                 for p in instructions.TEMPLATES.glob("*.tmpl")), 19543)
+
+    def test_install_example_resolves_from_the_installed_skill_directory(self):
+        import wizard
+
+        body = (ROOT / "SKILL.md").read_text(encoding="utf8")
+        marker = 'python "<技能目录>/scripts/wizard.py"'
+        self.assertEqual(body.count(marker), 1)
+        example = marker + body.split(marker, 1)[1].split("。", 1)[0].rstrip(chr(96))
+        argv = shlex.split(example.replace("<技能目录>", "/kit").replace("<项目>", "/work")
+                           .replace("<仓库代号>", "demo").replace("<目标仓库>", "/work/My App"))
+        self.assertEqual(argv[:2], ["python", "/kit/scripts/wizard.py"])
+        self.assertEqual(ROOT / argv[1].removeprefix("/kit/"), Path(wizard.__file__).resolve())
+        with patch.object(wizard, "configure") as configure:
+            wizard.main(argv[2:])
+            opts, = configure.call_args.args
+            self.assertTrue(opts.non_interactive)
+            self.assertFalse(opts.apply)
+            self.assertEqual(opts.repo_dir, "/work/My App")
+            self.assertEqual(opts.state_dir, "/work/.multica/cache/demo")
+
+    def test_package_entry_point_resumes_with_the_same_external_cache(self):
+        import wizard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()
+            repo = project / "My App"
+            repo.mkdir()
+            # Exercise package resolution from an unrelated working directory.
+            help_text = subprocess.check_output([sys.executable, str(ROOT), "--help"], cwd=tmp)
+            self.assertIn(b"--repo-code", help_text)
+            arguments = runpy.run_path(str(ROOT / "__main__.py"))["arguments"]
+            common = ["--repo-dir", str(repo), "--project-dir", str(project), "--repo-code", "demo"]
+            member = ["--mode", "member", "--branch", "release"]
+            for flags in ([], member, member + ["--apply"], ["--mode", "cleanup"]):
+                with patch.object(wizard, "configure") as configure:
+                    wizard.main(arguments(common + flags))
+                    opts, = configure.call_args.args
+                    self.assertTrue(opts.non_interactive)
+                    self.assertEqual(opts.repo_dir, str(repo))
+                    self.assertEqual(opts.state_dir, str(project / ".multica/cache/demo"))
+                    self.assertEqual(opts.apply, "--apply" in flags)
+                    self.assertEqual(opts.branch, "release" if "--branch" in flags else None)
+                    if flags:
+                        self.assertEqual(opts.mode, flags[1])
+            with patch.object(wizard, "configure", side_effect=wizard.ChoiceRequired):
+                with self.assertRaises(SystemExit) as pending:
+                    wizard.main(arguments(common))
+                self.assertEqual(pending.exception.code, 2)
+            for extra in (["--repo-code", "../other"], ["--state-dir", str(repo)]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    arguments(common + extra)
+
+    def test_dispatch_routes_bind_the_installed_scope(self):
+        from native_autopilots import rule_specs
+
+        cfg = dict(workspace="w", project="p", repository="a/b", branch="main")
+        rules = rule_specs(cfg)
+        scope = contract.scope_digest(cfg)
+        for mode, trigger in contract.DISPATCH_TRIGGERS.items():
+            if mode != "audit":
+                self.assertEqual(rules[mode]["prompt"].split()[:2], [trigger, scope])
+            self.assertEqual(contract.dispatch_mode(trigger, scope, scope), mode)
+            for key, value in ((trigger, ""), (trigger, "other"), (trigger.lower(), scope),
+                               ("MTW_NATIVE_SCAN", scope), (trigger + " extra", scope)):
+                with self.assertRaises(ValueError):
+                    contract.dispatch_mode(key, value, scope)
+
+    def test_cli_checks_scope_before_dispatch_or_notification(self):
+        import native_dispatch as nd
+
+        with patch.object(nd, "load_dispatch_config", return_value={"native_scope": "team"}), \
+                patch.object(nd, "DispatcherIO") as boundary:
+            with self.assertRaises(ValueError):
+                nd.main(["--trigger", "MTW_NATIVE_DISPATCH", "other"])
+            boundary.assert_not_called()
+            with patch.object(nd, "NativeDispatcher") as dispatch, patch.object(
+                    nd.FeishuNotifier, "from_cache_dir"), patch("builtins.print"):
+                dispatch.return_value.run.return_value = {}
+                for mode, trigger in contract.DISPATCH_TRIGGERS.items():
+                    nd.main(["--trigger", trigger, "team", "--task-id", "t"])
+                    self.assertEqual(dispatch.call_args.kwargs["mode"], mode)
+                    self.assertEqual(dispatch.call_args.kwargs["task_id"], "t")
 
     def test_publishers_bind_one_trigger_and_one_publication_checker(self):
         for name, trigger, checker in (

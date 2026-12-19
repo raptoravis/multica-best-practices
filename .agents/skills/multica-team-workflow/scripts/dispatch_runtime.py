@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timezone
 
-from native_contract import active_claim_run, matches_control
-from native_autopilots import TERMINAL, DEV_INTERVAL_MINUTES
+from native_contract import CONTROL_HOLDS, active_claim_run, matches_control, parse_candidate
+from native_autopilots import TERMINAL, DEV_INTERVAL_MINUTES, dev_prompt
 
 
 def parallel_reads(jobs):
@@ -105,13 +105,13 @@ def wake_dispatch(cli, issue, claim, now):
         cm = ctrl.get("metadata") or {}
         if (not matches_control(ctrl, wake["control"], project, scope)
                 or cm.get("mtw_native_scope") != scope or cm.get("mtw_dispatcher_id") != wake["agent"]
-                or any(cm.get(k) for k in ("mtw_native_operator_hold", "mtw_admin_transfer", "mtw_native_maintenance"))):
+                or any(cm.get(k) for k in CONTROL_HOLDS)):
             return "held"
         rule = cli("autopilot", "get", wake["rule"])["autopilot"]
         if (rule["id"] != wake["rule"] or rule.get("project_id") != project
                 or rule.get("workspace_id") != issue["workspace_id"] or rule["status"] != "active"
                 or rule.get("execution_mode") != "run_only" or rule["assignee_id"] != wake["agent"]
-                or rule.get("description") != f"MTW_NATIVE_DISPATCH {scope} Execute one bounded native pass using your installed instructions."):
+                or rule.get("description") != dev_prompt(scope)):
             return "rule_changed"
         recent = cli("autopilot", "runs", rule["id"], "--limit", "10")["runs"]
         for row in recent:
@@ -128,7 +128,6 @@ def wake_dispatch(cli, issue, claim, now):
 def worker_done(cli, iid, ticket, *, now=None):
     """Run as the last Dev/Review step, after the ordinary result read-back."""
     from pathlib import Path
-    import re
     item = cli("issue", "get", iid)
     meta = item.get("metadata") or {}
     claim = json.loads(meta["mtw_native_claim"])
@@ -146,14 +145,14 @@ def worker_done(cli, iid, ticket, *, now=None):
     count = 0
     if claim["role"] == "dev" and meta["mtw_result"] == ticket + ":review":
         candidate = meta["mtw_candidate"]
-        dev, base, _, _, _, tree = candidate.split(":")
+        parsed = parse_candidate(candidate)
         ws = json.loads(meta["mtw_issue_workspace"])
-        if (dev != ticket or not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", h) for h in (base, tree))
+        if (not parsed or parsed["dev_ticket"] != ticket or not parsed["tree"]
                 or ws["issue"] != iid or ws["state"] != "ready" or ws["scope"] != meta["mtw_native_scope"]
                 or Path(ws["path"]).resolve() != Path.cwd() or Path.cwd().name != iid):
             raise ValueError("Invalid candidate workspace")
         raw = subprocess.check_output(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                                       "--name-only", "-z", base, tree, "--"], timeout=30)
+                                       "--name-only", "-z", parsed["base"], parsed["tree"], "--"], timeout=30)
         paths = sorted(set(raw.decode("utf-8").rstrip("\0").split("\0"))) if raw else []
         value = json.dumps(dict(candidate=candidate, files=paths), separators=(",", ":"), ensure_ascii=False)
         if paths and len(value.encode()) <= 12000:

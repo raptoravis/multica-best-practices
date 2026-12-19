@@ -396,6 +396,31 @@ class NativeDispatchTests(unittest.TestCase):
         )
         return cfg, io, issue
 
+    def test_handoff_requires_complete_candidate_and_matching_approval(self):
+        cfg, io, item = self._finished_dev()
+        runner = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        meta = item["metadata"]
+        original = meta["mtw_candidate"]
+        for bad in (":bad:-:", ":-:bad:", ":-:0000000:"):
+            meta["mtw_candidate"] = original.replace(":-:-:", bad)
+            self.assertEqual(runner._validate_dev_evidence(
+                item, "dev", "review", meta["mtw_ticket"], None)[1], "invalid_candidate_evidence")
+        meta["mtw_candidate"] = original
+        ticket = "200.n1.review.agent-review"
+        proof = ticket + ":" + original
+        meta.update(mtw_review_input=proof, mtw_reviewed=proof)
+        for field in ("mtw_review_input", "mtw_reviewed", "mtw_candidate", "input", None):
+            with self.subTest(field=field):
+                copy = dict(meta)
+                claim = dict(input=original)
+                if field == "input":
+                    claim["input"] += "stale"
+                elif field:
+                    copy[field] += "stale"
+                result = runner._validate_dev_evidence(dict(item, metadata=copy), "review", "approved",
+                                                       ticket, "mtw:review:pending", claim=claim)
+                self.assertEqual(result, (None, "invalid_review_evidence") if field else (proof, None))
+
     def test_provider_limit_overrides_ambiguous_reports_without_spending_attempts(self):
         for result, fields in (
             ("human", {"failure_reason": "Provider usage-limit reached"}),
@@ -474,6 +499,23 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertIn("mtw_cooldown.agent-verify", control)
         self.assertIn("mtw:need-human", nd.issue_labels(issue))
         self.assertEqual(report["dispatched"], 0)
+
+    def test_qa_budget_exhaustion_is_not_provider_quota_or_success(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        ticket = "100.n1.qa.agent-qa"
+        issue = io.add_issue("session", status="in_progress", assignee="agent-qa",
+                             labels=("mtw:type:qa-session",), metadata=dict(
+                                 mtw_ticket=ticket, mtw_native_scope=cfg["native_scope"], mtw_result=ticket+":human",
+                                 mtw_native_claim=json.dumps(dict(ticket=ticket, agent="agent-qa", role="qa",
+                                                                  run_id="qa-run", state="assigned"))))
+        io.runs["session"].append(dict(id="qa-run", agent_id="agent-qa", status="failed",
+                                       failure_reason="qa_budget_exhausted"))
+        io.issues["ctrl-1"]["metadata"]["mtw_native_maintenance"] = "handoff-only"
+        nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertIn("mtw:need-human", nd.issue_labels(issue))
+        self.assertNotEqual(issue["status"], "done")
+        self.assertNotIn("mtw_cooldown.agent-qa", io.issues["ctrl-1"]["metadata"])
 
     def test_qa_quota_preserves_the_session(self):
         cfg = make_config()
@@ -850,6 +892,8 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertIn("`v3-streaming-speech-reply-isolation`", created[0]["description"])
         self.assertIn(SHA_TIP, created[0]["description"])
+        self.assertEqual(nd.FEATURE_ID_RE.search(created[0]["description"])[1], "v3-streaming-speech-reply-isolation")
+        self.assertEqual(created[0]["description"].count(nd.budget_line("standard")), 1)
         self.assertNotIn("$devSha", created[0]["description"])
         self.assertNotIn("\x0b", created[0]["description"])
 
@@ -919,10 +963,8 @@ class NativeDispatchTests(unittest.TestCase):
         )
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", rendered.splitlines())
         self.assertIn("native_dispatch.py", rendered)
-        self.assertIn("--mode dev", rendered)
-        self.assertIn("--mode qa", rendered)
-        self.assertIn("--mode ci", rendered)
-        self.assertIn("--mode audit", rendered)
+        self.assertEqual(rendered.count("--trigger EVENT SCOPE"), 1)
+        self.assertNotIn("--mode ", rendered)
         self.assertLess(len(rendered.encode("utf-16-le")) // 2, 10000)
 
     def _merged_issue(self):
@@ -1379,6 +1421,9 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertTrue(any("qa_mode=refactor" in i["description"] for i in created))
         refactor_session = next(i for i in created if "qa_mode=refactor" in i["description"])
         self.assertIn(" refactor:", refactor_session["title"])
+        self.assertEqual(nd.REFACTOR_TARGET_RE.search(refactor_session["description"])[1],
+                         nd.REFACTOR_TARGET_RE.search(refactor_session["title"])[1])
+        self.assertEqual(refactor_session["description"].count(nd.budget_line("refactor")), 1)
         self.assertIn("mtw:type:optimization", refactor_session["description"])
         self.assertIn("packages/core", refactor_session["description"])
         self.assertIn("无需等待或核对线上网页部署", refactor_session["description"])

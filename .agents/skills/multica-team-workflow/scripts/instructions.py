@@ -19,6 +19,10 @@ def template(name: str) -> str:
     triggers = {"multica-scanbot-catalog": "MTW_NATIVE_SCAN", "multica-testbot-suite": "MTW_NATIVE_TEST"}
     if name in triggers:
         guard = template("publisher").replace("__TRIGGER__", triggers[name])
+        policy = dict(allowed_status=sorted(contract.CONTROL_ALLOWED_STATUSES), stop_if_set=contract.CONTROL_HOLDS)
+        if name == "multica-scanbot-catalog":
+            policy.update(format=contract.CATALOG_FORMAT, browser="ego-browser skill")
+        guard += "MTW_PUBLISH_POLICY " + json.dumps(policy, separators=(",", ":"))
         content = content.replace("__PUBLISHER__", guard.strip())
     return content
 
@@ -42,7 +46,7 @@ def render(content: str, values: dict) -> str:
     result = TOKEN.sub(substitute, content)
     markers = set()
     for line in result.splitlines():
-        if line.startswith(("MTW_NATIVE_", "MTW_VERIFY_", "MTW_PROVIDER_RESULTS ", "MTW_ISSUE_WORKSPACE ", "MTW_SCOPE ")):
+        if line.startswith(("MTW_NATIVE_", "MTW_VERIFY_", "MTW_PUBLISH_POLICY ", "MTW_PROVIDER_RESULTS ", "MTW_ISSUE_WORKSPACE ", "MTW_SCOPE ")):
             key = line.split()[0]
             if key == "MTW_SCOPE" or key in markers:
                 raise ValueError(f"Duplicate or reserved instruction marker: {key}")

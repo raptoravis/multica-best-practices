@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 
-from native_contract import scope_digest
+from native_contract import CATALOG_FORMAT, scope_digest
 from setup_workflow import git, repository_id
 
 
@@ -173,7 +173,7 @@ def validate_features(repo, rev, path, data):
 
 def check_publication(repo, config, path, mode, base, *, committed=False):
     """Validate the staged tree or the single child commit before publishing a catalog."""
-    if mode not in ("allow", "split") or path not in (catalog_path(config), legacy_catalog_path(config)):
+    if mode not in CATALOG_FORMAT or path not in (catalog_path(config), legacy_catalog_path(config)):
         raise ValueError("Invalid catalog publication grant")
     if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base) or repository_id(repo) != config["repository"]:
         raise ValueError("Invalid catalog base or repository")
@@ -182,7 +182,7 @@ def check_publication(repo, config, path, mode, base, *, committed=False):
         raise ValueError("Unexpected catalog parent")
     revision = head[0] if committed else git(repo, "write-tree")
     data = read_catalog_file(repo, revision, path)
-    version = "mtw-features-v2" if mode == "split" else "mtw-features-v1"
+    version = CATALOG_FORMAT[mode]
     if (not isinstance(data, dict) or data.get("format") != version
             or data.get("scope") != scope_digest(config) or data.get("head") != base
             or any(data.get(k) != config[k] for k in ("repository", "branch"))):

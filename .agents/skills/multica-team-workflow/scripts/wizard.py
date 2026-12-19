@@ -27,7 +27,7 @@ from native import (bootstrap_scan_if_needed, merge_policy, native_state, pause_
                     provision_native, saved_ci, scan_authorization, test_authorization, testbot_enabled_for_install,
                     testbot_options_requested)
 from playwright_agents import allowlist_patterns
-from native_contract import CI_MODES, CI_DELIVERY, PARALLEL_ROLES, ci_settings, worker_concurrency_matches
+from native_contract import CI_MODES, CI_DELIVERY, DISPATCH_TRIGGERS, PARALLEL_ROLES, ci_settings, worker_concurrency_matches
 from native_autopilots import discover_dispatcher, known_titles
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
@@ -180,7 +180,7 @@ def select_project_mode(args, home, config):
     rules = cli("autopilot", "list")["autopilots"]
     existing = [a for a in rules if a.get("project_id") == config["project"]
                 and (a.get("title") in titles
-                     or (a.get("description") or "").startswith("MTW_NATIVE_DISPATCH "))]
+                     or (a.get("description") or "").startswith(DISPATCH_TRIGGERS["dev"] + " "))]
     if recorded:
         pinned = next(iter(recorded))
         current = cli("autopilot", "get", pinned)["autopilot"]
