@@ -279,24 +279,28 @@ python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --resume
 
 当工作流出现需要人工介入的情况时，原管理员机器上的 `native_dispatch.py`（以及 `native_health.py --protect --apply`）可自动向飞书群发送交互卡片并精确 `@` 相关人员。配置文件保存在本机套件缓存目录的 `<CACHE_DIR>/feishu-notify.json`（本地去重与 `open_id` 缓存在 `<CACHE_DIR>/feishu-notify-state.json`），**绝不写入 `native.json`、`dispatch-config.json`、Dispatchbot 指令或任何 Multica Issue metadata，也不提交到 Git**。
 
+- **自包含复用 `mtw:Issue-*` 机器人（推荐）**：管理员完成首次安装、`cleanup` 后重装或管理员接管时，如 `<CACHE_DIR>/feishu-notify.json` 尚未配置，`wizard.py` / `native.py` / `admin_switch.py` 会自动打印群聊配置引导入口（交互式向导还会直接询问是否进入配置）；**助手在完成管理员安装／重装／接管后也必须主动引导用户配置飞书群聊提醒**。推荐**仅复用本套安装创建的 `mtw:Issue-*` 机器人**（在 Multica 为该 `mtw:Issue-*` 扫码绑定飞书并拉入目标飞书群，无需引入工作流之外的其他机器人），随后通过 `--setup-guide` 或 `--mode app --chat-name "<群名>" --sync-members` 自动发现群 `chat_id` 与全群成员 `open_id` 并按姓名/邮箱匹配 Multica 成员。
+
 ```text
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --setup-guide
 python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>"
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode app --app-id "env:MTW_FEISHU_APP_ID" --app-secret "env:MTW_FEISHU_APP_SECRET" --discover-chats
+python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode app --app-id "env:MTW_FEISHU_APP_ID" --app-secret "env:MTW_FEISHU_APP_SECRET" --chat-name "mtw" --sync-members
 python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode webhook --webhook-url "env:MTW_FEISHU_WEBHOOK_URL" --webhook-secret "env:MTW_FEISHU_WEBHOOK_SECRET" --bind-member "张三=ou_xxxxxxxx"
-python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --mode app --app-id "env:MTW_FEISHU_APP_ID" --app-secret "env:MTW_FEISHU_APP_SECRET" --chat-id "oc_xxxxxxxx" --sync-members
 python "<SKILL_DIR>/scripts/feishu_notify.py" --state-dir "<CACHE_DIR>" --test
 ```
 
 - **默认只读预览**，输出中自动脱敏所有 Webhook Token、加签 Secret 与 App Secret；核对后追加 `--apply` 保存配置或发送测试消息。**仅在获得用户明确授权后才能运行 `--test --apply` 向飞书群发测试卡片。**
 - **两种发送模式（`--mode auto|webhook|app`）**：
+  - `app`（推荐，直接复用 `mtw:Issue-*` 扫码生成的飞书应用）：传入 `app_id` + `app_secret` 后可用 `--discover-chats` 列出该机器人所在群聊与成员，或用 `--chat-name "<群名>"` 自动解析 `chat_id`；`--sync-members --apply` 优先按目标群成员姓名匹配 Multica 工作区成员 `open_id`（再回退到邮箱/手机号通讯录查询），并报告群内尚未加入 Multica 的成员清单。
   - `webhook`：飞书群自定义机器人 Webhook，支持可选 HMAC-SHA256 加签 secret；凭据可直接填入或使用 `env:VAR_NAME` 引用环境变量。通过 `--bind-member "<Multica成员名或UUID>=<ou_xxx或user_id>"` 绑定个人飞书 ID。
-  - `app`：飞书自建应用（`app_id` + `app_secret` + `chat_id`），支持通过 `--sync-members --apply` 或运行时按工作区成员邮箱/手机号自动调用飞书通讯录接口解析 `open_id` 并缓存到本地。
   - `auto`（默认）：同时配置完整自建应用凭据时优先使用 `app`，否则回退到 `webhook`。
 - **四类人工干预触发场景与自动 `@` 路由**（均可通过 `--event <类型>=on|off` 单独开关，且默认 6 小时按事件键去重避免巡检刷屏）：
   1. `need_human`（工单转人工 `mtw:need-human`）：`@` 原人类指派人（如有）、`tech_lead`、触发异常的执行节点所属成员，以及人类建单人（如人工 PR 合并请求校验失败）。
   2. `manual_merge`（PR 已通过 CI 等待人工合并）：`manual` 合并模式或缺少可用/获授权自动合并 Verify 节点时（不因 Verify 临时忙碌而打扰），`@` `tech_lead` 及相关交付/验收节点所属成员，卡片附 GitHub PR 跳转按钮。
   3. `system_block`（调度/系统级异常）：`protection_paused`、`native_health --protect --apply` 暂停、`invalid_work_window`、`CONTROL` 建单/恢复阻塞、`silent_run` / `missing_claimed_run` 等，`@` 管理员、`tech_lead` 及关联节点所属成员。
   4. `worker_alert`（单节点进入额度/重试冷却，或某角色池全部非暂停节点均进入冷却/离线/异常导致任务无法派发）：`@` 对应节点所属成员及 `tech_lead`。
-- **兜底与非阻塞边界**：目标成员尚未绑定飞书 ID 时自动回退到 `tech_lead` 的飞书 ID；若仍未绑定，按 `--fallback-mention-all on|off` 决定是否回退 `@all`，并在卡片中明示未绑定成员姓名。任何飞书网络或接口错误均只记入巡检报告的 `notifications`，**绝不阻断或回滚工单状态流转与心跳写入**。管理员切换时不迁移本地飞书凭据，需在新管理员机器重新配置。
+- **兜底与非阻塞边界**：目标成员尚未绑定飞书 ID 时自动回退到 `tech_lead` 的飞书 ID；若仍未绑定，按 `--fallback-mention-all on|off` 决定是否回退 `@all`，并在卡片中明示未绑定成员姓名。任何飞书网络或接口错误均只记入巡检报告的 `notifications`，**绝不阻断或回滚工单状态流转与心跳写入**。`cleanup` 会清除本地 `feishu-notify.json` 并提示重装后重新引导绑定；管理员切换时不迁移本地飞书凭据，接管完成后会打印新机器上的引导入口。
 
 ## 健康检查、优化保持与恢复前检查
 

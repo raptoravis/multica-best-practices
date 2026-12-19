@@ -1100,6 +1100,12 @@ def configure(args):
             write_json(team_file, data)
             print_scan_bootstrap(scan_bootstrap)
         print("本机配置已同步", member)
+        if args.team:
+            from feishu_notify import run_setup_guide, setup_guidance
+            feishu_guide = setup_guidance(home)
+            if interactive and not feishu_guide["configured"]:
+                if input("是否现在进入飞书人工干预群聊提醒配置向导？[y/N] ").strip().lower() == "y":
+                    run_setup_guide(home)
 
 
 def main(argv=None):

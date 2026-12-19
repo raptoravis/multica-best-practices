@@ -3,11 +3,13 @@
 import argparse
 import base64
 import copy
+import getpass
 import hashlib
 import hmac
 import json
 import os
 import re
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -243,6 +245,22 @@ def load_state(path):
     return {"version": 1, "sent": dict(sent), "open_id_cache": dict(cache)}
 
 
+def resolve_app_credentials(config):
+    """Return resolved app credentials (without requiring chat_id) when app_id & app_secret are set."""
+    app_id = _resolve_secret_value(config["app"].get("app_id"), "MTW_FEISHU_APP_ID")
+    app_secret = _resolve_secret_value(config["app"].get("app_secret"), "MTW_FEISHU_APP_SECRET")
+    if not (app_id and app_secret):
+        return None
+    base_url = (config["app"].get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    return {
+        "app_id": app_id,
+        "app_secret": app_secret,
+        "chat_id": _resolve_secret_value(config["app"].get("chat_id"), "MTW_FEISHU_CHAT_ID"),
+        "receive_id_type": config["app"].get("receive_id_type") or DEFAULT_RECEIVE_ID_TYPE,
+        "base_url": _validate_url(base_url, "app.base_url"),
+    }
+
+
 def resolve_effective_mode(config):
     """Return ('webhook'|'app'|None, resolved_credentials_dict)."""
     wh_url = _resolve_secret_value(config["webhook"].get("url"), "MTW_FEISHU_WEBHOOK_URL")
@@ -305,6 +323,27 @@ def _default_http_post(url, payload, headers=None, timeout=15):
             err_body = exc.read().decode("utf-8", errors="replace")[:400]
         except OSError:
             pass
+        finally:
+            exc.close()
+        raise RuntimeError(f"Feishu HTTP {exc.code}: {err_body or exc.reason}") from None
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Feishu network error: {exc.reason}") from None
+
+
+def _default_http_get(url, headers=None, timeout=15):
+    req = urllib.request.Request(url, headers=dict(headers or {}), method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        except OSError:
+            pass
+        finally:
+            exc.close()
         raise RuntimeError(f"Feishu HTTP {exc.code}: {err_body or exc.reason}") from None
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Feishu network error: {exc.reason}") from None
@@ -431,11 +470,12 @@ def build_card(*, event_type, repository, branch, reason, mentions, unmapped_nam
 class FeishuNotifier:
     """Handles Feishu Webhook / Self-built App notifications with dedupe and @mention resolution."""
 
-    def __init__(self, config, *, state_path=None, cli_fn=None, http_post=None, now_fn=None, dry_run=False):
+    def __init__(self, config, *, state_path=None, cli_fn=None, http_post=None, http_get=None, now_fn=None, dry_run=False):
         self.config = normalize_config(config) if config is not None else None
         self.state_path = Path(state_path) if state_path else None
         self._cli = cli_fn
         self._http_post = http_post or _default_http_post
+        self._http_get = http_get or _default_http_get
         self._now = now_fn or (lambda: datetime.now(timezone.utc))
         self.dry_run = dry_run
         self._state = load_state(self.state_path) if self.state_path else {"version": 1, "sent": {}, "open_id_cache": {}}
@@ -444,7 +484,7 @@ class FeishuNotifier:
         self._members_index = None
 
     @classmethod
-    def from_cache_dir(cls, cache_dir, *, config_path=None, cli_fn=None, http_post=None, now_fn=None, dry_run=False):
+    def from_cache_dir(cls, cache_dir, *, config_path=None, cli_fn=None, http_post=None, http_get=None, now_fn=None, dry_run=False):
         if config_path:
             cfg_path = Path(config_path)
             st_path = cfg_path.parent / FEISHU_STATE_FILENAME
@@ -457,7 +497,7 @@ class FeishuNotifier:
         cfg = load_config(cfg_path)
         if cfg is None:
             return None
-        return cls(cfg, state_path=st_path, cli_fn=cli_fn, http_post=http_post, now_fn=now_fn, dry_run=dry_run)
+        return cls(cfg, state_path=st_path, cli_fn=cli_fn, http_post=http_post, http_get=http_get, now_fn=now_fn, dry_run=dry_run)
 
     def _load_workspace_members(self):
         if self._members_index is not None:
@@ -491,6 +531,55 @@ class FeishuNotifier:
             raise RuntimeError(f"Feishu tenant_access_token failed: code={data.get('code')} msg={data.get('msg')}")
         self._tenant_token = data["tenant_access_token"]
         return self._tenant_token
+
+    def list_chats(self, creds):
+        """Return all Feishu groups the app/bot belongs to: [{chat_id, name, description}]."""
+        token = self._get_tenant_access_token(creds)
+        chats = []
+        page_token = ""
+        for _ in range(20):
+            params = {"page_size": "50", "user_id_type": "open_id"}
+            if page_token:
+                params["page_token"] = page_token
+            url = f"{creds['base_url']}/open-apis/im/v1/chats?{urllib.parse.urlencode(params)}"
+            _, data = self._http_get(url, headers={"Authorization": f"Bearer {token}"})
+            if data.get("code") != 0:
+                raise RuntimeError(f"Feishu list chats failed: code={data.get('code')} msg={data.get('msg')}")
+            page = data.get("data") or {}
+            for row in page.get("items") or []:
+                if row.get("chat_id"):
+                    chats.append({
+                        "chat_id": row["chat_id"],
+                        "name": str(row.get("name") or "").strip(),
+                        "description": str(row.get("description") or "").strip(),
+                    })
+            if not page.get("has_more") or not page.get("page_token"):
+                break
+            page_token = page["page_token"]
+        return chats
+
+    def list_chat_members(self, creds, chat_id):
+        """Return group members with open_ids: [{name, open_id}]."""
+        token = self._get_tenant_access_token(creds)
+        members = []
+        page_token = ""
+        for _ in range(20):
+            params = {"member_id_type": "open_id", "page_size": "100"}
+            if page_token:
+                params["page_token"] = page_token
+            url = f"{creds['base_url']}/open-apis/im/v1/chats/{urllib.parse.quote(chat_id, safe='')}/members?{urllib.parse.urlencode(params)}"
+            _, data = self._http_get(url, headers={"Authorization": f"Bearer {token}"})
+            if data.get("code") != 0:
+                raise RuntimeError(f"Feishu list chat members failed: code={data.get('code')} msg={data.get('msg')}")
+            page = data.get("data") or {}
+            for row in page.get("items") or []:
+                mid = row.get("member_id")
+                if mid:
+                    members.append({"name": str(row.get("name") or "").strip(), "open_id": str(mid).strip()})
+            if not page.get("has_more") or not page.get("page_token"):
+                break
+            page_token = page["page_token"]
+        return members
 
     def _resolve_open_ids_via_app(self, creds, emails=(), mobiles=()):
         """Resolve open_id from email/mobile via Feishu Contact API and cache locally."""
@@ -856,6 +945,90 @@ def _dispatch_support_status(native_ctx, cli_fn):
     return "unsupported"
 
 
+def _native_issuebot_name(native_ctx):
+    for a in native_ctx.get("agents") or []:
+        if a.get("role") == "Issuebot" and a.get("agent_name"):
+            return a["agent_name"]
+    return "mtw:Issue-*"
+
+
+def setup_guidance(home, *, issuebot_name=None):
+    """Return read-only Feishu group-chat notification status and guided setup command."""
+    home = Path(home).expanduser().resolve()
+    native_ctx = _load_native_context(home)
+    bot_name = issuebot_name or _native_issuebot_name(native_ctx)
+    script_path = Path(__file__).resolve()
+    guide_cmd = f'python "{script_path}" --state-dir "{home}" --setup-guide'
+    cfg_path = home / FEISHU_CONFIG_FILENAME
+    try:
+        cfg = load_config(cfg_path)
+    except Exception as exc:
+        return {
+            "configured": False,
+            "effective_mode": None,
+            "chat_id": "",
+            "bound_members": 0,
+            "issuebot_name": bot_name,
+            "guide_command": guide_cmd,
+            "error": str(exc),
+            "summary_line": f"飞书人工干预群聊提醒 配置异常（{exc}）；请运行 {guide_cmd} 重新配置",
+        }
+    if cfg is None:
+        return {
+            "configured": False,
+            "effective_mode": None,
+            "chat_id": "",
+            "bound_members": 0,
+            "issuebot_name": bot_name,
+            "guide_command": guide_cmd,
+            "summary_line": (
+                f"飞书人工干预群聊提醒 未配置：在 Multica 为 {bot_name} 扫码绑定飞书并仅将该机器人拉入目标群聊后，"
+                f"运行 {guide_cmd} 引导完成群聊与成员 @ 映射"
+            ),
+        }
+    try:
+        eff_mode, creds = resolve_effective_mode(cfg)
+    except ValueError:
+        eff_mode, creds = None, {}
+    bound = sum(1 for m in (cfg.get("members") or {}).values() if m.get("open_id") or m.get("user_id"))
+    chat_id = creds.get("chat_id", "") if eff_mode == "app" else ""
+    if not cfg.get("enabled") or not eff_mode:
+        return {
+            "configured": False,
+            "effective_mode": eff_mode,
+            "chat_id": chat_id,
+            "bound_members": bound,
+            "issuebot_name": bot_name,
+            "guide_command": guide_cmd,
+            "summary_line": f"飞书人工干预群聊提醒 未启用或缺少通道凭据；运行 {guide_cmd} 完成群聊配置",
+        }
+    target_desc = f"群 {chat_id}" if chat_id else "Webhook"
+    return {
+        "configured": True,
+        "effective_mode": eff_mode,
+        "chat_id": chat_id,
+        "bound_members": bound,
+        "issuebot_name": bot_name,
+        "guide_command": guide_cmd,
+        "summary_line": f"飞书人工干预群聊提醒 已配置（模式 {eff_mode}，{target_desc}，已绑定 {bound} 位成员；调整可运行 {guide_cmd}）",
+    }
+
+
+def _select_chat_by_name(chats, chat_name):
+    target = chat_name.strip()
+    exact = [c for c in chats if c["name"] == target]
+    if len(exact) == 1:
+        return exact[0]
+    ci = [c for c in chats if c["name"].lower() == target.lower()]
+    if len(ci) == 1:
+        return ci[0]
+    if len(exact) > 1 or len(ci) > 1:
+        choices = ", ".join(f"{c['name']}({c['chat_id']})" for c in (exact or ci))
+        raise ValueError(f"发现多个同名飞书群 {chat_name!r}：{choices}；请改用 --chat-id 精确指定")
+    available = ", ".join(f"{c['name']}({c['chat_id']})" for c in chats) or "无（请先将机器人拉入目标飞书群）"
+    raise ValueError(f"未找到飞书群 {chat_name!r}；当前机器人所在群：{available}")
+
+
 def configure(
     home,
     *,
@@ -867,11 +1040,13 @@ def configure(
     app_id=None,
     app_secret=None,
     chat_id=None,
+    chat_name=None,
     receive_id_type=None,
     base_url=None,
     bind_members=(),
     unbind_members=(),
     sync_members=False,
+    discover_chats=False,
     default_mentions=(),
     clear_default_mentions=False,
     fallback_mention_all=None,
@@ -884,10 +1059,13 @@ def configure(
     apply=False,
     cli_fn=None,
     http_post=None,
+    http_get=None,
     now_fn=None,
 ):
     if enable and disable:
         raise ValueError("Cannot combine --enable and --disable")
+    if chat_id is not None and chat_name is not None:
+        raise ValueError("Specify at most one of --chat-id or --chat-name")
     home = Path(home).expanduser().resolve()
     if not home.exists():
         raise ValueError(f"State directory does not exist: {home}")
@@ -918,6 +1096,7 @@ def configure(
             app_id is not None,
             app_secret is not None,
             chat_id is not None,
+            chat_name is not None,
             receive_id_type is not None,
             base_url is not None,
             bool(bind_members),
@@ -971,9 +1150,33 @@ def configure(
         # Validate normalized config early
         cfg = normalize_config(cfg)
 
+        discovered_chats = None
+        selected_chat = None
+        if discover_chats or chat_name is not None:
+            app_creds = resolve_app_credentials(cfg)
+            if not app_creds:
+                raise ValueError("--discover-chats / --chat-name 需要先提供 --app-id 与 --app-secret（或已保存的自建应用凭据）")
+            probe = FeishuNotifier(cfg, state_path=state_path, cli_fn=use_cli, http_post=http_post, http_get=http_get, now_fn=now_fn, dry_run=True)
+            chats = probe.list_chats(app_creds)
+            if chat_name is not None:
+                selected_chat = _select_chat_by_name(chats, chat_name)
+                cfg["app"]["chat_id"] = selected_chat["chat_id"]
+                if not cfg["app"].get("receive_id_type"):
+                    cfg["app"]["receive_id_type"] = "chat_id"
+            if discover_chats:
+                discovered_chats = []
+                for c in chats:
+                    entry = dict(c)
+                    try:
+                        entry["members"] = probe.list_chat_members(app_creds, c["chat_id"])
+                    except Exception as exc:
+                        entry["members"] = []
+                        entry["members_error"] = str(exc)
+                    discovered_chats.append(entry)
+
         need_ws_members = bool(bind_members or unbind_members or sync_members or default_mentions or test_member)
         ws_members = {}
-        if need_ws_members or (not has_mutations and not test and not clear_state):
+        if need_ws_members or (not has_mutations and not test and not clear_state and not discover_chats):
             try:
                 rows = use_cli("workspace", "member", "list")
                 if isinstance(rows, list):
@@ -1025,6 +1228,7 @@ def configure(
         if sync_members:
             resolved_count = 0
             unresolved = []
+            unmatched_group_members = []
             for uid, info in ws_members.items():
                 entry = dict(cfg["members"].get(uid) or {"name": "", "open_id": "", "user_id": "", "email": "", "mobile": ""})
                 if info.get("name"):
@@ -1034,11 +1238,38 @@ def configure(
                 cfg["members"][uid] = entry
             eff_mode, creds = resolve_effective_mode(cfg)
             if eff_mode == "app" and apply:
-                tmp_notifier = FeishuNotifier(cfg, state_path=state_path, cli_fn=use_cli, http_post=http_post, now_fn=now_fn, dry_run=False)
+                tmp_notifier = FeishuNotifier(cfg, state_path=state_path, cli_fn=use_cli, http_post=http_post, http_get=http_get, now_fn=now_fn, dry_run=False)
+                # 1. Prefer matching group members by name when chat_id is a group chat
+                if creds.get("receive_id_type", "chat_id") == "chat_id" and creds.get("chat_id"):
+                    try:
+                        group_members = tmp_notifier.list_chat_members(creds, creds["chat_id"])
+                    except Exception:
+                        group_members = []
+                    by_name = {}
+                    for gm in group_members:
+                        key = gm["name"].strip().lower()
+                        if key:
+                            by_name.setdefault(key, []).append(gm)
+                    matched_oids = set()
+                    for uid, entry in cfg["members"].items():
+                        if entry.get("open_id"):
+                            matched_oids.add(entry["open_id"])
+                            continue
+                        nkey = (entry.get("name") or "").strip().lower()
+                        hits = by_name.get(nkey) or []
+                        if len(hits) == 1:
+                            entry["open_id"] = hits[0]["open_id"]
+                            matched_oids.add(hits[0]["open_id"])
+                            resolved_count += 1
+                    unmatched_group_members = [gm for gm in group_members if gm["open_id"] not in matched_oids]
+                # 2. Fallback to email/mobile contact lookup for remaining unresolved workspace members
                 emails = [e["email"] for e in cfg["members"].values() if not e.get("open_id") and e.get("email")]
                 mobiles = [e["mobile"] for e in cfg["members"].values() if not e.get("open_id") and e.get("mobile")]
                 if emails or mobiles:
-                    res = tmp_notifier._resolve_open_ids_via_app(creds, emails=emails, mobiles=mobiles)
+                    try:
+                        res = tmp_notifier._resolve_open_ids_via_app(creds, emails=emails, mobiles=mobiles)
+                    except Exception:
+                        res = {}
                     for uid, entry in cfg["members"].items():
                         if not entry.get("open_id"):
                             oid = (
@@ -1057,6 +1288,7 @@ def configure(
                 "workspace_members": len(ws_members),
                 "resolved_open_ids": resolved_count,
                 "unresolved": unresolved,
+                "unmatched_group_members": unmatched_group_members,
             }
 
         eff_mode, creds = resolve_effective_mode(cfg)
@@ -1086,6 +1318,7 @@ def configure(
                 state_path=state_path,
                 cli_fn=use_cli,
                 http_post=http_post,
+                http_get=http_get,
                 now_fn=now_fn,
                 dry_run=(not apply),
             )
@@ -1111,6 +1344,8 @@ def configure(
             "config": redact_config(cfg),
             "dedupe_entries": len(state_data.get("sent", {})),
             "cached_open_ids": len(state_data.get("open_id_cache", {})),
+            "selected_chat": selected_chat,
+            "discovered_chats": discovered_chats,
             "sync": sync_summary,
             "clear_state": clear_state,
             "test": test_result,
@@ -1122,9 +1357,168 @@ def configure(
             multica_api.profile.reset(prof_token)
 
 
+def run_setup_guide(
+    home,
+    *,
+    issuebot_name=None,
+    input_fn=input,
+    secret_fn=None,
+    cli_fn=None,
+    http_post=None,
+    http_get=None,
+    now_fn=None,
+    output_fn=print,
+):
+    """Interactive guided wizard to connect Feishu group chat alerts after install or cleanup."""
+    home = Path(home).expanduser().resolve()
+    info = setup_guidance(home, issuebot_name=issuebot_name)
+    bot_name = info["issuebot_name"]
+    ask_secret = secret_fn or (getpass.getpass if sys.stdin.isatty() else input_fn)
+
+    output_fn("=== MTW 飞书人工干预群聊提醒配置向导 ===")
+    output_fn(info["summary_line"])
+    output_fn("选择接入方式：")
+    output_fn(f"  1) 复用 Multica 扫码创建的 {bot_name} 机器人（推荐：无需额外建机器人，自动发现群聊与全群成员 open_id）")
+    output_fn("  2) 飞书群自定义机器人 Webhook（粘贴 Webhook 地址，可选加签与 @所有人 兜底）")
+    output_fn("  3) 暂不配置，稍后再设")
+    choice = input_fn("请选择 [1/2/3]（默认 1）: ").strip() or "1"
+    if choice == "3":
+        output_fn(f"已跳过。后续随时运行：{info['guide_command']}")
+        return {"skipped": True, "guide_command": info["guide_command"]}
+
+    if choice == "1":
+        output_fn(f"请确认已在 Multica 的 {bot_name} → 消息渠道 → 飞书 完成扫码，并仅将该 {bot_name} 机器人拉入目标飞书群。")
+        output_fn("在飞书开放平台（open.feishu.cn/app）打开该机器人应用，复制 App ID 与 App Secret（也支持填 env:VAR_NAME）。")
+        app_id = input_fn("App ID (cli_... 或 env:MTW_FEISHU_APP_ID): ").strip()
+        app_secret = ask_secret("App Secret (留空取消，或填 env:MTW_FEISHU_APP_SECRET): ").strip()
+        if not app_id or not app_secret:
+            output_fn("未填写完整 App ID / App Secret，已取消。")
+            return {"cancelled": True}
+        probe = configure(
+            home,
+            mode="app",
+            app_id=app_id,
+            app_secret=app_secret,
+            discover_chats=True,
+            apply=False,
+            cli_fn=cli_fn,
+            http_post=http_post,
+            http_get=http_get,
+            now_fn=now_fn,
+        )
+        chats = probe.get("discovered_chats") or []
+        chosen_chat_id = ""
+        if chats:
+            output_fn("检测到该机器人已加入以下飞书群：")
+            for idx, c in enumerate(chats, 1):
+                m_cnt = len(c.get("members") or [])
+                output_fn(f"  {idx}) {c['name'] or '(未命名群)'} ({c['chat_id']}，成员 {m_cnt} 人)")
+            pick = input_fn(f"选择目标群聊 [1-{len(chats)}]（默认 1，或直接输入 oc_...）: ").strip() or "1"
+            if pick.isdigit() and 1 <= int(pick) <= len(chats):
+                chosen_chat_id = chats[int(pick) - 1]["chat_id"]
+            else:
+                chosen_chat_id = pick
+        else:
+            output_fn(f"未检测到 {bot_name} 所在的飞书群（请先将该机器人拉入目标群，并确认具备 im:chat:read 权限）。")
+            chosen_chat_id = input_fn("也可手动输入目标群 chat_id (oc_...，留空取消): ").strip()
+            if not chosen_chat_id:
+                return {"cancelled": True}
+
+        preview = configure(
+            home,
+            enable=True,
+            mode="app",
+            app_id=app_id,
+            app_secret=app_secret,
+            chat_id=chosen_chat_id,
+            receive_id_type="chat_id",
+            sync_members=True,
+            fallback_mention_all="off",
+            apply=False,
+            cli_fn=cli_fn,
+            http_post=http_post,
+            http_get=http_get,
+            now_fn=now_fn,
+        )
+        output_fn("预览配置（凭据已脱敏）：")
+        output_fn(json.dumps(preview["config"], ensure_ascii=False, indent=2))
+        if input_fn("确认保存并同步群成员 open_id？[y/N] ").strip().lower() != "y":
+            output_fn("已取消，未写入配置。")
+            return {"cancelled": True, "preview": preview}
+        saved = configure(
+            home,
+            enable=True,
+            mode="app",
+            app_id=app_id,
+            app_secret=app_secret,
+            chat_id=chosen_chat_id,
+            receive_id_type="chat_id",
+            sync_members=True,
+            fallback_mention_all="off",
+            clear_state=True,
+            apply=True,
+            cli_fn=cli_fn,
+            http_post=http_post,
+            http_get=http_get,
+            now_fn=now_fn,
+        )
+        unmatched = (saved.get("sync") or {}).get("unmatched_group_members") or []
+        output_fn(f"配置已保存到 {saved['config_path']}（已自动忽略于 .gitignore）。")
+        if unmatched:
+            names = ", ".join(f"{m['name']}({m['open_id']})" for m in unmatched)
+            output_fn(f"群内尚未加入 Multica 工作区的成员：{names}（后续加入后重跑 --sync-members --apply 即可自动绑定）。")
+        return saved
+
+    if choice == "2":
+        wh_url = input_fn("飞书自定义机器人 Webhook URL (https://... 或 env:MTW_FEISHU_WEBHOOK_URL): ").strip()
+        if not wh_url:
+            output_fn("未填写 Webhook URL，已取消。")
+            return {"cancelled": True}
+        wh_secret = ask_secret("加签密钥 Secret（未开启加签直接回车，支持 env:MTW_FEISHU_WEBHOOK_SECRET）: ").strip()
+        fb_all = "on" if input_fn("未绑定成员 ID 时是否兜底 @所有人？[y/N] ").strip().lower() == "y" else "off"
+        preview = configure(
+            home,
+            enable=True,
+            mode="webhook",
+            webhook_url=wh_url,
+            webhook_secret=wh_secret,
+            fallback_mention_all=fb_all,
+            apply=False,
+            cli_fn=cli_fn,
+            http_post=http_post,
+            http_get=http_get,
+            now_fn=now_fn,
+        )
+        output_fn("预览配置（凭据已脱敏）：")
+        output_fn(json.dumps(preview["config"], ensure_ascii=False, indent=2))
+        if input_fn("确认保存？[y/N] ").strip().lower() != "y":
+            output_fn("已取消，未写入配置。")
+            return {"cancelled": True, "preview": preview}
+        saved = configure(
+            home,
+            enable=True,
+            mode="webhook",
+            webhook_url=wh_url,
+            webhook_secret=wh_secret,
+            fallback_mention_all=fb_all,
+            clear_state=True,
+            apply=True,
+            cli_fn=cli_fn,
+            http_post=http_post,
+            http_get=http_get,
+            now_fn=now_fn,
+        )
+        output_fn(f"配置已保存到 {saved['config_path']}（已自动忽略于 .gitignore）。")
+        return saved
+
+    raise ValueError(f"无效选择：{choice!r}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, help="Local MTW cache directory containing native.json / dispatch-config.json")
+    parser.add_argument("--setup-guide", action="store_true", help="Run interactive guided setup to bind Feishu group chat alerts")
+    parser.add_argument("--discover-chats", action="store_true", help="List Feishu groups and members visible to the configured app (read-only)")
     parser.add_argument("--enable", action="store_true", help="Enable Feishu notifications")
     parser.add_argument("--disable", action="store_true", help="Disable Feishu notifications")
     parser.add_argument("--mode", choices=MODES, help="Delivery mode: webhook, app, or auto")
@@ -1133,11 +1527,12 @@ def main(argv=None):
     parser.add_argument("--app-id", help="Feishu self-built app_id or env:VAR_NAME")
     parser.add_argument("--app-secret", help="Feishu self-built app_secret or env:VAR_NAME")
     parser.add_argument("--chat-id", help="Target Feishu chat_id (or open_id/user_id) for app mode")
+    parser.add_argument("--chat-name", help="Resolve target Feishu chat_id automatically by group name in app mode")
     parser.add_argument("--receive-id-type", choices=RECEIVE_ID_TYPES, help="Target ID type for app mode (default: chat_id)")
     parser.add_argument("--base-url", help="Feishu/Lark Open API base URL (default: https://open.feishu.cn)")
     parser.add_argument("--bind-member", action="append", default=[], help="Bind Multica member to Feishu ID: '<member>=<ou_xxx|user_id|email:...|mobile:...>'")
     parser.add_argument("--unbind-member", action="append", default=[], help="Remove a member's Feishu binding")
-    parser.add_argument("--sync-members", action="store_true", help="Sync Multica workspace members (and resolve Feishu open_ids in app mode with --apply)")
+    parser.add_argument("--sync-members", action="store_true", help="Sync Multica workspace members (matches group member names and/or email/mobile in app mode with --apply)")
     parser.add_argument("--default-mention", action="append", default=[], help="Always @mention this member/open_id/all")
     parser.add_argument("--clear-default-mentions", action="store_true", help="Clear default_mentions list")
     parser.add_argument("--fallback-mention-all", choices=("on", "off"), help="Fallback to @all when no target has a Feishu ID")
@@ -1153,6 +1548,11 @@ def main(argv=None):
         from contextlib import nullcontext
         from installation_lock import installation_lock
 
+        if args.setup_guide:
+            with installation_lock(args.state_dir, "feishu notify setup guide"):
+                run_setup_guide(args.state_dir)
+            return 0
+
         with installation_lock(args.state_dir, "feishu notify apply") if args.apply else nullcontext():
             result = configure(
                 args.state_dir,
@@ -1164,11 +1564,13 @@ def main(argv=None):
                 app_id=args.app_id,
                 app_secret=args.app_secret,
                 chat_id=args.chat_id,
+                chat_name=args.chat_name,
                 receive_id_type=args.receive_id_type,
                 base_url=args.base_url,
                 bind_members=args.bind_member,
                 unbind_members=args.unbind_member,
                 sync_members=args.sync_members,
+                discover_chats=args.discover_chats,
                 default_mentions=args.default_mention,
                 clear_default_mentions=args.clear_default_mentions,
                 fallback_mention_all=args.fallback_mention_all,

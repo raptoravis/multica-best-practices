@@ -546,6 +546,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         scan_bootstrap = bootstrap_scan_if_needed(preview_state, cli, control_metadata=metadata,
                                                   apply=False, scan_active=scan_active, transfer=transfer)
         print_scan_bootstrap(scan_bootstrap)
+        from feishu_notify import setup_guidance
+        feishu_guide = setup_guidance(home, issuebot_name=issue_name)
+        print(feishu_guide["summary_line"])
         return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
                     issuebot=intake.get("agent_id", "PREVIEW_ISSUEBOT"), scanbot=scanner.get("agent_id", "PREVIEW_SCANBOT"),
                     issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
@@ -636,6 +639,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
     print("Issuebot", issue_name, ids[issue_name], "飞书接入请核对该 Agent 的 Messaging → Feishu 绑定")
     print("Scanbot", scan_name, ids[scan_name], "Autopilot", state["scan_autopilot_id"], catalog)
+    from feishu_notify import setup_guidance
+    feishu_guide = setup_guidance(home, issuebot_name=issue_name)
+    print(feishu_guide["summary_line"])
     if trigger_scan:
         print_scan_bootstrap(scan_bootstrap)
     return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,

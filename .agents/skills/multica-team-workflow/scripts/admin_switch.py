@@ -623,6 +623,8 @@ def finish_accept(home, plan, dispatcher, meta):
     (home / JOURNAL).unlink()
     if scan:
         print_scan_bootstrap(scan)
+    from feishu_notify import setup_guidance
+    print(setup_guidance(home)["summary_line"])
     print("新管理员接管完成。请核对新 Issuebot 的飞书绑定，并等待已启用的自动化自然运行。")
 
 

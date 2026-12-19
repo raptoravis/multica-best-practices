@@ -373,6 +373,8 @@ def _run_cleanup(args, home):
         print("Remove worktree", path)
     for branch in plan["branches"]:
         print("Delete merged local branch", branch)
+    if (home / "feishu-notify.json").exists():
+        print("Note: cleanup will remove local feishu-notify.json; after reinstalling, run feishu_notify.py --state-dir <CACHE_DIR> --setup-guide to rebind the mtw:Issue-* Feishu group.")
     print("Delete cache last", home)
     if not args.apply:
         prune_cache_parents(home, apply=False)

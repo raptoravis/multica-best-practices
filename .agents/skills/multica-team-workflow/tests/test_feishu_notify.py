@@ -26,11 +26,25 @@ from test_native_dispatch import FakeIO, SHA_BASE, SHA_COMMIT, SHA_TREE, make_co
 
 
 class FakeFeishuServer:
-    def __init__(self, *, fail=False, email_to_open_id=None, mobile_to_open_id=None):
+    def __init__(self, *, fail=False, email_to_open_id=None, mobile_to_open_id=None, chats=None, chat_members=None):
         self.fail = fail
         self.email_to_open_id = dict(email_to_open_id or {})
         self.mobile_to_open_id = dict(mobile_to_open_id or {})
+        self.chats = list(chats or [])
+        self.chat_members = dict(chat_members or {})
         self.requests = []
+
+    def get(self, url, headers=None, timeout=15):
+        self.requests.append({"method": "GET", "url": url, "headers": dict(headers or {})})
+        if self.fail:
+            raise RuntimeError("Feishu network error: simulated outage")
+        if "/open-apis/im/v1/chats/" in url and "/members" in url:
+            chat_id = url.split("/open-apis/im/v1/chats/", 1)[1].split("/members", 1)[0]
+            items = [{"name": m["name"], "member_id": m["open_id"]} for m in self.chat_members.get(chat_id, [])]
+            return 200, {"code": 0, "data": {"items": items, "has_more": False}}
+        if "/open-apis/im/v1/chats" in url:
+            return 200, {"code": 0, "data": {"items": self.chats, "has_more": False}}
+        raise AssertionError(f"Unexpected Feishu GET URL: {url}")
 
     def post(self, url, payload, headers=None, timeout=15):
         self.requests.append({"url": url, "payload": copy.deepcopy(payload), "headers": dict(headers or {})})
@@ -604,6 +618,7 @@ class FeishuCliHealthAndCleanupTests(unittest.TestCase):
                 apply=True,
                 cli_fn=fake_cli,
                 http_post=server.post,
+                http_get=server.get,
             )
             self.assertTrue((home / fn.FEISHU_CONFIG_FILENAME).exists())
             self.assertEqual(applied["sync"]["resolved_open_ids"], 2)
@@ -723,6 +738,110 @@ class FeishuCliHealthAndCleanupTests(unittest.TestCase):
     def test_dispatch_template_declares_feishu_notify_marker(self):
         tpl = (Path(__file__).resolve().parents[1] / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn(FEISHU_NOTIFY_MARKER, tpl.splitlines())
+
+    def test_discover_chats_chat_name_group_member_sync_and_setup_guide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / ".multica" / "cache" / "proj"
+            home.mkdir(parents=True)
+            (home / ".gitignore").write_text("native.json\n", encoding="utf-8")
+            (home / "native.json").write_text(json.dumps({
+                "workspace": "ws-1",
+                "project": "proj-1",
+                "tech_lead": "uid-li",
+                "owner": "uid-li",
+                "repository": "github.com/org/repo",
+                "branch": "dev",
+                "agents": [
+                    {"role": "Dispatchbot", "agent_name": "mtw:Dispatch-u", "agent_id": "ag-d"},
+                    {"role": "Issuebot", "agent_name": "mtw:Issue-u", "agent_id": "ag-i"},
+                ],
+            }), encoding="utf-8")
+
+            # Unconfigured guidance points specifically to mtw:Issue-u and --setup-guide
+            g0 = fn.setup_guidance(home)
+            self.assertFalse(g0["configured"])
+            self.assertEqual(g0["issuebot_name"], "mtw:Issue-u")
+            self.assertIn("mtw:Issue-u", g0["summary_line"])
+            self.assertIn("--setup-guide", g0["summary_line"])
+
+            ws_members = [{"user_id": "uid-li", "name": "李勇刚", "email": "personal@gmail.com"}]
+
+            def fake_cli(*args, **kwargs):
+                if args[:3] == ("workspace", "member", "list"):
+                    return ws_members
+                if args[:2] == ("agent", "get"):
+                    return {"id": "ag-d", "instructions": f"MTW_NATIVE_DISPATCHER 1\n{FEISHU_NOTIFY_MARKER}"}
+                raise AssertionError(f"Unexpected cli: {args}")
+
+            server = FakeFeishuServer(
+                chats=[{"chat_id": "oc_mtw_1", "name": "mtw", "description": ""}],
+                chat_members={
+                    "oc_mtw_1": [
+                        {"name": "李勇刚", "open_id": "ou_li_issuebot"},
+                        {"name": "唐金山", "open_id": "ou_tang_issuebot"},
+                    ]
+                },
+            )
+
+            # --discover-chats + --chat-name + --sync-members matches group member by name even when email differs
+            res = fn.configure(
+                home,
+                mode="app",
+                app_id="cli_issuebot",
+                app_secret="sec_issuebot",
+                chat_name="mtw",
+                discover_chats=True,
+                sync_members=True,
+                apply=True,
+                cli_fn=fake_cli,
+                http_post=server.post,
+                http_get=server.get,
+            )
+            self.assertEqual(res["selected_chat"]["chat_id"], "oc_mtw_1")
+            self.assertEqual(res["config"]["app"]["chat_id"], "oc_mtw_1")
+            self.assertEqual(res["config"]["members"]["uid-li"]["open_id"], "ou_li_issuebot")
+            self.assertEqual(res["sync"]["resolved_open_ids"], 1)
+            self.assertEqual(res["sync"]["unmatched_group_members"], [{"name": "唐金山", "open_id": "ou_tang_issuebot"}])
+
+            # Configured guidance now reports configured=True
+            g1 = fn.setup_guidance(home)
+            self.assertTrue(g1["configured"])
+            self.assertEqual(g1["effective_mode"], "app")
+            self.assertEqual(g1["chat_id"], "oc_mtw_1")
+            self.assertEqual(g1["bound_members"], 1)
+
+            # Interactive --setup-guide walks through app mode selection and group picker
+            (home / fn.FEISHU_CONFIG_FILENAME).unlink()
+            answers = iter(["1", "cli_issuebot", "1", "y"])
+            secrets = iter(["sec_issuebot"])
+            out_lines = []
+            guided = fn.run_setup_guide(
+                home,
+                input_fn=lambda prompt="": next(answers),
+                secret_fn=lambda prompt="": next(secrets),
+                cli_fn=fake_cli,
+                http_post=server.post,
+                http_get=server.get,
+                output_fn=out_lines.append,
+            )
+            self.assertTrue(guided["configured"])
+            self.assertEqual(guided["config"]["app"]["chat_id"], "oc_mtw_1")
+            self.assertEqual(guided["config"]["members"]["uid-li"]["open_id"], "ou_li_issuebot")
+            self.assertTrue(any("mtw:Issue-u" in line for line in out_lines))
+            self.assertTrue(any("唐金山" in line for line in out_lines))
+
+            # Unknown --chat-name raises clear error listing available groups
+            with self.assertRaisesRegex(ValueError, "未找到飞书群"):
+                fn.configure(
+                    home,
+                    mode="app",
+                    app_id="cli_issuebot",
+                    app_secret="sec_issuebot",
+                    chat_name="nonexistent",
+                    cli_fn=fake_cli,
+                    http_post=server.post,
+                    http_get=server.get,
+                )
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ QA、Dev、Review、Verify、Dispatch需要操作网页时都优先使用 `ego-b
 
 需要限定本次工作时长或指定到点暂停（避免一直运行耗尽 token 额度）时，管理员可使用原生工作窗口入口 `scripts/work_window.py --state-dir <CACHE_DIR>`：例如 `--run-for 3h --apply`（运行 3 小时后自动暂停）、`--pause-at "18:00" --apply`（到点自动暂停，默认上海时区）、`--pause-now --apply`（立即暂停）、`--clear --apply`（取消定时）或 `--run-for 4h --resume --apply`（解除上次定时暂停并再运行 4 小时）。**暂停只阻止后续新触发和新派单，绝不强杀或取消在途 Run**，在途任务自然收尾并在下次恢复时自动交接。详见 [工作时长与定时暂停](SKILL.md#工作时长与定时暂停)。
 
-需要在工单转人工（`mtw:need-human`）、PR 等待人工合并、调度/系统阻塞（含额度保护暂停）或节点异常/全员额度冷却时自动在飞书群里 `@` 相关人员，管理员可在调度机上运行 `scripts/feishu_notify.py --state-dir <CACHE_DIR>` 配置飞书群自定义机器人 Webhook（支持加签 secret）或飞书自建应用（支持按邮箱/手机号自动解析 `open_id`）。配置保存在本机 `<CACHE_DIR>/feishu-notify.json`（不进 Git、不进 Multica metadata），默认预览、`--apply` 生效，内置防刷屏去重且发送失败不影响正常派单。详见 [飞书人工干预提醒与 @ 相关人员](SKILL.md#飞书人工干预提醒与--相关人员)。
+需要在工单转人工（`mtw:need-human`）、PR 等待人工合并、调度/系统阻塞（含额度保护暂停）或节点异常/全员额度冷却时自动在飞书群里 `@` 相关人员，管理员可直接复用本套创建的 **`mtw:Issue-*`** 飞书机器人（扫码绑定后仅将其拉入目标群，无需引入工作流外的额外机器人），运行 `scripts/feishu_notify.py --state-dir <CACHE_DIR> --setup-guide` 引导选择目标群聊并自动同步群成员 `open_id`（也支持 `--chat-name <群名> --sync-members --apply` 或飞书群自定义机器人 Webhook）。管理员首次安装、`cleanup` 后重装或管理员接管完成时，向导都会自动展示该群聊配置入口。配置仅存本机 `<CACHE_DIR>/feishu-notify.json`（不进 Git、不进 Multica metadata），默认预览、`--apply` 生效，内置防刷屏去重且发送失败不影响正常派单。详见 [飞书人工干预提醒与 @ 相关人员](SKILL.md#飞书人工干预提醒与--相关人员)。
 
 健康检查可直接运行 `scripts/native_health.py --state-dir <CACHE_DIR>`，报告真实暂停状态、最近失败、心跳和积压；`--protect --apply` 在观察到额度失败或超过 6 个未终态派单巡检时暂停全部受管规则。优化期间用 `--hold --apply` 保存保持暂停标记，普通更新或额度恢复参数不会自动启用。恢复前先处理旧交接和人工停止单，并核对 Dev 的目录、分支以及 Verify 的提交/推送授权与测试条件。开工条件缺失时先报告阻塞，避免昂贵修复后才发现无法提 PR。平台启动前熔断和队列合并不由提示词保证，详见 [健康与恢复规则](SKILL.md#健康检查优化保持与恢复前检查)。
 
