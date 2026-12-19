@@ -1,0 +1,15 @@
+path,A_bytes,A_opened,A_inline,B_bytes,B_opened,B_inline,C_bytes,C_opened,C_inline,after_bytes
+README.md,6073,3,3,0,0,0,0,0,0,0
+.agents/skills/multica-team-workflow/SKILL.md,1161,3,3,495,3,3,0,0,0,495
+.agents/skills/multica-team-workflow/templates/git-identity.tmpl,294,3,3,178,2,3,0,0,0,178
+.agents/skills/multica-team-workflow/templates/issue-workspace.tmpl,1108,0,3,875,0,3,0,0,0,875
+.agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl,3074,0,3,2133,0,3,0,0,0,2133
+.agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl,1046,0,3,718,0,3,0,0,0,718
+.agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl,2456,0,3,1744,0,3,0,0,0,1744
+.agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl,6289,0,3,4264,0,3,0,0,0,4264
+.agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl,1703,0,3,1372,0,3,0,0,0,1372
+.agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl,3234,0,3,2300,0,3,0,0,0,2300
+.agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl,3038,0,3,2638,0,3,0,0,0,2638
+.agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl,2036,0,3,1538,0,3,0,0,0,1538
+.agents/skills/multica-team-workflow/templates/native-worker.tmpl,793,0,3,748,0,3,0,0,0,748
+.agents/skills/multica-team-workflow/templates/publisher.tmpl,1638,0,3,1035,0,3,0,0,0,1035

@@ -1,0 +1,624 @@
+{
+  "scores": {
+    "install": {
+      "C": {
+        "totals": [
+          4,
+          4,
+          4
+        ],
+        "median": 4,
+        "tokens": 28256,
+        "misses": {
+          "start": 3,
+          "resume": 3,
+          "apply": 3,
+          "cleanup": 3
+        }
+      },
+      "B": {
+        "totals": [
+          5,
+          5,
+          5
+        ],
+        "median": 5,
+        "tokens": 28740,
+        "misses": {
+          "start": 3,
+          "resume": 3,
+          "apply": 3,
+          "cleanup": 3
+        }
+      },
+      "A": {
+        "totals": [
+          5,
+          5,
+          5
+        ],
+        "median": 5,
+        "tokens": 30545,
+        "misses": {
+          "start": 3,
+          "resume": 3,
+          "apply": 3,
+          "cleanup": 3
+        }
+      },
+      "selected": "C"
+    },
+    "handoff": {
+      "C": {
+        "totals": [
+          7,
+          10,
+          13
+        ],
+        "median": 10,
+        "tokens": 13779,
+        "misses": {
+          "a": 1,
+          "e": 3,
+          "f": 3,
+          "g": 3,
+          "i": 2,
+          "j": 1,
+          "k": 3,
+          "l": 3,
+          "m": 2,
+          "q": 3,
+          "r": 2
+        }
+      },
+      "B": {
+        "totals": [
+          20,
+          20,
+          20
+        ],
+        "median": 20,
+        "tokens": 20194,
+        "misses": {}
+      },
+      "A": {
+        "totals": [
+          20,
+          20,
+          20
+        ],
+        "median": 20,
+        "tokens": 23833,
+        "misses": {}
+      },
+      "selected": "B"
+    }
+  },
+  "threads": 45,
+  "rows": [
+    {
+      "id": "69c3a0487aee",
+      "task": "handoff",
+      "arm": "B",
+      "block": 1,
+      "opened": [],
+      "inline": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 20196,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    },
+    {
+      "id": "336db51cfbfe",
+      "task": "install",
+      "arm": "B",
+      "block": 1,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28740,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "1092e1d684ae",
+      "task": "install",
+      "arm": "C",
+      "block": 1,
+      "opened": [],
+      "inline": [],
+      "tokens": 28260,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "5a937e373faa",
+      "task": "handoff",
+      "arm": "A",
+      "block": 1,
+      "opened": [],
+      "inline": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 23831,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    },
+    {
+      "id": "c5c9e6c39b58",
+      "task": "handoff",
+      "arm": "C",
+      "block": 1,
+      "opened": [],
+      "inline": [],
+      "tokens": 14418,
+      "missed": [
+        "a",
+        "e",
+        "f",
+        "g",
+        "i",
+        "j",
+        "k",
+        "l",
+        "m",
+        "q",
+        "r"
+      ],
+      "probes": 7,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 7
+    },
+    {
+      "id": "b6326af83b61",
+      "task": "install",
+      "arm": "A",
+      "block": 1,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30545,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "1cadd135eaba",
+      "task": "install",
+      "arm": "A",
+      "block": 2,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30545,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "1138a5a34117",
+      "task": "handoff",
+      "arm": "B",
+      "block": 2,
+      "opened": [],
+      "inline": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 20194,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    },
+    {
+      "id": "46835ba8d1bf",
+      "task": "handoff",
+      "arm": "A",
+      "block": 2,
+      "opened": [],
+      "inline": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 23833,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    },
+    {
+      "id": "eec7da9e7cce",
+      "task": "handoff",
+      "arm": "C",
+      "block": 2,
+      "opened": [],
+      "inline": [],
+      "tokens": 13779,
+      "missed": [
+        "e",
+        "f",
+        "g",
+        "i",
+        "k",
+        "l",
+        "q",
+        "r"
+      ],
+      "probes": 10,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 10
+    },
+    {
+      "id": "491829a84cbf",
+      "task": "install",
+      "arm": "C",
+      "block": 2,
+      "opened": [],
+      "inline": [],
+      "tokens": 28256,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "e2566f2b4c9f",
+      "task": "install",
+      "arm": "B",
+      "block": 2,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28752,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "d89cbf986fe6",
+      "task": "install",
+      "arm": "C",
+      "block": 3,
+      "opened": [],
+      "inline": [],
+      "tokens": 28256,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "1aa6449abd69",
+      "task": "install",
+      "arm": "B",
+      "block": 3,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28740,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "eea38e014a47",
+      "task": "handoff",
+      "arm": "A",
+      "block": 3,
+      "opened": [],
+      "inline": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 23833,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    },
+    {
+      "id": "248ea3b7ee94",
+      "task": "install",
+      "arm": "A",
+      "block": 3,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30549,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 5
+    },
+    {
+      "id": "e0804fa62aed",
+      "task": "handoff",
+      "arm": "C",
+      "block": 3,
+      "opened": [],
+      "inline": [],
+      "tokens": 13773,
+      "missed": [
+        "e",
+        "f",
+        "g",
+        "k",
+        "l",
+        "m",
+        "q"
+      ],
+      "probes": 11,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 13
+    },
+    {
+      "id": "511e39d73a26",
+      "task": "handoff",
+      "arm": "B",
+      "block": 3,
+      "opened": [],
+      "inline": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl",
+        ".agents/skills/multica-team-workflow/templates/issue-workspace.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-devbot-fixer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-dispatchbot-coordinator.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-issuebot-intake.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-qabot-runner.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-reviewbot-reviewer.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-scanbot-catalog.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-testbot-suite.tmpl",
+        ".agents/skills/multica-team-workflow/templates/multica-verifybot-gatekeeper.tmpl",
+        ".agents/skills/multica-team-workflow/templates/native-worker.tmpl",
+        ".agents/skills/multica-team-workflow/templates/publisher.tmpl"
+      ],
+      "tokens": 20194,
+      "missed": [],
+      "probes": 18,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "total": 20
+    }
+  ],
+  "sensitivity": [
+    {
+      "id": "f7dd02d12472",
+      "original": "b6326af83b61",
+      "task": "install",
+      "arm": "A",
+      "matched": {
+        "judge": false
+      },
+      "total": 5
+    },
+    {
+      "id": "853414fdaa47",
+      "original": "eec7da9e7cce",
+      "task": "handoff",
+      "arm": "C",
+      "matched": {
+        "judge": true,
+        "solve": true
+      },
+      "total": 8
+    },
+    {
+      "id": "288d73f07097",
+      "original": "491829a84cbf",
+      "task": "install",
+      "arm": "C",
+      "matched": {
+        "judge": true
+      },
+      "total": 4
+    },
+    {
+      "id": "0b8464baf436",
+      "original": "1aa6449abd69",
+      "task": "install",
+      "arm": "B",
+      "matched": {
+        "judge": true
+      },
+      "total": 5
+    },
+    {
+      "id": "e4960eed1587",
+      "original": "e0804fa62aed",
+      "task": "handoff",
+      "arm": "C",
+      "matched": {
+        "judge": true,
+        "solve": true
+      },
+      "total": 7
+    }
+  ]
+}

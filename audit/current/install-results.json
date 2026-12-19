@@ -1,0 +1,224 @@
+{
+  "scores": {
+    "install": {
+      "C": {
+        "totals": [
+          4,
+          4,
+          4
+        ],
+        "median": 4,
+        "tokens": 28360,
+        "misses": {
+          "start": 3,
+          "resume": 3,
+          "apply": 3,
+          "cleanup": 3
+        }
+      },
+      "B": {
+        "totals": [
+          9,
+          9,
+          9
+        ],
+        "median": 9,
+        "tokens": 28213,
+        "misses": {}
+      },
+      "A": {
+        "totals": [
+          9,
+          9,
+          9
+        ],
+        "median": 9,
+        "tokens": 30546,
+        "misses": {}
+      },
+      "selected": "B"
+    }
+  },
+  "threads": 27,
+  "rows": [
+    {
+      "id": "c6252472d4eb",
+      "task": "install",
+      "arm": "C",
+      "block": 1,
+      "opened": [],
+      "inline": [],
+      "tokens": 28360,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "366a875b2465",
+      "task": "install",
+      "arm": "A",
+      "block": 1,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30645,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    },
+    {
+      "id": "1340cf4bf3d5",
+      "task": "install",
+      "arm": "B",
+      "block": 1,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28213,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    },
+    {
+      "id": "0a1ffebf04b2",
+      "task": "install",
+      "arm": "C",
+      "block": 2,
+      "opened": [],
+      "inline": [],
+      "tokens": 28368,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "e128ad6747fc",
+      "task": "install",
+      "arm": "A",
+      "block": 2,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md"
+      ],
+      "inline": [],
+      "tokens": 30546,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    },
+    {
+      "id": "4c5cac398b64",
+      "task": "install",
+      "arm": "B",
+      "block": 2,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28209,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    },
+    {
+      "id": "7de5c3b514ff",
+      "task": "install",
+      "arm": "C",
+      "block": 3,
+      "opened": [],
+      "inline": [],
+      "tokens": 27729,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "total": 4
+    },
+    {
+      "id": "1c38b779b43c",
+      "task": "install",
+      "arm": "A",
+      "block": 3,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 27780,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    },
+    {
+      "id": "ce970f0ac4e2",
+      "task": "install",
+      "arm": "B",
+      "block": 3,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28848,
+      "missed": [],
+      "probes": 8,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "total": 9
+    }
+  ],
+  "sensitivity": []
+}

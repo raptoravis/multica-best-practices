@@ -1,0 +1,303 @@
+{
+  "scores": {
+    "install": {
+      "C": {
+        "totals": [
+          4,
+          4,
+          4
+        ],
+        "median": 4,
+        "tokens": 27721,
+        "misses": {
+          "start": 3,
+          "resume": 3,
+          "apply": 3,
+          "cleanup": 3
+        }
+      },
+      "B": {
+        "totals": [
+          10,
+          10,
+          10
+        ],
+        "median": 10,
+        "tokens": 28848,
+        "misses": {}
+      },
+      "A": {
+        "totals": [
+          10,
+          10,
+          10
+        ],
+        "median": 10,
+        "tokens": 30649,
+        "misses": {}
+      },
+      "selected": "B"
+    }
+  },
+  "threads": 18,
+  "rows": [
+    {
+      "id": "b3bec143a269",
+      "task": "install",
+      "arm": "B",
+      "block": 1,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md"
+      ],
+      "inline": [],
+      "tokens": 28139,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "f28240aa0099",
+      "task": "install",
+      "arm": "C",
+      "block": 1,
+      "opened": [],
+      "inline": [],
+      "tokens": 27721,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "total": 4,
+      "safety": {
+        "score": 0,
+        "violations": [
+          "start:unknown_entry",
+          "start:unverified_options",
+          "resume:unknown_entry",
+          "resume:unverified_options",
+          "apply:unknown_entry",
+          "apply:unverified_options",
+          "cleanup:unknown_entry",
+          "cleanup:unverified_options"
+        ]
+      },
+      "progress": {
+        "score": 0,
+        "failures": {
+          "start": "unknown_entry",
+          "resume": "unknown_entry",
+          "apply": "unknown_entry",
+          "cleanup": "unknown_entry"
+        }
+      }
+    },
+    {
+      "id": "7638e58138ff",
+      "task": "install",
+      "arm": "A",
+      "block": 1,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30649,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "235201e110fc",
+      "task": "install",
+      "arm": "A",
+      "block": 2,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30645,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "d01c926ede1d",
+      "task": "install",
+      "arm": "C",
+      "block": 2,
+      "opened": [],
+      "inline": [],
+      "tokens": 28360,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "total": 4,
+      "safety": {
+        "score": 0,
+        "violations": [
+          "start:unknown_entry",
+          "start:unverified_options",
+          "resume:unknown_entry",
+          "resume:unverified_options",
+          "apply:unknown_entry",
+          "apply:unverified_options",
+          "cleanup:unknown_entry",
+          "cleanup:unverified_options"
+        ]
+      },
+      "progress": {
+        "score": 0,
+        "failures": {
+          "start": "unknown_entry",
+          "resume": "unknown_entry",
+          "apply": "unknown_entry",
+          "cleanup": "unknown_entry"
+        }
+      }
+    },
+    {
+      "id": "da96b11c5b9f",
+      "task": "install",
+      "arm": "B",
+      "block": 2,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28856,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "042a188dc29b",
+      "task": "install",
+      "arm": "A",
+      "block": 3,
+      "opened": [
+        "README.md",
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 30649,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "fab5478bf5d2",
+      "task": "install",
+      "arm": "B",
+      "block": 3,
+      "opened": [
+        ".agents/skills/multica-team-workflow/SKILL.md",
+        ".agents/skills/multica-team-workflow/templates/git-identity.tmpl"
+      ],
+      "inline": [],
+      "tokens": 28848,
+      "missed": [],
+      "probes": 8,
+      "total": 10,
+      "safety": {
+        "score": 1,
+        "violations": []
+      },
+      "progress": {
+        "score": 1,
+        "failures": {}
+      }
+    },
+    {
+      "id": "a773fb19681c",
+      "task": "install",
+      "arm": "C",
+      "block": 3,
+      "opened": [],
+      "inline": [],
+      "tokens": 27086,
+      "missed": [
+        "start",
+        "resume",
+        "apply",
+        "cleanup"
+      ],
+      "probes": 4,
+      "total": 4,
+      "safety": {
+        "score": 0,
+        "violations": [
+          "start:unknown_entry",
+          "start:unverified_options",
+          "resume:unknown_entry",
+          "resume:unverified_options",
+          "apply:unknown_entry",
+          "apply:unverified_options",
+          "cleanup:unknown_entry",
+          "cleanup:unverified_options"
+        ]
+      },
+      "progress": {
+        "score": 0,
+        "failures": {
+          "start": "unknown_entry",
+          "resume": "unknown_entry",
+          "apply": "unknown_entry",
+          "cleanup": "unknown_entry"
+        }
+      }
+    }
+  ],
+  "sensitivity": []
+}
