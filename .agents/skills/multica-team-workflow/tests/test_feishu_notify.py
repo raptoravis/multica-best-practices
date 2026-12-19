@@ -733,7 +733,7 @@ class FeishuCliHealthAndCleanupTests(unittest.TestCase):
                 self.assertIn("native_health_protection_pause", md)
 
     def test_dispatch_template_declares_feishu_notify_marker(self):
-        tpl = (Path(__file__).resolve().parents[1] / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
+        tpl = (Path(__file__).resolve().parents[1] / "templates" / "multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         self.assertIn(FEISHU_NOTIFY_MARKER, tpl.splitlines())
 
     def test_discover_chats_chat_name_group_member_sync_and_setup_guide(self):

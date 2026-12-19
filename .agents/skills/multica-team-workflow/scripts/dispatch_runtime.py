@@ -1,0 +1,177 @@
+"""Read batching, local scheduling and completion hints for installed MTW releases."""
+
+import json
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from datetime import datetime, timezone
+
+from native_contract import active_claim_run, matches_control
+from native_autopilots import TERMINAL, DEV_INTERVAL_MINUTES
+
+
+def parallel_reads(jobs):
+    """One independent context per read. Never schedule writes on this executor."""
+    if not jobs:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(len(jobs), 4)) as pool:
+        pending = {key: pool.submit(copy_context().run, job) for key, job in jobs.items()}
+        return {key: future.result() for key, future in pending.items()}
+
+
+def run_exclusive(dispatcher):
+    """A completion hint and the next scheduled pass can arrive together."""
+    from contextlib import ExitStack
+    from installation_lock import installation_lock
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(installation_lock(dispatcher.runtime_home / "dev-pass", "dev pass"))
+        except ValueError as exc:
+            if not isinstance(exc.__cause__, OSError):
+                raise
+            dispatcher.report["exit_reason"] = "pass_already_running"
+            return dispatcher.report
+        return dispatcher.run()
+
+
+def _paths(item):
+    meta = item.get("metadata") or {}
+    try:
+        payload = json.loads(meta.get("mtw_candidate_files", ""))
+    except (ValueError, TypeError):
+        return set()
+    if (not isinstance(payload, dict) or not payload.get("candidate")
+            or payload["candidate"] != meta.get("mtw_candidate")):
+        return set()
+    paths = payload.get("files")
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        return set()
+    return set(paths)
+
+
+def overlap_map(items, now):
+    """Only earlier, live candidates can delay a later one. A stale hint cannot lock a queue."""
+    owners, blocked = {}, {}
+    for item in sorted(items, key=lambda i: (i.get("created_at") or "", i["id"])):
+        if item.get("status") != "in_review" or item.get("blocked_count"):
+            continue
+        labels = {label.get("name") for label in item.get("labels", [])}
+        if not labels.intersection({"mtw:review:pending", "mtw:verify:stage-1",
+                                    "mtw:verify:deliver", "mtw:verify:ci"}):
+            continue
+        paths = _paths(item)
+        if not paths:
+            continue
+        prior = {owners[p] for p in paths if p in owners}
+        if prior:
+            blocked[item["id"]] = (sorted(prior), len(paths.intersection(owners)))
+        try:
+            age = (now - datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00"))).total_seconds()
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if 0 <= age < 1800 and not prior:
+            for path in paths:
+                owners[path] = item.get("identifier") or item["id"]
+    return blocked
+
+
+def priority(item):
+    labels = {label.get("name") for label in item.get("labels", [])}
+    for index, name in enumerate(("mtw:verify:ci", "mtw:merge:pending", "mtw:verify:deliver",
+                                  "mtw:verify:stage-2", "mtw:verify:stage-1", "mtw:review:pending")):
+        if name in labels:
+            return index
+    return 6
+
+
+def wake_dispatch(cli, issue, claim, now):
+    """Only nudge the already-bound rule. Failure never retries a result write."""
+    meta = issue.get("metadata") or {}
+    ticket = claim.get("ticket")
+    wake = claim.get("dispatch_wake")
+    if not wake and claim.get("merge_role") == "verify" and claim.get("autopilot_id"):
+        wake = dict(rule=claim["autopilot_id"], agent=claim.get("dispatcher_agent"),
+                    control=claim.get("control_issue"))
+    if (not isinstance(wake, dict) or not ticket or ticket != meta.get("mtw_ticket")
+            or ticket == meta.get("mtw_consumed") or issue.get("assignee_id") != claim.get("agent")
+            or not str(meta.get("mtw_result", "")).startswith(ticket + ":")):
+        return "not_eligible"
+    seconds = DEV_INTERVAL_MINUTES * 60
+    if seconds - int(now.timestamp()) % seconds <= 75:
+        return "schedule_due"
+    try:
+        project, scope = issue["project_id"], meta["mtw_native_scope"]
+        ctrl = cli("issue", "get", wake["control"])
+        cm = ctrl.get("metadata") or {}
+        if (not matches_control(ctrl, wake["control"], project, scope)
+                or cm.get("mtw_native_scope") != scope or cm.get("mtw_dispatcher_id") != wake["agent"]
+                or any(cm.get(k) for k in ("mtw_native_operator_hold", "mtw_admin_transfer", "mtw_native_maintenance"))):
+            return "held"
+        rule = cli("autopilot", "get", wake["rule"])["autopilot"]
+        if (rule["id"] != wake["rule"] or rule.get("project_id") != project
+                or rule.get("workspace_id") != issue["workspace_id"] or rule["status"] != "active"
+                or rule.get("execution_mode") != "run_only" or rule["assignee_id"] != wake["agent"]
+                or rule.get("description") != f"MTW_NATIVE_DISPATCH {scope} Execute one bounded native pass using your installed instructions."):
+            return "rule_changed"
+        recent = cli("autopilot", "runs", rule["id"], "--limit", "10")["runs"]
+        for row in recent:
+            started = datetime.fromisoformat(row["triggered_at"].replace("Z", "+00:00"))
+            if (row["autopilot_id"] != rule["id"] or row["status"] not in TERMINAL
+                    or (now - started).total_seconds() < 120):
+                return "coalesced"
+        cli("autopilot", "trigger", rule["id"])
+        return "requested"
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError, AttributeError, subprocess.SubprocessError):
+        return "schedule_fallback"
+
+
+def worker_done(cli, iid, ticket, *, now=None):
+    """Run as the last Dev/Review step, after the ordinary result read-back."""
+    from pathlib import Path
+    import re
+    item = cli("issue", "get", iid)
+    meta = item.get("metadata") or {}
+    claim = json.loads(meta["mtw_native_claim"])
+    if (item.get("id") != iid or not ticket or claim.get("ticket") != ticket
+            or meta.get("mtw_ticket") != ticket or ticket == meta.get("mtw_consumed")
+            or not str(meta.get("mtw_result", "")).startswith(ticket + ":")
+            or item.get("assignee_id") != claim.get("agent") or claim.get("role") not in ("dev", "review")
+            or item.get("blocked_count") or any(label["name"] in ("ai-fix", "mtw:need-human")
+                                                for label in item.get("labels", []))):
+        raise ValueError("No active handoff for this ticket")
+    runs = cli("issue", "runs", iid, "--active")
+    history = None if claim.get("run_id") else cli("issue", "runs", iid)
+    if not active_claim_run(claim, runs, history):
+        raise ValueError("Worker run changed")
+    count = 0
+    if claim["role"] == "dev" and meta["mtw_result"] == ticket + ":review":
+        candidate = meta["mtw_candidate"]
+        dev, base, _, _, _, tree = candidate.split(":")
+        ws = json.loads(meta["mtw_issue_workspace"])
+        if (dev != ticket or not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", h) for h in (base, tree))
+                or ws["issue"] != iid or ws["state"] != "ready" or ws["scope"] != meta["mtw_native_scope"]
+                or Path(ws["path"]).resolve() != Path.cwd() or Path.cwd().name != iid):
+            raise ValueError("Invalid candidate workspace")
+        raw = subprocess.check_output(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                                       "--name-only", "-z", base, tree, "--"], timeout=30)
+        paths = sorted(set(raw.decode("utf-8").rstrip("\0").split("\0"))) if raw else []
+        value = json.dumps(dict(candidate=candidate, files=paths), separators=(",", ":"), ensure_ascii=False)
+        if paths and len(value.encode()) <= 12000:
+            cli("issue", "metadata", "set", iid, "--key", "mtw_candidate_files", "--type", "string", "--value", value)
+            count = len(paths)
+    return dict(files=count, wake=wake_dispatch(cli, item, claim, now or datetime.now(timezone.utc)))
+
+
+if __name__ == "__main__":
+    import argparse
+    import multica_api
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--profile")
+    parser.add_argument("--issue", required=True)
+    parser.add_argument("--ticket", required=True)
+    args = parser.parse_args()
+    multica_api.workspace_id.set(args.workspace)
+    multica_api.profile.set(args.profile)
+    print(json.dumps(worker_done(multica_api.cli, args.issue, args.ticket)))

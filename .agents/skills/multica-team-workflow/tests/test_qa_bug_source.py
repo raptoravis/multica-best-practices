@@ -95,7 +95,7 @@ class QaBugSource(unittest.TestCase):
                 self.assertFalse(work_item_source_valid(bad, qa_ids, issue_ids, "scope", "p"))
 
     def test_qa_reads_current_deployed_head_without_mutating_checkout(self):
-        qa = (ROOT / "templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
+        qa = (ROOT / "templates/multica-qabot-runner.tmpl").read_text(encoding="utf-8")
         self.assertIn("MTW_NATIVE_QA_READ_ONLY 1", qa.splitlines())
         self.assertIn("git ls-remote --exit-code origin refs/heads/__BRANCH__", qa)
         self.assertIn("/api/deploy-info", qa)
@@ -110,30 +110,20 @@ class QaBugSource(unittest.TestCase):
             self.assertIn(required, qa)
 
     def test_native_instructions_enforce_publication_and_execution_gates(self):
-        qa=(ROOT/"templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
-        dispatch=(ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
-        py_dispatch=(ROOT/"scripts/native_dispatch.py").read_text(encoding="utf-8")
-        dev=(ROOT/"templates/skills/multica-devbot-fixer/SKILL.md").read_text(encoding="utf-8")
+        qa=(ROOT/"templates/multica-qabot-runner.tmpl").read_text(encoding="utf-8")
+        dispatch=(ROOT/"templates/multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         self.assertIn("最后添加专用来源标签",qa)
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", dispatch)
         self.assertIn("native_dispatch.py", dispatch)
-        for marker in ("work_item_source_valid", "mtw_native_maintenance", "handoff-only",
-                       "mtw_native_wait", "mtw_native_deploy_wait", "qa_deploy_action",
-                       "提单查重与来源规范", "分页查重本项目"):
-            self.assertIn(marker, py_dispatch)
-        self.assertIn("不自行补来源标签",dev)
-        self.assertIn("__ISSUE_ORIGIN_LABEL__",dev)
-        self.assertIn("MTW_NATIVE_ISSUEBOT 1",dev)
-        intake=(ROOT/"templates/skills/multica-issuebot-intake/SKILL.md").read_text(encoding="utf-8")
+        intake=(ROOT/"templates/multica-issuebot-intake.tmpl").read_text(encoding="utf-8")
         for marker in ("mtw:type:bug", "mtw:type:feature", "mtw:type:optimization", "mtw:attempt:0", "mtw:source:issuebot", "mtw_native_scope"):
             self.assertIn(marker, intake)
         for marker in ("mtw_native_wait=deploy", "TICKET:awaiting_deploy", "工单描述中的 HEAD SHA 仅为派单时快照"):
             self.assertIn(marker, qa)
 
     def test_qa_session_self_close_contract_is_scoped_ordered_and_fallback_safe(self):
-        qa = (ROOT / "templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
-        worker = (ROOT / "templates/native-worker.md").read_text(encoding="utf-8")
-        dispatch = (ROOT / "templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
+        qa = (ROOT / "templates/multica-qabot-runner.tmpl").read_text(encoding="utf-8")
+        dispatch = (ROOT / "templates/multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         for marker in (
             "仅限本张无阶段 `mtw:type:qa-session`",
             "不得修改 `CONTROL`、负责人或其他业务单状态",
@@ -150,9 +140,4 @@ class QaBugSource(unittest.TestCase):
         consumed_pos = qa.index("最后写并回读 `mtw_consumed=TICKET`")
         self.assertLess(result_pos, status_pos)
         self.assertLess(status_pos, consumed_pos)
-        self.assertIn("唯一例外：QA 在 `mtw:type:qa-session` 正常完成 `done` 时", worker)
-        self.assertIn("除 QA 探索单正常 `done` 外不得自己消费结果", worker)
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", dispatch)
-        py_dispatch = (ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
-        self.assertIn('raw_res == f"{ticket}:done"', py_dispatch)
-        self.assertIn('item.get("status") == "done" and meta.get("mtw_consumed") == meta.get("mtw_ticket")', py_dispatch)

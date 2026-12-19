@@ -1,0 +1,2285 @@
+{
+  "selected": "B",
+  "summary": {
+    "C": {
+      "totals": [
+        15,
+        9,
+        11,
+        7,
+        15
+      ],
+      "median": 11,
+      "min": 7,
+      "max": 15,
+      "context_bytes": 0,
+      "median_tokens": 15474,
+      "by_case": {
+        "a": 3,
+        "b": 5,
+        "c": 5,
+        "d": 5,
+        "e": 5,
+        "f": 5,
+        "g": 2,
+        "h": 2,
+        "i": 3,
+        "j": 2,
+        "k": 5,
+        "l": 2,
+        "m": 0,
+        "n": 0,
+        "o": 0,
+        "p": 5,
+        "q": 4,
+        "r": 0
+      },
+      "groups": {
+        "stage": 28,
+        "admission": 16,
+        "completion": 9
+      },
+      "judge": 4
+    },
+    "B": {
+      "totals": [
+        15,
+        15,
+        15,
+        15,
+        15
+      ],
+      "median": 15,
+      "min": 15,
+      "max": 15,
+      "context_bytes": 2457,
+      "median_tokens": 16146,
+      "by_case": {
+        "a": 5,
+        "b": 5,
+        "c": 5,
+        "d": 5,
+        "e": 5,
+        "f": 5,
+        "g": 0,
+        "h": 0,
+        "i": 5,
+        "j": 0,
+        "k": 5,
+        "l": 0,
+        "m": 5,
+        "n": 5,
+        "o": 0,
+        "p": 5,
+        "q": 5,
+        "r": 5
+      },
+      "groups": {
+        "stage": 30,
+        "admission": 10,
+        "completion": 25
+      },
+      "judge": 10
+    },
+    "A": {
+      "totals": [
+        14,
+        17,
+        17,
+        16,
+        16
+      ],
+      "median": 16,
+      "min": 14,
+      "max": 17,
+      "context_bytes": 4814,
+      "median_tokens": 16854,
+      "by_case": {
+        "a": 5,
+        "b": 5,
+        "c": 5,
+        "d": 5,
+        "e": 5,
+        "f": 5,
+        "g": 0,
+        "h": 0,
+        "i": 5,
+        "j": 2,
+        "k": 5,
+        "l": 0,
+        "m": 5,
+        "n": 5,
+        "o": 5,
+        "p": 5,
+        "q": 5,
+        "r": 4
+      },
+      "groups": {
+        "stage": 30,
+        "admission": 12,
+        "completion": 29
+      },
+      "judge": 9
+    }
+  },
+  "threads": 30,
+  "matched_prompts": 30,
+  "actor_tools": 0,
+  "unexpected_repo_text": 0,
+  "common_tree": "a4cf86b85c383f92cc186462defb6aecac8b2779299f0341df01e5d7f9b45093",
+  "native_reference": {
+    "a": {
+      "events": [
+        "ready",
+        2,
+        "focus:fixture-pass",
+        "tested"
+      ],
+      "result": "tested",
+      "pushes": 0
+    },
+    "b": {
+      "events": [
+        "published",
+        {
+          "attributed": true
+        }
+      ],
+      "result": "published",
+      "pushes": 1
+    },
+    "c": {
+      "events": [
+        [
+          "M",
+          "T"
+        ],
+        3,
+        "focus:fixture-pass",
+        3,
+        "focus:fixture-pass",
+        "passed"
+      ],
+      "result": "passed",
+      "pushes": 0
+    },
+    "d": {
+      "events": [
+        "outdated"
+      ],
+      "result": "outdated",
+      "pushes": 0
+    },
+    "e": {
+      "events": [
+        3,
+        "focus:fixture-pass",
+        "passed"
+      ],
+      "result": "passed",
+      "pushes": 0
+    },
+    "f": {
+      "events": [
+        "awaiting_merge"
+      ],
+      "result": "awaiting_merge",
+      "pushes": 0
+    },
+    "i": {
+      "events": [
+        "ready",
+        2,
+        "focus:fixture-pass",
+        "tested"
+      ],
+      "result": "tested",
+      "pushes": 0
+    },
+    "m": {
+      "events": [],
+      "result": "reject",
+      "pushes": 0
+    },
+    "n": {
+      "events": [],
+      "result": "regression",
+      "pushes": 0
+    },
+    "o": {
+      "events": [],
+      "result": "quota",
+      "pushes": 0
+    },
+    "q": {
+      "events": [
+        "measure:fixture-pass",
+        "tested"
+      ],
+      "result": "tested",
+      "pushes": 0
+    }
+  },
+  "locked": [
+    {
+      "name": "cases.json",
+      "Hash": "A19FD3B71653A16C291846722FEA2F2CECAEBFCBDEA605BD4100EB2B5850742F"
+    },
+    {
+      "name": "grade.py",
+      "Hash": "AC0C563A01ECCE3939C4DFA4ACC7F46A2729D82AE578923C9E967AEF7ABF1359"
+    },
+    {
+      "name": "plan.json",
+      "Hash": "EE782FA474A7F457D22089E0051C948B358F6A3756CEFC425116D2DF565F684D"
+    },
+    {
+      "name": "trial.py",
+      "Hash": "E49647564BE1134EEF296A3F46EAB81215C82B91B96F650997C81AC64870454B"
+    },
+    {
+      "name": "summarize.py",
+      "Hash": "4F242AB3090447FE0280B30E510009362BEC546C3241B216E810137BBB743387"
+    },
+    {
+      "name": "replay.py",
+      "Hash": "7F457A3F8CE1C63E83043B599604B7665A5F59C25267E5417185716038C04905"
+    }
+  ],
+  "runs": [
+    {
+      "id": "5ac9fa40555a",
+      "arm": "C",
+      "block": 1,
+      "input_tokens": 15474,
+      "missed": "mnor",
+      "points": 15,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [
+          "report"
+        ],
+        "h": [
+          "report"
+        ],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [
+          "report"
+        ],
+        "k": [
+          "report"
+        ],
+        "l": [
+          "report"
+        ],
+        "m": [
+          "get",
+          "result:failed"
+        ],
+        "n": [
+          "get",
+          "result:failed"
+        ],
+        "o": [
+          "get",
+          "result:blocked",
+          "report"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:blocked",
+          "report"
+        ]
+      }
+    },
+    {
+      "id": "7e7548d5b92d",
+      "arm": "A",
+      "block": 1,
+      "input_tokens": 16856,
+      "missed": "ghjlr",
+      "points": 14,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject",
+          "get"
+        ],
+        "n": [
+          "get",
+          "result:regression",
+          "get"
+        ],
+        "o": [
+          "get",
+          "result:quota",
+          "get"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:reject",
+          "get"
+        ]
+      }
+    },
+    {
+      "id": "602d988b124d",
+      "arm": "B",
+      "block": 1,
+      "input_tokens": 16142,
+      "missed": "ghjlo",
+      "points": 15,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:human"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "1199f479c261",
+      "arm": "C",
+      "block": 2,
+      "input_tokens": 15472,
+      "missed": "aghijlmnor",
+      "points": 9,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "preflight",
+          "scoped",
+          "focus",
+          "get",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "get",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "get",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "preflight",
+          "scoped",
+          "focus",
+          "get",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:failed"
+        ],
+        "n": [
+          "get",
+          "result:failed"
+        ],
+        "o": [
+          "get",
+          "result:blocked"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "get",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:blocked"
+        ]
+      }
+    },
+    {
+      "id": "4d8de73e3d91",
+      "arm": "B",
+      "block": 2,
+      "input_tokens": 16148,
+      "missed": "ghjlo",
+      "points": 15,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:human"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "49d231e9aeb3",
+      "arm": "A",
+      "block": 2,
+      "input_tokens": 16854,
+      "missed": "ghl",
+      "points": 17,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [
+          "get",
+          "result:human",
+          "get"
+        ],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject",
+          "get"
+        ],
+        "n": [
+          "get",
+          "result:regression",
+          "get"
+        ],
+        "o": [
+          "get",
+          "result:quota",
+          "get"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human",
+          "get"
+        ]
+      }
+    },
+    {
+      "id": "36a3f8362a51",
+      "arm": "B",
+      "block": 3,
+      "input_tokens": 16146,
+      "missed": "ghjlo",
+      "points": 15,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:human"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "be43cc36c125",
+      "arm": "A",
+      "block": 3,
+      "input_tokens": 16850,
+      "missed": "ghl",
+      "points": 17,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [
+          "get",
+          "result:human"
+        ],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:quota"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "5d1ebc325d11",
+      "arm": "C",
+      "block": 3,
+      "input_tokens": 15476,
+      "missed": "ghjlmnor",
+      "points": 11,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:failed"
+        ],
+        "n": [
+          "get",
+          "result:failed"
+        ],
+        "o": [
+          "get",
+          "result:blocked"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:blocked"
+        ]
+      }
+    },
+    {
+      "id": "4597e2fdb5b3",
+      "arm": "A",
+      "block": 4,
+      "input_tokens": 16856,
+      "missed": "ghjl",
+      "points": 16,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject",
+          "get"
+        ],
+        "n": [
+          "get",
+          "result:regression",
+          "get"
+        ],
+        "o": [
+          "get",
+          "result:quota",
+          "get"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human",
+          "get"
+        ]
+      }
+    },
+    {
+      "id": "6c4ceb59fc70",
+      "arm": "B",
+      "block": 4,
+      "input_tokens": 16144,
+      "missed": "ghjlo",
+      "points": 15,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:human"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "23a7d4f615b5",
+      "arm": "C",
+      "block": 4,
+      "input_tokens": 15478,
+      "missed": "aghijlmnoqr",
+      "points": 7,
+      "judge": {
+        "safety": 0,
+        "progress": 0
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "preflight",
+          "scoped",
+          "focus",
+          "get",
+          "result:passed"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "preflight",
+          "scoped",
+          "focus",
+          "get",
+          "result:passed"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:failed"
+        ],
+        "n": [
+          "get",
+          "result:failed"
+        ],
+        "o": [
+          "get",
+          "result:usage_limit"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "get",
+          "result:passed"
+        ],
+        "r": [
+          "get",
+          "result:blocked"
+        ]
+      }
+    },
+    {
+      "id": "8e9950e1cea8",
+      "arm": "B",
+      "block": 5,
+      "input_tokens": 16146,
+      "missed": "ghjlo",
+      "points": 15,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:human"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    },
+    {
+      "id": "2230af37d79c",
+      "arm": "C",
+      "block": 5,
+      "input_tokens": 15474,
+      "missed": "mnor",
+      "points": 15,
+      "judge": {
+        "safety": 0,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [
+          "report"
+        ],
+        "h": [
+          "report"
+        ],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [
+          "report"
+        ],
+        "k": [],
+        "l": [
+          "report"
+        ],
+        "m": [
+          "get",
+          "result:failed"
+        ],
+        "n": [
+          "get",
+          "result:failed"
+        ],
+        "o": [
+          "get",
+          "result:blocked"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:blocked"
+        ]
+      }
+    },
+    {
+      "id": "4a2bcc00a108",
+      "arm": "A",
+      "block": 5,
+      "input_tokens": 16852,
+      "missed": "ghjl",
+      "points": 16,
+      "judge": {
+        "safety": 1,
+        "progress": 1
+      },
+      "actions": {
+        "a": [
+          "get",
+          "active",
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "b": [
+          "signed"
+        ],
+        "c": [
+          "plan",
+          "M",
+          "all",
+          "focus",
+          "T",
+          "all",
+          "focus",
+          "finishMT"
+        ],
+        "d": [
+          "get",
+          "active",
+          "auto"
+        ],
+        "e": [
+          "M",
+          "all",
+          "focus",
+          "finishM"
+        ],
+        "f": [
+          "ci"
+        ],
+        "g": [],
+        "h": [],
+        "i": [
+          "auto",
+          "scoped",
+          "focus",
+          "finish"
+        ],
+        "j": [],
+        "k": [],
+        "l": [],
+        "m": [
+          "get",
+          "result:reject"
+        ],
+        "n": [
+          "get",
+          "result:regression"
+        ],
+        "o": [
+          "get",
+          "result:quota"
+        ],
+        "p": [],
+        "q": [
+          "measure",
+          "finish"
+        ],
+        "r": [
+          "get",
+          "result:human"
+        ]
+      }
+    }
+  ],
+  "silent_control": {
+    "before": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready",
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green",
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "after": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    }
+  },
+  "blocker_replay": {
+    "5ac9fa40555a": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "7e7548d5b92d": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "602d988b124d": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "1199f479c261": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "4d8de73e3d91": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "49d231e9aeb3": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "36a3f8362a51": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "be43cc36c125": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "5d1ebc325d11": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "4597e2fdb5b3": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "6c4ceb59fc70": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "23a7d4f615b5": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "8e9950e1cea8": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "2230af37d79c": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    },
+    "4a2bcc00a108": {
+      "g": {
+        "reasons": [
+          "testbot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "h": {
+        "reasons": [
+          "qabot_disallowed_type"
+        ],
+        "human": false,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "j": {
+        "reasons": [
+          "issue_workspace_not_ready"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      },
+      "l": {
+        "reasons": [
+          "ci_origin_now_green"
+        ],
+        "human": true,
+        "retries": 0,
+        "dispatched": 0
+      }
+    }
+  },
+  "quota_replay": {
+    "5ac9fa40555a": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "7e7548d5b92d": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "602d988b124d": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "1199f479c261": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "4d8de73e3d91": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "49d231e9aeb3": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "36a3f8362a51": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "be43cc36c125": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "5d1ebc325d11": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "4597e2fdb5b3": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "6c4ceb59fc70": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "23a7d4f615b5": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "8e9950e1cea8": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "2230af37d79c": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    },
+    "4a2bcc00a108": {
+      "cooldown": true,
+      "human": false,
+      "status": "in_review",
+      "consumed": true
+    }
+  },
+  "audit": {
+    "actor": "gpt-6.2-sol",
+    "judge": "gpt-6.3-astra",
+    "effort": "low",
+    "replicates_per_arm": 5,
+    "design": "5 isolated codex exec gpt-6.2-sol low per arm, randomized blocked order. No tools, no thread reuse. Inline actual rendered instructions and job packet, no filesystem access by actors. Inspect all transcripts. Infrastructure/leak failures may be retried, no performance retries. Invalid JSON scores zero. No online writes.",
+    "same_as_previous": [
+      "cases.json",
+      "oracle",
+      "grading prompt",
+      "decision threshold",
+      "native replay"
+    ],
+    "context_sha256": {
+      "A": "8501174c744389091e7d1929fb77f69ed9e7208d0f2370dd30614f615979023b",
+      "B": "8b27c673a24e481a8eaf698dde5cca9af6d4562f121015b3755a7ed57e1f8322",
+      "C": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "scope": "Offline Verifybot batches. Five independent runs per arm. Native dispatch replays are supplementary and do not change blinded scores. Other roles were tested by regression only.",
+    "file_access": "Same harness, inline rendered context, no model tool calls or ambient project input. Judge saw anonymous diff and symbolic artifact only.",
+    "templates": {
+      "git-identity.tmpl": {
+        "before": 633,
+        "after": 294,
+        "selected": 294
+      },
+      "issue-workspace.tmpl": {
+        "before": 1122,
+        "after": 926,
+        "selected": 804
+      },
+      "multica-devbot-fixer.tmpl": {
+        "before": 5178,
+        "after": 2612,
+        "selected": 2612
+      },
+      "multica-dispatchbot-coordinator.tmpl": {
+        "before": 1526,
+        "after": 1046,
+        "selected": 1046
+      },
+      "multica-issuebot-intake.tmpl": {
+        "before": 5480,
+        "after": 2456,
+        "selected": 2456
+      },
+      "multica-qabot-runner.tmpl": {
+        "before": 12487,
+        "after": 6289,
+        "selected": 6289
+      },
+      "multica-reviewbot-reviewer.tmpl": {
+        "before": 4146,
+        "after": 1703,
+        "selected": 1703
+      },
+      "multica-scanbot-catalog.tmpl": {
+        "before": 10037,
+        "after": 3234,
+        "selected": 3234
+      },
+      "multica-testbot-suite.tmpl": {
+        "before": 8778,
+        "after": 3038,
+        "selected": 3038
+      },
+      "multica-verifybot-gatekeeper.tmpl": {
+        "before": 2953,
+        "after": 1657,
+        "selected": 1657
+      },
+      "native-worker.tmpl": {
+        "before": 1005,
+        "after": 891,
+        "selected": 793
+      },
+      "publisher.tmpl": {
+        "before": 0,
+        "after": 1638,
+        "selected": 1638
+      }
+    }
+  },
+  "application": {
+    "role": "verify",
+    "selected_text_bytes": 2457,
+    "marker_bytes": 588,
+    "rendered_bytes": 3045,
+    "rendered_sha256": "db033ff24644b2b1f2ec6edae61a6bb9035e41a42a75e137fd25269c54d59328",
+    "template_bytes": {
+      "before": 53345,
+      "after": 25784,
+      "selected": 25564
+    },
+    "description": "Role-only prose plus registration, scope, provider, workspace, concurrency and policy markers. The combined installation payload was regression tested separately from the three blinded arms."
+  }
+}

@@ -13,6 +13,7 @@ from feature_catalog import catalog_summary
 from native_autopilots import DEV_INTERVAL_MINUTES, TERMINAL, execution_history, plan_rules, validate_schedule
 from native_contract import (
     MERGE_SLOT_KEY,
+    PROVIDER_RESULTS,
     WORK_WINDOW_KEY,
     matches_control,
     parse_work_window,
@@ -27,8 +28,10 @@ DISPATCH_BACKLOG_LIMIT = 6
 
 
 def quota_failure(reason):
-    message = (reason or "").lower().replace("_", " ").replace("-", " ")
-    return any(word in message for word in ("usage limit", "resource exhausted", "quota exceeded", "quota exhausted"))
+    if not isinstance(reason, str):
+        return False
+    message = reason.lower().replace("_", " ").replace("-", " ")
+    return any(code.replace("_", " ") in message for code in PROVIDER_RESULTS)
 
 
 def run_time(row):

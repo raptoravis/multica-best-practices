@@ -6,13 +6,14 @@ import re
 from pathlib import Path
 
 from model_settings import select_settings
+from instructions import render, template
 from codex_binding import device_binding
 from engine_switch import switch_target
 from feature_catalog import catalog_needs_bootstrap, catalog_path, legacy_catalog_path, part_patterns, parts_root
 from issue_workspace import installation_root
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, scope_digest
+from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, PROTOCOL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, scope_digest
 from playwright_agents import (
     DEFAULT_TEST_DIR,
     allowlist_patterns,
@@ -92,11 +93,12 @@ def select_runtime(rows, owner, previous, requested=None, *, agent_name=None, de
     return matches[0]
 
 
-def render_admin_node(config, node, **extra):
-    content = (ROOT / "templates" / "skills" / node["skill"] / "SKILL.md").read_text(encoding="utf-8")
+def render_admin_node(config, node, *, scripts_dir=None, **extra):
+    content = template(node["skill"])
     name = node["agent_name"]
-    values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], **extra)
-    content = re.sub(r"__([A-Z0-9_]+)__", lambda m: values[m[1]], content)
+    values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"],
+                  SCRIPTS=scripts_dir or ROOT / "scripts", **extra)
+    content = render(content, values)
     return content + "\n" + scope_marker(config, name, node["role"][:-3].lower()) + "\n"
 
 
@@ -124,18 +126,14 @@ def saved_ci(old, transfer=None):
 
 
 def render_dispatch(config, name, native_config, *, scripts_dir=None, config_file=None):
-    content = (ROOT / "templates" / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
-    # Skill catalog metadata is not part of the operational instructions.
-    content = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", content, count=1, flags=re.S)
+    content = template("multica-dispatchbot-coordinator")
     values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], BRANCH=config["branch"],
                   REPOSITORY=config.get("repository", ""),
                   TECH_LEAD=config["tech_lead"],
                   SCRIPTS=str(scripts_dir or (ROOT / "scripts")),
                   DISPATCH_CONFIG=str(config_file or "<DISPATCH_CONFIG>"),
-                  CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
-                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                  POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
-    content = re.sub(r"__([A-Z0-9_]+)__", lambda m: values.get(m[1], m[0]), content)
+                  SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    content = render(content, values)
     return content + "\n" + scope_marker(config, name, "dispatch") + "\n"
 
 
@@ -287,6 +285,14 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     member=valid(member.strip()).lower()
     old = native_state(home)
     scope = dict(team, owner=user["id"], member=member, machine=machine_name(getattr(args, "machine", None) or old.get("machine") or team.get("machine")))
+    from model_trial import load_policy, validate
+    trial_file = getattr(args, "model_trial", None)
+    trial = (old.get("embedded") or {}).get("model_trial")
+    if trial_file:
+        trial = None if trial_file == "off" else load_policy(trial_file)
+    if trial:
+        validate(trial)
+        print("模型对照实验", trial["name"], trial["role"], trial["percent"], "%", trial["control"], trial["variant"])
     scope["merge_policy"] = merge_policy(old, getattr(args, "merge_policy", None), transfer)
     previous_ci = saved_ci(old, transfer)
     mode = getattr(args, "ci_mode", None) or previous_ci.get("ci_mode", "configured")
@@ -521,7 +527,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             scope["repository"],
             "origin/" + scope["branch"],
         )
-    intake["preview_instructions"] = render_admin_node(scope, intake, SCOPE=scope_digest(scope))
+    from runtime_bundle import runtime_scripts
+    scripts_dir = runtime_scripts(home, apply=apply)
+    intake["preview_instructions"] = render_admin_node(scope, intake, scripts_dir=scripts_dir, SCOPE=scope_digest(scope))
     grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
     catalog = grant["scope"]["path"]
     if grant["publish"] not in ("allow", "split", "deny"):
@@ -638,11 +646,13 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                                for id_ in team[r]] for r in ROLES})
     if scope.get("profile"):
         embedded["profile"] = scope["profile"]
+    if trial:
+        embedded["model_trial"] = trial
     dispatch_config_path = home / "dispatch-config.json"
-    instructions = render_dispatch(scope, name, embedded, config_file=dispatch_config_path)
+    instructions = render_dispatch(scope, name, embedded, scripts_dir=scripts_dir, config_file=dispatch_config_path)
     node["preview_instructions"] = instructions
     scanner["preview_instructions"] = render_admin_node(
-        scope, scanner, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
+        scope, scanner, scripts_dir=scripts_dir, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
         SCOPE=scope_digest(scope), CONTROL=control, CATALOG=catalog, PROFILE=scope.get("profile") or "",
         PARTS_ROOT=parts_root(catalog), PUBLISH=grant["publish"])
     if test_node:
@@ -652,6 +662,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         test_node["preview_instructions"] = render_admin_node(
             scope,
             test_node,
+            scripts_dir=scripts_dir,
             ROOT=test_node["working_directory"],
             REPOSITORY=scope["repository"],
             BRANCH=scope["branch"],
@@ -777,7 +788,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     if dispatch_config_path.is_symlink() or (dispatch_config_path.exists() and dispatch_config_path.resolve() != dispatch_config_path):
         raise ValueError("Redirected dispatch config file")
     save(dispatch_config_path, embedded)
-    final = render_dispatch(scope, name, embedded, config_file=dispatch_config_path)
+    final = render_dispatch(scope, name, embedded, scripts_dir=scripts_dir, config_file=dispatch_config_path)
     Path(node["instructions"]).write_text(final, encoding="utf-8")
     # The final instructions embed the real ID and the server control Issue, not a local file path.
     register(dict(registration, agents=[node]), registration["bindings"], True, **dict(kwargs, renames={}))

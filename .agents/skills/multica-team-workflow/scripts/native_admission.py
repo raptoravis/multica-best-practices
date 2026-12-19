@@ -1,0 +1,101 @@
+"""Read-only checks shared by Verify and the dispatcher's independent admission gate."""
+
+import re
+import subprocess
+from urllib.parse import quote
+
+from native_contract import (
+    CI_REPAIR_LABEL,
+    SOURCE_TYPES,
+    latest_branch_runs,
+    scope_digest,
+)
+
+
+def source_type_blocker(source, kind):
+    if kind not in SOURCE_TYPES[source]:
+        return source.removeprefix("mtw:source:") + "_disallowed_type"
+    return None
+
+
+def branch_push_runs(gh, repo, branch, tip):
+    runs = []
+    seen = set()
+    expected = None
+    url = f"repos/{repo}/actions/runs?branch={quote(branch, safe='')}&event=push&head_sha={tip}&per_page=100"
+    for page in range(1, 11):
+        response = gh("api", url if page == 1 else url + f"&page={page}")
+        if not isinstance(response, dict) or not isinstance(
+            response.get("workflow_runs"), list
+        ):
+            return runs, False
+        total = response.get("total_count")
+        if (
+            type(total) is not int
+            or total < 0
+            or (expected is not None and total != expected)
+        ):
+            return runs, False
+        expected = total
+        batch = response["workflow_runs"]
+        for row in batch:
+            if (
+                not isinstance(row, dict)
+                or type(row.get("id")) is not int
+                or row["id"] in seen
+            ):
+                return runs, False
+            seen.add(row["id"])
+            runs.append(row)
+        if len(runs) >= total or not batch:
+            return runs, len(runs) == total
+    return runs, False
+
+
+def stage_one_blocker(config, labels, workspace, origin, gh):
+    if isinstance(workspace, dict) and workspace.get("state", "ready") != "ready":
+        return "issue_workspace_not_ready"
+    if CI_REPAIR_LABEL not in labels:
+        return None
+    if (
+        not isinstance(origin, dict)
+        or origin.get("scope") != scope_digest(config)
+        or origin.get("event") != "push"
+        or origin.get("branch") != config["branch"]
+        or origin.get("repository") != config["repository"]
+    ):
+        return "invalid_ci_repair_origin"
+    failures = origin.get("failures")
+    sha = origin.get("sha")
+    if (
+        not isinstance(sha, str)
+        or not re.fullmatch("[0-9a-f]{40}", sha)
+        or not isinstance(failures, list)
+        or not failures
+    ):
+        return "invalid_ci_repair_origin"
+    for record in failures:
+        if not isinstance(record, dict) or not all(
+            type(record.get(k)) is int and record[k] > 0
+            for k in ("workflow_id", "run_id", "attempt", "job_id")
+        ):
+            return "invalid_ci_repair_origin"
+    repo = config["repository"].removeprefix("github.com/")
+    try:
+        runs, complete = branch_push_runs(gh, repo, config["branch"], sha)
+        latest = latest_branch_runs(config, sha, runs, complete=complete)
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
+        return "ci_origin_unverified"
+    for record in failures:
+        run = latest.get(record["workflow_id"])
+        if not run or run.get("status") != "completed":
+            return "ci_origin_unverified"
+        if run.get("conclusion") == "success":
+            return "ci_origin_now_green"
+        if (
+            run.get("conclusion") != "failure"
+            or run["id"] != record["run_id"]
+            or run["run_attempt"] != record["attempt"]
+        ):
+            return "ci_origin_superseded"
+    return None

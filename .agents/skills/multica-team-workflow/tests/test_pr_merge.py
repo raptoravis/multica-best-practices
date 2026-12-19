@@ -112,19 +112,11 @@ class PrMergeRequest(unittest.TestCase):
         self.assertFalse(contract.work_item_source_valid(qa_bug, {"qa"}, {"ib"}, "s", "p"))
         self.assertFalse(contract.work_item_source_valid(issuebot_feat, {"qa"}, {"ib"}, "s", "p"))
 
-    def test_verify_pr_merge_instructions_align_with_contract_and_gh_cli(self):
-        root = Path(__file__).resolve().parents[1]
-        verify_text = (root / "templates/skills/multica-verifybot-gatekeeper/SKILL.md").read_text(encoding="utf-8")
-        auto_merge_text = (root / "templates/auto-merge.md").read_text(encoding="utf-8")
-        self.assertNotIn("__SCOPE__", verify_text)
-        self.assertIn("mtw_native_scope=__NATIVE_SCOPE__", verify_text)
-        self.assertIn("mergeCommit.oid", verify_text)
-        self.assertNotIn("mergedCommit.oid", verify_text)
-        self.assertNotIn("gh merge --merge", verify_text)
-        self.assertNotIn("gh pr merge", verify_text)
-        self.assertIn("gh pr merge", auto_merge_text)
-        self.assertIn("mtw:merge:pending", auto_merge_text)
-        self.assertNotIn("rejected", verify_text)
+    def test_conflicting_grants_fail_closed(self):
+        for lines in (["MTW_VERIFY_MERGE allow", "MTW_VERIFY_MERGE deny"],
+                      ["MTW_VERIFY_MERGE allow"] * 2):
+            with self.assertRaises(ValueError):
+                contract.verify_merge_grant(lines)
 
 
 if __name__ == "__main__":

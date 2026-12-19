@@ -3,10 +3,18 @@
 import hashlib
 import json
 import re
+from typing import NamedTuple
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 PROTOCOL = 1
+RUN_TERMINAL = frozenset({"completed", "failed", "cancelled", "canceled", "timed_out"})
+PROVIDER_RESULTS = {
+    "usage_limit": "quota",
+    "resource_exhausted": "quota",
+    "quota_exceeded": "quota",
+    "quota_exhausted": "quota",
+}
 DELIVERY_MARKER = "MTW_NATIVE_PRECOMMIT 2"
 CI_MARKER = "MTW_NATIVE_CI_POLICY 1"
 VERIFY_PY_MARKER = "MTW_NATIVE_PY_VERIFY 1"
@@ -23,6 +31,11 @@ QA_FINDING_TYPES = frozenset({"mtw:type:bug", QA_OPTIMIZATION_LABEL})
 ISSUEBOT_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL})
 TESTBOT_FINDING_TYPES = frozenset({"mtw:type:bug"})
 SOURCE_LABELS = frozenset({QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
+SOURCE_TYPES = {
+    QA_BUG_SOURCE_LABEL: QA_FINDING_TYPES,
+    ISSUE_BUG_SOURCE_LABEL: ISSUEBOT_TYPES,
+    TEST_BUG_SOURCE_LABEL: TESTBOT_FINDING_TYPES,
+}
 OPTIMIZATION_GRANT = "MTW_VERIFY_OPTIMIZATION "
 CI_REPAIR_LABEL = "mtw:type:ci-repair"
 BRANCH_CI_MARKER = "MTW_NATIVE_BRANCH_CI 1"
@@ -65,6 +78,29 @@ DEFAULT_CONCURRENCY = 3
 DEFAULT_ISSUE_CONCURRENCY = 3
 MAX_CONCURRENCY = 50
 CONCURRENCY_MARKER = "MTW_NATIVE_CONCURRENCY "
+
+
+class ExplorationBudget(NamedTuple):
+    title: str
+    minutes: int
+    calls: int
+    screenshots: int
+    stop_minutes: int
+    stop_calls: int
+
+
+QA_BUDGETS = {
+    "standard": ExplorationBudget("常规探索", 60, 80, 8, 55, 68),
+    "story": ExplorationBudget("剧本试玩", 120, 160, 10, 110, 140),
+    "refactor": ExplorationBudget("重构机会只读审计", 60, 80, 4, 55, 68),
+}
+
+
+def budget_line(mode: str) -> str:
+    b = QA_BUDGETS[mode]
+    activity = "审计" if mode == "refactor" else "探索"
+    return (f"- `qa_mode={mode}` {b.title}最多 {b.minutes} 分钟、{b.calls} 次工具调用、"
+            f"{b.screenshots} 张截图读取。到 {b.stop_minutes} 分钟或 {b.stop_calls} 次调用即停止{activity}。")
 
 
 def valid_concurrency(role, value):
@@ -147,6 +183,31 @@ POLICY = {
 }
 
 
+def active_claim_run(claim, active, history=None):
+    """Allow a delayed Run only when both views identify the same unique new Run."""
+    if not isinstance(active, list) or len(active) != 1 or not isinstance(active[0], dict):
+        return None
+    run = active[0]
+    rid = run.get("id")
+    if (not isinstance(rid, str) or not rid or not claim.get("agent")
+            or run.get("agent_id") != claim["agent"] or run.get("status") in RUN_TERMINAL):
+        return None
+    if claim.get("run_id"):
+        return rid if rid == claim["run_id"] else None
+    prior = claim.get("prior_run_ids")
+    if (claim.get("state") != "prepared" or not isinstance(prior, list)
+            or any(not isinstance(rid_before, str) or not rid_before for rid_before in prior)
+            or rid in prior or not isinstance(history, list)
+            or any(not isinstance(row, dict) or not row.get("id") for row in history)):
+        return None
+    prior_ids = set(prior)
+    new = [r for r in history if r["id"] not in prior_ids]
+    if (len(new) == 1 and new[0]["id"] == rid and new[0].get("agent_id") == claim["agent"]
+            and new[0].get("status") not in RUN_TERMINAL):
+        return rid
+    return None
+
+
 def scope_digest(config):
     values = [config[k] for k in ("workspace", "project", "repository", "branch")]
     return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()[:16]
@@ -177,17 +238,22 @@ def _label_names(issue):
     return {label["name"] for label in labels}, metadata
 
 
-def qa_bug_source_valid(issue, qa_ids, scope, project):
-    """Installation/test specification; native workers enforce this with CLI reads."""
+def _source_valid(issue, source, agent_ids, scope, project, *, bug_only=False):
     names, metadata = _label_names(issue)
     if names is None:
         return False
-    return (issue.get("project_id") == project
-            and {"mtw:type:bug", QA_BUG_SOURCE_LABEL}.issubset(names)
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
+    sources = {name for name in names if name.startswith("mtw:source:")}
+    kinds = {name for name in names if name.startswith("mtw:type:")}
+    return (sources == {source} and len(kinds) == 1 and kinds <= SOURCE_TYPES[source]
+            and (not bug_only or kinds == {"mtw:type:bug"})
+            and issue.get("project_id") == project
             and issue.get("creator_type") == "agent"
-            and issue.get("creator_id") in qa_ids
+            and issue.get("creator_id") in agent_ids
             and metadata.get("mtw_native_scope") == scope)
+
+
+def qa_bug_source_valid(issue, qa_ids, scope, project):
+    return _source_valid(issue, QA_BUG_SOURCE_LABEL, qa_ids, scope, project, bug_only=True)
 
 
 def branch_ci_grant(lines):
@@ -213,44 +279,15 @@ def optimization_grant(lines):
 
 
 def qa_finding_source_valid(issue, qa_ids, scope, project):
-    names, metadata = _label_names(issue)
-    if names is None:
-        return False
-    return (issue.get("project_id") == project
-            and len(names.intersection(QA_FINDING_TYPES)) == 1
-            and QA_BUG_SOURCE_LABEL in names
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
-            and issue.get("creator_type") == "agent"
-            and issue.get("creator_id") in qa_ids
-            and metadata.get("mtw_native_scope") == scope)
+    return _source_valid(issue, QA_BUG_SOURCE_LABEL, qa_ids, scope, project)
 
 
 def issuebot_source_valid(issue, issue_ids, scope, project):
-    """Validate an Issuebot-created work item (bug, feature, or optimization) with mtw:source:issuebot."""
-    names, metadata = _label_names(issue)
-    if names is None:
-        return False
-    return (issue.get("project_id") == project
-            and len(names.intersection(ISSUEBOT_TYPES)) == 1
-            and ISSUE_BUG_SOURCE_LABEL in names
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
-            and issue.get("creator_type") == "agent"
-            and issue.get("creator_id") in issue_ids
-            and metadata.get("mtw_native_scope") == scope)
+    return _source_valid(issue, ISSUE_BUG_SOURCE_LABEL, issue_ids, scope, project)
 
 
 def testbot_source_valid(issue, test_ids, scope, project):
-    """Validate a Testbot-created verified bug (mtw:type:bug + mtw:source:testbot)."""
-    names, metadata = _label_names(issue)
-    if names is None:
-        return False
-    return (issue.get("project_id") == project
-            and len(names.intersection(TESTBOT_FINDING_TYPES)) == 1
-            and TEST_BUG_SOURCE_LABEL in names
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL})
-            and issue.get("creator_type") == "agent"
-            and issue.get("creator_id") in test_ids
-            and metadata.get("mtw_native_scope") == scope)
+    return _source_valid(issue, TEST_BUG_SOURCE_LABEL, test_ids, scope, project)
 
 
 def work_item_source_valid(issue, qa_ids, issue_ids, scope, project, test_ids=()):
@@ -260,7 +297,7 @@ def work_item_source_valid(issue, qa_ids, issue_ids, scope, project, test_ids=()
             or testbot_source_valid(issue, test_ids, scope, project))
 
 
-def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
+def latest_branch_runs(config, tip, runs, *, complete):
     """Read-only specification for a fully paginated GitHub snapshot, before job triage."""
     if not complete or not isinstance(runs, list) or not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{40}", tip):
         raise ValueError("Incomplete branch CI snapshot")
@@ -288,9 +325,15 @@ def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
             raise ValueError("Conflicting branch CI attempt")
         if not prior or order > prior[0]:
             latest[key] = (order, run)
-    if tip in known_heads or any(run.get("status") != rule["status"] for _, run in latest.values()):
+    return {workflow: run for workflow, (_, run) in latest.items()}
+
+
+def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
+    latest = latest_branch_runs(config, tip, runs, complete=complete)
+    rule = POLICY["ci_repair"]
+    if tip in known_heads or any(run.get("status") != rule["status"] for run in latest.values()):
         return []
-    return [run for _,run in latest.values() if run.get("conclusion") == rule["conclusion"]]
+    return [run for run in latest.values() if run.get("conclusion") == rule["conclusion"]]
 
 
 def verify_merge_grant(lines):

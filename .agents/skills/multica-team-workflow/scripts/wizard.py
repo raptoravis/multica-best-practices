@@ -802,6 +802,8 @@ def configure(args):
         manifests = existing(repo, home)
     if not args.team and (args.merge_policy or args.ci_mode or args.ci_checks):
         raise ValueError("--merge-policy、--ci-mode 和 --ci-check 仅可由本项目的管理员套件设置")
+    if not args.team and getattr(args, "model_trial", None):
+        raise ValueError("--model-trial 仅可由管理员套件设置")
     if not args.team and (args.issue_workspace or args.issue_concurrency is not None):
         raise ValueError("仅管理员套件可修改 Issuebot 的调用范围和并发")
     if not args.team and testbot_options_requested(args):
@@ -1215,6 +1217,7 @@ def main(argv=None):
     intake.add_argument("--issue-private", action="store_true", help="Admin: restrict Issuebot to its owner")
     parser.add_argument("--dispatch-model", help="Native coordinator model; defaults to the installed model catalog")
     parser.add_argument("--dispatch-effort", help="Native coordinator effort; new Codex Dispatch defaults to medium, saved choices are preserved")
+    parser.add_argument("--model-trial", help="管理员套件可选的单角色模型对照实验 JSON 路径，off 关闭")
     parser.add_argument("--worktree-root", help="Absolute directory where bootstrap and per-Issue worktrees are created (default: parent of --repo-dir)")
     parser.add_argument("--switch-engine", help="Explicitly change cached bots in place: 'codex=antigravity dev.claude=RUNTIME_UUID'; requires --reuse, preserves IDs and names")
     parser.add_argument("--resume-native", action="store_true", help="Explicitly resume native/QA rules after a saved provider quota block is resolved")

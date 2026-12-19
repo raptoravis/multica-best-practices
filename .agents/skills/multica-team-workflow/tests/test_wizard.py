@@ -165,7 +165,7 @@ class Discovery(unittest.TestCase):
         rule = dict(id="existing", title="Native dispatch p", project_id="p", status="paused")
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
-            for title in ("Native dispatch p", "派发Devbot自动化", "mtw:派发Devbot自动化"):
+            for title in ("Native dispatch p", "派发Devbot自动化", "mtw-派发Devbot自动化", "mtw:派发Devbot自动化", "mtw:Dispatchbot派发Dev"):
                 args = argparse.Namespace(mode="admin", team=True)
                 with patch.object(w, "cli", return_value={"autopilots": [dict(rule, title=title)]}) as remote:
                     self.assertTrue(w.select_project_mode(args, home, scope))
@@ -1133,14 +1133,9 @@ class Installation(unittest.TestCase):
         self.assertEqual(saved["merge"], "allow")
         self.assertIn("MTW_VERIFY_MERGE allow", verify["instructions"])
         self.assertIn("MTW_NATIVE_MERGE_SLOT 1", verify["instructions"].splitlines())
-        self.assertIn("mtw_native_merge_slot", verify["instructions"])
-        self.assertIn("禁止创建、覆盖或释放", verify["instructions"])
-        self.assertIn("awaiting_ci", verify["instructions"])
         self.assertIn("MTW_VERIFY_BRANCH_CI deny", verify["instructions"].splitlines())
-        self.assertIn("gh pr merge PR --repo OWNER/REPO --merge --match-head-commit COMMIT", verify["instructions"])
-        for guard in ("mtw_native_merge_policy", "mtw_merge_request", "merge_role=verify",
-                      "Head=COMMIT", "SHA=BASE", "禁止 --admin", "不能重发"):
-            self.assertIn(guard, verify["instructions"])
+        self.assertIn("MTW_NATIVE_PY_VERIFY 1", verify["instructions"].splitlines())
+        self.assertNotIn("gh pr merge", verify["instructions"])
         self.assertNotIn("gh pr merge", dev["instructions"])
         self.assertNotIn("gh pr merge", qa["instructions"])
         self.assertIn("授权在本单共享工作区", verify["instructions"])

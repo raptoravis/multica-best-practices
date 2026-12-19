@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cleanup import local_paths
-from feature_catalog import catalog_needs_bootstrap, catalog_path, catalog_summary, part_path, parts_root
+from feature_catalog import check_publication, catalog_needs_bootstrap, catalog_path, catalog_summary, part_path, parts_root
 from native_contract import scope_digest
 from setup_workflow import common, git, repository_id, worktree
 
@@ -67,6 +67,27 @@ class FeatureCatalog(unittest.TestCase):
         git(self.scan, "commit", "-m", "docs(mtw): update feature catalog", "--", self.path)
         return git(self.scan, "rev-parse", "HEAD")
 
+    def test_publication_rechecks_staged_and_committed_scope(self):
+        target = self.scan / self.path
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(self.data))
+        git(self.scan, "add", "--", self.path)
+
+        def check(mode="allow", committed=False):
+            return check_publication(self.scan, self.config, self.path, mode, self.base, committed=committed)
+
+        self.assertEqual(check()["features"], 1)
+        for mode in ("deny", "split"):
+            with self.assertRaises(ValueError):
+                check(mode)
+        (self.scan / "login.txt").write_text("unexpected")
+        git(self.scan, "add", "login.txt")
+        with self.assertRaisesRegex(ValueError, "Outside"):
+            check()
+        git(self.scan, "commit", "-m", "scope violation")
+        with self.assertRaisesRegex(ValueError, "Outside"):
+            check(committed=True)
+
     def test_legacy_catalog_only_used_if_new_index_is_absent(self):
         new = self.path
         self.path = ".mtw/features/" + scope_digest(self.config) + ".json"
@@ -81,6 +102,8 @@ class FeatureCatalog(unittest.TestCase):
     def test_publication_reaches_other_qa_without_contaminating_history(self):
         (self.repo / "login.txt").write_text("unrelated local edits", encoding="utf-8")
         published = self.commit_catalog()
+        checked = check_publication(self.scan, self.config, self.path, "allow", self.base, committed=True)
+        self.assertEqual(checked["revision"], published)
         self.assertEqual(catalog_summary(self.config)["status"], "missing")
         node = dict(agent_name="Scan-fixture", role="Scanbot", working_directory=str(self.scan))
         with self.assertRaisesRegex(ValueError, "Unpublished Scanbot"):

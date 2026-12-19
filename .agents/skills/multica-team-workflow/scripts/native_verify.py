@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import multica_api
+from native_admission import source_type_blocker, stage_one_blocker
 from checks import load_checks_spec, select_commands_for_paths
 from native_contract import (
     CI_MARKER,
@@ -29,8 +30,10 @@ from native_contract import (
     PR_MERGE_STAGE,
     QA_BUG_SOURCE_LABEL,
     QA_OPTIMIZATION_LABEL,
+    RUN_TERMINAL,
     TEST_BUG_SOURCE_LABEL,
-    TESTBOT_FINDING_TYPES,
+    SOURCE_TYPES,
+    active_claim_run,
     base_drift_action,
     branch_ci_grant,
     ci_decision,
@@ -46,7 +49,6 @@ from native_contract import (
 from setup_workflow import WORKFLOW_VERSION, matches_scope
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
-RUN_TERMINAL = {"completed", "failed", "cancelled", "canceled", "timed_out"}
 VERIFY_STAGES = frozenset({
     "mtw:verify:stage-1",
     "mtw:verify:deliver",
@@ -55,8 +57,6 @@ VERIFY_STAGES = frozenset({
     PR_MERGE_STAGE,
 })
 WORK_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CI_REPAIR_LABEL, PR_MERGE_LABEL})
-QA_TYPES = frozenset({"mtw:type:bug", QA_OPTIMIZATION_LABEL})
-ISSUEBOT_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL})
 AUTOCLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#[0-9]+\b", re.I)
 
 
@@ -276,6 +276,7 @@ class NativeVerifier:
         )
         self.scope = scope_digest(self.scope_cfg)
         self.io = io or VerifyIO(workspace_id=workspace, profile=profile)
+        self.runtime_home = None
 
     # ------------------------------------------------------------------
     # Metadata & Auth helpers
@@ -296,9 +297,18 @@ class NativeVerifier:
             fresh.get("assignee_id") != self.agent_id
             or meta.get("mtw_ticket") != ticket
             or meta.get("mtw_consumed") == ticket
+            or str(meta.get("mtw_result", "")).startswith(ticket + ":")
         ):
             raise RuntimeError("Ticket ownership changed before reporting mtw_result")
-        self._set_meta(self.issue_id, "mtw_result", f"{ticket}:{outcome}")
+        return self._publish_result(ticket, outcome, meta)
+
+    def _publish_result(self, ticket, outcome, meta):
+        reported = self._set_meta(self.issue_id, "mtw_result", f"{ticket}:{outcome}")
+        if self.runtime_home and outcome in ("tested", "reject", "regression", "published", "passed", "outdated", "merged"):
+            from dispatch_runtime import wake_dispatch
+            claim = parse_json_str(meta.get("mtw_native_claim"))
+            if isinstance(claim, dict):
+                wake_dispatch(self.io.cli, reported, claim, self.io.now())
         return outcome
 
     def _parse_grants(self, agent):
@@ -347,10 +357,13 @@ class NativeVerifier:
         return False
 
     def _validate_source(self, issue, labels_set):
-        work_types = labels_set & WORK_TYPES
-        if len(work_types) != 1:
+        work_types = {name for name in labels_set if name.startswith("mtw:type:")}
+        if len(work_types) != 1 or not work_types <= WORK_TYPES:
             return None, "invalid_work_type_labels"
         wtype = next(iter(work_types))
+        sources = {name for name in labels_set if name.startswith("mtw:source:")}
+        if not sources <= SOURCE_TYPES.keys():
+            return None, "unknown_source_label"
         if wtype == PR_MERGE_LABEL:
             ok = pr_merge_request_valid(
                 issue,
@@ -376,24 +389,28 @@ class NativeVerifier:
             return None, "missing_or_conflicting_source_label"
         if issue.get("creator_type") != "agent" or not issue.get("creator_id"):
             return None, "invalid_creator_type"
+        reason = source_type_blocker(next(iter(sources)), wtype)
+        if reason:
+            return None, reason
         creator = self.io.cli("agent", "get", issue["creator_id"])
         clines = (creator.get("instructions") or "").splitlines() if isinstance(creator, dict) else []
         if has_qa:
-            if wtype not in QA_TYPES:
-                return None, "qabot_disallowed_type"
             if "MTW_NATIVE_WORKER 1" not in clines or not matches_scope(self.scope_cfg, creator, "qa"):
                 return None, "qabot_creator_scope_mismatch"
         elif has_ib:
-            if wtype not in ISSUEBOT_TYPES:
-                return None, "issuebot_disallowed_type"
             if "MTW_NATIVE_ISSUEBOT 1" not in clines or not matches_scope(self.scope_cfg, creator, "issue"):
                 return None, "issuebot_creator_scope_mismatch"
         else:
-            if wtype not in TESTBOT_FINDING_TYPES:
-                return None, "testbot_disallowed_type"
             if "MTW_NATIVE_TESTBOT 1" not in clines or not matches_scope(self.scope_cfg, creator, "test"):
                 return None, "testbot_creator_scope_mismatch"
         return wtype, None
+
+    def _contended(self, claim):
+        runs = self.io.cli("issue", "runs", self.issue_id, "--active") or []
+        return len(runs) > 1 or any(
+            r.get("agent_id") != self.agent_id or (claim.get("run_id") and r.get("id") != claim["run_id"])
+            for r in runs
+        )
 
     def _load_context(self):
         issue = self.io.cli("issue", "get", self.issue_id)
@@ -418,6 +435,8 @@ class NativeVerifier:
             reasons.append("invalid_ticket_owner")
         if ticket and ticket == meta.get("mtw_consumed"):
             reasons.append("ticket_already_consumed")
+        if ticket and str(meta.get("mtw_result", "")).startswith(ticket + ":"):
+            reasons.append("ticket_already_reported")
 
         claim = parse_json_str(meta.get("mtw_native_claim"))
         if (
@@ -435,9 +454,7 @@ class NativeVerifier:
             reasons.append("stage_mismatch")
 
         # Active runs and prior run termination check
-        active_runs = self.io.cli("issue", "runs", self.issue_id, "--active") or []
-        other_active = [r for r in active_runs if r.get("agent_id") != self.agent_id]
-        if other_active:
+        if self._contended(claim):
             reasons.append("other_agent_run_active")
         all_runs = self.io.cli("issue", "runs", self.issue_id) or []
         runs_by_id = {r.get("id"): r for r in all_runs if isinstance(r, dict) and r.get("id")}
@@ -462,6 +479,12 @@ class NativeVerifier:
 
         ws_meta = parse_json_str(meta.get("mtw_issue_workspace"))
         worktree = ws_meta.get("path") if isinstance(ws_meta, dict) else None
+        if stage == "mtw:verify:stage-1" and not reasons:
+            blocker = stage_one_blocker(
+                self.scope_cfg, labels_set, ws_meta, parse_json_str(meta.get("mtw_ci_origin")), self.io.gh,
+            )
+            if blocker:
+                reasons.append(blocker)
 
         return dict(
             issue=issue,
@@ -550,16 +573,42 @@ class NativeVerifier:
             return f"fix/issue-{issue_id}-after-{meta['mtw_pr']}"
         return f"fix/issue-{issue_id}"
 
-    def _write_preflight(self, ticket, status, reasons):
+    def _current_assignment(self, ctx, *, require_active=False):
+        """Recheck the original assignment after slow Git or CI reads, before writing."""
+        claim, ticket, meta = ctx["claim"], ctx["ticket"], ctx["meta"]
+        if require_active or claim.get("run_id") or claim.get("state") == "prepared":
+            runs = self.io.cli("issue", "runs", self.issue_id, "--active")
+            history = None if claim.get("run_id") else self.io.cli("issue", "runs", self.issue_id)
+            if not active_claim_run(claim, runs, history):
+                return None
+        elif self._contended(claim):
+            return None
+        fresh = self.io.cli("issue", "get", self.issue_id)
+        current = issue_meta(fresh)
+        fields = ("mtw_native_claim", "mtw_issue_workspace", "mtw_ci_origin", "mtw_candidate",
+                  "mtw_reviewed", "mtw_review_input", "mtw_tested", "mtw_published")
+        if (fresh.get("id") != self.issue_id or fresh.get("assignee_id") != self.agent_id
+                or fresh.get("project_id") != self.project or fresh.get("status") != "in_review"
+                or fresh.get("blocked_count") or issue_labels(fresh) != ctx["labels"]
+                or current.get("mtw_native_scope") != self.scope or current.get("mtw_ticket") != ticket
+                or current.get("mtw_consumed") == ticket
+                or str(current.get("mtw_result", "")).startswith(ticket + ":")
+                or any(current.get(k) != meta.get(k) for k in fields)):
+            return None
+        return fresh
+
+    def _write_preflight(self, ctx, status, reasons):
+        if not self._current_assignment(ctx):
+            return False
         payload = compact_json(dict(
-            ticket=ticket,
+            ticket=ctx["ticket"],
             agent=self.agent_id,
             checked_at=self.io.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             status=status,
             reasons=list(reasons),
         ))
         self._set_meta(self.issue_id, "mtw_native_preflight", payload)
-        return payload
+        return True
 
     # ------------------------------------------------------------------
     # Action: preflight
@@ -642,16 +691,22 @@ class NativeVerifier:
             "assignee_mismatch",
             "invalid_ticket_owner",
             "ticket_already_consumed",
+            "ticket_already_reported",
             "scope_mismatch",
             "other_agent_run_active",
             "blocked_or_excluded",
+            "claim_mismatch",
+            "stage_mismatch",
+            "verify_agent_scope_mismatch",
         }
         can_mutate = bool(ctx["ticket"]) and not any(
             r in unsafe_mutation_reasons or r.startswith("prior_run_not_terminal:")
             for r in reasons
         )
         if can_mutate:
-            self._write_preflight(ctx["ticket"], pf_status, reasons)
+            if not self._write_preflight(ctx, pf_status, reasons):
+                return dict(action="preflight", status="blocked", outcome="human",
+                            reasons=[*reasons, "ownership_changed"])
             if auto_report and (reasons or outcome in ("outdated", "human")):
                 reported = "human" if reasons else outcome
                 self._report_result(ctx["ticket"], reported)
@@ -703,18 +758,32 @@ class NativeVerifier:
             if ws_cmd not in commands:
                 commands = [ws_cmd, *commands]
 
-        before, _ = self._inspect_worktree(worktree, expect_clean_unstaged=False)
+        before, before_errors = self._inspect_worktree(worktree, expect_clean_unstaged=bool(self.runtime_home))
+        if self.runtime_home and before_errors:
+            return dict(action="run-checks", ok=False, reasons=before_errors)
         ev_dir = Path(evidence_dir)
         ev_dir.mkdir(parents=True, exist_ok=True)
-        results = []
-        all_passed = True
-        for idx, cmd in enumerate(commands, 1):
+        cache = None
+        parallel = False
+        if self.runtime_home:
+            from check_runtime import execute, stage_one_cache, supported
+            parallel = supported(self.repo, commands)
+            if parallel:
+                cache = stage_one_cache(self, ctx, before, spec, commands)
+
+        def run_one(idx, cmd):
             log_file = ev_dir / f"{idx:02d}-check.log"
+            if idx == 2 and cache and cache.npm_ready():
+                log_file.write_text("npm ci reused after dependency integrity check\n", encoding="utf8")
+                return dict(index=idx, command=cmd, exit_code=0, passed=True, duration_seconds=0,
+                            log_file=str(log_file), tail=[], reused="npm")
+            if idx == 2 and cache:
+                cache.invalidate("npm.json")
             rc, elapsed, tail = self.io.run_cmd(worktree, cmd, str(log_file), timeout=3600)
             passed = (rc == 0)
-            if not passed:
-                all_passed = False
-            results.append(dict(
+            if passed and cache and idx == 2:
+                cache.remember_npm()
+            return dict(
                 index=idx,
                 command=cmd,
                 exit_code=rc,
@@ -722,10 +791,28 @@ class NativeVerifier:
                 duration_seconds=elapsed,
                 log_file=str(log_file),
                 tail=tail if not passed else tail.splitlines()[-3:] if tail else [],
-            ))
+            )
 
+        results = cache.restore() if cache else None
+        resumed = bool(results)
+        if not results:
+            if cache:
+                cache.invalidate("checks.json")
+            results = execute(commands, run_one) if parallel else [
+                run_one(idx, cmd) for idx, cmd in enumerate(commands, 1)
+            ]
+        all_passed = all(row["passed"] for row in results)
         after, after_errs = self._inspect_worktree(worktree, expect_clean_unstaged=True)
         tree_unchanged = bool(before and after and before["tree"] == after["tree"] and before["head"] == after["head"])
+        if self.runtime_home and (not after or not before or before["branch"] != after["branch"]
+                                  or before["merge"] != after["merge"]):
+            tree_unchanged = False
+        if cache and all_passed and tree_unchanged and not after_errs:
+            fresh = self._load_context()
+            if fresh["reasons"] or fresh["ticket"] != ctx["ticket"] or fresh["claim"] != ctx["claim"]:
+                after_errs.append("ownership_changed")
+            elif not resumed:
+                cache.record(results)
         return dict(
             action="run-checks",
             ok=all_passed and tree_unchanged and not after_errs,
@@ -733,15 +820,58 @@ class NativeVerifier:
             passed_count=sum(1 for r in results if r["passed"]),
             failed_count=sum(1 for r in results if not r["passed"]),
             changed_paths=changed_paths,
+            **(dict(parallel=parallel, resumed=resumed) if self.runtime_home else {}),
             tree_unchanged=tree_unchanged,
             workspace_errors=after_errs,
             results=results,
         )
 
+    def report_failure(self, ticket, outcome):
+        """Report a classified acceptance failure, including independent manual checks."""
+        ctx = self._load_context()
+        allowed = {"mtw:verify:stage-1": "reject", "mtw:verify:stage-2": "regression"}
+        stage, meta = ctx["stage"], ctx["meta"]
+        reasons = list(ctx["reasons"])
+        if not ticket or ticket != ctx["ticket"]:
+            reasons.append("ticket_mismatch")
+        if stage not in allowed or outcome not in ("human", allowed.get(stage)):
+            reasons.append("invalid_failure_outcome")
+        if outcome != "human":
+            pf = parse_json_str(meta.get("mtw_native_preflight"))
+            if (not isinstance(pf, dict) or pf.get("ticket") != ticket
+                    or pf.get("agent") != self.agent_id or pf.get("status") != "ready"):
+                reasons.append("missing_ready_preflight")
+            field = "mtw_reviewed" if stage == "mtw:verify:stage-1" else "mtw_published"
+            if not meta.get(field) or meta[field] != ctx["claim"].get("input"):
+                reasons.append("stage_input_mismatch")
+        if not reasons:
+            fresh = self._current_assignment(ctx, require_active=True)
+            if not fresh or issue_meta(fresh).get("mtw_native_preflight") != meta.get("mtw_native_preflight"):
+                reasons.append("ownership_changed")
+        if reasons:
+            return dict(action="report-failure", ok=False, reasons=reasons)
+        self._publish_result(ticket, outcome, meta)
+        return dict(action="report-failure", ok=True, ticket=ticket, outcome=outcome)
+
     # ------------------------------------------------------------------
     # Action: deliver (100% deterministic mtw:verify:deliver)
     # ------------------------------------------------------------------
-    def deliver(self, *, commit_message=None, pr_title=None, pr_body_file=None):
+    def _personal_identity_error(self, worktree):
+        """Check effective Git identities without writing config or exposing personal data."""
+        fields = []
+        for key in ("user.name", "user.email"):
+            rc, value, _ = self.io.git(worktree, "config", "--global", "--includes", "--get", key, check=False)
+            if rc or not value:
+                return "global_git_identity_unavailable"
+            fields.append(value)
+        expected = f"{fields[0]} <{fields[1]}>"
+        for key in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+            rc, value, _ = self.io.git(worktree, "var", key, check=False)
+            if rc or value.rsplit(" ", 2)[0] != expected:
+                return "global_git_identity_mismatch"
+        return None
+
+    def deliver(self, *, commit_message=None, pr_title=None, pr_body_file=None, pr_attribution=None):
         ctx = self._load_context()
         if ctx["reasons"] or ctx["stage"] != "mtw:verify:deliver":
             reasons = list(ctx["reasons"])
@@ -756,7 +886,8 @@ class NativeVerifier:
         work_type = ctx["work_type"]
 
         if not self._can_commit_push(work_type, ctx["grants"]):
-            self._write_preflight(ticket, "blocked", ["missing_delivery_authorization"])
+            if not self._write_preflight(ctx, "blocked", ["missing_delivery_authorization"]):
+                return dict(action="deliver", outcome="human", reasons=["ownership_changed"])
             self._report_result(ticket, "human")
             return dict(action="deliver", outcome="human", reasons=["missing_delivery_authorization"])
 
@@ -779,7 +910,8 @@ class NativeVerifier:
         expected_branch = (ctx["ws_meta"] or {}).get("branch")
         snapshot, wt_errs = self._inspect_worktree(worktree, expect_branch=expected_branch)
         if wt_errs:
-            self._write_preflight(ticket, "blocked", wt_errs)
+            if not self._write_preflight(ctx, "blocked", wt_errs):
+                return dict(action="deliver", outcome="human", reasons=["ownership_changed"])
             self._report_result(ticket, "human")
             return dict(action="deliver", outcome="human", reasons=wt_errs)
 
@@ -819,12 +951,11 @@ class NativeVerifier:
             is_commit=bool(reused_commit),
             is_ci_repair=(work_type == CI_REPAIR_LABEL),
         )
+        if not self._write_preflight(ctx, "ready", []):
+            return dict(action="deliver", outcome="human", reasons=["ownership_changed"])
         if drift["action"] != "ok":
-            self._write_preflight(ticket, "ready", [])
             self._report_result(ticket, drift["action"])
             return dict(action="deliver", outcome=drift["action"], drift=drift)
-
-        self._write_preflight(ticket, "ready", [])
 
         # Commit step (or safe reuse)
         if reused_commit:
@@ -838,9 +969,17 @@ class NativeVerifier:
             ):
                 self._report_result(ticket, "human")
                 return dict(action="deliver", outcome="human", reasons=["worktree_candidate_mismatch"])
-            self._set_meta(self.issue_id, "mtw_delivery", f"{ticket}:{v_ticket}:prepared")
             _, head_tree, _ = self.io.git(worktree, "rev-parse", "HEAD^{tree}")
-            if cand["merge"] == "-" and head_tree == cand["tree"]:
+            needs_commit = cand["merge"] != "-" or head_tree != cand["tree"]
+            if needs_commit:
+                error = self._personal_identity_error(worktree)
+                if error:
+                    if not self._write_preflight(ctx, "blocked", [error]):
+                        return dict(action="deliver", outcome="human", reasons=["ownership_changed"])
+                    self._report_result(ticket, "human")
+                    return dict(action="deliver", outcome="human", reasons=[error])
+            self._set_meta(self.issue_id, "mtw_delivery", f"{ticket}:{v_ticket}:prepared")
+            if not needs_commit:
                 commit_sha = snapshot["head"]
             else:
                 ident = ctx["issue"].get("identifier") or self.issue_id
@@ -928,6 +1067,8 @@ class NativeVerifier:
                 f"## Verification Chain\n- Commit: `{commit_sha}`\n- Tree: `{cand['tree']}`\n"
                 f"- Base: `{cand['base']}`\n- Review Ticket: `{tested['review_ticket']}`\n- Stage-1 Ticket: `{v_ticket}`\n"
             )
+        if pr_attribution and pr_attribution not in body.splitlines():
+            body = f"{body.rstrip()}\n\n{pr_attribution}\n"
         if AUTOCLOSE_RE.search(body):
             body = AUTOCLOSE_RE.sub("[ref]", body)
 
@@ -1132,7 +1273,8 @@ class NativeVerifier:
         rows = fetch_checks()
         is_protected = self._gh_strict_branch_protected() if ci_policy["ci_mode"] == "strict" else False
         ci_res = ci_decision(ci_policy, rows, current=True, protected=is_protected)
-        self._write_preflight(ticket, "ready", [])
+        if not self._write_preflight(ctx, "ready", []):
+            return dict(action="ci", outcome="human", reasons=["ownership_changed"])
 
         pr_state = pr.get("state")
         if pr_state == "MERGED":
@@ -1320,9 +1462,11 @@ class NativeVerifier:
             else:
                 targets = [merged_oid, tip_sha]
 
-        self._write_preflight(ctx["ticket"], "ready", [])
+        if not self._write_preflight(ctx, "ready", []):
+            return dict(action="stage2-plan", outcome="human", reasons=["ownership_changed"])
         return dict(
             action="stage2-plan",
+            ticket=ctx["ticket"],
             outcome="ready",
             pr=pr_num,
             commit=commit_sha,
@@ -1428,7 +1572,10 @@ def main(argv=None):
     if sys.platform == "win32":
         os.environ.setdefault("GODEBUG", "tlsmlkem=0")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--action", required=True, choices=("preflight", "run-checks", "deliver", "ci", "stage2-plan", "finalize"))
+    parser.add_argument("--action", required=True, choices=("preflight", "run-checks", "report-failure",
+                                                           "deliver", "ci", "stage2-plan", "finalize"))
+    parser.add_argument("--ticket")
+    parser.add_argument("--outcome", choices=("reject", "regression", "human"))
     parser.add_argument("--issue", required=True)
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--project", required=True)
@@ -1444,9 +1591,15 @@ def main(argv=None):
     parser.add_argument("--commit-message")
     parser.add_argument("--pr-title")
     parser.add_argument("--pr-body-file")
+    parser.add_argument("--pr-attribution", help="Attribution line supplied by Multica for this run")
     parser.add_argument("--tested-shas")
     parser.add_argument("--auto-report", action="store_true")
     args = parser.parse_args(argv)
+    if args.action == "report-failure":
+        if not args.ticket or not args.outcome:
+            parser.error("--ticket and --outcome are required for report-failure")
+    elif args.ticket is not None or args.outcome is not None:
+        parser.error("--ticket and --outcome are only valid for report-failure")
 
     verifier = NativeVerifier(
         workspace=args.workspace,
@@ -1458,6 +1611,9 @@ def main(argv=None):
         issue_id=args.issue,
         profile=args.profile,
     )
+    if Path(__file__).resolve().parents[2].name == "releases":
+        from runtime_bundle import installed_home
+        verifier.runtime_home = installed_home(__file__)
     if args.action == "preflight":
         result = verifier.preflight(auto_report=args.auto_report)
     elif args.action == "run-checks":
@@ -1469,11 +1625,14 @@ def main(argv=None):
             base_sha=args.base_sha,
             scope_by_diff=args.scope_by_diff,
         )
+    elif args.action == "report-failure":
+        result = verifier.report_failure(args.ticket, args.outcome)
     elif args.action == "deliver":
         result = verifier.deliver(
             commit_message=args.commit_message,
             pr_title=args.pr_title,
             pr_body_file=args.pr_body_file,
+            pr_attribution=args.pr_attribution,
         )
     elif args.action == "ci":
         result = verifier.ci()

@@ -1,0 +1,8 @@
+__GIT_IDENTITY__
+__IDENTITY__，仓库 __REPOSITORY__，根目录 __ROOT__，目标 origin 的 refs/heads/__BRANCH__。
+
+仅接受 __TRIGGER__ __SCOPE__。Multica CLI 传 --workspace-id __WORKSPACE__，profile 非空时传 --profile "__PROFILE__"。开始及每次写入前用 autopilot list/get 核实本项目唯一 active run_only 规则指向本人，排队不超过 60 分钟。issue get __CONTROL__ 核对项目、首行 MTW_NATIVE_CONTROL __SCOPE__、mtw_native_scope 和未分配状态。status=cancelled（兼容 blocked）正常，不得因 cancelled 停止。mtw_native_operator_hold、mtw_native_maintenance 或 mtw_admin_transfer 非空，或身份不明即停。不派单、不触发其他自动化。
+
+Git 仅在该根目录执行。用 rev-parse、worktree list --porcelain、remote get-url 核实已登记 detached worktree 和唯一同仓 fetch/push 地址。ls-remote --exit-code origin refs/heads/__BRANCH__ 取完整 HEAD_TARGET。获授权后才 fetch --no-tags 该分支，确认 HEAD 已合入、工作区和索引干净、无未跟踪文件和进行中操作，再 git switch --detach --no-overwrite-ignore HEAD_TARGET。保留未发布提交，禁止 reset、clean、stash 或强制切换。
+
+提交及推送前复查 AGENTS.md、授权、保护规则、origin 和远端 SHA。禁止链接、越界、强推、改写历史、绕过钩子、建 PR 或合并。只提交已审字面路径。下列检查提交前执行一次，提交后追加 --committed 复查；失败即停。只推送已核实提交 P，回读远端。不盲重试。仅在发布成功或确认无需变更时按授权写回并复核心跳。

@@ -47,8 +47,9 @@ class IssueWorkspace(unittest.TestCase):
                 continue
             self.assertIn(MARKER,text.splitlines())
             self.assertEqual(text.splitlines().count("MTW_NATIVE_PRECOMMIT 2"), 1)
-            self.assertIn("git write-tree", text)
-            self.assertIn("mtw_candidate=D:BASE:HEAD:MERGE:REMOTE:TREE", text)
+            if node["role"] in ("Devbot", "Reviewbot"):
+                self.assertIn("git write-tree", text)
+                self.assertIn("mtw_candidate=D:BASE:HEAD:MERGE:REMOTE:TREE", text)
             if node["role"] == "Devbot":
                 self.assertIn("git merge --no-ff --no-commit", text)
                 self.assertNotIn("mtw_result=TICKET:published", text)
@@ -58,12 +59,11 @@ class IssueWorkspace(unittest.TestCase):
                 self.assertNotIn("确认PR 为非草稿", text)
             if node["role"] == "Verifybot":
                 self.assertIn("MTW_NATIVE_CI_POLICY 1", text.splitlines())
-                self.assertIn("gh pr checks PR --repo OWNER/REPO", text)
-                self.assertIn("mtw_result=TICKET:tested", text)
-                self.assertIn("mtw:verify:deliver", text)
-                self.assertIn("mtw_result=TICKET:published", text)
-                self.assertIn("git commit", text)
-                self.assertIn("mtw:verify:ci", text)
+                self.assertIn("MTW_NATIVE_PY_VERIFY 1", text.splitlines())
+                self.assertNotIn("git commit", text)
+                self.assertNotIn("gh pr merge", text)
+                for action in ("preflight", "run-checks", "deliver", "ci", "stage2-plan", "finalize"):
+                    self.assertIn("--action " + action, text)
             self.assertEqual(node['workspace_mode'],'issue-shared')
             policy=json.loads(next(x.removeprefix('MTW_ISSUE_WORKSPACE ') for x in text.splitlines() if x.startswith('MTW_ISSUE_WORKSPACE ')))
             self.assertEqual(policy,node['issue_workspace_policy'])

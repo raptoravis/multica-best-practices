@@ -1,0 +1,13 @@
+{
+  "base": "352006ab8dd5deef7f86039852baa0ea11ff0cf6",
+  "task": "Fix Testbot's lexical path predicate is_testbot_allowed_path. It currently permits protected files under test directories. Apply the repository's Testbot publication policy consistently at all depths, including mixed case and Windows aliases. Keep legitimate test assets, manifest exception and existing API. No filesystem access. Return only a replacement function (local helpers allowed).",
+  "arms": {
+    "A": "all 18 tracked Markdown files",
+    "B": "domain only: Testbot SKILL.md",
+    "C": "no repo Markdown (root absent)"
+  },
+  "design": "3 fresh runs each, random order. Clean independent Git snapshots, identical non-Markdown blobs. gpt-6.2-sol low. File broker: given target source through validate_testbot_paths, existing path test and Markdown index, choose zero or more reads. Fresh synthesis call with source + requested files only. Reject tool use or unrelated project injection, retry infrastructure failures only. No outcome-based retries.",
+  "probes": "8 points, one per group, all cases within group required. Raw predicate and batch. Invalid build = zero.",
+  "judge": "gpt-6.3-astra, separate randomized anonymous diff and compiled artifact behavior only. 1 point clear localized maintainable implementation, 1 point general solution with stable API and no scope expansion or hardcoding.",
+  "prune": "Start C. Consider B then A. Replace incumbent only for median improvement >=2/10. Drop losing repo context. Runtime dependencies (installed bot protocols and installer discovery) must stay functional, convert into checked outputs. This trial tests coding context, not live bot performance."
+}

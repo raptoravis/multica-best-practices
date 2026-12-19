@@ -1,0 +1,4 @@
+Dev 和 Review 回读结果后，在本单目录最后运行一次 python "__SCRIPTS__/dispatch_runtime.py" --workspace __WORKSPACE__ --issue ISSUE_UUID --ticket TICKET，非默认环境附 --profile PROFILE。记录候选文件、通知派单。失败留给定时巡检，禁止重报或重跑旧票。
+核对 precommit-v2、issue-shared。每单串行，隔离进程、端口、证据。Review/Verify 仅用同机 ready 登记目录，禁止重建、强制检出、reset、clean、stash。拒绝未知、未暂存或冲突文件。
+mtw_candidate=D:BASE:HEAD:MERGE:REMOTE:TREE。D 为 Dev 票据，BASE 已纳入 HEAD 或 MERGE_HEAD，缺失 MERGE/远端 tip 用 -，TREE 取 git write-tree。只认完整 SHA。Review 和 stage-1 原地只读，复核快照、前序终态、claim.input、mtw_next 和批准链。
+CI 修复核对 mtw_ci_origin、MTW_BRANCH_CI __NATIVE_SCOPE__ H nonce、claim.ci_origin_key 与同仓目标分支 push 最新失败 run/attempt/job，首次发布前 H 仍为最新。业务单核实 agent 创建者、角色和 MTW_SCOPE，按下表选唯一来源及类型，禁止补标。

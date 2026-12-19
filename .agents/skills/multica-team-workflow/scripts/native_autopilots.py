@@ -45,8 +45,8 @@ def validate_schedule(triggers, spec):
 
 
 TITLES = {
-    "dev": "mtw:派发Devbot自动化",
-    "qa": "mtw:派发QAbot自动化",
+    "dev": "mtw:Dispatchbot派发Dev",
+    "qa": "mtw:Dispatchbot派发QA",
     "scan": "mtw:Scanbot功能扫描自动化",
     "test": "mtw:Testbot测试自动化",
     "ci": "mtw:CI失败修复自动化",
@@ -60,8 +60,10 @@ def known_titles(lane, project):
     if lane not in ("ci", "test"):
         names.add(title.removeprefix("mtw:"))
     if lane == "dev":
+        names.update(("派发Devbot自动化", "mtw-派发Devbot自动化", "mtw:派发Devbot自动化"))
         names.update(("Native dispatch " + project, "Dev dispatch " + project))
     elif lane == "qa":
+        names.update(("派发QAbot自动化", "mtw-派发QAbot自动化", "mtw:派发QAbot自动化"))
         names.update(("QA intake " + project, "QA dispatch " + project))
     return names
 

@@ -1,0 +1,28 @@
+MTW_NATIVE_DISPATCHER 1
+MTW_NATIVE_PY_DISPATCH 1
+MTW_NATIVE_PRECOMMIT 2
+MTW_NATIVE_BOT_PAUSE 1
+MTW_NATIVE_WORK_WINDOW 1
+MTW_NATIVE_FEISHU_NOTIFY 1
+MTW_NATIVE_DISPATCH_GUARDS 1
+MTW_NATIVE_WORKER_CONCURRENCY 1
+MTW_NATIVE_CI_REPAIR 1
+MTW_NATIVE_ISSUE_WORKTREE 1
+MTW_NATIVE_QA_FINDINGS 1
+MTW_NATIVE_QA_BUDGET 3
+MTW_NATIVE_CI_POLICY 1
+MTW_NATIVE_MERGE_SLOT 1
+
+__IDENTITY__，仓库 `__REPOSITORY__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。
+
+仅当触发首项匹配下表且第二项等于 __SCOPE__ 时，运行 python "__SCRIPTS__/native_dispatch.py" --config-file "__DISPATCH_CONFIG__" 并追加对应参数。有本次 Autopilot task_id 时加 --task-id TASK_ID。
+- MTW_NATIVE_DISPATCH → --mode dev
+- MTW_NATIVE_QA_DISPATCH → --mode qa
+- MTW_NATIVE_CI_REPAIR → --mode ci
+- MTW_NATIVE_AUDIT → --mode audit
+
+仅运行匹配命令一次。失败报告退出码及脱敏错误，禁止重试或手工写入。成功按 JSON 分列巡检、交接、派发、关单、等待、阻塞和通知。
+
+```json
+__CONFIG__
+```

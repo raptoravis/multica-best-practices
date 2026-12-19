@@ -137,7 +137,7 @@ class NativeInstallation(unittest.TestCase):
             return {"autopilots":copy.deepcopy(list(self.autos.values()))}
         if a[:2]==("autopilot","create"):
             title=a[a.index("--title")+1]
-            ap_id = {"mtw:派发QAbot自动化":"qa-ap", "mtw:派发Devbot自动化":"native-ap", "mtw:Scanbot功能扫描自动化":"scan-ap", "mtw:CI失败修复自动化":"ci-ap"}[title]
+            ap_id = {"mtw:Dispatchbot派发QA":"qa-ap", "mtw:Dispatchbot派发Dev":"native-ap", "mtw:Scanbot功能扫描自动化":"scan-ap", "mtw:CI失败修复自动化":"ci-ap"}[title]
             ap=dict(id=ap_id,title=title,project_id=a[a.index("--project")+1],assignee_id=a[a.index("--agent")+1],description=a[a.index("--description")+1],execution_mode="run_only",status="active",created_by_id=self.user["id"],created_by_type="member")
             self.autos[ap["id"]] = ap
             self.triggers[ap["id"]] = []
@@ -1160,8 +1160,8 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(set(self.autos),{"native-ap","qa-ap","scan-ap","ci-ap"})
         self.assertEqual({a["assignee_id"] for a in self.autos.values()},{"dispatch","scanbot"})
         self.assertEqual({a["status"] for a in self.autos.values()},{"paused"})
-        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:派发QAbot自动化")
-        self.assertEqual(self.autos["native-ap"]["title"],"mtw:派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:Dispatchbot派发QA")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw:Dispatchbot派发Dev")
         entries=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]
         self.assertEqual({e["details"]["assignee_id"] for e in entries if e["kind"]=="autopilot"},{"dispatch","scanbot"})
 
@@ -1174,10 +1174,10 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(before,self.autos)
 
     def test_display_names_are_project_scoped_and_preserved_on_reuse(self):
-        self.autos["foreign"] = dict(id="foreign", title="mtw:派发Devbot自动化", project_id="another-project")
+        self.autos["foreign"] = dict(id="foreign", title="mtw:Dispatchbot派发Dev", project_id="another-project")
         self.install()
-        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:派发QAbot自动化")
-        self.assertEqual(self.autos["native-ap"]["title"],"mtw:派发Devbot自动化")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:Dispatchbot派发QA")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw:Dispatchbot派发Dev")
         self.assertEqual(self.autos["scan-ap"]["title"],"mtw:Scanbot功能扫描自动化")
         before=copy.deepcopy(self.autos)
         self.install()
@@ -1213,6 +1213,24 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertFalse(any(a[:2] in (("autopilot","create"),("autopilot","update")) for a in self.calls))
 
+    def test_previous_dispatch_titles_migrate_in_place(self):
+        self.install()
+        expected = copy.deepcopy(self.autos)
+        triggers = copy.deepcopy(self.triggers)
+        path = self.home / "resources.json"
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+        old_titles = {"native-ap": "mtw:派发Devbot自动化", "qa-ap": "mtw:派发QAbot自动化"}
+        for ap_id, title in old_titles.items():
+            record = next(e for e in ledger["created"] if e["id"] == ap_id)
+            record["name"] = self.autos[ap_id]["title"] = title
+        save(path, ledger)
+        self.install()
+        self.assertEqual(self.autos, expected)
+        self.assertEqual(self.triggers, triggers)
+        records = json.loads(path.read_text(encoding="utf-8"))["created"]
+        for ap_id in old_titles:
+            self.assertEqual(next(e["name"] for e in records if e["id"] == ap_id), expected[ap_id]["title"])
+
     def test_previous_english_titles_migrate_without_new_ids_or_triggers(self):
         self.install()
         ledger=json.loads((self.home/"resources.json").read_text(encoding="utf-8"))
@@ -1227,8 +1245,8 @@ class NativeInstallation(unittest.TestCase):
         self.install()
         self.assertEqual(set(self.autos),set(old_titles))
         self.assertEqual(self.triggers,triggers)
-        self.assertEqual(self.autos["native-ap"]["title"],"mtw:派发Devbot自动化")
-        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw:Dispatchbot派发Dev")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:Dispatchbot派发QA")
 
     def test_pinned_english_references_without_creation_ledger_are_preserved(self):
         self.install()
@@ -1238,8 +1256,8 @@ class NativeInstallation(unittest.TestCase):
         ledger["created"]=[e for e in ledger["created"] if e["kind"]!="autopilot"]
         save(self.home/"resources.json",ledger)
         self.install()
-        self.assertEqual(self.autos["native-ap"]["title"],"mtw:派发Devbot自动化")
-        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:派发QAbot自动化")
+        self.assertEqual(self.autos["native-ap"]["title"],"mtw:Dispatchbot派发Dev")
+        self.assertEqual(self.autos["qa-ap"]["title"],"mtw:Dispatchbot派发QA")
         self.assertFalse(any(e["kind"]=="autopilot" for e in json.loads((self.home/"resources.json").read_text(encoding="utf-8"))["created"]))
 
     def test_rule_repurposed_before_activation_is_left_paused(self):
@@ -1503,14 +1521,6 @@ class NativePolicy(unittest.TestCase):
         ):
             self.assertEqual(transition(role, result, stage=stage, pr_state=state)["action"], "human")
         self.assertEqual(transition("verify", "passed", stage="mtw:verify:stage-2", pr_state="MERGED")["status"], "done")
-        text = (setup.ROOT / "templates/skills/multica-verifybot-gatekeeper/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("MERGED", text)
-        self.assertIn("mergeCommit", text)
-        self.assertIn("目标分支历史中", text)
-        py_dispatch = (setup.ROOT / "scripts/native_dispatch.py").read_text(encoding="utf-8")
-        self.assertIn("MERGED", py_dispatch)
-        self.assertIn("mergeCommit", py_dispatch)
-        self.assertIn("post_merge_plan", py_dispatch)
 
     def test_no_shortcuts_to_publish_or_close(self):
         self.assertEqual(POLICY["stage_inputs"].keys(), POLICY["stage_roles"].keys())
@@ -1542,17 +1552,14 @@ class NativePolicy(unittest.TestCase):
         self.assertEqual(POLICY["claim_grace_seconds"],120)
         self.assertEqual(POLICY["claim_absence_reads"],3)
         self.assertEqual(POLICY["infrastructure_retry_budget"],3)
-        text=(setup.ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
-        py_text=(setup.ROOT/"scripts/native_dispatch.py").read_text(encoding="utf-8")
+        text=(setup.ROOT/"templates/multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text.splitlines())
         for key in ("MTW_NATIVE_DISPATCH", "MTW_NATIVE_QA_DISPATCH", "MTW_NATIVE_CI_REPAIR", "MTW_NATIVE_AUDIT", "native_dispatch.py"):
             self.assertIn(key, text)
-        for key in ("mtw_native_claim","mtw_native_handoff","mtw_consumed","mtw_native_qa_session","creation_unknown","mtw_native_qa_heartbeat"):
-            self.assertIn(key, py_text)
-        qa=(setup.ROOT/"templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
+        qa=(setup.ROOT/"templates/multica-qabot-runner.tmpl").read_text(encoding="utf-8")
         self.assertNotIn("MTW_QA_INTAKE",qa)
         self.assertIn("不承接定时造单入口",qa)
-        for path in (setup.ROOT/"templates/skills").glob("*/SKILL.md"):
+        for path in (setup.ROOT/"templates").glob("*.tmpl"):
             body=path.read_text(encoding="utf-8")
             self.assertNotRegex(body,r"python\s+.*(?:node|gate|dispatcher)\.py")
             self.assertNotIn("NODE ",body)

@@ -396,6 +396,102 @@ class NativeDispatchTests(unittest.TestCase):
         )
         return cfg, io, issue
 
+    def test_provider_limit_overrides_ambiguous_reports_without_spending_attempts(self):
+        for result, fields in (
+            ("human", {"failure_reason": "Provider usage-limit reached"}),
+            ("blocked", {"error": "RESOURCE_EXHAUSTED"}),
+            ("retry", {"failure_reason": "quota exceeded"}),
+            (None, {"error": "provider quota exhausted"}),
+            ("usage_limit", {}),
+            ("quota", {}),
+        ):
+            with self.subTest(result=result):
+                cfg, io, issue = self._finished_dev()
+                meta = issue["metadata"]
+                ticket = meta["mtw_ticket"]
+                meta["mtw_native_retries"] = "2"
+                if result:
+                    meta["mtw_result"] = f"{ticket}:{result}"
+                else:
+                    del meta["mtw_result"]
+                io.runs["feature"][0].update(**fields)
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                self.assertEqual(report["handoffs"], 1)
+                self.assertEqual(meta["mtw_consumed"], ticket)
+                self.assertEqual(meta["mtw_native_retries"], "2")
+                self.assertEqual(issue["status"], "todo")
+                self.assertIsNone(issue["assignee_id"])
+                self.assertNotIn("mtw:need-human", nd.issue_labels(issue))
+                self.assertIn("mtw:attempt:0", nd.issue_labels(issue))
+                cooldown = json.loads(io.issues["ctrl-1"]["metadata"]["mtw_cooldown.agent-dev"])
+                self.assertEqual(cooldown["run_id"], "dev-run")
+                self.assertEqual(cooldown["reason"], "quota")
+                self.assertEqual(cooldown["until"], nd.next_quota_reset_unix(io.now())[0])
+                self.assertEqual(nd.NativeDispatcher(cfg, mode="dev", io=io).run()["handoffs"], 0)
+
+    def test_quota_requires_current_ownership_and_provider_evidence(self):
+        for mismatch in ("agent", "ticket", "owner", "active"):
+            with self.subTest(mismatch=mismatch):
+                cfg, io, issue = self._finished_dev()
+                meta = issue["metadata"]
+                run = io.runs["feature"][0]
+                run["error"] = "usage limit"
+                meta["mtw_result"] = meta["mtw_ticket"] + ":quota"
+                if mismatch == "agent":
+                    run["agent_id"] = "other"
+                elif mismatch == "ticket":
+                    meta["mtw_ticket"] = "new-ticket"
+                elif mismatch == "owner":
+                    issue["assignee_id"] = "other"
+                else:
+                    run["status"] = "running"
+                nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                self.assertNotIn("mtw_consumed", meta)
+                self.assertNotIn("mtw_cooldown.agent-dev", io.issues["ctrl-1"]["metadata"])
+        for err in ("qa_budget_exhausted", "permission denied", "429", None):
+            self.assertEqual(nd.terminal_result("t", "t:human", {"error": err}), "human")
+        self.assertIsNone(nd.terminal_result("t", "old:usage_limit", {}))
+        self.assertEqual(nd.terminal_result("t", "t:published", {"error": "usage limit"}), "published")
+
+    def test_quota_cannot_release_or_replay_an_uncertain_merge(self):
+        cfg, io, issue = self._finished_dev()
+        ticket = "101.n1.verify.agent-verify"
+        issue.update(assignee_id="agent-verify", status="in_review")
+        issue["labels"].append({"name":"mtw:verify:ci"})
+        issue["metadata"].update(
+            mtw_ticket=ticket, mtw_result=ticket + ":human",
+            mtw_merge_request=f"{ticket}|909|{SHA_COMMIT}|{SHA_BASE}",
+            mtw_native_claim=json.dumps(dict(ticket=ticket, agent="agent-verify", role="verify",
+                                             stage="mtw:verify:ci", run_id="verify-run", state="assigned")),
+        )
+        control = io.issues["ctrl-1"]["metadata"]
+        slot = json.dumps(dict(ticket=ticket, scope=cfg["native_scope"], issue="feature", verify="agent-verify"))
+        control[MERGE_SLOT_KEY] = slot
+        io.runs["feature"].append(dict(id="verify-run", agent_id="agent-verify",
+                                       status="failed", failure_reason="provider usage limit"))
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual(control[MERGE_SLOT_KEY], slot)
+        self.assertIn("mtw_cooldown.agent-verify", control)
+        self.assertIn("mtw:need-human", nd.issue_labels(issue))
+        self.assertEqual(report["dispatched"], 0)
+
+    def test_qa_quota_preserves_the_session(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        ticket = "100.n1.qa.agent-qa"
+        issue = io.add_issue("session", status="in_progress", assignee="agent-qa",
+                             labels=("mtw:type:qa-session",), metadata=dict(
+                                 mtw_ticket=ticket, mtw_native_scope=cfg["native_scope"], mtw_result=ticket+":human",
+                                 mtw_native_claim=json.dumps(dict(ticket=ticket, agent="agent-qa", role="qa",
+                                                                  run_id="qa-run", state="assigned"))))
+        io.runs["session"].append(dict(id="qa-run", agent_id="agent-qa", status="failed",
+                                       failure_reason="quota exceeded"))
+        nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertEqual(issue["status"], "todo")
+        self.assertIsNone(issue["assignee_id"])
+        self.assertEqual(issue["metadata"]["mtw_consumed"], ticket)
+        self.assertIn("mtw_cooldown.agent-qa", io.issues["ctrl-1"]["metadata"])
+
     def test_handoff_dispatches_next_stage_once_per_pass(self):
         cfg, io, issue = self._finished_dev()
         meta = issue["metadata"]
@@ -423,6 +519,153 @@ class NativeDispatchTests(unittest.TestCase):
                     meta.update(mtw_review_input=proof, mtw_reviewed=proof)
                 else:
                     meta["mtw_tested"] = proof
+
+    def _interrupt_handoff(self, cfg, io, step, *, mode="dev", applied=False):
+        original = io.cli
+
+        def interrupted(*args, **kwargs):
+            if args[:len(step)] == step:
+                if applied:
+                    original(*args, **kwargs)
+                raise RuntimeError("TLS handshake timed out")
+            return original(*args, **kwargs)
+
+        io.cli = interrupted
+        try:
+            with self.assertRaisesRegex(RuntimeError, "TLS handshake"):
+                nd.NativeDispatcher(cfg, mode=mode, io=io).run()
+        finally:
+            io.cli = original
+
+    def test_resume_consumed_handoff_once_after_timeout(self):
+        for step in [
+            ("issue", "status", "feature"),
+            ("issue", "assign", "feature", "--unassign"),
+            ("issue", "metadata", "delete", "feature", "--key", "mtw_native_handoff"),
+        ]:
+            for applied in (False, True):
+                with self.subTest(step=step, applied=applied):
+                    cfg, io, issue = self._finished_dev()
+                    meta = issue["metadata"]
+                    old = meta["mtw_ticket"]
+                    self._interrupt_handoff(cfg, io, step, applied=applied)
+                    self.assertEqual(meta["mtw_consumed"], old)
+                    report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                    self.assertEqual(report["dispatched"], 1)
+                    self.assertEqual(issue["status"], "in_review")
+                    self.assertEqual(issue["assignee_id"], "agent-review")
+                    self.assertNotIn("mtw_native_handoff", meta)
+                    self.assertEqual(json.loads(meta["mtw_native_claim"])["input"], meta["mtw_candidate"])
+                    self.assertEqual(nd.NativeDispatcher(cfg, mode="dev", io=io).run()["dispatched"], 0)
+                    self.assertEqual(len(io.runs["feature"]), 2)
+
+    def test_consumed_handoff_refuses_changed_or_uncertain_state(self):
+        for change in ("owner", "status", "ticket", "claim", "evidence", "labels", "active", "malformed", "close"):
+            with self.subTest(change=change):
+                cfg, io, issue = self._finished_dev()
+                self._interrupt_handoff(cfg, io, ("issue", "status", "feature"))
+                meta = issue["metadata"]
+                if change == "owner":
+                    issue["assignee_id"] = "another-agent"
+                elif change == "status":
+                    issue["status"] = "blocked"
+                elif change == "ticket":
+                    meta["mtw_ticket"] = "new-ticket"
+                elif change == "claim":
+                    meta["mtw_native_claim"] = "{}"
+                elif change == "evidence":
+                    meta["mtw_candidate"] += "changed"
+                elif change == "labels":
+                    issue["labels"].pop()
+                elif change == "active":
+                    io.runs["feature"][-1]["status"] = "running"
+                elif change == "malformed":
+                    meta["mtw_native_handoff"] = "invalid"
+                else:
+                    plan = json.loads(meta["mtw_native_handoff"])
+                    plan.update(phase="completion_submitted", next_status="done")
+                    meta["mtw_native_handoff"] = json.dumps(plan)
+                before = copy.deepcopy(issue)
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                self.assertEqual(issue, before)
+                self.assertEqual((report["handoffs"], report["dispatched"]), (0, 0))
+                self.assertTrue(report["blocked"] or report["waiting"])
+
+    def test_resume_legacy_review_handoff_respects_budget_and_maintenance(self):
+        cfg, io, issue = self._finished_dev()
+        self._interrupt_handoff(cfg, io, ("issue", "status", "feature"))
+        meta = issue["metadata"]
+        plan = json.loads(meta["mtw_native_handoff"])
+        keys = ("ticket", "owner", "original_status", "next_status", "phase", "add_labels", "remove_labels")
+        meta["mtw_native_handoff"] = json.dumps({k: plan[k] for k in keys})
+        before = copy.deepcopy(issue)
+        audit = nd.NativeDispatcher(cfg, mode="audit", io=io).run()
+        self.assertEqual((audit["unconsumed_handoffs"], audit["writes"]), (1, 0))
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        disp.write_limit = 2
+        self.assertEqual(disp.run()["exit_reason"], "write_budget_reached")
+        self.assertEqual(issue, before)
+        io.issues["ctrl-1"]["metadata"]["mtw_native_maintenance"] = "handoff-only"
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual((report["handoffs"], report["dispatched"]), (1, 0))
+        self.assertIsNone(issue["assignee_id"])
+        self.assertEqual(issue["status"], "in_review")
+        self.assertNotIn("mtw_native_handoff", meta)
+
+    def test_resume_stops_if_reassigned_during_status_update(self):
+        cfg, io, issue = self._finished_dev()
+        self._interrupt_handoff(cfg, io, ("issue", "status", "feature"))
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        set_status = disp._set_status
+
+        def reassign(iid, status):
+            set_status(iid, status)
+            issue["assignee_id"] = "human"
+            issue["assignee_type"] = "member"
+
+        disp._set_status = reassign
+        report = disp.run()
+        self.assertEqual(issue["assignee_id"], "human")
+        self.assertIn("mtw_native_handoff", issue["metadata"])
+        self.assertIn({"id": "feature", "reason": "handoff_state_changed"}, report["blocked"])
+        self.assertEqual(report["dispatched"], 0)
+
+    def test_rejected_handoff_does_not_charge_another_attempt_after_interruption(self):
+        cfg, io, issue = self._finished_dev()
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        meta = issue["metadata"]
+        io.runs["feature"][-1]["status"] = "completed"
+        meta["mtw_result"] = meta["mtw_ticket"] + ":reject"
+        for step in (("issue", "label", "remove", "feature"),
+                     ("issue", "metadata", "set", "feature", "--key", "mtw_consumed"),
+                     ("issue", "assign", "feature", "--unassign")):
+            self._interrupt_handoff(cfg, io, step)
+            self.assertEqual(nd.parse_attempt(nd.issue_labels(issue)), 1)
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual((report["handoffs"], report["dispatched"]), (1, 1))
+        self.assertEqual(issue["assignee_id"], "agent-dev")
+        self.assertEqual(nd.issue_labels(issue) & {"mtw:attempt:0", "mtw:attempt:1", "mtw:attempt:2"},
+                         {"mtw:attempt:1"})
+
+    def test_qa_resume_consumed_wait_without_repeating_deploy_count(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        ticket = "100.n1.qa.agent-qa"
+        issue = io.add_issue("session", status="in_progress", assignee="agent-qa",
+                             labels=("mtw:type:qa-session",), metadata=dict(
+                                 mtw_ticket=ticket, mtw_native_scope=cfg["native_scope"],
+                                 mtw_result=ticket + ":awaiting_deploy", mtw_native_wait="deploy",
+                                 mtw_native_claim=json.dumps(dict(ticket=ticket, agent="agent-qa", role="qa",
+                                                                  run_id="qa-run", state="assigned"))))
+        io.runs["session"].append(dict(id="qa-run", agent_id="agent-qa", status="completed"))
+        self._interrupt_handoff(cfg, io, ("issue", "status", "session"), mode="qa")
+        io.issues["ctrl-1"]["metadata"]["mtw_native_maintenance"] = "handoff-only"
+        report = nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertEqual((report["handoffs"], report["dispatched"]), (1, 0))
+        self.assertEqual(json.loads(issue["metadata"]["mtw_native_deploy_wait"])["count"], 1)
+        self.assertEqual(issue["status"], "todo")
+        self.assertIsNone(issue["assignee_id"])
+        self.assertNotIn("mtw_native_handoff", issue["metadata"])
 
     def test_review_reject_returns_to_dev_in_same_pass(self):
         cfg, io, issue = self._finished_dev()
@@ -477,7 +720,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertIsNone(issue["assignee_id"])
 
     def test_review_template_limits_execution_but_keeps_full_diff_review(self):
-        text = (ROOT / "templates/skills/multica-reviewbot-reviewer/SKILL.md").read_text(encoding="utf8")
+        text = (ROOT / "templates/multica-reviewbot-reviewer.tmpl").read_text(encoding="utf8")
         for required in ("git diff --cached BASE --", "只跑相关测试", "禁止全量测试", "全量门禁留给 Verify"):
             self.assertIn(required, text)
 

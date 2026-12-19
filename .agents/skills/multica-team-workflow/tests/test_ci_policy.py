@@ -173,30 +173,3 @@ class CiPolicy(unittest.TestCase):
                 base_drift_action(mode, same_base=False, base_is_ancestor=True, mergeable="UNEXPECTED"),
                 "human",
             )
-
-    def test_templates_enforce_clean_behind_policy_and_fail_fast_preflight(self):
-        templates = Path(__file__).resolve().parents[1] / "templates"
-        review = (templates / "skills" / "multica-reviewbot-reviewer" / "SKILL.md").read_text(encoding="utf-8")
-        verify = (templates / "skills" / "multica-verifybot-gatekeeper" / "SKILL.md").read_text(encoding="utf-8")
-        dev = (templates / "skills" / "multica-devbot-fixer" / "SKILL.md").read_text(encoding="utf-8")
-        dispatch = (templates / "skills" / "multica-dispatchbot-coordinator" / "SKILL.md").read_text(encoding="utf-8")
-        auto_merge = (templates / "auto-merge.md").read_text(encoding="utf-8")
-        ci_policy = (templates / "ci-policy.md").read_text(encoding="utf-8")
-        workspace = (templates / "issue-workspace.md").read_text(encoding="utf-8")
-
-        self.assertIn("git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE", review)
-        self.assertIn("claim.ci_mode", review)
-        self.assertIn("git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE", verify)
-        self.assertIn("git merge-tree --write-tree FETCH_HEAD COMMIT", verify)
-        self.assertIn("mergeable=MERGEABLE", verify)
-        self.assertIn("BEHIND", verify)
-        self.assertIn("Review 或 Verify 的 outdated", dev)
-        self.assertIn("MTW_NATIVE_PY_DISPATCH 1", dispatch)
-        py_dispatch = (Path(__file__).resolve().parents[1] / "scripts" / "native_dispatch.py").read_text(encoding="utf-8")
-        self.assertIn("mtw:review:pending", py_dispatch)
-        self.assertIn("base_drift_action", py_dispatch)
-        self.assertIn("mergeable", py_dispatch)
-        self.assertIn("SHA=BASE", auto_merge)
-        self.assertIn("mergeable=MERGEABLE", auto_merge)
-        self.assertIn("mtw:verify:deliver", ci_policy)
-        self.assertIn("git merge-tree", workspace)

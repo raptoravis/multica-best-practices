@@ -1,0 +1,56 @@
+{
+  "unique_trials": 51,
+  "unique_sessions": 111,
+  "archives": [
+    {
+      "file": "01-coding.zip",
+      "bytes": 496122,
+      "sha256": "485f74ca4534a2270481ccac7fc61ade445e7f2f9ebf04fe853e4197107cf7c2",
+      "results": "audit/results.json",
+      "replicates_per_condition": 3,
+      "entries": 187
+    },
+    {
+      "file": "02-runtime.zip",
+      "bytes": 556648,
+      "sha256": "127ce5362111bbabcfea740b8c891179780a0642dde1bccb4fabb7e8ef782061",
+      "results": "audit/runtime/results.json",
+      "replicates_per_condition": 3,
+      "entries": 212
+    },
+    {
+      "file": "03-runtime-quota.zip",
+      "bytes": 549192,
+      "sha256": "110aaf5ef9afef0d96ac74ea3e7376078c4ebb679c21d4bdebfb8984015a4df8",
+      "results": "audit/runtime/rerun.json",
+      "replicates_per_condition": 3,
+      "entries": 211
+    },
+    {
+      "file": "04-runtime-blockers.zip",
+      "bytes": 601021,
+      "sha256": "d5cf5e006b711db22a5ea8a5f683cc60275555bcb2e3ae614f9f8367b134ba1f",
+      "results": "audit/runtime/blockers.json",
+      "replicates_per_condition": 3,
+      "entries": 219
+    },
+    {
+      "file": "05-runtime-five.zip",
+      "bytes": 654934,
+      "sha256": "74d0deeef5a71bf6ed925a5fcddbe935b39a7fdb1816c4dc97efaf40a1c1c920",
+      "results": "audit/runtime/five.json",
+      "replicates_per_condition": 5,
+      "entries": 312
+    },
+    {
+      "file": "05-runtime-five-preselection.zip",
+      "bytes": 628781,
+      "sha256": "3dd35ed3ca768a8b13ce33d9f81cca102500d973afaefd747b987706d004f950",
+      "results": "audit/runtime/five.json",
+      "replicates_per_condition": 5,
+      "entries": 304,
+      "same_trials_as": "05-runtime-five.zip",
+      "stage": "before_selection"
+    }
+  ]
+}

@@ -66,7 +66,8 @@ class Isolation(unittest.TestCase):
             self.assertNotIn("__TECH_LEAD__", instructions)
             self.assertIn("优先使用 `ego-browser`", instructions)
             self.assertIn("`ego-browser skill`", instructions)
-            self.assertIn("记录具体原因和实际工具", instructions)
+            if agent["role"] != "Verifybot":
+                self.assertIn("记录具体原因和实际工具", instructions)
         _, dev, _, review, verify = paths
         self.assertEqual(git(review, "branch", "--show-current"), "")
         gate.prepare(dev, self.branch, "fix/sample", "Dev1")
@@ -110,10 +111,6 @@ class Isolation(unittest.TestCase):
         for rule in ("禁止自行升档", "同一剧情分支", "等待生成也计时", "不再读图", "不改测其他功能",
                      "mtw_result=TICKET:human", "不启动发布"):
             self.assertIn(rule, qa)
-        py_dispatch = (ROOT / "scripts" / "native_dispatch.py").read_text(encoding="utf-8")
-        for rule in ("MTW_NATIVE_QA_BUDGET 3", "_build_qa_session_description", ".mtw/features/index.json",
-                     "qa_mode=standard", "mtw_native_qa_session"):
-            self.assertIn(rule, py_dispatch)
 
     def test_qa_checks_all_project_issues_before_creating_a_bug(self):
         self.args.dev_engines = self.args.review_engines = self.args.verify_engines = ""
@@ -329,7 +326,7 @@ class Policy(unittest.TestCase):
             call.assert_not_called()
 
     def test_registration(self):
-        skill = ROOT / "templates" / "skills" / "multica-qabot-runner" / "SKILL.md"
+        skill = ROOT / "templates" / "multica-qabot-runner.tmpl"
         config = {
             "agents": [dict(agent_name="QA-A", engine="codex", instructions=str(skill))]
         }

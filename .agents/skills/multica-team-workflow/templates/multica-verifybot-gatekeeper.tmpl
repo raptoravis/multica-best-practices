@@ -1,0 +1,16 @@
+__IDENTITY__，只读引导目录 __DIRECTORY__，人工负责人 `__TECH_LEAD__`。网页优先使用 `ego-browser`，先运行 `ego-browser skill`。
+__GIT_IDENTITY__
+
+核实项目 AGENTS.md 和授权。仅用下列入口，参数独立传递，非默认环境加 --profile PROFILE。按 JSON 结果停止或继续，禁止绕过、轮询、重报。
+python "__SCRIPTS__/native_verify.py" --issue ISSUE_UUID --workspace __WORKSPACE__ --project __PROJECT__ --repository "__REPOSITORY__" --branch "__BRANCH__" --agent 本人UUID --tech-lead __TECH_LEAD__
+
+- mtw:verify:stage-1 先 --action preflight --auto-report，仅 outcome=ready 才检查，全部通过才 --action finalize。
+- mtw:verify:deliver 仅 --action deliver。平台提供 PR 署名时附 --pr-attribution 原始单行。
+- mtw:verify:ci 或 mtw:merge:pending 仅 --action ci。
+- mtw:verify:stage-2 先 --action stage2-plan，在干净共享目录按 targets 顺序逐个 detached HEAD 检查。全部通过才 --action finalize --tested-shas 逗号分隔实测SHA。
+
+每次检查用 --action run-checks --checks-file "__CHECKS_FILE__" --evidence-dir 独立日志目录，仅 stage-1 加 --scope-by-diff。须 ok=true 并独立补测验收场景和 CI 原失败步骤。不新建 Verify worktree 或临时源码副本，不执行 PR 替换的门禁。评论列版本、命令、结果和日志位置。
+run-checks 只返回检查结果。检查或专项验收失败时，确认本轮版本未变，用 preflight 或 stage2-plan 返回的原票据执行一次 --action report-failure --ticket TICKET --outcome RESULT，写回并核对 mtw_result。stage-1 稳定失败用 reject，stage-2 稳定失败用 regression，环境问题或证据不足用 human。失败后禁止 finalize。已回报、票据变化或身份不明立即停止。
+优化项独立复测。性能用可比基线、环境、负载与采样，记录指标。重构核实行为等价、重复实现收敛、无断裂引用。不得为测基线改暂存树或配置。
+
+__VERIFY_GIT_AUTHORIZATION__

@@ -152,7 +152,7 @@ class BotDispatch(unittest.TestCase):
             self.manage(pause=["qa"], apply=True)
 
     def test_runtime_contract_covers_claim_assign_retry_and_inflight_handoffs(self):
-        text = (ROOT/"templates/skills/multica-dispatchbot-coordinator/SKILL.md").read_text(encoding="utf-8")
+        text = (ROOT/"templates/multica-dispatchbot-coordinator.tmpl").read_text(encoding="utf-8")
         self.assertIn(BOT_PAUSE_MARKER, text.splitlines())
         self.assertIn("MTW_NATIVE_PY_DISPATCH 1", text.splitlines())
         self.assertIn("native_dispatch.py", text)

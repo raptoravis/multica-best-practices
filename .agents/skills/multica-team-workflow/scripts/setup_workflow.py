@@ -10,7 +10,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
-from native_contract import scope_digest, ISSUE_BUG_SOURCE_LABEL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, VERIFY_MERGE
+from instructions import render, worker_template
+from native_contract import scope_digest, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
 from native_contract import BRANCH_CI_GRANT, CI_DELIVERY
 from native_contract import DEV_FOLLOWERS, PARALLEL_ROLES, DEFAULT_CONCURRENCY, MAX_CONCURRENCY, CONCURRENCY_MARKER, valid_concurrency
 from naming import ALIASES as ALIASES, bot_name as bot_name, chosen_name, local_name, naming_options
@@ -189,6 +190,7 @@ def initialize_home(home):
             f.write(
                 "local-node-*.json\nskills/\nbindings.json\nteam.json\nchecks.json\ndispatch-*\n*.new\n*.tmp\n"
                 "resources.json\nnative.json\nset.json\ncleanup-state.json\nadmin-switch.json\ndispatcher-service.json\n"
+                "releases/\nverify-cache/\ntrial-results/\n"
                 "feishu-notify.json\nfeishu-notify-state.json\n*.log\ninstall-dispatcher.ps1\n"
             )
 
@@ -206,21 +208,12 @@ def verify_git_instructions(decision):
     commit = "授权" if decision["commit"] == "allow" else "不授权"
     push = "授权" if decision["push"] == "allow" else "不授权"
     merge = "allow" if decision.get("merge") == "allow" else "deny"
-    merge_text = ("仅授权在本套项目 auto 模式下按下文 CI 票据规则合并已验收的 PR。"
-                  if merge == "allow" else "禁止合并 PR 或启用自动合并，只能等待人工合并。")
     delivery = "allow" if decision["commit"] == decision["push"] == "allow" else "deny"
     return (
-        f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n{optimization_line}\n"
-        "优化项（含性能优化与重构优化）只认 MTW_VERIFY_OPTIMIZATION 中各项独立授权；范围与本套 scope 一致，含 after-PR 回归，不能继承下文 QA Bug 或 CI 修复授权。\n"
-        f"安装成员 {scope['owner']} 为套件 {scope['set_id']} 内本 Verify 给出的明确长期指令在撤销前有效。"
-        f"{commit}在本单共享工作区的 mtw/issue-UUID 分支提交本单修复。"
-        f"{push}将该提交普通推送至同仓库 fix/issue-UUID 分支并创建或更新 PR。"
-        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QAbot、Issuebot 或 Testbot 业务单（Bug 与需求单），"
-        "UUID 必须为当前 Issue 完整 UUID，含协议规定的对应 -after-PR编号 回归分支。"
-        f"\n{BRANCH_CI_GRANT}{ci}\n"
-        "独立 CI 修复授权仅适用于本套目标分支 push 失败的 mtw:type:ci-repair 工单。"
-        "deny 或缺失禁止交付。manual 和 auto 允许在本单 mtw/issue-UUID 分支提交、普通推送至同仓库 fix/issue-UUID 并创建或更新本单 PR，"
-        "含对应回归分支。仅 auto 在项目 auto 且实际 CI 通过时允许按策略合并。禁止直推目标、强推或修改他人 PR。"
+        f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n{optimization_line}\n{BRANCH_CI_GRANT}{ci}\n"
+        f"{scope['owner']} 授权仅限本套 {scope['set_id']} 的本单分支（含 after-PR 回归），撤销即停。"
+        f"Bug/需求单{commit}在本单共享工作区 mtw/issue-UUID 提交，{push}将该提交普通推送至同仓 fix/issue-UUID 并维护本单 PR。"
+        "优化和 CI 修复各用独立标记。仅由 native_verify.py 按票据执行，禁止直推目标、强推或修改他人 PR。"
     )
 
 
@@ -249,6 +242,8 @@ def install(args, *, preview=False, write_manifest=True):
     if not preview:
         initialize_home(home)
     manifest = home / f"local-node-{member}.json"
+    from runtime_bundle import runtime_scripts
+    scripts_dir = runtime_scripts(home, apply=not preview)
     old = getattr(args, "previous", None)
     if old is None:
         old = json.loads(manifest.read_text(encoding="utf-8-sig")) if manifest.exists() else {}
@@ -315,50 +310,18 @@ def install(args, *, preview=False, write_manifest=True):
                 raise ValueError("Redirected skill path")
             if not preview:
                 target.parent.mkdir(parents=True, exist_ok=True)
-            content = (ROOT / "templates" / "skills" / skill / "SKILL.md").read_text(
-                encoding="utf-8"
-            )
-            content += "\n" + (ROOT / "templates" / "native-worker.md").read_text(encoding="utf-8")
+            content = worker_template(skill, role)
             if role in PARALLEL_ROLES:
                 content += f"\n{CONCURRENCY_MARKER}{limits[role]}\n"
-            if role == "verify":
-                content += "\n" + (ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8")
-                if decision and (decision.get("merge") == "allow"
-                                 or decision.get("ci_branch") == "auto"
-                                 or (decision.get("optimization") or {}).get("merge") == "allow"):
-                    content += "\n" + (ROOT / "templates" / "auto-merge.md").read_text(encoding="utf-8")
             policy = workspace_policy(repo, scope, common(repo), worktree_root=wt_root)
-            if role in ("dev", "review", "verify"):
-                content += "\n" + (ROOT / "templates" / "issue-workspace.md").read_text(encoding="utf-8")
-            values = {
-                f"__{k}__": str(v)
-                for k, v in dict(
-                    TECH_LEAD=args.tech_lead,
-                    BRANCH=args.branch,
-                    NODE=name,
-                    LOCAL_NODE=local,
-                    DIRECTORY=path,
-                    ISSUE_WORKSPACE_POLICY=json.dumps(policy, ensure_ascii=False, separators=(",", ":")),
-                    PROJECT=args.project,
-                    WORKSPACE=args.workspace,
-                    SCRIPTS=ROOT / "scripts",
-                    MANIFEST=manifest,
-                    CHECKS_FILE=manifest.parent / "checks.json",
-                    REPOSITORY=scope["repository"],
-                    NATIVE_SCOPE=scope_digest(scope),
-                    QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
-                    ISSUE_ORIGIN_LABEL=ISSUE_BUG_SOURCE_LABEL,
-                    TEST_ORIGIN_LABEL=TEST_BUG_SOURCE_LABEL,
-                    VERIFY_GIT_AUTHORIZATION=verify_git_instructions(decision) if role == "verify" else "",
-                    CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
-                    if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',
-                ).items()
-            }
-            content = re.sub(
-                "|".join(re.escape(k) for k in values),
-                lambda m: values[m.group(0)],
-                content,
-            )
+            content = render(content, dict(
+                TECH_LEAD=args.tech_lead, BRANCH=args.branch, NODE=name, DIRECTORY=path,
+                ISSUE_WORKSPACE_POLICY=json.dumps(policy, ensure_ascii=False, separators=(",", ":")),
+                PROJECT=args.project, WORKSPACE=args.workspace, SCRIPTS=scripts_dir,
+                CHECKS_FILE=manifest.parent / "checks.json", REPOSITORY=scope["repository"],
+                NATIVE_SCOPE=scope_digest(scope), QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
+                VERIFY_GIT_AUTHORIZATION=verify_git_instructions(decision) if role == "verify" else "",
+            ))
             content += "\n" + scope_marker(scope, name, role) + "\n"
             if not preview:
                 target.write_text(content, encoding="utf-8")

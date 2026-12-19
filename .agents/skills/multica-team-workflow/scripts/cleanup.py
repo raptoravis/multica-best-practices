@@ -38,7 +38,7 @@ def safe_home(home, repo):
         raise ValueError("Unsafe cleanup cache path")
     allowed = {".gitignore", "resources.json", "cleanup-state.json", "bindings.json", "checks.json",
                "team.json", "native.json", "set.json", "dispatcher-service.json", "dispatcher.log", "install-dispatcher.ps1", "skills",
-               "feishu-notify.json", "feishu-notify-state.json"}
+               "feishu-notify.json", "feishu-notify-state.json", "releases", "verify-cache", "trial-results"}
     for entry in home.iterdir():
         if entry.name not in allowed and not re.fullmatch(
             r"local-node-[A-Za-z0-9_-]+\.json(?:\.new)?|dispatch-[A-Za-z0-9_-]+\.(?:json|lock)(?:-journal)?|.+\.tmp", entry.name
@@ -47,6 +47,16 @@ def safe_home(home, repo):
     for entry in home.rglob("*"):
         if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()) or entry.resolve() != entry:
             raise ValueError(f"Redirected cache entry: {entry}")
+    for folder in ("releases", "verify-cache"):
+        if (home / folder).exists():
+            from runtime_bundle import validate_cache_entry
+            validate_cache_entry(home / folder)
+    observations = home / "trial-results"
+    if observations.exists():
+        for row in observations.iterdir():
+            if (not re.fullmatch(r"[a-f0-9]{64}\.json", row.name) or not row.is_file()
+                    or load(row).get("ticket") != row.stem):
+                raise ValueError(f"Unknown trial observation: {row}")
     return home
 
 

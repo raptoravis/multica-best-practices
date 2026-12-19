@@ -1,5 +1,6 @@
 """Read-only checks on Scanbot's committed catalog for native health reports."""
 
+import argparse
 import json
 import re
 import subprocess
@@ -115,9 +116,6 @@ def catalog_summary(config, *, allow_local_ref=False):
             or any(data.get(k) != config[k] for k in ("repository", "branch"))):
         raise ValueError("Scanbot catalog identity mismatch")
 
-    def sha(value):
-        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value)
-
     if data["format"] == "mtw-features-v2" and "categories" not in data and data.get("parts") == {}:
         if rev != tip:
             raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
@@ -126,6 +124,27 @@ def catalog_summary(config, *, allow_local_ref=False):
         if rev != tip:
             raise ValueError("Cannot verify empty Scanbot catalog at stale local ref")
         return dict(status="empty", path=path, tip=tip, categories=0, features=0)
+    categories, features = validate_features(repo, rev, path, data)
+    git(repo, "merge-base", "--is-ancestor", data["head"], rev)
+    changed = git(repo, "diff", "--no-ext-diff", "--name-only", data["head"], rev,
+                  "--", ".", ":(exclude).mtw/features/**")
+    return dict(status="behind" if changed or rev != tip else "valid", path=path, tip=tip,
+                head=data["head"], categories=categories, features=features)
+
+
+def catalog_needs_bootstrap(config, *, allow_local_ref=False):
+    """Return (needs_initial_scan, summary) for .mtw/features on the target branch."""
+    try:
+        summary = catalog_summary(config, allow_local_ref=allow_local_ref)
+    except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired):
+        return False, dict(status="unverified", path=catalog_path(config))
+    return summary["status"] in ("missing", "empty"), summary
+
+
+def validate_features(repo, rev, path, data):
+    def sha(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value)
+
     groups = (split_categories(repo, rev, path, data)
               if data["format"] == "mtw-features-v2" else data.get("categories"))
     if not sha(data.get("head")) or not isinstance(groups, dict):
@@ -149,17 +168,47 @@ def catalog_summary(config, *, allow_local_ref=False):
                         or case["id"].strip() in case_ids):
                     raise ValueError("Invalid or duplicate Scanbot regression")
                 case_ids.add(case["id"].strip())
-    git(repo, "merge-base", "--is-ancestor", data["head"], rev)
-    changed = git(repo, "diff", "--no-ext-diff", "--name-only", data["head"], rev,
-                  "--", ".", ":(exclude).mtw/features/**")
-    return dict(status="behind" if changed or rev != tip else "valid", path=path, tip=tip,
-                head=data["head"], categories=len(groups), features=len(ids))
+    return len(groups), len(ids)
 
 
-def catalog_needs_bootstrap(config, *, allow_local_ref=False):
-    """Return (needs_initial_scan, summary) for .mtw/features on the target branch."""
-    try:
-        summary = catalog_summary(config, allow_local_ref=allow_local_ref)
-    except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired):
-        return False, dict(status="unverified", path=catalog_path(config))
-    return summary["status"] in ("missing", "empty"), summary
+def check_publication(repo, config, path, mode, base, *, committed=False):
+    """Validate the staged tree or the single child commit before publishing a catalog."""
+    if mode not in ("allow", "split") or path not in (catalog_path(config), legacy_catalog_path(config)):
+        raise ValueError("Invalid catalog publication grant")
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base) or repository_id(repo) != config["repository"]:
+        raise ValueError("Invalid catalog base or repository")
+    head = git(repo, "rev-list", "--parents", "-1", "HEAD").split()
+    if (head[1:] if committed else head[:1]) != [base]:
+        raise ValueError("Unexpected catalog parent")
+    revision = head[0] if committed else git(repo, "write-tree")
+    data = read_catalog_file(repo, revision, path)
+    version = "mtw-features-v2" if mode == "split" else "mtw-features-v1"
+    if (not isinstance(data, dict) or data.get("format") != version
+            or data.get("scope") != scope_digest(config) or data.get("head") != base
+            or any(data.get(k) != config[k] for k in ("repository", "branch"))):
+        raise ValueError("Catalog identity does not match the selected grant and base")
+    _, count = validate_features(repo, revision, path, data)
+    allowed = {path}
+    if mode == "split":
+        allowed.update(part_path(path, key) for key in data["parts"])
+    diff = subprocess.check_output(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base, revision, "--"],
+        cwd=repo, timeout=60,
+    ).decode("utf-8").split("\0")
+    if not count or diff.pop() or not diff or len(diff) % 2:
+        raise ValueError("Empty or incomplete catalog publication")
+    for status, name in zip(diff[::2], diff[1::2]):
+        if status not in ("A", "M") or name not in allowed:
+            raise ValueError(f"Outside Scanbot publication scope: {name!r}")
+    return {"revision": revision, "features": count}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=check_publication.__doc__)
+    for option in ("repo", "workspace", "project", "repository", "branch", "path", "base"):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--mode", choices=("allow", "split"), required=True)
+    parser.add_argument("--committed", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(check_publication(args.repo, vars(args), args.path, args.mode, args.base,
+                                       committed=args.committed)))

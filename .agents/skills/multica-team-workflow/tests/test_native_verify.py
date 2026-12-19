@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import checks as checks_mod
+import instructions
 import native_verify as nv
 from native_contract import (
     CI_MARKER,
@@ -182,6 +183,11 @@ class FakeVerifyIO:
 
     def git(self, cwd, *args, check=True, timeout=120):
         st = self.git_state
+        if args[:4] == ("config", "--global", "--includes", "--get"):
+            value = st.get(args[4], {"user.name": "Personal User", "user.email": "me@example.org"}[args[4]])
+            return (0 if value else 1), value, ""
+        if args[0] == "var":
+            return 0, st.get(args[1], "Personal User <me@example.org> 1234567890 +0800"), ""
         if args == ("rev-parse", "HEAD"):
             return 0, st["head"], ""
         if args == ("rev-parse", "HEAD^{tree}"):
@@ -288,6 +294,16 @@ class FakeVerifyIO:
 
 
 class NativeVerifyTests(unittest.TestCase):
+    def test_unknown_reserved_labels_block_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verifier = self._make_verifier(FakeVerifyIO(tmp))
+            for extra in ("mtw:type:qa-session", "mtw:type:unknown", "mtw:source:unknown"):
+                with self.subTest(extra=extra):
+                    labels = {"mtw:type:bug", "mtw:source:qabot", extra}
+                    kind, error = verifier._validate_source({}, labels)
+                    self.assertIsNone(kind)
+                    self.assertIn(error, {"invalid_work_type_labels", "unknown_source_label"})
+
     def _make_verifier(self, io):
         return nv.NativeVerifier(
             workspace=WS,
@@ -481,6 +497,108 @@ class NativeVerifyTests(unittest.TestCase):
             self.assertEqual(res2["outcome"], "outdated")
             self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:outdated")
 
+    def test_preflight_rechecks_ready_and_outdated_assignments_before_writing(self):
+        for action in ("ok", "outdated"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as tmp:
+                io = FakeVerifyIO(tmp)
+                self._seed_issue(io, stage="mtw:verify:stage-1", ticket=f"500.n5.verify.{VER_ID}")
+                worker = self._make_verifier(io)
+                meta = io.issues[ISSUE_ID]["metadata"]
+
+                def rotate(*args, **kwargs):
+                    meta.update(mtw_ticket=f"501.n6.verify.{VER_ID}", mtw_native_preflight="new receipt")
+                    return dict(action=action)
+
+                with patch.object(worker, "_check_target_drift_local", side_effect=rotate):
+                    result = worker.preflight(auto_report=True)
+                self.assertEqual(result["reasons"], ["ownership_changed"])
+                self.assertEqual(meta["mtw_native_preflight"], "new receipt")
+                self.assertNotIn("mtw_result", meta)
+
+    def test_report_failure_after_checks_and_independent_acceptance(self):
+        for stage, outcome in (("stage-1", "reject"), ("stage-2", "regression"), ("stage-1", "human")):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                io = FakeVerifyIO(tmp)
+                ticket = f"500.n5.verify.{VER_ID}"
+                self._seed_issue(io, stage="mtw:verify:" + stage, ticket=ticket)
+                io.runs[ISSUE_ID].append(dict(id="run", status="running", agent_id=VER_ID))
+                meta = io.issues[ISSUE_ID]["metadata"]
+                meta["mtw_native_claim"] = json.dumps(dict(json.loads(meta["mtw_native_claim"]), run_id="run"))
+                worker = self._make_verifier(io)
+                if stage == "stage-1":
+                    plan = worker.preflight(auto_report=True)
+                else:
+                    io.gh_state["pr_view"]["910"] = dict(state="MERGED", headRefOid=SHA_COMMIT,
+                                                         mergeCommit=dict(oid=SHA_MERGED), baseRefName=BRANCH)
+                    io.git_state["fetch_head"] = SHA_MERGED
+                    plan = worker.stage2_plan()
+                self.assertEqual(plan["ticket"], ticket)
+                if outcome == "reject":
+                    spec = Path(tmp) / "checks.json"
+                    spec.write_text(json.dumps(dict(executor="host", commands=[["pytest"]])))
+                    io.cmd_results[("pytest",)] = 1
+                    self.assertFalse(worker.run_checks(checks_file=spec, evidence_dir=tmp)["ok"])
+                self.assertNotIn("mtw_result", meta)
+                args = ["--action", "report-failure", "--ticket", ticket, "--outcome", outcome,
+                        "--workspace", WS, "--project", PROJ, "--repository", REPO, "--branch", BRANCH,
+                        "--agent", VER_ID, "--tech-lead", TECH_LEAD, "--issue", ISSUE_ID]
+                with patch.object(nv, "VerifyIO", return_value=io), patch("builtins.print") as output:
+                    self.assertEqual(nv.main(args), 0)
+                    self.assertTrue(json.loads(output.call_args.args[0])["ok"])
+                self.assertEqual(meta["mtw_result"], f"{ticket}:{outcome}")
+                self.assertFalse(worker.report_failure(ticket, "human")["ok"])
+                self.assertIn("ticket_already_reported", worker.finalize()["reasons"])
+                self.assertEqual(meta["mtw_result"], f"{ticket}:{outcome}")
+                self.assertNotIn("mtw_consumed", meta)
+
+    def test_failure_requires_original_ticket_stage_preflight_and_live_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"500.n5.verify.{VER_ID}"
+            self._seed_issue(io, stage="mtw:verify:stage-1", ticket=ticket)
+            meta = io.issues[ISSUE_ID]["metadata"]
+            worker = self._make_verifier(io)
+            io.runs[ISSUE_ID].append(dict(id="run", status="running", agent_id=VER_ID))
+            meta["mtw_native_claim"] = json.dumps(dict(json.loads(meta["mtw_native_claim"]), run_id="run"))
+            self.assertFalse(worker.report_failure(ticket, "reject")["ok"])
+            worker.preflight()
+            for wrong in ("regression", "passed", "tested"):
+                self.assertFalse(worker.report_failure(ticket, wrong)["ok"])
+            self.assertFalse(worker.report_failure("old", "reject")["ok"])
+            io.runs[ISSUE_ID][-1]["status"] = "completed"
+            self.assertFalse(worker.report_failure(ticket, "reject")["ok"])
+            self.assertNotIn("mtw_result", meta)
+
+    def test_publishers_share_personal_git_identity_rule(self):
+        for name in ("multica-verifybot-gatekeeper", "multica-scanbot-catalog", "multica-testbot-suite"):
+            with self.subTest(name=name):
+                source = instructions.template(name)
+                values = {key: "example" for key in instructions.TOKEN.findall(source) if key != "GIT_IDENTITY"}
+                values.update(NODE="worker", WORKSPACE=WS, PROJECT=PROJ)
+                rendered = instructions.render(source, values)
+                self.assertEqual(rendered.count("全局 Git 个人身份"), 1)
+                self.assertIn("GIT_AUTHOR_IDENT", rendered)
+                self.assertIn("GIT_COMMITTER_IDENT", rendered)
+                if name == "multica-verifybot-gatekeeper":
+                    self.assertIn("--pr-attribution", rendered)
+
+    def test_identity_conflict_stops_before_prepared_and_does_not_leak_identity(self):
+        for field in ("user.name", "user.email", "GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                io = FakeVerifyIO(tmp)
+                ticket = f"600.n6.verify.{VER_ID}"
+                self._seed_issue(io, stage="mtw:verify:deliver", ticket=ticket)
+                missing = field.startswith("user.")
+                io.git_state[field] = "" if missing else "Other <other@example.org> 1234567890 +0800"
+                result = self._make_verifier(io).deliver()
+                expected = "global_git_identity_unavailable" if missing else "global_git_identity_mismatch"
+                self.assertEqual(result["reasons"], [expected])
+                meta = io.issues[ISSUE_ID]["metadata"]
+                self.assertEqual(meta["mtw_result"], f"{ticket}:human")
+                self.assertNotIn("mtw_delivery", meta)
+                self.assertNotIn("@", meta["mtw_native_preflight"])
+                self.assertFalse(io.git_state["committed"] or io.git_state["pushed"])
+
     def test_deliver_commits_pushes_creates_pr_and_sanitizes_autoclose(self):
         with tempfile.TemporaryDirectory() as tmp:
             io = FakeVerifyIO(tmp)
@@ -488,7 +606,8 @@ class NativeVerifyTests(unittest.TestCase):
             self._seed_issue(io, stage="mtw:verify:deliver", ticket=ticket)
             body_file = Path(tmp) / "body.md"
             body_file.write_text("Summary. Closes #42 and fixes #99.", encoding="utf-8")
-            res = self._make_verifier(io).deliver(pr_body_file=str(body_file))
+            attribution = "Agent: Verify · Requested by: Example · Issue: ABC-123"
+            res = self._make_verifier(io).deliver(pr_body_file=str(body_file), pr_attribution=attribution)
             self.assertEqual(res["outcome"], "published")
             self.assertEqual(res["pr"], 910)
             self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:published")
@@ -496,6 +615,7 @@ class NativeVerifyTests(unittest.TestCase):
             self.assertTrue(io.git_state["pushed"])
             create_args = io.gh_state["created_prs"][0]
             body_val = create_args[create_args.index("--body") + 1]
+            self.assertEqual(body_val.splitlines().count(attribution), 1)
             self.assertNotIn("Closes #42", body_val)
             self.assertNotIn("fixes #99", body_val)
 
@@ -531,7 +651,9 @@ class NativeVerifyTests(unittest.TestCase):
             res = self._make_verifier(io).ci()
             self.assertEqual(res["outcome"], "awaiting_merge")
             self.assertEqual(res["merged"], SHA_MERGED)
-            self.assertEqual(len(io.gh_state["merged_calls"]), 1)
+            self.assertEqual(io.gh_state["merged_calls"], [
+                ("pr", "merge", "910", "--repo", "acme/demo", "--merge", "--match-head-commit", SHA_COMMIT)
+            ])
             self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_native_wait"], "merge")
             self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:awaiting_merge")
 
@@ -644,6 +766,7 @@ class NativeVerifyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             io = FakeVerifyIO(tmp)
             # Existing HEAD commit already has tree == SHA_TREE (pure reuse, no new commit)
+            io.git_state["user.email"] = ""  # No local attribution is needed to reuse a commit.
             io.git_state["head"] = SHA_COMMIT
             io.git_state["head_tree"] = SHA_TREE
             io.git_state["commits"][SHA_COMMIT] = {"tree": SHA_TREE, "parents": [SHA_BASE]}

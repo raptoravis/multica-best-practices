@@ -1,0 +1,26 @@
+name: Workflow contracts
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Keep the event commit on a branch for local clone fixtures
+        run: |
+          git symbolic-ref -q HEAD || git switch -c mtw-contracts
+          test -n "$(git branch --show-current)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python audit/check.py
+      - run: python audit/runtime/check.py
+      - run: |
+          git config --global user.name "Workflow tests"
+          git config --global user.email "tests@localhost"
+          python -m unittest discover -s .agents/skills/multica-team-workflow/tests

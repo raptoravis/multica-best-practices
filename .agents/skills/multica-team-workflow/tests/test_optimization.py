@@ -43,18 +43,7 @@ class Optimization(unittest.TestCase):
             setattr(args, "verify_optimization_" + k, None)
         self.assertEqual(wizard.select_verify_git(args, dict(verify_git_authorization=result), scope), result)
 
-    def test_auto_flow_principle_present_in_skill_and_templates(self):
-        root = Path(__file__).resolve().parents[1]
-        for rel in (
-            "SKILL.md",
-            "templates/native-worker.md",
-            "templates/skills/multica-dispatchbot-coordinator/SKILL.md",
-        ):
-            text = (root / rel).read_text(encoding="utf-8")
-            self.assertIn("自动流转优先", text, rel)
-            self.assertIn("高风险", text, rel)
-
-    def test_optimization_only_merge_includes_auto_merge_template_and_renders_all_placeholders(self):
+    def test_optimization_only_merge_is_scoped_and_renders_all_placeholders(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             origin = root / "origin.git"
@@ -88,34 +77,10 @@ class Optimization(unittest.TestCase):
             )
             agent = setup_workflow.install(args, preview=True)["agents"][0]
             text = agent["preview_instructions"]
-            self.assertIn("gh pr merge PR --repo OWNER/REPO --merge --match-head-commit COMMIT", text)
+            self.assertEqual(contract.optimization_grant(text.splitlines())["merge"], "allow")
+            self.assertFalse(contract.verify_merge_grant(text.splitlines()))
+            self.assertNotIn("gh pr merge", text)
             self.assertIsNone(re.search(r"__[A-Z_]+__", text))
-
-    def test_refactoring_opportunity_contract_present_across_qa_dev_review_verify(self):
-        root = Path(__file__).resolve().parents[1]
-        qa = (root / "templates/skills/multica-qabot-runner/SKILL.md").read_text(encoding="utf-8")
-        dev = (root / "templates/skills/multica-devbot-fixer/SKILL.md").read_text(encoding="utf-8")
-        review = (root / "templates/skills/multica-reviewbot-reviewer/SKILL.md").read_text(encoding="utf-8")
-        verify = (root / "templates/skills/multica-verifybot-gatekeeper/SKILL.md").read_text(encoding="utf-8")
-        for marker in (
-            "MTW_NATIVE_QA_REFACTOR 1",
-            "qa_mode=refactor",
-            "重构优化",
-            "多套系统并存",
-            "遗留代码",
-            "内存占用",
-            "无需等待或核对线上网页部署",
-            "mtw:type:optimization",
-            "MTW_VERIFY_OPTIMIZATION",
-        ):
-            self.assertIn(marker, qa)
-        for marker in ("重构优化", "外部功能完全等价", "多套并行系统", "动态导入"):
-            self.assertIn(marker, dev)
-        for marker in ("重构类变更", "外部功能等价", "动态/配置/导出引用"):
-            self.assertIn(marker, review)
-        for marker in ("重构优化", "零功能回退", "MTW_VERIFY_OPTIMIZATION"):
-            self.assertIn(marker, verify)
-
 
 if __name__ == "__main__":
     unittest.main()

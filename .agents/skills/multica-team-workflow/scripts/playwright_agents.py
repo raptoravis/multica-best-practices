@@ -1,5 +1,6 @@
 """Playwright Test Agents (Planner / Generator / Healer) path validation, loop mapping, and setup helpers."""
 
+import argparse
 import json
 import os
 import re
@@ -44,6 +45,19 @@ FORBIDDEN_TOP_SEGMENTS = frozenset({
     "node_modules", "__pycache__", ".next", "dist", "build",
     "playwright-report", "test-results", "blob-report",
 })
+PROTECTED_NAMES = frozenset({"package.json", "pyproject.toml", ".mcp.json"})
+
+
+def protected_segment(name: str) -> bool:
+    folded = name.casefold()
+    return (
+        not name or name.endswith((".", " "))
+        or any(ord(c) < 32 or c in '<>:"\\|?*' for c in name)
+        or folded.split(".", 1)[0].rstrip(" ") in RESERVED_WINDOWS
+        or folded in FORBIDDEN_TOP_SEGMENTS
+        or folded in PROTECTED_NAMES
+        or folded.startswith(".env")
+    )
 
 
 def playwright_loop_for_engine(engine):
@@ -85,7 +99,7 @@ def normalize_rel_dir(raw, *, allow_empty=True, field="path"):
     for seg in parts:
         if not seg or seg in (".", "..") or not SEGMENT_RE.fullmatch(seg):
             raise ValueError(f"Invalid {field} segment: {seg!r}")
-        if seg.lower() in RESERVED_WINDOWS or seg.lower() in FORBIDDEN_TOP_SEGMENTS:
+        if protected_segment(seg):
             raise ValueError(f"Disallowed {field} segment: {seg!r}")
     return "/".join(parts)
 
@@ -119,13 +133,9 @@ def is_testbot_allowed_path(rel_path, *, playwright_root="", playwright_test_dir
     if rel_path == TEST_MANIFEST_PATH:
         return True
     parts = rel_path.split("/")
-    if any(not p or p in (".", "..") for p in parts):
-        return False
-    if any(p.lower() in FORBIDDEN_TOP_SEGMENTS or p.lower() in RESERVED_WINDOWS for p in parts):
+    if any(protected_segment(p) for p in parts):
         return False
     filename = parts[-1]
-    if filename == ".mcp.json" or filename.startswith(".env"):
-        return False
 
     # Unit & integration tests inside dedicated test directories (excluding playwright config dir's non-config files if needed)
     dir_parts = parts[:-1]
@@ -173,8 +183,39 @@ def validate_testbot_paths(paths, *, playwright_root="", playwright_test_dir=DEF
         if not is_testbot_allowed_path(p, playwright_root=playwright_root, playwright_test_dir=playwright_test_dir)
     ]
     if disallowed:
-        raise ValueError("Disallowed Testbot commit path(s): " + ", ".join(disallowed))
+        raise ValueError(f"Disallowed Testbot commit path(s): {disallowed!r}")
     return list(paths)
+
+
+def publication_paths(repo: Path, base: str, *, committed: bool, **options) -> list[str]:
+    """Check the actual index or the single child commit of the approved base."""
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise ValueError("Expected a full base SHA")
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", *args], cwd=repo, timeout=60
+        ).decode("utf-8")
+
+    head = git("rev-list", "--parents", "-1", "HEAD").split()
+    expected = head[1:] if committed else head[:1]
+    if expected != [base]:
+        raise ValueError("Unexpected Testbot publication base")
+    revisions = [base, head[0]] if committed else ["--cached", base]
+    raw = git("diff", "--raw", "--no-renames", "-z", *revisions, "--")
+    fields = raw.split("\0")
+    if fields.pop() or len(fields) % 2:
+        raise ValueError("Incomplete Git diff")
+    paths = []
+    for header, name in zip(fields[::2], fields[1::2]):
+        old, new, _, _, status = header.split()
+        if (status not in ("A", "M") or new not in ("100644", "100755")
+                or (status == "M" and old != ":" + new)):
+            raise ValueError(f"Unexpected Testbot change: {header} {name!r}")
+        paths.append(name)
+    validate_testbot_paths(paths, **options)
+    git("diff", "--check", *revisions, "--")
+    return paths
 
 
 def find_playwright_package_dir(repo_dir, *, playwright_root=""):
@@ -333,3 +374,13 @@ def init_playwright_agents(worktree_dir, *, engine, playwright_root="", repo_dir
         status="initialized",
         version=(probe.stdout or "").strip(),
     )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=publication_paths.__doc__)
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--committed", action="store_true")
+    parser.add_argument("--playwright-root", default="")
+    parser.add_argument("--playwright-test-dir", default=DEFAULT_TEST_DIR)
+    print(json.dumps(publication_paths(**vars(parser.parse_args()))))

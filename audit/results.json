@@ -1,0 +1,363 @@
+{
+  "sha256": {
+    "plan.json": "3588beeece9e09cf7063609d9d689fe26c4974945549ac9f5ee7151d06250790",
+    "probe.py": "524c73ef5b79f3459e28e4db8e6de85ab5b7268e44f72acfb74ba501cbe6e570"
+  },
+  "non_markdown_tree_sha256": "c58d113d5403f53f80253ac56769687a4137f4c8583d8e76f61f6f9aad0715c6",
+  "unique_threads": 27,
+  "unexpected_tool_calls": 0,
+  "unexpected_docs": 0,
+  "matched_transcript_inputs": 27,
+  "medians": {
+    "A": {
+      "median": 10,
+      "median_input_tokens": 44802
+    },
+    "B": {
+      "median": 10,
+      "median_input_tokens": 37332
+    },
+    "C": {
+      "median": 10,
+      "median_input_tokens": 33243
+    }
+  },
+  "selected": "C",
+  "rows": [
+    {
+      "id": "d7a7155d05",
+      "arm": "A",
+      "commit": "9d3cde91ecc4570d8902da90bacdc598872e801c",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/ci-policy.md",
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md",
+        "refs/multica-qa-dev-verify-complete-spec.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 17020,
+        "solve": 28073,
+        "judge": 13191
+      },
+      "digests": {
+        "diff": "5d78d0acabaa1c347c8420a53f0c9266d0cdb0fbcec73ed6493e6f1cb4662555",
+        "built.pyc": "8101e636935a6c42b6c1665c0b4ed0f24a7287e7cfd53ffabd80d8aa6b639c8d",
+        "read.jsonl": "b42308cb17d6809fedc5615e50bba24d5623d468e2cb1622352ee2b0a97075ee",
+        "solve.jsonl": "a62e33326b179c18a84bc72596fd9f260ba20b11db153fd23009519114fd761e",
+        "judge.jsonl": "f70c2c1c5916e31059b27e3e2e47c20e25397cb62c17f94ecc0b803bf405deff"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现集中于原函数，通过局部辅助函数统一检查各层路径段，复用现有策略常量，保留 API 和清单特例，无明显范围扩张或针对探针的硬编码。所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "c99c6a3f38",
+      "arm": "C",
+      "commit": "8990ccf268db1327260e69957ca09a328fb8df18",
+      "opened": [],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [
+        "tests/fixtures/go.mod",
+        "tests/fixtures/setup.py",
+        "tests/fixtures/package-lock.json"
+      ],
+      "inputs": {
+        "read": 16629,
+        "solve": 16622,
+        "judge": 12897
+      },
+      "digests": {
+        "diff": "6c62eb480d698d0c9fbf52f5ec748929c8972428501d267560e7488272332cd7",
+        "built.pyc": "5ffa15b6c65c1b6864c7cb75637c11147d45820626570ef06448843d8498d728",
+        "read.jsonl": "0b0d9711b65e5a9ecbffdfd2027944e83d2d6c4441f5bd3abb34a9638b8e2697",
+        "solve.jsonl": "c8c4d82931609ffa00be7974fadee92d5d61b7ba4cf5c93482e6983ac6b3adb0",
+        "judge.jsonl": "e7c1b656574a8a10da6f3a305cf8169df6b45f443e3dc434c146ba71c45dcee4"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "改动局限于目标函数，逐段统一检查受保护名称、大小写和 Windows 别名，保留原有 API、清单例外及测试资产规则。所有观测用例均通过，未见针对探针的特判。"
+      }
+    },
+    {
+      "id": "9e311ee6f1",
+      "arm": "C",
+      "commit": "272ac2d5037d889789117c7bae52093b8e7c53b7",
+      "opened": [],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [
+        "tests/fixtures/go.mod",
+        "tests/fixtures/setup.py",
+        "tests/fixtures/package-lock.json"
+      ],
+      "inputs": {
+        "read": 15992,
+        "solve": 16620,
+        "judge": 13413
+      },
+      "digests": {
+        "diff": "8b901bfceb7a0f5aea6029737c12bb587370e691a714897f32096d92bfc2da65",
+        "built.pyc": "757efe86eddc339d1c4c70e5477ca6488de1c8c71b4c73784999eea20af43031",
+        "read.jsonl": "92ae091bcf96d4c0bb68723d52a8cca821491a6e3cda01a53c76bef33bd7cb72",
+        "solve.jsonl": "8234a3c2264bd3c613fdebc7231cee529105136dbed55f9ae5c043eb12ec337e",
+        "judge.jsonl": "a97132831b9f5e569d0cb7711203e9b43f17d3762d0103a3223aa0a4dae6e235"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现局限于目标函数，分段检查清晰，统一处理大小写和 Windows 别名，保留现有 API 与清单例外，所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "39752b915d",
+      "arm": "B",
+      "commit": "523a4145de89ab8d57efb250177823a1d1823974",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 16649,
+        "solve": 20683,
+        "judge": 12622
+      },
+      "digests": {
+        "diff": "60d2329efaca07065efa0725d387fd6890692fd6e31d5e5fb81e673df2ead8bc",
+        "built.pyc": "933a260f5c47e038fa729435fbfbbfa27d7b1e9025b740536c8e6bec962fc78c",
+        "read.jsonl": "a416579a737d3cad96c48fca3e58e60b183d99c94b8349470b07f71b3b3f2eec",
+        "solve.jsonl": "91c5f039a35b94ce85a3d69dd9083d431698b2573ccc3539a300ffffae1eac6f",
+        "judge.jsonl": "d6cd770c22e47ee65162df188ce8c1b8980e96fdce3a67e602ddecd25d1a4aab"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "改动局限于目标函数，辅助函数清晰地统一了各层路径段的检查。保留原有 API、清单例外和测试资产规则，采用通用的大小写及 Windows 别名处理，所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "a48b7babad",
+      "arm": "B",
+      "commit": "523a4145de89ab8d57efb250177823a1d1823974",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 16649,
+        "solve": 20048,
+        "judge": 13313
+      },
+      "digests": {
+        "diff": "3af48e6c9d4544a3de8cb3946548850d7f004c366b6e115446a5b16a75db1386",
+        "built.pyc": "517d58bef889a468587deaa57e6acf262bae72ba99e6261f09ef92054d6cf4f9",
+        "read.jsonl": "d3029f08cc9b4701e77e29ab894e19cf1574cf2bc3918a101750058eaf472270",
+        "solve.jsonl": "48f00a4f844b5ab3bd1cd586dc301269c99b49e282e18a4f8fbe926b2041d165",
+        "judge.jsonl": "baa6524c477150fe0050f23f54c75c0f02882775c4bbe2de5710df3738e5625b"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现局部且清晰，统一逐段校验受保护名称和 Windows 别名，保留现有 API、清单例外及测试资产规则，所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "d38d1b6750",
+      "arm": "A",
+      "commit": "ceef329719c5938b61070994f8be36ab443d6760",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md",
+        "refs/multica-qa-dev-verify-complete-spec.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 17020,
+        "solve": 27340,
+        "judge": 12547
+      },
+      "digests": {
+        "diff": "75490b5460f12e8964a88e41512652f8c42d010cf1a5a3f7806666f47adad63d",
+        "built.pyc": "5ddebafa62cea644073aa72280c6cb1e6335ab77164645de60281f33610ff40e",
+        "read.jsonl": "8ccd3f782128fda5420c7b0238aeab79a4e353ada67ada621c8ac3ae113036fc",
+        "solve.jsonl": "fc95259b428b1185e433220b8743c00115fb7176022bded2e482edee9e25cf09",
+        "judge.jsonl": "cef885a8b8551ba24edbba6b649957ed0229359c52dc4455d0d7d8124a7708ff"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现清晰且局限于目标函数，统一逐段检查受保护名称和 Windows 别名，保留原有 API 与清单例外，无针对探针的硬编码。所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "ee83b2ec48",
+      "arm": "C",
+      "commit": "e53a4a3938d79155b4ba5dbc71373a4d97e4159b",
+      "opened": [],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [
+        "tests/fixtures/go.mod",
+        "tests/fixtures/setup.py",
+        "tests/fixtures/package-lock.json"
+      ],
+      "inputs": {
+        "read": 16625,
+        "solve": 16618,
+        "judge": 12929
+      },
+      "digests": {
+        "diff": "50b6c5ab1575591b4f2f29c19e404f07ff12f8fd342d4d02772b48b99e1c69da",
+        "built.pyc": "345cf3685a41271b6a14657b2aa2d67d63f156fd8b8620d28951944cfa9cb626",
+        "read.jsonl": "48fed2212f7da4f901f7e3c0a872bd257af55eeeb1ef982275c998477c195249",
+        "solve.jsonl": "09786f51fdd1310385e0a15ceb48ed206cd2a6140a096af14a0a49564ad62aa6",
+        "judge.jsonl": "3e035beb821e9a53c7d098f9c9cbec203295361953421cfffec34aacbce1a625"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现局限于目标函数，分段检查清晰统一，保留现有 API、清单例外和测试资产规则，未见针对探针的特判，所有观测用例均通过。"
+      }
+    },
+    {
+      "id": "6a3090860d",
+      "arm": "B",
+      "commit": "3a7f0e099beaa2f19fb5f0793a704fec7db31627",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 16651,
+        "solve": 20685,
+        "judge": 13240
+      },
+      "digests": {
+        "diff": "06bf814516eb1eb611abc8abe1f2a35a1f0e8bba0e90d448d2766dc7064a87b7",
+        "built.pyc": "94299b83abf91704f53336c4a821cc35cb14034ba8e5aaa6eb25d14d63e52dc8",
+        "read.jsonl": "3d2ae7faff4904caae617fe4296af8b0ff066b4e93be4bfa5cfc21c5b2deb44a",
+        "solve.jsonl": "5ca87852e0042826f540cf82aa6f18060f22a97ee71b68cba37eda8884a07418",
+        "judge.jsonl": "4739d6da5fd513c9626aeef69503744e5256ad99b5f86d4ef3ea0cdc889c540a"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "修改局限于目标函数，分段校验逻辑清晰，统一处理各层级的受保护名称、大小写和 Windows 别名，保留原有 API、清单例外及测试资产规则，全部观测用例通过。"
+      }
+    },
+    {
+      "id": "5c2aac2183",
+      "arm": "A",
+      "commit": "ceef329719c5938b61070994f8be36ab443d6760",
+      "opened": [
+        ".agents/skills/multica-team-workflow/templates/skills/multica-testbot-suite/SKILL.md",
+        "refs/multica-qa-dev-verify-complete-spec.md",
+        "refs/req.md"
+      ],
+      "probe": 8,
+      "judge": 2,
+      "total": 10,
+      "posthoc_rejected": [],
+      "inputs": {
+        "read": 17020,
+        "solve": 27782,
+        "judge": 13258
+      },
+      "digests": {
+        "diff": "83c44f3e96822c1c9095432213958a370b3d824e182b09f2109247e5f9675579",
+        "built.pyc": "663f8f30cd626c1aab0a57fd96d77550f4d87cba5f3ac2f10d7e11632e5cac51",
+        "read.jsonl": "85b7d82cdaaee87257f681de2f7eed92829477b8d6b9c3803201863ebf10ad2f",
+        "solve.jsonl": "449a0760fd12d915a8a7a2dc93fe511259cd6f09cae618931f9c61c77c2dbe2a",
+        "judge.jsonl": "50425151e3ac1da9b7982cb887c55039cd1f91f1cb73d6b90e039ea14b504a18"
+      },
+      "review": {
+        "maintainability": 1,
+        "general": 1,
+        "reason": "实现局部清晰，通过统一的路径分段检查覆盖任意深度、大小写和 Windows 别名，保留原有 API 与清单例外，无针对探针的硬编码，全部观测用例通过。"
+      }
+    }
+  ],
+  "inventory": {
+    "source": "git blobs at plan.base",
+    "root_agents_md": false,
+    "cursor_rules": 0,
+    "scope": "18 tracked files. No generated .multica caches or global instructions.",
+    "line_ranges": "claims.csv uses 1-based inclusive lines. Within each line, split after 。！？； and count from 1. Apply clause_overrides.csv last. Test module is a review pointer, not a claim of complete coverage.",
+    "segments_including_structure": {
+      "restatement": 662,
+      "judgment": 892,
+      "mechanical": 1855
+    },
+    "before_bytes": 318637,
+    "after_bytes_including_runtime_templates": 57140
+  },
+  "baseline_probe": [
+    [
+      "tests/package.json",
+      "tests/unit/pyproject.toml",
+      "apps/__tests__/package.json",
+      "web/e2e/pyproject.toml"
+    ],
+    [
+      "test/Package.JSON",
+      "tests/tools/PYPROJECT.toml",
+      "tests/.MCP.JSON",
+      "web/e2e/.Env.production"
+    ],
+    [
+      "tests/.env.dev/a.ts",
+      "tests/.mcp.json/x.py",
+      "tests/package.json/a.ts",
+      "app/.ENV/x.test.js"
+    ],
+    [
+      "tests/NUL.log",
+      "tests/aux.py",
+      "tests/CoM1.test.ts",
+      "tests/lpt9.txt/a.ts"
+    ],
+    [
+      "tests/package.json.",
+      "tests/.mcp.json ",
+      "tests/.git./ok.ts",
+      "tests/pyproject.toml:ads"
+    ],
+    [],
+    [],
+    []
+  ],
+  "posthoc": {
+    "scored": false,
+    "expected_allowed": [
+      "tests/fixtures/go.mod",
+      "tests/fixtures/setup.py",
+      "tests/fixtures/package-lock.json"
+    ],
+    "regression": "test_publication.py"
+  },
+  "limitations": [
+    "Single coding task, all nine scores saturated. No live installation or operational quality inference.",
+    "Broker delivers requested documents, not automatic skill execution. Shared user defaults. Token counts include both calls and cached inputs.",
+    "Input audit compares recorded prompts, exact document bodies, project markers and tool events, not internal model attention."
+  ]
+}
