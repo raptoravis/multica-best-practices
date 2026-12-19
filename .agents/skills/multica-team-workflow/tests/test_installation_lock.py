@@ -4,9 +4,10 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from installation_lock import installation_lock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 
 
 class InstallationLock(unittest.TestCase):

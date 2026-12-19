@@ -8,6 +8,7 @@ from resources import SCOPE, save
 from setup_workflow import matches_scope
 
 
+DEV_INTERVAL_MINUTES = 5
 TERMINAL = {"completed", "failed", "skipped", "cancelled", "canceled", "timed_out"}
 
 
@@ -47,6 +48,7 @@ TITLES = {
     "dev": "mtw:派发Devbot自动化",
     "qa": "mtw:派发QAbot自动化",
     "scan": "mtw:Scanbot功能扫描自动化",
+    "test": "mtw:Testbot测试自动化",
     "ci": "mtw:CI失败修复自动化",
 }
 
@@ -55,7 +57,7 @@ def known_titles(lane, project):
     """Recognize pre-prefix and older project-specific titles only in the target project."""
     title = TITLES[lane]
     names = {title, "mtw-" + title.removeprefix("mtw:")}
-    if lane != "ci":
+    if lane not in ("ci", "test"):
         names.add(title.removeprefix("mtw:"))
     if lane == "dev":
         names.update(("Native dispatch " + project, "Dev dispatch " + project))
@@ -69,7 +71,7 @@ def dispatch_specs(config):
     return {
         "dev": dict(title=TITLES["dev"],
                     prompt="MTW_NATIVE_DISPATCH " + scope + " Execute one bounded native pass using your installed instructions.",
-                    cron="*/10 * * * *", legacy_crons=("* * * * *", "*/5 * * * *"), state_key="autopilot_id"),
+                    cron=f"*/{DEV_INTERVAL_MINUTES} * * * *", legacy_crons=("* * * * *", "*/10 * * * *"), state_key="autopilot_id"),
         "qa": dict(title=TITLES["qa"],
                    prompt="MTW_NATIVE_QA_DISPATCH " + scope + " Select an available QA bot, dispatch one play session, and follow its reports using your installed instructions.",
                    cron="7,37 * * * *", legacy_crons=("0 */2 * * *", "*/30 * * * *"), state_key="qa_autopilot_id"),
@@ -77,17 +79,22 @@ def dispatch_specs(config):
 
 
 def rule_specs(config):
-    # Staggered away from QA (7,37), Dev (*/10), and CI (5,25,45). Only the two Dispatch rules confer worker access.
+    # Dev and CI share some scheduled minutes and the same serial Dispatch agent.
+    # Only the two Dispatch rules confer worker access.
     scan = dict(title=TITLES["scan"], cron="20,50 * * * *",
                 prompt="MTW_NATIVE_SCAN " + scope_digest(config) +
                        " Scan target branch commit history and refresh .mtw/features for QA.",
                 state_key="scan_autopilot_id")
+    test = dict(title=TITLES["test"], cron="13,43 * * * *",
+                prompt="MTW_NATIVE_TEST " + scope_digest(config) +
+                       " Maintain unit, integration, and Playwright E2E test suites (Planner/Generator/Healer) for the target branch, update .mtw/tests/manifest.json, and file verified bugs.",
+                state_key="test_autopilot_id")
     ci = dict(title=TITLES["ci"], cron="5,25,45 * * * *",
               legacy_crons=("2,12,22,32,42,52 * * * *",),
               prompt="MTW_NATIVE_CI_REPAIR " + scope_digest(config) +
                      " Inspect only failed push workflows at the target branch tip. Never intake pull request failures.",
               state_key="ci_autopilot_id")
-    return dict(dispatch_specs(config), scan=scan, ci=ci)
+    return dict(dispatch_specs(config), scan=scan, test=test, ci=ci)
 
 
 def discover_dispatcher(config, members, agents, api):
@@ -169,10 +176,11 @@ def plan_rules(home, config, old, api):
     listed = api("autopilot", "list")["autopilots"]
     dispatcher = next((a.get("agent_id") for a in old.get("agents", [])), None)
     scanner = next((a.get("agent_id") for a in old.get("agents", []) if a.get("role") == "Scanbot"), None)
+    test_agent = next((a.get("agent_id") for a in old.get("agents", []) if a.get("role") == "Testbot"), None)
     plans = {}
     for lane, spec in rule_specs(config).items():
         names = known_titles(lane, config["project"])
-        assignee = scanner if lane == "scan" else dispatcher
+        assignee = scanner if lane == "scan" else test_agent if lane == "test" else dispatcher
         records = [e for e in ledger.get("created", [])
                    if e["kind"] == "autopilot" and e["name"] in names]
         ids = {e["id"] for e in records}
@@ -197,6 +205,8 @@ def plan_rules(home, config, old, api):
             desired = ap.get("title") == spec["title"] and same_target
             if lane == "scan" and (not same_target or ap.get("title") not in names):
                 raise ValueError("Native Scanbot Autopilot identity changed")
+            if lane == "test" and (not same_target or ap.get("title") not in names):
+                raise ValueError("Native Testbot Autopilot identity changed")
             if lane == "ci" and (not same_target or ap.get("title") not in names or ap.get("created_by_id") != config["owner"]
                                   or ap.get("created_by_type") != "member"):
                 raise ValueError("Native CI repair Autopilot identity changed")
@@ -233,7 +243,7 @@ def new_ci_enabled(plans, old):
 
 
 def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, quota_blocked=False, resume=False,
-                  transfer=None):
+                  transfer=None, test_agent=None):
     """Migrate in place, preserve each pause, and enable only after all rules validate."""
     if resume:
         allowed = {plans["qa"]["id"]}
@@ -248,10 +258,10 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
             if dev_id != plans["dev"]["id"]:
                 raise ValueError("Quota-paused Dev rule identity changed")
             resume_ids.add(dev_id)
-        for lane in ("scan", "ci"):
+        for lane in ("scan", "test", "ci"):
             paused_id = activation.get(f"paused_{lane}_autopilot_id")
             if paused_id:
-                if paused_id != plans[lane]["id"]:
+                if lane not in plans or paused_id != plans[lane]["id"]:
                     raise ValueError(f"Quota-paused {lane} rule identity changed")
                 resume_ids.add(paused_id)
     prepared = []
@@ -266,7 +276,7 @@ def install_rules(home, state, old, plans, dispatcher, scanner, ledger, api, *, 
         initial = data["autopilot"]["status"] if data else None
         if lane == "ci" and (not data or not data["triggers"]) and not new_ci_enabled(plans, old):
             initial = "paused"
-        assignee = scanner if lane == "scan" else dispatcher
+        assignee = scanner if lane == "scan" else test_agent if lane == "test" else dispatcher
         desired = dict(assignee_id=assignee, description=spec["prompt"], execution_mode="run_only")
         if data is None:
             ledger.begin("autopilot", spec["title"], **desired)

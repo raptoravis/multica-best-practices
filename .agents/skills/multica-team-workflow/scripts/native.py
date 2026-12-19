@@ -12,7 +12,15 @@ from feature_catalog import catalog_needs_bootstrap, catalog_path, legacy_catalo
 from issue_workspace import installation_root
 from runtime_auth import auth_context_message, saved_auth_context, quota_block_message
 from multica_api import cli, load
-from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, scope_digest
+from native_contract import CONTROL_LABEL, CONTROL_STATUS, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, POLICY, PROTOCOL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, scope_digest
+from playwright_agents import (
+    DEFAULT_TEST_DIR,
+    allowlist_patterns,
+    init_playwright_agents,
+    normalize_rel_dir,
+    playwright_loop_for_engine,
+    playwright_loop_guide,
+)
 from native_contract import control_description, matches_control
 from native_contract import CI_MARKER, ci_settings, verify_merge_grant, worker_concurrency_matches
 from native_contract import BRANCH_CI_MARKER, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, branch_ci_grant
@@ -36,9 +44,10 @@ def native_agents(state):
     # Existing rule and health checks pin the dispatcher at index zero.
     agents = state.get("agents", [])
     if (not isinstance(agents, list) or any(not isinstance(a, dict) for a in agents)
-            or len(agents) > 3 or (agents and agents[0].get("role", "Dispatchbot") != "Dispatchbot")
+            or len(agents) > 4 or (agents and agents[0].get("role", "Dispatchbot") != "Dispatchbot")
             or (len(agents) >= 2 and agents[1].get("role") != "Issuebot")
-            or (len(agents) == 3 and agents[2].get("role") != "Scanbot")):
+            or (len(agents) >= 3 and agents[2].get("role") != "Scanbot")
+            or (len(agents) == 4 and agents[3].get("role") != "Testbot")):
         raise ValueError("Invalid native agent identities")
     return agents
 
@@ -69,10 +78,14 @@ def pause_native(home, config):
             raise ValueError("Native dispatch/QA/scan Run is still active; rules paused, wait for completion and retry")
 
 
-def select_runtime(rows, owner, previous, requested=None):
+def select_runtime(rows, owner, previous, requested=None, *, agent_name=None, default_provider="codex"):
     candidates = [r for r in rows if r["owner_id"] == owner and r["status"] == "online"]
-    old = (previous.get("agents") or [{}])[0]
-    target = requested or previous.get("bindings", {}).get(old.get("agent_name")) or "codex"
+    if agent_name:
+        saved_binding = previous.get("bindings", {}).get(agent_name)
+    else:
+        old = (previous.get("agents") or [{}])[0]
+        saved_binding = previous.get("bindings", {}).get(old.get("agent_name"))
+    target = requested or saved_binding or default_provider
     matches = [r for r in candidates if r["id"] == target] or [r for r in candidates if r["provider"].lower() == target.lower()]
     if len(matches) != 1:
         raise ValueError("Native dispatch needs one local online runtime; select --dispatch-engine by runtime UUID or provider")
@@ -83,7 +96,7 @@ def render_admin_node(config, node, **extra):
     content = (ROOT / "templates" / "skills" / node["skill"] / "SKILL.md").read_text(encoding="utf-8")
     name = node["agent_name"]
     values = dict(NODE=name, WORKSPACE=config["workspace"], PROJECT=config["project"], **extra)
-    content = re.sub(r"__([A-Z_]+)__", lambda m: values[m[1]], content)
+    content = re.sub(r"__([A-Z0-9_]+)__", lambda m: values[m[1]], content)
     return content + "\n" + scope_marker(config, name, node["role"][:-3].lower()) + "\n"
 
 
@@ -122,7 +135,7 @@ def render_dispatch(config, name, native_config, *, scripts_dir=None, config_fil
                   CI_INSTRUCTIONS=(ROOT / "templates" / "ci-policy.md").read_text(encoding="utf-8").strip(),
                   SCOPE=scope_digest(config), CONFIG=json.dumps(native_config, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
                   POLICY=json.dumps(POLICY, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
-    content = re.sub(r"__([A-Z_]+)__", lambda m: values.get(m[1], m[0]), content)
+    content = re.sub(r"__([A-Z0-9_]+)__", lambda m: values.get(m[1], m[0]), content)
     return content + "\n" + scope_marker(config, name, "dispatch") + "\n"
 
 
@@ -212,6 +225,44 @@ def print_scan_bootstrap(result):
         print(f"目标仓库 {path} 不存在或无内容（{status}）；Scanbot 当前受暂停/保持/配额策略限制（{action}），未触发首次扫描。")
 
 
+def test_authorization(team, owner, old, decision, *, playwright_root=None, playwright_test_dir=None):
+    previous = old.get("test_git_authorization") or {}
+    prev_scope = previous.get("scope") if isinstance(previous.get("scope"), dict) else {}
+    resolved_root = normalize_rel_dir(
+        prev_scope.get("playwright_root", "") if playwright_root is None else playwright_root,
+        allow_empty=True,
+        field="playwright_root",
+    )
+    resolved_test_dir = normalize_rel_dir(
+        prev_scope.get("playwright_test_dir", DEFAULT_TEST_DIR) if playwright_test_dir is None else playwright_test_dir,
+        allow_empty=False,
+        field="playwright_test_dir",
+    )
+    scope = {k: team.get(k) for k in ("workspace", "project", "repository", "repo_dir", "branch", "profile", "set_id")}
+    scope.update(owner=owner, playwright_root=resolved_root, playwright_test_dir=resolved_test_dir)
+    if decision is None:
+        saved = previous.get("publish")
+        if saved in ("allow", "deny") and prev_scope == scope:
+            return dict(scope=scope, publish=saved)
+    return dict(scope=scope, publish=decision)
+
+
+def testbot_options_requested(args):
+    return any(
+        getattr(args, key, None) is not None
+        for key in ("test_publish", "test_engine", "test_model", "test_effort", "playwright_root", "playwright_test_dir")
+    )
+
+
+def testbot_enabled_for_install(old, args=None, transfer=None):
+    previous_nodes = native_agents(old) if old else []
+    has_saved = (
+        any(n.get("role") == "Testbot" for n in previous_nodes)
+        or bool((old or {}).get("test_git_authorization"))
+    )
+    return bool(has_saved or testbot_options_requested(args) or (transfer and transfer.get("test_enabled")))
+
+
 def scan_authorization(team, owner, old, decision):
     scope = {k: team.get(k) for k in ("workspace", "project", "repository", "repo_dir", "branch", "profile", "set_id")}
     scope.update(owner=owner, path=catalog_path(team))
@@ -253,6 +304,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         old.setdefault("embedded", {})["qa_origin_agent_ids"] = transfer["qa_history"]
         if transfer.get("issue_history"):
             old.setdefault("embedded", {})["issue_origin_agent_ids"] = transfer["issue_history"]
+        if transfer.get("test_history"):
+            old.setdefault("embedded", {})["test_origin_agent_ids"] = transfer["test_history"]
         if transfer.get("hold"):
             old["operator_hold"] = transfer["hold"]
         if transfer["quota"]:
@@ -284,6 +337,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     scope["worker_limits"] = {id_: workers[id_]["max_concurrent_tasks"] for role in ROLES for id_ in team[role]}
     created = load(home / "resources.json").get("created", []) if (home / "resources.json").exists() else []
     plans = plan_rules(home, scope, old, cli)
+    test_enabled = testbot_enabled_for_install(old, args, transfer)
+    if not test_enabled and "test" in plans and not plans["test"]["id"]:
+        plans.pop("test", None)
     if not old.get("control_issue") and not transfer:
         from admin_switch import check_available
         check_available(scope, cli)
@@ -296,6 +352,26 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     runtime = select_runtime(all_rows, user["id"], old,
                              switched or getattr(args, "dispatch_engine", None))
     engine = runtime["provider"].lower()
+    test_prior = previous_nodes[3] if len(previous_nodes) > 3 else {}
+    test_runtime = None
+    test_engine = None
+    if test_enabled:
+        test_switched = switch_target(test_prior, getattr(args, "engine_switches", {})) if test_prior else None
+        if test_switched and getattr(args, "test_engine", None):
+            raise ValueError("Use either --switch-engine for Testbot or --test-engine, not both")
+        requested_test = test_switched or getattr(args, "test_engine", None)
+        if requested_test or (test_prior and old.get("bindings", {}).get(test_prior.get("agent_name"))):
+            test_runtime = select_runtime(
+                all_rows,
+                user["id"],
+                old,
+                requested_test,
+                agent_name=test_prior.get("agent_name") if test_prior else None,
+                default_provider=engine,
+            )
+        else:
+            test_runtime = runtime
+        test_engine = test_runtime["provider"].lower()
     auth_context = None
     pinned = device_binding(runtime)
     if engine == "codex":
@@ -308,7 +384,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     naming_cache=old if old.get("agents") else team
     selector = getattr(args, "postfix_selector", None)
     if selector:
-        selector(old, member, scope["machine"], [(role, engine) for role in ("dispatch", "issue", "scan")])
+        admin_pairs = [(role, engine) for role in ("dispatch", "issue", "scan")]
+        if test_enabled:
+            admin_pairs.append(("test", test_engine))
+        selector(old, member, scope["machine"], admin_pairs)
     postfix,overrides,_ = naming_options(args,naming_cache)
     scope.update(postfix=postfix, node_postfix=overrides,
                  set_id=getattr(args, "set_id", old.get("set_id", team.get("set_id", "default"))))
@@ -320,18 +399,20 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     key = hashlib.sha256(f"{common(repo)}|{scope['workspace']}|{scope['project']}".encode()).hexdigest()[:12]
     renames = {}
 
-    def native_node(role, skill, previous):
-        name = chosen_name(role, member, scope["machine"], engine, args, naming_cache, previous, scope["set_id"])
+    def native_node(role, skill, previous, *, node_engine=None):
+        chosen_engine = node_engine or engine
+        role_title = role.capitalize() + "bot"
+        name = chosen_name(role, member, scope["machine"], chosen_engine, args, naming_cache, previous, scope["set_id"])
         local = previous.get("local_name") or local_name(previous.get("agent_name") or name)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", local):
             raise ValueError("Invalid native worktree identity")
         directory = wt_root / f"wt-{key}-{local}"
         if directory.exists():
             worktree(repo, directory, "refs/remotes/origin/" + scope["branch"])
-        entry = dict(agent_name=name, local_name=local, role=role.capitalize() + "bot", engine=engine,
+        entry = dict(agent_name=name, local_name=local, role=role_title, engine=chosen_engine,
                      working_directory=str(directory), skill=skill,
                      instructions=str(home / "skills" / local_name(name) / "SKILL.md"))
-        if previous and previous.get("engine") != engine:
+        if previous and previous.get("engine") != chosen_engine:
             entry["thinking_level"] = ""
             entry["engine_switch_source"] = previous["engine"]
         elif previous.get("engine_switch_source"):
@@ -348,9 +429,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     # Pin both endpoints by Agent ID so a retry cannot adopt arbitrary drift.
     runtime_updates = {}
     node = native_node("dispatch", "multica-dispatchbot-coordinator", prior)
-    def companion(index, role, skill):
+    def companion(index, role, skill, *, node_runtime=None):
+        target_rt = node_runtime or runtime
         previous = previous_nodes[index] if len(previous_nodes) > index else {}
-        entry = native_node(role, skill, previous)
+        entry = native_node(role, skill, previous, node_engine=target_rt["provider"].lower())
         marker = "MTW_NATIVE_" + entry["role"].upper() + " 1"
         if any(a["id"] != entry.get("agent_id") and matches_scope(scope, a, role)
                and marker in a["instructions"].splitlines() for a in remote):
@@ -361,12 +443,12 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             original = old["bindings"].get(previous["agent_name"])
             if not original:
                 raise ValueError(f"Native {entry['role']} Runtime binding missing")
-            if original != runtime["id"]:
-                runtime_updates[id_] = dict(source=original, target=runtime["id"], name=entry["agent_name"])
+            if original != target_rt["id"]:
+                runtime_updates[id_] = dict(source=original, target=target_rt["id"], name=entry["agent_name"])
             recovered = (id_ in runtime_updates
                          and old.get("pending_runtime_updates", {}).get(id_) == runtime_updates[id_]
                          and current and current["name"] == entry["agent_name"]
-                         and current["runtime_id"] == runtime["id"])
+                         and current["runtime_id"] == target_rt["id"])
             if (not current or not matches_scope(old, current, role)
                     or marker not in current["instructions"].splitlines()
                     or (current["runtime_id"] != original and not recovered)):
@@ -382,8 +464,13 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     intake["max_concurrent_tasks"] = issue_limit
     scope["issue_concurrency"] = issue_limit
     scanner = companion(2, "scan", "multica-scanbot-catalog")
-    nodes = [node, intake, scanner]
-    name, issue_name, scan_name = (entry["agent_name"] for entry in nodes)
+    test_node = companion(3, "test", "multica-testbot-suite", node_runtime=test_runtime) if test_enabled else None
+    nodes = [node, intake, scanner] + ([test_node] if test_node else [])
+    node_runtimes = {node["agent_name"]: runtime["id"], intake["agent_name"]: runtime["id"], scanner["agent_name"]: runtime["id"]}
+    if test_node:
+        node_runtimes[test_node["agent_name"]] = test_runtime["id"]
+    name, issue_name, scan_name = node["agent_name"], intake["agent_name"], scanner["agent_name"]
+    test_name = test_node["agent_name"] if test_node else None
     model = getattr(args, "dispatch_model", None)
     effort = getattr(args, "dispatch_effort", None)
     select_settings([node], old, f"dispatch={model}" if model else None,
@@ -391,6 +478,49 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                     codex_home=pinned["codex_home"] if pinned else None)
     for entry in (intake, scanner):
         entry.update({k: node[k] for k in ("model", "thinking_level") if k in node})
+    test_grant = None
+    if test_node:
+        test_model = getattr(args, "test_model", None)
+        test_effort = getattr(args, "test_effort", None)
+        has_saved_test_model = (
+            bool(test_prior.get("model"))
+            and test_node["engine"] == (test_prior.get("engine") or "").lower()
+        )
+        if test_model or test_effort or test_node["engine"] != node["engine"] or has_saved_test_model:
+            test_pinned = device_binding(test_runtime) if test_node["engine"] == "codex" else None
+            select_settings(
+                [test_node],
+                old,
+                f"test={test_model}" if test_model else None,
+                f"test={test_effort}" if test_effort else None,
+                codex_home=test_pinned["codex_home"] if test_pinned else None,
+            )
+        else:
+            test_node.update({k: node[k] for k in ("model", "thinking_level") if k in node})
+        test_grant = test_authorization(
+            team,
+            user["id"],
+            old,
+            getattr(args, "test_publish", None),
+            playwright_root=getattr(args, "playwright_root", None),
+            playwright_test_dir=getattr(args, "playwright_test_dir", None),
+        )
+        if test_grant["publish"] not in ("allow", "deny"):
+            raise ValueError("Specify --test-publish allow or deny for Testbot commit and push")
+        test_patterns = ", ".join(allowlist_patterns(
+            playwright_root=test_grant["scope"]["playwright_root"],
+            playwright_test_dir=test_grant["scope"]["playwright_test_dir"],
+        ))
+        print(
+            "Testbot",
+            test_name,
+            f"engine={test_node['engine']}",
+            f"loop={playwright_loop_for_engine(test_node['engine']) or 'mcp_embedded'}",
+            "仅本人。",
+            "仅只读验证与提真 Bug，不提交或推送测试代码" if test_grant["publish"] == "deny" else f"仅提交并普通推送白名单测试路径（{test_patterns}）",
+            scope["repository"],
+            "origin/" + scope["branch"],
+        )
     intake["preview_instructions"] = render_admin_node(scope, intake, SCOPE=scope_digest(scope))
     grant = scan_authorization(team, user["id"], old, getattr(args, "scan_publish", None))
     catalog = grant["scope"]["path"]
@@ -470,10 +600,10 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         control = "PREVIEW_CONTROL"
         print("Create native control Issue", description.splitlines()[0])
     if apply:
-        labels = [l for l in cli("label", "list") if l["name"] == CONTROL_LABEL and l.get("resource_type", "issue") == "issue"]
+        labels = [label for label in cli("label", "list") if label["name"] == CONTROL_LABEL and label.get("resource_type", "issue") == "issue"]
         if len(labels) != 1:
             raise ValueError("Native control label is missing or ambiguous")
-        if labels[0]["id"] not in {l["id"] for l in item.get("labels", [])}:
+        if labels[0]["id"] not in {label["id"] for label in item.get("labels", [])}:
             cli("issue", "label", "add", control, labels[0]["id"])
     print("项目 PR 合并策略", scope["merge_policy"], scope["repository"], "→", scope["branch"],
           "获授权的 Verify " + repr(merge_agents) if scope["merge_policy"] == "auto" and merge_agents
@@ -489,12 +619,18 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
                     dispatcher_agent=node.get("agent_id", "PENDING_DISPATCH_ID"),
                     qa_bug_source_label=QA_BUG_SOURCE_LABEL,
                     issue_bug_source_label=ISSUE_BUG_SOURCE_LABEL,
+                    test_bug_source_label=TEST_BUG_SOURCE_LABEL,
                     qa_origin_agent_ids=sorted(set(team["qa"]) | set(old.get("embedded", {}).get("qa_origin_agent_ids", []))
                                               | {a["id"] for a in old.get("embedded", {}).get("pools", {}).get("qa", [])}),
                     issue_origin_agent_ids=sorted(
                         ({intake["agent_id"]} if intake.get("agent_id") else set())
                         | set(old.get("embedded", {}).get("issue_origin_agent_ids", []))
                         | ({previous_nodes[1]["agent_id"]} if len(previous_nodes) > 1 and previous_nodes[1].get("agent_id") else set())
+                    ),
+                    test_origin_agent_ids=sorted(
+                        ({test_node["agent_id"]} if test_node and test_node.get("agent_id") else set())
+                        | set(old.get("embedded", {}).get("test_origin_agent_ids", []))
+                        | ({previous_nodes[3]["agent_id"]} if len(previous_nodes) > 3 and previous_nodes[3].get("agent_id") else set())
                     ),
                     excluded_labels=team.get("excluded_labels", ["ai-fix"]),
                     pools={r: [{"id": id_, "runtime_id": workers[id_]["runtime_id"], "name": workers[id_]["name"],
@@ -509,9 +645,35 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         scope, scanner, ROOT=scanner["working_directory"], REPOSITORY=scope["repository"], BRANCH=scope["branch"],
         SCOPE=scope_digest(scope), CONTROL=control, CATALOG=catalog, PROFILE=scope.get("profile") or "",
         PARTS_ROOT=parts_root(catalog), PUBLISH=grant["publish"])
+    if test_node:
+        pw_root_rel = test_grant["scope"]["playwright_root"]
+        pw_test_dir = test_grant["scope"]["playwright_test_dir"]
+        test_allowlist = ", ".join(allowlist_patterns(playwright_root=pw_root_rel, playwright_test_dir=pw_test_dir))
+        test_node["preview_instructions"] = render_admin_node(
+            scope,
+            test_node,
+            ROOT=test_node["working_directory"],
+            REPOSITORY=scope["repository"],
+            BRANCH=scope["branch"],
+            SCOPE=scope_digest(scope),
+            CONTROL=control,
+            PROFILE=scope.get("profile") or "",
+            PUBLISH=test_grant["publish"],
+            PLAYWRIGHT_ROOT=pw_root_rel or ".",
+            PLAYWRIGHT_TEST_DIR=pw_test_dir,
+            TEST_ALLOWLIST=test_allowlist,
+            TEST_ORIGIN_LABEL=TEST_BUG_SOURCE_LABEL,
+            PLAYWRIGHT_LOOP_GUIDE=playwright_loop_guide(
+                test_node["engine"], playwright_root=pw_root_rel, playwright_test_dir=pw_test_dir
+            ),
+            CATALOG=catalog,
+            PARTS_ROOT=parts_root(catalog),
+        )
     registration = dict(scope, agents=nodes, retired_agents=[], issue_members=issue_members, scan_git_authorization=grant,
                         issue_public_to_workspace=issue_workspace,
-                        bindings={entry["agent_name"]: runtime["id"] for entry in nodes})
+                        bindings=dict(node_runtimes))
+    if test_grant:
+        registration["test_git_authorization"] = test_grant
     kwargs = dict(owner=user["id"], local_ids={r["id"] for r in all_rows}, renames=renames)
     register(registration, registration["bindings"], False, **kwargs)
     for lane, plan in plans.items():
@@ -521,8 +683,9 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             print("Create CI repair Autopilot", "active" if active else "paused")
         if plan["data"] and plan["data"]["autopilot"]["title"] != plan["spec"]["title"]:
             print("Rename Autopilot", plan["id"], plan["data"]["autopilot"]["title"], "→", plan["spec"]["title"])
+        assignee_name = scan_name if lane == "scan" else test_name if lane == "test" else name
         print("Native Autopilot", plan["spec"]["title"], plan["spec"]["cron"], "Asia/Shanghai",
-              scan_name if lane == "scan" else name, "max_concurrent_tasks=1")
+              assignee_name, "max_concurrent_tasks=1")
     if not apply:
         listed_ap = (plans["dev"]["data"] or {}).get("autopilot", {})
         resume = getattr(args, "resume_native", False)
@@ -549,10 +712,14 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
         from feishu_notify import setup_guidance
         feishu_guide = setup_guidance(home, issuebot_name=issue_name)
         print(feishu_guide["summary_line"])
-        return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
+        preview_result = dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=node.get("agent_id", "PREVIEW_DISPATCH"),
                     issuebot=intake.get("agent_id", "PREVIEW_ISSUEBOT"), scanbot=scanner.get("agent_id", "PREVIEW_SCANBOT"),
                     issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
                     control_issue=control, runtime_status=runtime_status, scan_bootstrap=scan_bootstrap)
+        if test_node:
+            preview_result["testbot"] = test_node.get("agent_id", "PREVIEW_TESTBOT")
+            preview_result["test_publish"] = test_grant["publish"]
+        return preview_result
     # Only install-time setup runs locally. All future dispatch state and work run in Multica.
     git(repo, "fetch", "origin", f"refs/heads/{scope['branch']}:refs/remotes/origin/{scope['branch']}")
     for entry in nodes:
@@ -562,11 +729,22 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
             raise ValueError("Redirected native instructions")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(entry.pop("preview_instructions"), encoding="utf-8")
+    test_setup = None
+    if test_node:
+        test_setup = init_playwright_agents(
+            test_node["working_directory"],
+            repo_dir=repo,
+            engine=test_node["engine"],
+            playwright_root=test_grant["scope"]["playwright_root"],
+            apply=True,
+        )
     state = dict(registration, control_issue=control, dispatch_backend="multica-native",
                  issue_public_to_workspace=workspace_access)
+    if test_setup is not None:
+        state["test_playwright_setup"] = test_setup
     if engine == "codex":
         state["auth_context"] = auth_context
-    for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "ci_autopilot_id", "paused_for_update",
+    for key in ("activation", "embedded", "autopilot_id", "qa_autopilot_id", "scan_autopilot_id", "test_autopilot_id", "ci_autopilot_id", "paused_for_update",
                 "paused_for_update_ids", "operator_hold", "pause_protection"):
         if key in old:
             state[key] = old[key]
@@ -574,7 +752,7 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     confirmed = [previous_nodes[i] if i < len(previous_nodes) and previous_nodes[i].get("agent_id")
                  else entry for i, entry in enumerate(nodes)]
     def save_progress():
-        bindings = {entry["agent_name"]: (runtime["id"] if entry is nodes[i] else old["bindings"][entry["agent_name"]])
+        bindings = {entry["agent_name"]: (node_runtimes[entry["agent_name"]] if entry is nodes[i] else old["bindings"][entry["agent_name"]])
                     for i, entry in enumerate(confirmed)}
         snapshot = dict(state, agents=confirmed, bindings=bindings)
         if runtime_updates:
@@ -594,6 +772,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     dispatcher = ids[name]
     embedded["dispatcher_agent"] = dispatcher
     embedded["issue_origin_agent_ids"] = sorted(set(embedded.get("issue_origin_agent_ids", [])) | {ids[issue_name]})
+    if test_node:
+        embedded["test_origin_agent_ids"] = sorted(set(embedded.get("test_origin_agent_ids", [])) | {ids[test_name]})
     if dispatch_config_path.is_symlink() or (dispatch_config_path.exists() and dispatch_config_path.resolve() != dispatch_config_path):
         raise ValueError("Redirected dispatch config file")
     save(dispatch_config_path, embedded)
@@ -624,7 +804,8 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     blocked = old.get("activation", {}).get("status") == "quota_blocked" and not resume
     state["embedded"] = embedded
     runtime_status = install_rules(home, state, old, plans, dispatcher, ids[scan_name], ledger, cli,
-                                   quota_blocked=blocked, resume=resume, transfer=transfer)
+                                   quota_blocked=blocked, resume=resume, transfer=transfer,
+                                   test_agent=ids[test_name] if test_node else None)
     ap_id = state["autopilot_id"]
     if resume and runtime_status == "awaiting_run":
         state.pop("pause_protection", None)
@@ -639,18 +820,27 @@ def provision_native(team, home, user, *, member, rows=None, runtime_loader=None
     print("Native dispatch configured", dispatcher, ap_id, "control", control, "runtime",runtime_status)
     print("Issuebot", issue_name, ids[issue_name], "飞书接入请核对该 Agent 的 Messaging → Feishu 绑定")
     print("Scanbot", scan_name, ids[scan_name], "Autopilot", state["scan_autopilot_id"], catalog)
+    if test_node:
+        print("Testbot", test_name, ids[test_name], "Autopilot", state["test_autopilot_id"],
+              f"publish={test_grant['publish']}", f"setup={test_setup['status'] if test_setup else 'none'}")
     from feishu_notify import setup_guidance
     feishu_guide = setup_guidance(home, issuebot_name=issue_name)
     print(feishu_guide["summary_line"])
     if trigger_scan:
         print_scan_bootstrap(scan_bootstrap)
-    return dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
+    result = dict(team, **ci, worker_limits=scope["worker_limits"], merge_policy=scope["merge_policy"], dispatch_backend="multica-native", dispatch=dispatcher,
                 issuebot=ids[issue_name], control_issue=control, dispatch_autopilot=ap_id,
                 issue_concurrency=issue_limit, issue_public_to_workspace=workspace_access,
                 scanbot=ids[scan_name], scan_autopilot=state["scan_autopilot_id"],
                 ci_autopilot=state["ci_autopilot_id"], ci_workers=ci_workers,
                 qa_dispatch_autopilot=state["qa_autopilot_id"], runtime_status=runtime_status,
                 scan_bootstrap=scan_bootstrap)
+    if test_node:
+        result["testbot"] = ids[test_name]
+        result["test_autopilot"] = state["test_autopilot_id"]
+        result["test_publish"] = test_grant["publish"]
+        result["test_playwright_setup"] = test_setup
+    return result
 
 
 def retire_legacy(home):

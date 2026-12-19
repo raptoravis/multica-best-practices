@@ -152,11 +152,11 @@ def node_paths(config, nodes):
                 raise ValueError(f"Worktree is no longer owned by the target repository: {path}")
             if git(path, "status", "--porcelain", "--untracked-files=all"):
                 raise ValueError(f"Uncommitted work; preserve it: {path}")
-            if node.get("role") == "Scanbot":
+            if node.get("role") in ("Scanbot", "Testbot"):
                 try:
                     git(path, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/" + config["branch"])
                 except RuntimeError:
-                    raise ValueError(f"Unpublished Scanbot commit; preserve the worktree: {path}") from None
+                    raise ValueError(f"Unpublished {node['role']} commit; preserve the worktree: {path}") from None
         if path in registered or path.exists():
             paths.add(path)
         for branch in git(repo, "for-each-ref", "--format=%(refname:short)", f"refs/heads/mtw/{local}/").splitlines():
@@ -243,7 +243,7 @@ def build_plan(home, config, nodes, ledger):
     entries = ledger.get("created", []) if ledger else []
     if ledger and any(ledger.get(k) != config.get(k) for k in SCOPE):
         raise ValueError("Resource ledger identity changed")
-    labels = {l["id"]: l for l in cli("label", "list")} if any(e["kind"] == "label" for e in entries) else {}
+    labels = {label["id"]: label for label in cli("label", "list")} if any(e["kind"] == "label" for e in entries) else {}
     autos = {a["id"]: a for a in cli("autopilot", "list")["autopilots"]} if any(e["kind"] == "autopilot" for e in entries) else {}
     workflows = {w["id"]: w for w in cli("workflow", "list")} if any(e["kind"] == "workflow" for e in entries) else {}
     actions, label_ids = [], set()
@@ -315,7 +315,7 @@ def build_plan(home, config, nodes, ledger):
     if label_ids:
         if any(labels[id_].get("usage_count") != 0 for id_ in label_ids):
             for issue in workspace_issues():
-                if issue.get("project_id") != config["project"] and label_ids.intersection(l["id"] for l in issue.get("labels", [])):
+                if issue.get("project_id") != config["project"] and label_ids.intersection(label["id"] for label in issue.get("labels", [])):
                     raise ValueError(f"Created label is used by another project: {issue['id']}")
         for agent in remote:
             if agent.get("archived_at"):

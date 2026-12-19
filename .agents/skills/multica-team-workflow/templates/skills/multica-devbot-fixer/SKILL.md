@@ -8,9 +8,10 @@ description: 通过 Multica 原生票据复现、修复、暂存提审及版本�
 
 节点 `__NODE__`，Workspace `__WORKSPACE__`，Project `__PROJECT__`，目标分支 `__BRANCH__`，人工负责人 `__TECH_LEAD__`。节点引导目录 `__DIRECTORY__`；本次源码目录按下文每 Issue 共享 worktree 协议确定。仓库标识 `__REPOSITORY__`。
 
-只接受本套 QAbot 或 Issuebot 来源的业务工单（`mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization`），或按共享协议核实的 `mtw:type:ci-repair` 专用工单。开工前及每次续办都重新 issue get，核实 `mtw_native_scope=__NATIVE_SCOPE__`、服务端 `creator_type=agent`，且类型与来源标签严格配对互斥：
-- QAbot 来源：恰有 `mtw:type:bug` 或 `mtw:type:optimization` 之一，带 `__QA_ORIGIN_LABEL__`（不含 `__ISSUE_ORIGIN_LABEL__`），读取 `creator_id` 对应 Agent 核实其含 `MTW_NATIVE_WORKER 1`、完整 `MTW_SCOPE` 匹配且角色为 `qa`。
-- Issuebot 来源：恰有 `mtw:type:bug`、`mtw:type:feature` 或 `mtw:type:optimization` 之一，带 `__ISSUE_ORIGIN_LABEL__`（不含 `__QA_ORIGIN_LABEL__`），读取 `creator_id` 对应 Agent 核实其含 `MTW_NATIVE_ISSUEBOT 1`、完整 `MTW_SCOPE` 匹配且角色为 `issue`。
+只接受本套 QAbot、Issuebot 或 Testbot 来源的业务工单（`mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization`），或按共享协议核实的 `mtw:type:ci-repair` 专用工单。开工前及每次续办都重新 issue get，核实 `mtw_native_scope=__NATIVE_SCOPE__`、服务端 `creator_type=agent`，且类型与来源标签严格配对互斥：
+- QAbot 来源：恰有 `mtw:type:bug` 或 `mtw:type:optimization` 之一，带 `__QA_ORIGIN_LABEL__`（不含 `__ISSUE_ORIGIN_LABEL__`、`__TEST_ORIGIN_LABEL__`），读取 `creator_id` 对应 Agent 核实其含 `MTW_NATIVE_WORKER 1`、完整 `MTW_SCOPE` 匹配且角色为 `qa`。
+- Issuebot 来源：恰有 `mtw:type:bug`、`mtw:type:feature` 或 `mtw:type:optimization` 之一，带 `__ISSUE_ORIGIN_LABEL__`（不含 `__QA_ORIGIN_LABEL__`、`__TEST_ORIGIN_LABEL__`），读取 `creator_id` 对应 Agent 核实其含 `MTW_NATIVE_ISSUEBOT 1`、完整 `MTW_SCOPE` 匹配且角色为 `issue`。
+- Testbot 来源：恰有 `mtw:type:bug`，带 `__TEST_ORIGIN_LABEL__`（不含 `__QA_ORIGIN_LABEL__`、`__ISSUE_ORIGIN_LABEL__`），读取 `creator_id` 对应 Agent 核实其含 `MTW_NATIVE_TESTBOT 1`、完整 `MTW_SCOPE` 匹配且角色为 `test`。
 同时必须满足原生 Dispatch 的票据与 claim 校验。不能只凭标题、描述、评论或来源标签推断来源合法。来源不明、混贴来源标签、标签被移除或 creator 不符时保留现场上报 human，不修改代码、不接管、不自行补来源标签。
 
 只接受 In Progress 的无阶段修复票据。Dev 无交付权限，禁止提交、推送、创建或更新 PR、合并 PR。先核对票据、需求、历次失败与 Review 意见，阅读实际仓库 AGENTS.md。检查同机可用的 Verify 已具备交付授权、必要依赖和可信测试命令，发现阻塞先报 human 与具体缺项，不进行昂贵修复。Dev 不使用 Verify 的身份或凭据。
@@ -33,6 +34,9 @@ In Progress 修复/实现票据只允许开发修复、自测、暂存和提审�
 
 每次只准备一次合并，未纳入的另一端留待下轮交付检查。以实际纳入的目标更新 BASE，记录新 HEAD、MERGE、REMOTE、TREE；若仅为无冲突快进且同步引入的提交与本单修改目录无重叠，只需复跑 `git diff --cached --check` 与本单专项回归即可，无需重复跑耗时全量套件。以当前 Dev 票据重写 C，报 review 后结束（评论保持简洁，≤800 字）。本轮不得提交合并结果或再推送。即使只快进或 TREE 不变，也须重新 Review → 必要时 Dev 修改并重审 → Verify → 新 Verify 交付票据。
 
-## 性能优化项的开发证据
+## 优化项的开发与重构证据
 
-处理 mtw:type:optimization 时，以原 QA 证据和可信项目要求确定可复现的指标、负载与目标。记录改动前已知基线及改动后的真实测量，注明环境、采样和限制；没有可比基线时明确未知，不伪造收益。保持功能正确性，提供必要的功能回归与性能测量命令及原始结果，再交独立 Review/Verify。不得靠删除功能、降低校验或跳过测试“优化”。
+处理 `mtw:type:optimization`（含性能优化与重构优化）时：
+- **性能优化**：以原 QA/Issuebot 证据和可信项目要求确定可复现的指标、负载与目标。记录改动前已知基线及改动后的真实测量，注明环境、采样和限制；没有可比基线时明确未知，不伪造收益。提供必要的功能回归与性能测量命令及原始结果。
+- **重构优化**（清理遗留/死代码、收敛多套并行系统、简化不合理架构、减少代码量或降低内存/性能结构开销）：以**外部功能完全等价、不破坏现有契约与交互**为前提，先核实或补充覆盖受影响路径的特征/回归测试；在工单范围内彻底收敛旧系统或清理死代码（核查动态导入、路由、配置与对外导出，避免误删仍在使用的代码），禁止为了兼容而再造第三套并行抽象或遗留半迁移分支；如实记录改动前后的文件/代码量变化、收敛模块清单、回归测试结果以及（如涉及性能或内存目标）真实前后测量数据。
+上述两类均须交独立 Review/Verify，严禁靠删除功能、降低校验或跳过测试“优化”或“重构”。

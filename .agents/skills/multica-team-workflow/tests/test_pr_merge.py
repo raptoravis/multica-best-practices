@@ -89,7 +89,7 @@ class PrMergeRequest(unittest.TestCase):
 
     def test_parse_pr_request(self):
         self.assertEqual(contract.parse_pr_request(f"MTW_PR_REQUEST o/r#7 main {HEAD} n")["number"], "7")
-        self.assertIsNone(contract.parse_pr_request(f"MTW_PR_REQUEST o/r#7 main short n"))
+        self.assertIsNone(contract.parse_pr_request("MTW_PR_REQUEST o/r#7 main short n"))
         self.assertIsNone(contract.parse_pr_request(
             f"MTW_PR_REQUEST o/r#7 main {HEAD} n1\nMTW_PR_REQUEST o/r#8 main {OTHER_HEAD} n2"
         ))

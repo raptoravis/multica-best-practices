@@ -93,7 +93,7 @@ def migrate_sessions(home, config, apply=False):
         return (item.get("project_id") == config["project"] and item.get("creator_type") == "agent"
                 and item.get("creator_id") == dispatcher
                 and item.get("metadata", {}).get("mtw_native_scope") == scope_digest(config)
-                and any(l["name"] == "mtw:type:qa-session" for l in item.get("labels", [])))
+                and any(label["name"] == "mtw:type:qa-session" for label in item.get("labels", [])))
     for item in rows:
         if not item["title"].startswith("[QA Session]") or not owned(item):
             continue

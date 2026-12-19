@@ -1,5 +1,4 @@
 import argparse
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -24,7 +23,8 @@ class Naming(unittest.TestCase):
         self.assertEqual(local,local_name(name))
         self.assertNotEqual(local,local_name(name+"x"))
         for postfix in ("\nnew instructions","\x00","trailing "):
-            with self.assertRaises(ValueError): bot_name("qa","me","pc","codex",postfix)
+            with self.assertRaises(ValueError):
+                bot_name("qa", "me", "pc", "codex", postfix)
 
     def test_cached_names_are_preserved_until_an_explicit_naming_change(self):
         old={"machine":"pc-work","postfix":"-{machine}-{engine}"}

@@ -16,11 +16,13 @@ CI_MODES = ("configured", "strict", "verify-only")
 LABEL_PREFIX = "mtw:"
 QA_BUG_SOURCE_LABEL = "mtw:source:qabot"
 ISSUE_BUG_SOURCE_LABEL = "mtw:source:issuebot"
+TEST_BUG_SOURCE_LABEL = "mtw:source:testbot"
 FEATURE_LABEL = "mtw:type:feature"
 QA_OPTIMIZATION_LABEL = "mtw:type:optimization"
 QA_FINDING_TYPES = frozenset({"mtw:type:bug", QA_OPTIMIZATION_LABEL})
 ISSUEBOT_TYPES = frozenset({"mtw:type:bug", FEATURE_LABEL, QA_OPTIMIZATION_LABEL})
-SOURCE_LABELS = frozenset({QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+TESTBOT_FINDING_TYPES = frozenset({"mtw:type:bug"})
+SOURCE_LABELS = frozenset({QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
 OPTIMIZATION_GRANT = "MTW_VERIFY_OPTIMIZATION "
 CI_REPAIR_LABEL = "mtw:type:ci-repair"
 BRANCH_CI_MARKER = "MTW_NATIVE_BRANCH_CI 1"
@@ -41,7 +43,7 @@ INTERNAL_ISSUE_LABELS = ("mtw:type:qa-session", CONTROL_LABEL)
 CONTROL_STATUS = "cancelled"
 CONTROL_ALLOWED_STATUSES = frozenset({CONTROL_STATUS, "blocked"})
 WORKFLOW_LABELS = frozenset({
-    QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session", PR_MERGE_LABEL,
+    QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, FEATURE_LABEL, QA_OPTIMIZATION_LABEL, CONTROL_LABEL, CI_REPAIR_LABEL, "mtw:type:bug", "mtw:type:qa-session", PR_MERGE_LABEL,
     "mtw:regression", "mtw:need-human", "mtw:quota-retry", "mtw:review:pending",
     "mtw:verify:stage-1", "mtw:verify:deliver", "mtw:verify:ci", "mtw:verify:stage-2", PR_MERGE_STAGE,
     *(f"mtw:attempt:{n}" for n in range(4)),
@@ -98,6 +100,7 @@ POLICY = {
     "managed_labels": sorted(WORKFLOW_LABELS),
     "qa_bug_source_label": QA_BUG_SOURCE_LABEL,
     "issue_bug_source_label": ISSUE_BUG_SOURCE_LABEL,
+    "test_bug_source_label": TEST_BUG_SOURCE_LABEL,
     "failure_budget": 3, "infrastructure_retry_budget": 3,
     "claim_grace_seconds": 120, "claim_absence_reads": 3,
     "uncertain_claim_budget": 3,
@@ -181,7 +184,7 @@ def qa_bug_source_valid(issue, qa_ids, scope, project):
         return False
     return (issue.get("project_id") == project
             and {"mtw:type:bug", QA_BUG_SOURCE_LABEL}.issubset(names)
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
             and issue.get("creator_type") == "agent"
             and issue.get("creator_id") in qa_ids
             and metadata.get("mtw_native_scope") == scope)
@@ -216,7 +219,7 @@ def qa_finding_source_valid(issue, qa_ids, scope, project):
     return (issue.get("project_id") == project
             and len(names.intersection(QA_FINDING_TYPES)) == 1
             and QA_BUG_SOURCE_LABEL in names
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
             and issue.get("creator_type") == "agent"
             and issue.get("creator_id") in qa_ids
             and metadata.get("mtw_native_scope") == scope)
@@ -230,16 +233,31 @@ def issuebot_source_valid(issue, issue_ids, scope, project):
     return (issue.get("project_id") == project
             and len(names.intersection(ISSUEBOT_TYPES)) == 1
             and ISSUE_BUG_SOURCE_LABEL in names
-            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL})
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL})
             and issue.get("creator_type") == "agent"
             and issue.get("creator_id") in issue_ids
             and metadata.get("mtw_native_scope") == scope)
 
 
-def work_item_source_valid(issue, qa_ids, issue_ids, scope, project):
-    """Accept strictly paired QAbot or Issuebot origins for automated Dev->Review->Verify intake."""
+def testbot_source_valid(issue, test_ids, scope, project):
+    """Validate a Testbot-created verified bug (mtw:type:bug + mtw:source:testbot)."""
+    names, metadata = _label_names(issue)
+    if names is None:
+        return False
+    return (issue.get("project_id") == project
+            and len(names.intersection(TESTBOT_FINDING_TYPES)) == 1
+            and TEST_BUG_SOURCE_LABEL in names
+            and not names.intersection({"mtw:type:qa-session", CI_REPAIR_LABEL, CONTROL_LABEL, QA_OPTIMIZATION_LABEL, FEATURE_LABEL, PR_MERGE_LABEL, QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL})
+            and issue.get("creator_type") == "agent"
+            and issue.get("creator_id") in test_ids
+            and metadata.get("mtw_native_scope") == scope)
+
+
+def work_item_source_valid(issue, qa_ids, issue_ids, scope, project, test_ids=()):
+    """Accept strictly paired QAbot, Issuebot, or Testbot origins for automated Dev->Review->Verify intake."""
     return (qa_finding_source_valid(issue, qa_ids, scope, project)
-            or issuebot_source_valid(issue, issue_ids, scope, project))
+            or issuebot_source_valid(issue, issue_ids, scope, project)
+            or testbot_source_valid(issue, test_ids, scope, project))
 
 
 def branch_ci_failures(config, tip, runs, *, complete, known_heads=()):
@@ -415,13 +433,8 @@ def is_metadata_only_paths(paths):
 
 
 def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, in_target,
-                    published_verified, ci_passed, commit_tree=None, merged_tree=None):
-    """Dispatch decision after a valid awaiting_merge handoff, including recovery.
-
-    When a merge commit preserves the exact tree SHA of the already-verified head commit
-    (e.g. `gh pr merge --merge` onto an unchanged base), it settles directly as fast_forward
-    instead of scheduling a redundant stage-2 re-verification run.
-    """
+                    published_verified, ci_passed, commit_tree=None, merged_tree=None, file_overlap=None):
+    """Overlap or unexpected merge contents need stage-2. Missing evidence stays pending."""
     if pr_state == "OPEN":
         return {"action": "wait"}
     shas = (base, commit, head, merged)
@@ -439,10 +452,14 @@ def post_merge_plan(*, pr_state, base, commit, head, merged, base_is_ancestor, i
                 or len({len(sha) for sha in (*shas, *trees)}) != 1):
             return {"action": "human"}
         same_tree = merged_tree == commit_tree
-    kind = "fast_forward" if (merged == commit or same_tree) else "new_commit"
-    result = dict(POLICY["post_merge"][kind], action=kind)
-    if same_tree and merged != commit:
-        result["same_tree"] = True
+    if merged != commit and not same_tree:
+        if commit_tree is None or type(file_overlap) is not bool:
+            return {"action": "wait"}
+        if file_overlap:
+            return dict(POLICY["post_merge"]["new_commit"], action="new_commit")
+    result = dict(POLICY["post_merge"]["fast_forward"], action="fast_forward")
+    if merged != commit:
+        result["same_tree" if same_tree else "disjoint_files"] = True
     return result
 
 

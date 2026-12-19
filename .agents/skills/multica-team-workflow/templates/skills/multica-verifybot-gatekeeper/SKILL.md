@@ -39,10 +39,10 @@ __CHECKS__
 
 1. stage-1 在提交前验证。claim.input 必须等于本轮批准 R:C，核对实际候选与 C 相同。执行耗时构建、全量测试或浏览器验收前先做只读目标分支预检：执行 `git fetch --no-tags origin refs/heads/__BRANCH__` 取 `FETCH_HEAD`（不改本地分支、HEAD、索引或工作区），核实 `git merge-base --is-ancestor BASE FETCH_HEAD` 退出 0（非祖先报 human）；若 `FETCH_HEAD != BASE`：`mtw:type:ci-repair` 首轮发布前按原规则报 human；业务单在 `claim.ci_mode == "strict"` 或缺失时立即提前报 `mtw_result=TICKET:outdated` 退 Dev 同步；在 `claim.ci_mode` 为 `configured` 或 `verify-only` 时用 `git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE` 只读预检，退出 1（真实合并冲突）则立即提前报 `mtw_result=TICKET:outdated`，退出 0（无冲突）则继续验收。原地独立执行可信构建、全量和本单专项回归，包含合并后的行为。无需 PR 或 CI。实测失败报 reject 退 Dev 修改后重新 Review，环境阻塞报 human。全部通过并重验索引、工作区、HEAD、MERGE、TREE 后写 `mtw_tested=TICKET:R:C`，回读后报 `mtw_result=TICKET:tested`，由 Dispatch 给本人新发 Verify 交付票据，不在 stage-1 写 Git。不得直接报 passed 或 awaiting_merge。
 2. CI 和 stage-2 要求 claim.input 与 mtw_published 一致，核对完整批准、实测链及发布记录。查询真实同仓库 PR、目标和修复分支、Head=COMMIT、tree 等于 TREE，父列表须符合交付规则。错单、草稿、身份不明或提前合并且缺少所选策略要求的证据报 human。
-3. mtw:verify:ci 只核实已发布版本与当前票据的 CI 策略。OPEN 时核实 `BASE` 仍为最新目标合法祖先（非祖先报 human）；若本单分支发生已确认的正常更新（`headRefOid != COMMIT`），报 outdated 交 Dev 同步并重审；若目标分支已推进（最新目标 `!= BASE`），strict 模式报 outdated，非 strict 模式（`configured` / `verify-only`）通过 `gh pr view --json mergeable,mergeStateStatus` 核对：`mergeable=UNKNOWN` 或 `mergeStateStatus=UNKNOWN` 按 awaiting_ci 退出等待，`mergeable=CONFLICTING` 或 `mergeStateStatus` 为 `DIRTY`/`BEHIND` 报 outdated，`mergeable=MERGEABLE` 且非 `DIRTY`/`BEHIND` 则允许继续核对 CI 与自动合并（合并产生新提交后必走 stage-2 复验）。稳定版本明确失败报 reject。MERGED 时按原 PR 的 headRefName 和 headRefOid 核实来源，允许来源分支已删除，确认 mergeCommit 在目标分支历史中，禁止因已合并而报 outdated。策略要求的检查缺失、排队或不明均不能通过，OPEN 时等待中的检查按下文 awaiting_ci 协议退出，配置缺失、未合并关闭或已合并但策略要求的 CI 失败报 human。两种状态均须确认 COMMIT 满足本轮 CI 策略且复查 Head 不变。OPEN 且本次 merge_policy=auto、merge_agent 为本人、CONTROL 的 mtw_native_merge_slot 与本轮完整票据相符并具有安装合并授权时，先执行下文自动合并并核实结果。manual 或 merge_agent 为空则不执行合并，交接等待人工。授权或票据不符报 human。等待 CI 或人工合并时写回结果即结束 Run，不保持执行进程，不等待其他工单。已合并或按策略等待人工时才写 `mtw_native_wait=merge` 及 `mtw_result=TICKET:awaiting_merge`。已合并时也走此交接，不能直接报 passed。由 Dispatch 核实实际合入版本。快进到原 COMMIT 或合入提交树与原 COMMIT 树字节级一致（`MERGED^{tree} == COMMIT^{tree}`）时由 Dispatch 直接关单，仅产生新代码树才发 stage-2 票据。
-4. stage-2 仅用于合入产生新代码树的情况。核实 merged、Head=COMMIT 与真实 mergeCommit。若 MERGED=COMMIT，停止并报告票据不符，不做重复实测，不写 passed。干净目录依次 detached HEAD 实测 MERGED 和最新目标 TIP：两者相同、或 `git diff --name-only MERGED..TIP` 全部仅位于 `.mtw/` 目录（如 Scanbot 功能清单提交）时只测 MERGED 一次。成功或失败均复查 PR、MERGED、TIP、工作区，TIP 出现非 `.mtw/` 代码移动报 reverify，稳定失败报 regression。通过才写 `mtw_merged=PR:MERGED`、`mtw_verified=TICKET:PR:MERGED:TIP:MERGED_TREE:2:实测SHA列表`（按顺序去重），最后报 `mtw_result=TICKET:passed`。关单由 Dispatch 核实。
+3. mtw:verify:ci 只核实已发布版本与当前票据的 CI 策略。OPEN 时核实 `BASE` 仍为最新目标合法祖先（非祖先报 human）；若本单分支发生已确认的正常更新（`headRefOid != COMMIT`），报 outdated 交 Dev 同步并重审；若目标分支已推进（最新目标 `!= BASE`），strict 模式报 outdated，非 strict 模式（`configured` / `verify-only`）通过 `gh pr view --json mergeable,mergeStateStatus` 核对：`mergeable=UNKNOWN` 或 `mergeStateStatus=UNKNOWN` 按 awaiting_ci 退出等待，`mergeable=CONFLICTING` 或 `mergeStateStatus` 为 `DIRTY`/`BEHIND` 报 outdated，`mergeable=MERGEABLE` 且非 `DIRTY`/`BEHIND` 则允许继续核对 CI 与自动合并。稳定版本明确失败报 reject。MERGED 时按原 PR 的 headRefName 和 headRefOid 核实来源，允许来源分支已删除，确认 mergeCommit 在目标分支历史中，禁止因已合并而报 outdated。策略要求的检查缺失、排队或不明均不能通过，OPEN 时等待中的检查按下文 awaiting_ci 协议退出，配置缺失、未合并关闭或已合并但策略要求的 CI 失败报 human。两种状态均须确认 COMMIT 满足本轮 CI 策略且复查 Head 不变。OPEN 且本次 merge_policy=auto、merge_agent 为本人、CONTROL 的 mtw_native_merge_slot 与本轮完整票据相符并具有安装合并授权时，先执行下文自动合并并核实结果。manual 或 merge_agent 为空则不执行合并，交接等待人工。授权或票据不符报 human。等待 CI 或人工合并时写回结果即结束 Run，不保持执行进程，不等待其他工单。已合并或按策略等待人工时才写 `mtw_native_wait=merge` 及 `mtw_result=TICKET:awaiting_merge`。已合并时也走此交接，不能直接报 passed。由 Dispatch 核实实际合入版本。快进、合入树与验收树相同或两侧改动文件互不重叠且合入内容一致时，由 Dispatch 直接关单。合入树有变化且两侧改了同一文件，或合入内容、权限与两侧改动不符时派 stage-2。证据不全由 Dispatch 重查。
+4. 仅按 Dispatch 已签发的 stage-2 票据复验，不自行跳过已派发的验收。核实 merged、Head=COMMIT 与真实 mergeCommit。若 MERGED=COMMIT，停止并报告票据不符，不做重复实测，不写 passed。干净目录依次 detached HEAD 实测 MERGED 和最新目标 TIP：两者相同、或 `git diff --name-only MERGED..TIP` 全部仅位于 `.mtw/` 目录（如 Scanbot 功能清单提交）时只测 MERGED 一次。成功或失败均复查 PR、MERGED、TIP、工作区，TIP 出现非 `.mtw/` 代码移动报 reverify，稳定失败报 regression。通过才写 `mtw_merged=PR:MERGED`、`mtw_verified=TICKET:PR:MERGED:TIP:MERGED_TREE:2:实测SHA列表`（按顺序去重），最后报 `mtw_result=TICKET:passed`。关单由 Dispatch 核实。
 
-性能优化项在开工、交付与合并前，读取本人实时指令中唯一 `MTW_VERIFY_OPTIMIZATION` JSON：提交只认 commit=allow，普通推送／建 PR 只认 push=allow，合并只认 merge=allow。缺失、重复、非法值或与本套 scope 不一致即拒绝该动作；不得借用 MTW_VERIFY_DELIVERY、MTW_VERIFY_MERGE 或 CI 分支授权。优化项的本地验收、共享 Issue 工作树、审查凭据、CI、串行合并和合并后复验与 Bug 相同。
+优化项（`mtw:type:optimization`，含性能优化与重构优化）在开工、交付与合并前，读取本人实时指令中唯一 `MTW_VERIFY_OPTIMIZATION` JSON：提交只认 commit=allow，普通推送／建 PR 只认 push=allow，合并只认 merge=allow。缺失、重复、非法值或与本套 scope 不一致即拒绝该动作；不得借用 MTW_VERIFY_DELIVERY、MTW_VERIFY_MERGE 或 CI 分支授权。优化项的本地验收、共享 Issue 工作树、审查凭据、CI、串行合并和合并后复验与 Bug 相同。
 
 ### 合并请求（mtw:type:pr）
 
@@ -58,7 +58,7 @@ __CHECKS__
 
 ### 版本变化
 
-strict 模式下目标前进、非 strict 模式下与最新目标存在合并冲突、本单修复分支正常更新或非快进时停止交付。重新 fetch 核实同仓库和同单历史，保留原候选或已提交版本并报 outdated，交回 Dev 同步后重新 Review 和 Verify。非 strict 模式下目标分支仅正常快进且无合并冲突（包括无关 PR 或 Scanbot `.mtw/features/` 提交）时不报 outdated，正常交付并由 CI 与合并后 stage-2 复验兜底。Verify 不解决冲突、不修改候选、不自行合入远端。分支被删除、历史改写、权限或归属无法确认时报 human。网络故障不能视作分支不存在。
+strict 模式下目标前进、非 strict 模式下与最新目标存在合并冲突、本单修复分支正常更新或非快进时停止交付。重新 fetch 核实同仓库和同单历史，保留原候选或已提交版本并报 outdated，交回 Dev 同步后重新 Review 和 Verify。非 strict 模式下目标分支仅正常快进且无合并冲突（包括无关 PR 或 Scanbot `.mtw/features/` 提交）时不报 outdated，正常交付，CI 通过并合并后由 Dispatch 判断是否复验。Verify 不解决冲突、不修改候选、不自行合入远端。分支被删除、历史改写、权限或归属无法确认时报 human。网络故障不能视作分支不存在。
 
 ### 发布与恢复
 
@@ -66,6 +66,9 @@ strict 模式下目标前进、非 strict 模式下与最新目标存在合并�
 
 重试先查交付记录、本地历史、远端和 PR。仅同一验收链、已登记 COMMIT、父列表和树完全一致、原 Run 已终态时可在新交付票据下复用该提交，改写 mtw_delivery 为新 P、原 V 和原 COMMIT，重验两端，补做缺失步骤。prepared 后状态不明、发现未知提交或多个 PR 则保留现场报 human，不重复提交、推送或建 PR。
 
-## 性能优化项的独立验收
+## 优化项的独立验收
 
-对 mtw:type:optimization（无论 QAbot 或 Issuebot 来源），除可信 checks.json 全量／专项功能验证外，独立执行与本单验收目标相符的性能测量，记录准确候选版本、环境、负载、采样次数和真实指标，核对原基线与目标的来源。不能以 Dev 的测试报告代替本人的实测。基线、环境或负载不可比时说明限制，不宣称百分比提升；验收目标无法独立核实时上报 human。禁止为测基线破坏共享暂存树、另建源码副本或修改配置。
+对 `mtw:type:optimization`（无论 QAbot 或 Issuebot 来源，涵盖性能优化与重构优化），除可信 `checks.json` 全量／专项功能回归验证（确保零功能回退）外：
+- **性能优化**：独立执行与本单验收目标相符的性能/内存测量，记录准确候选版本、环境、负载、采样次数和真实指标，核对原基线与目标的来源；基线、环境或负载不可比时说明限制，不宣称百分比提升。
+- **重构优化**：独立核验工单约定的重构验收条件确实达成（如遗留/死代码清理完整、多套并行系统已收敛、无断裂引用/导入/构建告警，且受影响功能回归全通过）；若同时包含性能或内存占用改善目标，一并独立测量。
+不能以 Dev 的测试或重构报告代替本人的实测；验收目标无法独立核实时上报 human。禁止为测基线破坏共享暂存树、另建源码副本或修改配置。

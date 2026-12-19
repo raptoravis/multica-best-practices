@@ -89,13 +89,13 @@ class NativeHealth(unittest.TestCase):
         runs["ci"].pop(0)
         self.assertEqual(health.health_summary({}, plans, runs, meta, now)["status"], "active")
 
-    def test_heartbeat_staleness_thresholds_match_dev_10m_and_ci_20m_schedules(self):
+    def test_heartbeat_staleness_thresholds_match_dev_5m_and_ci_20m_schedules(self):
         now = datetime(2026, 12, 16, 1, 0, 0, tzinfo=timezone.utc)
         plans = {k: dict(data=dict(autopilot=dict(status="active"))) for k in ("dev", "ci")}
         runs = {k: [dict(id=k + "-done", created_at="2026-12-15T23:00:00Z", status="completed")] for k in plans}
-        meta = dict(mtw_native_heartbeat="2026-12-16T00:30:01Z", mtw_native_ci_heartbeat="2026-12-16T00:00:01Z")
+        meta = dict(mtw_native_heartbeat="2026-12-16T00:45:01Z", mtw_native_ci_heartbeat="2026-12-16T00:00:01Z")
         self.assertEqual(health.health_summary({}, plans, runs, meta, now)["blockers"], [])
-        stale = dict(mtw_native_heartbeat="2026-12-16T00:29:59Z", mtw_native_ci_heartbeat="2026-12-15T23:59:59Z")
+        stale = dict(mtw_native_heartbeat="2026-12-16T00:44:59Z", mtw_native_ci_heartbeat="2026-12-15T23:59:59Z")
         self.assertEqual(set(health.health_summary({}, plans, runs, stale, now)["blockers"]),
                          {"missing_or_stale_heartbeat:dev", "missing_or_stale_heartbeat:ci"})
 
@@ -132,7 +132,8 @@ class NativeHealth(unittest.TestCase):
         before=copy.deepcopy(case.issues['control']['metadata'])
         agents=copy.deepcopy(case.agents)
         def api(*a):
-            if a[:2]==('autopilot','runs'): return {'runs':[],'total':0}
+            if a[:2] == ("autopilot", "runs"):
+                return {"runs": [], "total": 0}
             return case.remote(*a)
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             preview=health.inspect(case.home,hold=True)
@@ -169,7 +170,8 @@ class NativeHealth(unittest.TestCase):
         case=self.fixture()
         before=(case.home/'native.json').read_bytes()
         def api(*a):
-            if a[:2]==('autopilot','runs'): return {'runs':[],'total':0}
+            if a[:2] == ("autopilot", "runs"):
+                return {"runs": [], "total": 0}
             return case.remote(*a)
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             result=health.inspect(case.home,protect=True,apply=True)
@@ -195,7 +197,8 @@ class NativeHealth(unittest.TestCase):
     def test_hold_is_remote_before_first_pause_even_when_response_is_lost(self):
         case=self.fixture()
         def api(*a):
-            if a[:2]==('autopilot','runs'): return {'runs':[],'total':0}
+            if a[:2] == ("autopilot", "runs"):
+                return {"runs": [], "total": 0}
             result=case.remote(*a)
             if a[:2]==('autopilot','update') and '--status' in a:
                 self.assertEqual(case.issues['control']['metadata']['mtw_native_operator_hold'],'optimization')
@@ -228,7 +231,8 @@ class NativeHealth(unittest.TestCase):
     def test_incomplete_history_or_changed_identity_prevents_protection_write(self):
         case=self.fixture()
         def api(*a):
-            if a[:2]==('autopilot','runs'): return {'runs':[],'total':1}
+            if a[:2] == ("autopilot", "runs"):
+                return {"runs": [], "total": 1}
             return case.remote(*a)
         with patch.object(health,'check_scope'),patch.object(health,'cli',side_effect=api):
             with self.assertRaisesRegex(ValueError,'Incomplete'):
@@ -371,7 +375,8 @@ class NativeHealth(unittest.TestCase):
     def test_unhold_clears_hold_and_optional_resume_respects_quota_block(self):
         case=self.fixture()
         def api(*a):
-            if a[:2]==('autopilot','runs'): return {'runs':[],'total':0}
+            if a[:2] == ("autopilot", "runs"):
+                return {"runs": [], "total": 0}
             if a[:3]==('issue','metadata','delete'):
                 case.issues[a[3]]['metadata'].pop(a[a.index('--key')+1], None)
                 return case.issues[a[3]]['metadata']

@@ -10,10 +10,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from checks import load_checks
-from native_contract import scope_digest, ISSUE_BUG_SOURCE_LABEL, QA_BUG_SOURCE_LABEL, VERIFY_MERGE
+from native_contract import scope_digest, ISSUE_BUG_SOURCE_LABEL, QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, VERIFY_MERGE
 from native_contract import BRANCH_CI_GRANT, CI_DELIVERY
 from native_contract import DEV_FOLLOWERS, PARALLEL_ROLES, DEFAULT_CONCURRENCY, MAX_CONCURRENCY, CONCURRENCY_MARKER, valid_concurrency
-from naming import ALIASES, bot_name, chosen_name, local_name, naming_options
+from naming import ALIASES as ALIASES, bot_name as bot_name, chosen_name, local_name, naming_options
 from issue_workspace import installation_root, workspace_policy
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -211,11 +211,11 @@ def verify_git_instructions(decision):
     delivery = "allow" if decision["commit"] == decision["push"] == "allow" else "deny"
     return (
         f"MTW_VERIFY_DELIVERY {delivery}\n{VERIFY_MERGE}{merge}\n{optimization_line}\n"
-        "性能优化项只认 MTW_VERIFY_OPTIMIZATION 中各项独立授权；范围与本套 scope 一致，含 after-PR 回归，不能继承下文 QA Bug 或 CI 修复授权。\n"
+        "优化项（含性能优化与重构优化）只认 MTW_VERIFY_OPTIMIZATION 中各项独立授权；范围与本套 scope 一致，含 after-PR 回归，不能继承下文 QA Bug 或 CI 修复授权。\n"
         f"安装成员 {scope['owner']} 为套件 {scope['set_id']} 内本 Verify 给出的明确长期指令在撤销前有效。"
         f"{commit}在本单共享工作区的 mtw/issue-UUID 分支提交本单修复。"
         f"{push}将该提交普通推送至同仓库 fix/issue-UUID 分支并创建或更新 PR。"
-        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QAbot 或 Issuebot 业务单（Bug 与需求单），"
+        f"{merge_text}三项均限上述 Workspace、Project、仓库、目标分支下通过来源与票据核验的 QAbot、Issuebot 或 Testbot 业务单（Bug 与需求单），"
         "UUID 必须为当前 Issue 完整 UUID，含协议规定的对应 -after-PR编号 回归分支。"
         f"\n{BRANCH_CI_GRANT}{ci}\n"
         "独立 CI 修复授权仅适用于本套目标分支 push 失败的 mtw:type:ci-repair 工单。"
@@ -348,6 +348,7 @@ def install(args, *, preview=False, write_manifest=True):
                     NATIVE_SCOPE=scope_digest(scope),
                     QA_ORIGIN_LABEL=QA_BUG_SOURCE_LABEL,
                     ISSUE_ORIGIN_LABEL=ISSUE_BUG_SOURCE_LABEL,
+                    TEST_ORIGIN_LABEL=TEST_BUG_SOURCE_LABEL,
                     VERIFY_GIT_AUTHORIZATION=verify_git_instructions(decision) if role == "verify" else "",
                     CHECKS=json.dumps(dict(executor="host", commands=trusted_checks[1]), ensure_ascii=False)
                     if isinstance(trusted_checks, tuple) else '{"executor":"host","commands":[]}',

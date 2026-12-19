@@ -498,6 +498,25 @@ class AdministratorTransfer(unittest.TestCase):
         self.assertIn("cua-driver", stderr.getvalue())
         check.assert_called_once()
 
+    def test_accept_preflights_playwright_for_individual_testbot_options(self):
+        self.run_step("owner", "release")
+        self.run_step("third", "grant")
+        for flag, value in (
+            ("--test-model", "gpt-5.4"), ("--test-effort", "high"),
+            ("--playwright-root", "frontend"), ("--playwright-test-dir", "e2e"),
+        ):
+            with (
+                self.subTest(flag=flag),
+                patch.object(switch, "ensure_local_tools", side_effect=RuntimeError("missing Playwright")) as check,
+                patch("sys.stderr", io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit):
+                    self.run_step("new", "accept", flag, value, apply=False)
+                check.assert_called_once()
+                self.assertTrue(check.call_args.kwargs["include_playwright"])
+                self.assertEqual(check.call_args.kwargs["repo_dir"], str(self.repos["new"]))
+                self.assertEqual(check.call_args.kwargs["playwright_root"], value if flag == "--playwright-root" else "")
+
     def test_switch_admin_rejects_verify_optimization_flags(self):
         for flag in ("--verify-optimization-commit", "--verify-optimization-push", "--verify-optimization-merge"):
             with self.subTest(flag=flag), self.assertRaises(SystemExit):

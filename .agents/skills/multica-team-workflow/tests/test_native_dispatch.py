@@ -6,9 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import native
 import native_dispatch as nd
@@ -26,7 +24,7 @@ from native_contract import (
     control_description,
     scope_digest,
 )
-from setup_workflow import WORKFLOW_VERSION, scope_marker
+from setup_workflow import ROOT, WORKFLOW_VERSION, scope_marker
 
 
 SHA_BASE = "a" * 40
@@ -86,6 +84,7 @@ class FakeIO:
             ]
             if role == "qa":
                 lines.append("MTW_NATIVE_QA_BUDGET 3")
+                lines.append("MTW_NATIVE_QA_REFACTOR 1")
             else:
                 lines.extend([
                     "MTW_NATIVE_ISSUE_WORKTREE 1",
@@ -237,13 +236,13 @@ class FakeIO:
             return {}
         if cmd == ("issue", "label") and args[2] == "add":
             iid, lid = args[3], args[4]
-            name = next(l["name"] for l in self.labels if l["id"] == lid)
-            if not any(l["name"] == name for l in self.issues[iid]["labels"]):
+            name = next(label["name"] for label in self.labels if label["id"] == lid)
+            if not any(label["name"] == name for label in self.issues[iid]["labels"]):
                 self.issues[iid]["labels"].append({"id": lid, "name": name})
             return {}
         if cmd == ("issue", "label") and args[2] == "remove":
             iid, lid = args[3], args[4]
-            self.issues[iid]["labels"] = [l for l in self.issues[iid]["labels"] if l["id"] != lid]
+            self.issues[iid]["labels"] = [label for label in self.issues[iid]["labels"] if label["id"] != lid]
             return {}
         if cmd == ("issue", "status"):
             self.issues[args[2]]["status"] = args[3]
@@ -273,6 +272,8 @@ class FakeIO:
             title = args[args.index("--title") + 1]
             status = args[args.index("--status") + 1]
             self.add_issue(iid, status=status, creator_id=self.config["dispatcher_agent"], title=title, description=stdin or "")
+            self.issues[iid]["created_at"] = self.now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            self.issues[iid]["updated_at"] = self.now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
             return copy.deepcopy(self.issues[iid])
         raise AssertionError(f"Unexpected CLI call: {args}")
 
@@ -284,6 +285,30 @@ class FakeIO:
             if isinstance(key, str) and any(key in str(a) for a in args):
                 return copy.deepcopy(value)
         raise AssertionError(f"Unexpected gh call: {args}")
+
+
+def merge_trees(io, original, ours, theirs, merged, *, squash=False, nested=False):
+    """Model immutable Git objects, with the target moving again after the merge."""
+    target = "1" * 40
+    parents = [{"sha": target}] if squash else [{"sha": target}, {"sha": SHA_COMMIT}]
+    for sha in (SHA_COMMIT, target):
+        io.gh_responses[f"compare/{SHA_BASE}...{sha}"] = {"status": "ahead"}
+    for idx, (sha, tree, entries) in enumerate([
+        (SHA_BASE, "2" * 40, original), (SHA_COMMIT, SHA_TREE, ours),
+        (target, "3" * 40, theirs), (SHA_MERGED, "4" * 40, merged),
+    ]):
+        io.gh_responses[("api", f"repos/org/repo/git/commits/{sha}")] = {
+            "sha": sha, "tree": {"sha": tree}, "parents": parents if sha == SHA_MERGED else [],
+        }
+        if nested:
+            child = str(5 + idx) * 40
+            io.gh_responses[f"git/trees/{tree}"] = dict(
+                sha=tree, truncated=False, tree=[dict(path="src", type="tree", mode="040000", sha=child)])
+            tree = child
+        io.gh_responses[f"git/trees/{tree}"] = dict(
+            sha=tree, truncated=False,
+            tree=[dict(path=name, type="blob", mode="100644", sha=oid * 40) for name, oid in entries.items()],
+        )
 
 
 def make_config():
@@ -312,6 +337,16 @@ def make_config():
 
 
 class NativeDispatchTests(unittest.TestCase):
+    def test_dev_trigger_expires_after_two_five_minute_intervals(self):
+        for age, expected in ((600, "completed"), (601, "stale_trigger")):
+            with self.subTest(age=age):
+                cfg = make_config()
+                io = FakeIO(cfg)
+                run = io.ap_runs["ap-dev"][0]
+                run.update(status="running", created_at=(io.now() - timedelta(seconds=age)).isoformat())
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                self.assertEqual(report["exit_reason"], expected)
+
     def test_dev_lane_claims_qabot_bug_and_ignores_qa_session(self):
         cfg = make_config()
         io = FakeIO(cfg)
@@ -327,8 +362,11 @@ class NativeDispatchTests(unittest.TestCase):
             labels=("mtw:type:qa-session",),
             metadata={"mtw_native_scope": cfg["native_scope"]},
         )
-        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        disp.write_limit = 6  # Five fixed writes and one status change.
+        report = disp.run()
         self.assertEqual(report["exit_reason"], "completed")
+        self.assertEqual(report["writes"], 6)
         self.assertEqual(report["dispatched"], 1)
         self.assertEqual(io.issues["bug-1"]["status"], "in_progress")
         self.assertEqual(io.issues["bug-1"]["assignee_id"], "agent-dev")
@@ -339,6 +377,109 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertIsNone(io.issues["qa-1"]["assignee_id"])
         self.assertIn("mtw_native_health", io.issues["ctrl-1"]["metadata"])
         self.assertEqual(io.issues["ctrl-1"]["metadata"]["mtw_native_activation"], "active")
+
+    def _finished_dev(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        issue = io.add_issue(
+            "feature", status="in_progress", assignee="agent-dev", creator_id="agent-issue",
+            labels=("mtw:type:feature", "mtw:source:issuebot", "mtw:attempt:0"),
+            metadata={"mtw_native_scope": cfg["native_scope"]},
+        )
+        ticket = "100.n0.dev.agent-dev"
+        io.runs["feature"].append(dict(id="dev-run", agent_id="agent-dev", status="completed"))
+        issue["metadata"].update(
+            mtw_ticket=ticket, mtw_result=f"{ticket}:review",
+            mtw_candidate=f"{ticket}:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}",
+            mtw_native_claim=json.dumps(dict(ticket=ticket, agent="agent-dev", role="dev",
+                                             run_id="dev-run", state="assigned")),
+        )
+        return cfg, io, issue
+
+    def test_handoff_dispatches_next_stage_once_per_pass(self):
+        cfg, io, issue = self._finished_dev()
+        meta = issue["metadata"]
+        for stage, role, evidence, result in [
+            ("mtw:review:pending", "review", "mtw_candidate", "approved"),
+            ("mtw:verify:stage-1", "verify", "mtw_reviewed", "tested"),
+            ("mtw:verify:deliver", "verify", "mtw_tested", None),
+        ]:
+            old = meta["mtw_ticket"]
+            report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+            self.assertEqual((report["handoffs"], report["dispatched"]), (1, 1))
+            self.assertNotIn("mtw_native_handoff", meta)
+            self.assertEqual(meta["mtw_consumed"], old)
+            self.assertNotEqual(meta["mtw_ticket"], old)
+            claim = json.loads(meta["mtw_native_claim"])
+            self.assertEqual((claim["stage"], claim["role"], claim["input"]), (stage, role, meta[evidence]))
+            self.assertEqual(claim["run_id"], io.runs["feature"][-1]["id"])
+            again = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+            self.assertEqual((again["handoffs"], again["dispatched"]), (0, 0))
+            if result:
+                io.runs["feature"][-1]["status"] = "completed"
+                meta["mtw_result"] = f"{claim['ticket']}:{result}"
+                proof = f"{claim['ticket']}:{claim['input']}"
+                if result == "approved":
+                    meta.update(mtw_review_input=proof, mtw_reviewed=proof)
+                else:
+                    meta["mtw_tested"] = proof
+
+    def test_review_reject_returns_to_dev_in_same_pass(self):
+        cfg, io, issue = self._finished_dev()
+        nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        meta = issue["metadata"]
+        io.runs["feature"][-1]["status"] = "completed"
+        meta["mtw_result"] = meta["mtw_ticket"] + ":reject"
+        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        self.assertEqual((report["handoffs"], report["dispatched"]), (1, 1))
+        self.assertEqual(issue["assignee_id"], "agent-dev")
+        self.assertEqual(issue["status"], "in_progress")
+        self.assertIn("mtw:attempt:1", nd.issue_labels(issue))
+        self.assertNotIn("mtw:review:pending", nd.issue_labels(issue))
+        self.assertEqual(json.loads(meta["mtw_native_claim"])["input"], meta["mtw_candidate"])
+
+    def test_handoff_respects_maintenance_pause_exclusion_and_budget(self):
+        for guard in ("maintenance", "pause", "excluded", "budget", "busy"):
+            with self.subTest(guard=guard):
+                cfg, io, issue = self._finished_dev()
+                control = io.issues["ctrl-1"]["metadata"]
+                disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+                if guard == "maintenance":
+                    control["mtw_native_maintenance"] = "handoff-only"
+                elif guard == "pause":
+                    control[BOT_PAUSE_PREFIX + "agent-review"] = "paused"
+                elif guard == "excluded":
+                    issue["labels"].append({"name": "ai-fix"})
+                elif guard == "busy":
+                    io.agent_tasks["agent-review"] = [dict(id=str(i), status="running") for i in range(3)]
+                else:
+                    disp.write_limit = 10
+                report = disp.run()
+                self.assertEqual((report["handoffs"], report["dispatched"]), (1, 0))
+                self.assertIsNone(issue["assignee_id"])
+                self.assertEqual(issue["metadata"]["mtw_consumed"], issue["metadata"]["mtw_ticket"])
+                self.assertNotIn("mtw_native_handoff", issue["metadata"])
+                if guard == "budget":
+                    self.assertEqual(report["exit_reason"], "write_budget_reached")
+                    self.assertEqual(nd.NativeDispatcher(cfg, mode="dev", io=io).run()["dispatched"], 1)
+
+    def test_changed_evidence_before_assign_defers_dispatch(self):
+        cfg, io, issue = self._finished_dev()
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        assign = disp._claim_and_assign
+
+        def changed(*args, **kwargs):
+            issue["metadata"]["mtw_candidate"] = "replaced"
+            return assign(*args, **kwargs)
+
+        disp._claim_and_assign = changed
+        self.assertEqual(disp.run()["dispatched"], 0)
+        self.assertIsNone(issue["assignee_id"])
+
+    def test_review_template_limits_execution_but_keeps_full_diff_review(self):
+        text = (ROOT / "templates/skills/multica-reviewbot-reviewer/SKILL.md").read_text(encoding="utf8")
+        for required in ("git diff --cached BASE --", "只跑相关测试", "禁止全量测试", "全量门禁留给 Verify"):
+            self.assertIn(required, text)
 
     def test_dev_lane_clean_behind_reserves_merge_slot_then_advances_to_stage2_on_merge(self):
         cfg = make_config()
@@ -368,13 +509,24 @@ class NativeDispatchTests(unittest.TestCase):
             },
             ("pr", "checks"): [{"name": "Skill validation", "state": "SUCCESS"}],
         }
-        report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        disp.write_limit = 5
+        self.assertEqual(disp.run()["exit_reason"], "write_budget_reached")
+        self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        self.assertNotIn("mtw_native_claim", io.issues["bug-ci"]["metadata"])
+
+        disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
+        disp.write_limit = 6  # Five fixed writes and wait removal.
+        report = disp.run()
+        self.assertEqual(report["writes"], 6)
         self.assertEqual(report["dispatched"], 1)
         self.assertIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
         slot = json.loads(io.issues["ctrl-1"]["metadata"][MERGE_SLOT_KEY])
         self.assertEqual(slot["pr"], 909)
         self.assertEqual(slot["verify"], "agent-verify")
         claim = json.loads(io.issues["bug-ci"]["metadata"]["mtw_native_claim"])
+        self.assertEqual(claim["state"], "assigned")
+        self.assertTrue(claim["run_id"])
         self.assertEqual(claim["merge_agent"], "agent-verify")
         self.assertEqual(claim["ci_mode"], "configured")
 
@@ -388,12 +540,15 @@ class NativeDispatchTests(unittest.TestCase):
 
         io.gh_responses[("pr", "view")]["state"] = "MERGED"
         io.gh_responses[("pr", "view")]["mergeCommit"] = {"oid": SHA_MERGED}
-        io.gh_responses[f"compare/{SHA_MERGED}...{SHA_TIP}"] = {"status": "identical"}
+        io.gh_responses[f"compare/{SHA_MERGED}...{SHA_TIP}"] = {"status": "ahead"}
+        merge_trees(io, {"a": "1"}, {"a": "2"}, {"a": "3"}, {"a": "4"})
         nd.NativeDispatcher(cfg, mode="dev", io=io).run()
         self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
+        self.assertEqual(io.issues["bug-ci"]["assignee_id"], "agent-verify")
+        self.assertEqual(json.loads(io.issues["bug-ci"]["metadata"]["mtw_native_claim"])["stage"], "mtw:verify:stage-2")
         self.assertEqual(io.issues["bug-ci"]["metadata"]["mtw_merged"], f"909:{SHA_MERGED}")
-        self.assertIn("mtw:verify:stage-2", {l["name"] for l in io.issues["bug-ci"]["labels"]})
-        self.assertNotIn("mtw:verify:ci", {l["name"] for l in io.issues["bug-ci"]["labels"]})
+        self.assertIn("mtw:verify:stage-2", {label["name"] for label in io.issues["bug-ci"]["labels"]})
+        self.assertNotIn("mtw:verify:ci", {label["name"] for label in io.issues["bug-ci"]["labels"]})
 
     def test_qa_lane_fallback_closes_unconsumed_done_and_creates_clean_feature_session(self):
         cfg = make_config()
@@ -527,7 +682,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertIn("--mode audit", rendered)
         self.assertLess(len(rendered.encode("utf-16-le")) // 2, 10000)
 
-    def test_poll_ci_skips_stage2_when_merged_tree_equals_commit_tree(self):
+    def _merged_issue(self):
         cfg = make_config()
         io = FakeIO(cfg)
         cand = f"100.n1.dev.agent-dev:{SHA_BASE}:{SHA_BASE}:-:-:{SHA_TREE}"
@@ -564,11 +719,110 @@ class NativeDispatchTests(unittest.TestCase):
             ("api", f"repos/org/repo/git/commits/{SHA_COMMIT}"): {"sha": SHA_COMMIT, "tree": {"sha": SHA_TREE}},
             ("api", f"repos/org/repo/git/commits/{SHA_MERGED}"): {"sha": SHA_MERGED, "tree": {"sha": SHA_TREE}},
         }
+        return cfg, io
+
+    def test_disjoint_changes_close_without_stage2_even_with_later_tip(self):
+        for squash in (True, False):
+            with self.subTest(squash=squash):
+                cfg, io = self._merged_issue()
+                io.gh_responses[("api", "repos/org/repo/git/ref/heads/dev")] = {"object": {"sha": SHA_TIP}}
+                for sha in (SHA_BASE, SHA_MERGED):
+                    io.gh_responses[f"compare/{sha}...{SHA_TIP}"] = {"status": "ahead"}
+                merge_trees(io, {"old": "a", "b": "b"}, {"new": "a", "b": "b"},
+                            {"old": "a", "c": "c"}, {"new": "a", "c": "c"}, squash=squash, nested=True)
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                issue = io.issues["bug-same-tree"]
+                self.assertEqual((report["closed"], report["dispatched"]), (1, 0))
+                self.assertEqual(issue["status"], "done")
+                self.assertEqual(issue["metadata"]["mtw_merged"], f"905:{SHA_MERGED}")
+                self.assertTrue(issue["metadata"]["mtw_fast_forward"].endswith(f":{SHA_COMMIT}:{SHA_MERGED}"))
+                self.assertNotIn("mtw_verified", issue["metadata"])
+                self.assertNotIn("mtw:verify:stage-2", nd.issue_labels(issue))
+                self.assertFalse(any(f"git/commits/{SHA_TIP}" in str(call) for call in io.gh_calls))
+
+    def test_shared_file_including_rename_or_delete_dispatches_stage2(self):
+        for ours, theirs, merged in [
+            ({"a": "b"}, {"a": "c"}, {"a": "d"}),
+            ({"new": "a"}, {"a": "c"}, {"new": "c"}),
+            ({"new": "a"}, {"a": "a", "new": "b"}, {"new": "c"}),
+            ({}, {"a": "b"}, {"a": "b"}),
+        ]:
+            with self.subTest(ours=ours, theirs=theirs):
+                cfg, io = self._merged_issue()
+                merge_trees(io, {"a": "a"}, ours, theirs, merged, nested=True)
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                issue = io.issues["bug-same-tree"]
+                self.assertEqual((report["closed"], report["dispatched"]), (0, 1))
+                self.assertEqual(issue["assignee_id"], "agent-verify")
+                self.assertIn("mtw:verify:stage-2", nd.issue_labels(issue))
+                self.assertNotIn("mtw_fast_forward", issue["metadata"])
+
+    def test_legacy_candidate_without_tree_uses_remote_commit_tree(self):
+        cfg, io = self._merged_issue()
+        meta = io.issues["bug-same-tree"]["metadata"]
+        for key in ("mtw_candidate", "mtw_published"):
+            meta[key] = meta[key].rsplit(":", 1)[0]
+        self.assertEqual(nd.NativeDispatcher(cfg, mode="dev", io=io).run()["closed"], 1)
+        self.assertIn("mtw_fast_forward", meta)
+
+    def test_invalid_or_conflicting_candidate_cannot_fast_forward(self):
+        for suffix in ("-:broken", "-:" + "f" * 40, "bad-remote"):
+            with self.subTest(suffix=suffix):
+                cfg, io = self._merged_issue()
+                issue = io.issues["bug-same-tree"]
+                meta = issue["metadata"]
+                meta["mtw_candidate"] = meta["mtw_candidate"].replace("-:" + SHA_TREE, suffix)
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                self.assertEqual((report["closed"], report["dispatched"]), (0, 0))
+                self.assertIn("mtw:need-human", nd.issue_labels(issue))
+                self.assertNotIn("mtw_fast_forward", meta)
+
+    def test_unexpected_merge_contents_require_stage2(self):
+        for defect in ("lost_change", "mode", "edited"):
+            with self.subTest(defect=defect):
+                cfg, io = self._merged_issue()
+                merge_trees(io, {}, {"a": "a"}, {"b": "b"}, {"a": "a", "b": "b"}, squash=True)
+                entries = io.gh_responses["git/trees/" + "4" * 40]["tree"]
+                if defect == "lost_change":
+                    entries.pop()
+                elif defect == "mode":
+                    entries[0]["mode"] = "100755"
+                else:
+                    entries[0]["sha"] = "f" * 40
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                issue = io.issues["bug-same-tree"]
+                self.assertEqual((report["closed"], report["dispatched"]), (0, 1))
+                self.assertIn("mtw:verify:stage-2", nd.issue_labels(issue))
+                self.assertNotIn("mtw_fast_forward", issue["metadata"])
+
+    def test_uncertain_merge_waits_then_recovers_without_false_approval(self):
+        for defect in ("truncated", "wrong_parent", "missing_tree"):
+            with self.subTest(defect=defect):
+                cfg, io = self._merged_issue()
+                args = (io, {}, {"a": "a"}, {"b": "b"}, {"a": "a", "b": "b"})
+                merge_trees(*args)
+                tree = io.gh_responses["git/trees/" + "4" * 40]
+                if defect == "truncated":
+                    tree["truncated"] = True
+                elif defect == "missing_tree":
+                    tree.pop("tree")
+                else:
+                    io.gh_responses[("api", f"repos/org/repo/git/commits/{SHA_MERGED}")]["parents"][1]["sha"] = SHA_TIP
+                report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
+                issue = io.issues["bug-same-tree"]
+                self.assertEqual((report["waiting"], report["closed"], report["dispatched"]), (1, 0, 0))
+                self.assertIn("mtw:verify:ci", nd.issue_labels(issue))
+                self.assertNotIn("mtw_fast_forward", issue["metadata"])
+                merge_trees(*args)
+                self.assertEqual(nd.NativeDispatcher(cfg, mode="dev", io=io).run()["closed"], 1)
+
+    def test_poll_ci_skips_stage2_when_merged_tree_equals_commit_tree(self):
+        cfg, io = self._merged_issue()
         report = nd.NativeDispatcher(cfg, mode="dev", io=io).run()
         self.assertEqual(report["closed"], 1)
         self.assertEqual(io.issues["bug-same-tree"]["status"], "done")
         self.assertIn("mtw_fast_forward", io.issues["bug-same-tree"]["metadata"])
-        self.assertNotIn("mtw:verify:stage-2", [l["name"] for l in io.issues["bug-same-tree"]["labels"]])
+        self.assertNotIn("mtw:verify:stage-2", [label["name"] for label in io.issues["bug-same-tree"]["labels"]])
 
     def test_stage2_evidence_accepts_metadata_only_mtw_tip_drift(self):
         cfg = make_config()
@@ -697,7 +951,9 @@ class NativeDispatchTests(unittest.TestCase):
         io.gh_responses = {("pr", "view", "909"): {"state": "OPEN"}}
         nd.NativeDispatcher(cfg, mode="dev", io=io).run()
         self.assertNotIn(MERGE_SLOT_KEY, io.issues["ctrl-1"]["metadata"])
-        self.assertEqual(io.issues["bug-slot"]["status"], "todo")
+        self.assertEqual(io.issues["bug-slot"]["status"], "in_progress")
+        self.assertEqual(io.issues["bug-slot"]["assignee_id"], "agent-dev")
+        io.runs["bug-slot"][-1]["status"] = "completed"
 
         # Now test inflight merge request + human -> merge slot MUST be preserved
         ticket2 = "201.n3.verify.agent-verify"
@@ -792,7 +1048,7 @@ class NativeDispatchTests(unittest.TestCase):
         }
         report = nd.NativeDispatcher(cfg, mode="ci", io=io).run()
         self.assertNotIn("mtw_native_ci_intake", io.issues["ctrl-1"]["metadata"])
-        self.assertIn(CI_REPAIR_LABEL, {l["name"] for l in io.issues["ci-partial"]["labels"]})
+        self.assertIn(CI_REPAIR_LABEL, {label["name"] for label in io.issues["ci-partial"]["labels"]})
         self.assertEqual(io.issues["ci-partial"]["metadata"]["mtw_native_scope"], cfg["native_scope"])
         self.assertEqual(report["deduped"], 1)
         self.assertEqual(len([k for k in io.issues if k.startswith("issue-")]), 0)
@@ -807,11 +1063,162 @@ class NativeDispatchTests(unittest.TestCase):
             metadata={"mtw_native_scope": cfg["native_scope"]},
         )
         disp = nd.NativeDispatcher(cfg, mode="dev", io=io)
-        disp.write_limit = 2  # Force WriteBudgetExhausted mid-claim
+        disp.write_limit = 5  # One short of a complete claim with a status change.
         report = disp.run()
         self.assertEqual(report["exit_reason"], "write_budget_reached")
+        self.assertEqual(report["writes"], 0)
+        self.assertNotIn("mtw_native_claim", io.issues["bug-budget"]["metadata"])
         self.assertIn("mtw_native_heartbeat", io.issues["ctrl-1"]["metadata"])
         self.assertIn("mtw_native_health", io.issues["ctrl-1"]["metadata"])
+
+    def test_qa_lane_rotates_refactor_audit_session_after_three_standard_sessions(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        for idx in range(1, 4):
+            item = io.add_issue(
+                f"qa-std-{idx}",
+                status="done",
+                labels=("mtw:type:qa-session",),
+                title=f"mtw:[QA Session] 2026-12-18 feat-{idx}",
+                description=f"MTW_QA_SESSION {cfg['native_scope']} n{idx}\n- `qa_mode=standard`",
+                metadata={"mtw_native_scope": cfg["native_scope"]},
+            )
+            item["created_at"] = f"2026-12-18T10:0{idx}:00Z"
+
+        idx_json = json.dumps({
+            "format": "mtw-features-v2",
+            "scope": cfg["native_scope"],
+            "repository": cfg["repository"],
+            "branch": cfg["branch"],
+            "head": SHA_BASE,
+            "parts": {"gameplay/part-dialogue": "玩法·对话"},
+        }).encode()
+        part_json = json.dumps({
+            "format": "mtw-features-part-v1",
+            "scope": cfg["native_scope"],
+            "category": "玩法·对话",
+            "features": [{
+                "id": "dialogue-core",
+                "name": "对话核心",
+                "change": "feat",
+                "commit": SHA_BASE,
+                "focus": "测试核心对话",
+            }],
+        }).encode()
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            f"git/trees/{SHA_TIP}": {
+                "tree": [
+                    {"path": ".mtw", "type": "tree", "sha": "1" * 40},
+                    {"path": "docs", "type": "tree", "sha": "2" * 40},
+                    {"path": "src", "type": "tree", "sha": "3" * 40},
+                    {"path": "packages", "type": "tree", "sha": "4" * 40},
+                ]
+            },
+            f"git/trees/{'3' * 40}": {
+                "tree": [
+                    {"path": "auth", "type": "tree", "sha": "5" * 40},
+                    {"path": "game", "type": "tree", "sha": "6" * 40},
+                ]
+            },
+            f"git/trees/{'4' * 40}": {
+                "tree": [
+                    {"path": "core", "type": "tree", "sha": "7" * 40},
+                ]
+            },
+            "contents/.mtw/features/index.json": {"type": "file", "content": base64.b64encode(idx_json).decode()},
+            "contents/.mtw/features/gameplay/part-dialogue.json": {"type": "file", "content": base64.b64encode(part_json).decode()},
+        }
+
+        report = nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertGreaterEqual(report["dispatched"], 2)
+        created = [i for iid, i in io.issues.items() if iid.startswith("issue-")]
+        self.assertTrue(any("qa_mode=refactor" in i["description"] for i in created))
+        refactor_session = next(i for i in created if "qa_mode=refactor" in i["description"])
+        self.assertIn(" refactor:", refactor_session["title"])
+        self.assertIn("mtw:type:optimization", refactor_session["description"])
+        self.assertIn("packages/core", refactor_session["description"])
+        self.assertIn("无需等待或核对线上网页部署", refactor_session["description"])
+        self.assertIn(SHA_TIP, refactor_session["description"])
+        # Because refactor session resets the rotation counter, subsequent created sessions in the same pass return to standard
+        self.assertTrue(any("qa_mode=standard" in i["description"] for i in created))
+
+    def test_qa_lane_falls_back_to_standard_when_qa_worker_lacks_refactor_marker(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        for agent in io.agents:
+            if agent["id"] == "agent-qa":
+                agent["instructions"] = "\n".join(
+                    line for line in agent["instructions"].splitlines() if line != nd.QA_REFACTOR_LINE
+                )
+        for idx in range(1, 4):
+            item = io.add_issue(
+                f"qa-std-{idx}",
+                status="done",
+                labels=("mtw:type:qa-session",),
+                title=f"mtw:[QA Session] 2026-12-18 feat-{idx}",
+                description=f"MTW_QA_SESSION {cfg['native_scope']} n{idx}\n- `qa_mode=standard`",
+                metadata={"mtw_native_scope": cfg["native_scope"]},
+            )
+            item["created_at"] = f"2026-12-18T10:0{idx}:00Z"
+
+        idx_json = json.dumps({
+            "format": "mtw-features-v2",
+            "scope": cfg["native_scope"],
+            "repository": cfg["repository"],
+            "branch": cfg["branch"],
+            "head": SHA_BASE,
+            "parts": {"gameplay/part-dialogue": "玩法·对话"},
+        }).encode()
+        part_json = json.dumps({
+            "format": "mtw-features-part-v1",
+            "scope": cfg["native_scope"],
+            "category": "玩法·对话",
+            "features": [{
+                "id": "dialogue-core",
+                "name": "对话核心",
+                "change": "feat",
+                "commit": SHA_BASE,
+                "focus": "测试核心对话",
+            }],
+        }).encode()
+        io.gh_responses = {
+            "git/ref/heads/dev": {"object": {"sha": SHA_TIP}},
+            "contents/.mtw/features/index.json": {"type": "file", "content": base64.b64encode(idx_json).decode()},
+            "contents/.mtw/features/gameplay/part-dialogue.json": {"type": "file", "content": base64.b64encode(part_json).decode()},
+        }
+        report = nd.NativeDispatcher(cfg, mode="qa", io=io).run()
+        self.assertGreaterEqual(report["dispatched"], 1)
+        created = [i for iid, i in io.issues.items() if iid.startswith("issue-")]
+        self.assertTrue(created)
+        self.assertTrue(all("qa_mode=standard" in i["description"] for i in created))
+
+    def test_refactor_target_rotation_cycles_modules_and_lenses_without_repeating(self):
+        cfg = make_config()
+        io = FakeIO(cfg)
+        io.gh_responses = {
+            f"git/trees/{SHA_TIP}": {
+                "tree": [
+                    {"path": "backend", "type": "tree", "sha": "1" * 40},
+                    {"path": "frontend", "type": "tree", "sha": "2" * 40},
+                ]
+            },
+            f"git/trees/{'1' * 40}": {"tree": [{"path": "index.py", "type": "blob", "sha": "8" * 40}]},
+            f"git/trees/{'2' * 40}": {"tree": [{"path": "app.tsx", "type": "blob", "sha": "9" * 40}]},
+        }
+        disp = nd.NativeDispatcher(cfg, mode="qa", io=io)
+        history = []
+        seen_ids = []
+        for idx in range(len(nd.REFACTOR_LENSES) * 2):
+            target = disp._select_next_refactor_target(SHA_TIP, history)
+            seen_ids.append(target["target_id"])
+            history.append({
+                "id": f"ref-{idx}",
+                "created_at": f"2026-12-18T11:{idx:02d}:00Z",
+                "title": f"mtw:[QA Session] 2026-12-18 refactor:{target['target_id']}",
+                "description": disp._build_refactor_session_description(f"n{idx}", SHA_TIP, target),
+            })
+        self.assertEqual(len(set(seen_ids)), len(nd.REFACTOR_LENSES) * 2)
 
 
 if __name__ == "__main__":

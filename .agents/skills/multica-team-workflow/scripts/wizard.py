@@ -23,13 +23,15 @@ from runtime_auth import saved_auth_context
 from codex_binding import device_binding
 from local_tools import ensure_local_tools
 from feature_catalog import part_patterns
-from native import (bootstrap_scan_if_needed, merge_policy, native_state, pause_native,
-                    print_scan_bootstrap, provision_native, saved_ci, scan_authorization)
+from native import (bootstrap_scan_if_needed, merge_policy, native_state, pause_native, print_scan_bootstrap,
+                    provision_native, saved_ci, scan_authorization, test_authorization, testbot_enabled_for_install,
+                    testbot_options_requested)
+from playwright_agents import allowlist_patterns
 from native_contract import CI_MODES, CI_DELIVERY, PARALLEL_ROLES, ci_settings, worker_concurrency_matches
 from native_autopilots import discover_dispatcher, known_titles
 from installation_sets import begin_set, complete_set, descriptor, select_set
 from provision import INACTIVE, permissions_need_update, register, retire, team
-from setup_workflow import WORKFLOW_VERSION, bot_name, initialize_home, matches_scope, repository_id
+from setup_workflow import bot_name, initialize_home, matches_scope, repository_id
 from setup_workflow import ALIASES, ROLES, git, install, machine_name, valid, add_concurrency_options, parse_concurrency
 
 
@@ -410,6 +412,35 @@ def select_scan_publish(args, team, owner, old, interactive=False):
                   "name", interactive=interactive)["id"]
 
 
+def select_test_publish(args, team, owner, old, interactive=False):
+    grant = test_authorization(
+        team,
+        owner,
+        old,
+        getattr(args, "test_publish", None),
+        playwright_root=getattr(args, "playwright_root", None),
+        playwright_test_dir=getattr(args, "playwright_test_dir", None),
+    )
+    scope = grant["scope"]
+    if grant["publish"] in ("allow", "deny"):
+        return grant["publish"]
+    patterns = ", ".join(allowlist_patterns(
+        playwright_root=scope["playwright_root"],
+        playwright_test_dir=scope["playwright_test_dir"],
+    ))
+    title = f"允许 Testbot 自动提交单测/集成测试/Playwright E2E 资产并普通推送到 {scope['repository']} 的 {scope['branch']} 分支？"
+    return choose(
+        "test-publish",
+        title,
+        [
+            dict(id="allow", name=f"授权提交并普通推送白名单测试路径（{patterns}）"),
+            dict(id="deny", name="仅只读验证与提真 Bug，不提交或推送测试代码"),
+        ],
+        "name",
+        interactive=interactive,
+    )["id"]
+
+
 def select_ci(args, team, old, interactive=False, transfer=None):
     previous = saved_ci(old, transfer)
     mode = args.ci_mode or previous.get("ci_mode", "configured")
@@ -438,6 +469,16 @@ def select_admin_options(args, team, owner, old, interactive=False, transfer=Non
     # Leave a cached choice implicit so provisioning revalidates its exact path.
     if scan_authorization(team, owner, old, args.scan_publish)["publish"] not in ("allow", "split", "deny"):
         args.scan_publish = select_scan_publish(args, team, owner, old, interactive)
+    if testbot_enabled_for_install(old, args, transfer):
+        if test_authorization(
+            team,
+            owner,
+            old,
+            getattr(args, "test_publish", None),
+            playwright_root=getattr(args, "playwright_root", None),
+            playwright_test_dir=getattr(args, "playwright_test_dir", None),
+        )["publish"] not in ("allow", "deny"):
+            args.test_publish = select_test_publish(args, team, owner, old, interactive)
     policy = merge_policy(old, args.merge_policy, transfer)
     if interactive and args.merge_policy is None:
         policy = choose("merge-policy", f"PR 合并策略 · {team['repository']} → {team['branch']}", [
@@ -490,7 +531,7 @@ def select_verify_git(args, old, scope, interactive=False):
         if value not in ("allow", "deny"):
             raise ValueError("Invalid optimization Git authorization")
         result["optimization"][key] = value
-    print("本套 Verify 的性能优化项独立授权", result["optimization"])
+    print("本套 Verify 的优化项（性能优化与重构优化）独立授权", result["optimization"])
     print("本套 Verify 的目标分支 CI 修复授权", scope["repository"], "→", scope["branch"], grant,
           {"deny": "不交付", "manual": "提交、普通推送独立分支和创建 PR，等待人工合并",
            "auto": "提交、普通推送独立分支和创建 PR，按项目策略合并"}[grant])
@@ -559,7 +600,8 @@ def roster(config, agents, previous):
     if config.get("installation_mode"):
         data["installation_mode"] = config["installation_mode"]
     for field in ("postfix","node_postfix","set_id","machine","member","managed_task_environment","worktree_root"):
-        if field in config: data[field]=config[field]
+        if field in config:
+            data[field] = config[field]
     data["excluded_labels"] = previous.get("excluded_labels", ["ai-fix"])
     if config.get("profile"):
         data["profile"] = config["profile"]
@@ -651,6 +693,8 @@ def configure(args):
         from cleanup import cleanup
         if args.issue_workspace or args.issue_concurrency is not None:
             raise ValueError("清理不支持修改 Issuebot 设置")
+        if testbot_options_requested(args):
+            raise ValueError("清理不支持修改 Testbot 设置")
         if not args.state_dir:
             raise ValueError("cleanup requires the installation's explicit --state-dir")
         select_set(args,Path(args.repo_dir).resolve(),choose,sys.stdin.isatty() and not args.non_interactive)
@@ -677,11 +721,31 @@ def configure(args):
             raise ValueError("请在安装或更新执行节点时设置并发数")
         if args.issue_workspace or args.issue_concurrency is not None:
             raise ValueError("清理不支持修改 Issuebot 设置")
+        if testbot_options_requested(args):
+            raise ValueError("清理不支持修改 Testbot 设置")
         args.state_dir = str(home)
         return cleanup(args)
     if (home / "cleanup-state.json").exists():
         raise ValueError("Cleanup is in progress; resume with --mode cleanup before installing again")
-    tools_report = ensure_local_tools()
+    saved_native_preflight = native_state(home) if home.exists() else {}
+    test_preflight = bool(args.team and testbot_enabled_for_install(saved_native_preflight, args))
+    if test_preflight:
+        test_prev_scope = (saved_native_preflight.get("test_git_authorization") or {}).get("scope") or {}
+        pw_root_preflight = (
+            args.playwright_root if getattr(args, "playwright_root", None) is not None else test_prev_scope.get("playwright_root", "")
+        )
+        test_engine_preflight = getattr(args, "test_engine", None) or next(
+            (n.get("engine") for n in saved_native_preflight.get("agents", []) if n.get("role") == "Testbot"),
+            getattr(args, "dispatch_engine", None),
+        )
+        tools_report = ensure_local_tools(
+            include_playwright=True,
+            repo_dir=str(repo),
+            playwright_root=pw_root_preflight,
+            test_engine=test_engine_preflight,
+        )
+    else:
+        tools_report = ensure_local_tools()
     for tool in (tools_report or {}).get("tools", []):
         if tool.get("note"):
             print("提示：", tool["note"])
@@ -740,6 +804,8 @@ def configure(args):
         raise ValueError("--merge-policy、--ci-mode 和 --ci-check 仅可由本项目的管理员套件设置")
     if not args.team and (args.issue_workspace or args.issue_concurrency is not None):
         raise ValueError("仅管理员套件可修改 Issuebot 的调用范围和并发")
+    if not args.team and testbot_options_requested(args):
+        raise ValueError("仅管理员套件可配置 Testbot（单元测试 / 集成测试 / Playwright E2E）")
     for saved_manifest in manifests:
         if matches_saved(saved_manifest["workspace"], space, spaces, "name") and matches_saved(
             saved_manifest["project"], project, projects, "title"
@@ -1133,6 +1199,13 @@ def main(argv=None):
                         help="configured 模式必须出现的检查名，可重复传入，更新时替换原名单")
     parser.add_argument("--scan-publish", choices=("allow", "split", "deny"),
                         help="Scanbot commit and push: allow (one catalog), split (index and scoped parts with optional feature directories), deny (read only)")
+    parser.add_argument("--test-publish", choices=("allow", "deny"),
+                        help="启用 Testbot（单测/集成测试/Playwright E2E）：allow 允许按白名单提交并普通推送测试资产，deny 仅只读验证并提真 Bug")
+    parser.add_argument("--test-engine", help="Testbot 独立运行引擎或本机 Runtime UUID（如 codex、antigravity、claude；省略时沿用 Dispatch Runtime）")
+    parser.add_argument("--test-model", help="Testbot 模型（优先沿用同引擎的 Testbot 设置，首次未指定模型与推理强度且引擎相同时沿用 Dispatch）")
+    parser.add_argument("--test-effort", help="Testbot 推理强度（如 high、xhigh、none）")
+    parser.add_argument("--playwright-root", help="可选：目标仓库中 Playwright 所在的相对子目录（如 frontend；默认仓库根目录）")
+    parser.add_argument("--playwright-test-dir", help="可选：Playwright E2E 测试目录相对 playwright-root 的路径（默认 tests/e2e）")
     parser.add_argument("--issue-concurrency", type=parse_concurrency, metavar="N",
                         help="管理员设置 Issuebot 独立并行上限（1–50，默认 3，更新沿用）")
     intake = parser.add_mutually_exclusive_group()
@@ -1178,7 +1251,7 @@ def main(argv=None):
     parser.add_argument("--verify-commit", choices=("allow", "deny"), help="Authorize Verify commits on this set's Issue branches")
     for action in ("commit", "push", "merge"):
         parser.add_argument("--verify-optimization-" + action, choices=("allow", "deny"),
-                            help="Independent authorization for QA performance optimization delivery; defaults to deny")
+                            help="Independent authorization for optimization (performance and refactoring) delivery; defaults to deny")
     parser.add_argument("--verify-ci-branch", choices=CI_DELIVERY,
                         help="目标分支 push 失败的独立交付授权。deny 禁止，manual 提交推送并提 PR，auto 还允许按策略合并")
     parser.add_argument("--verify-merge", choices=("allow", "deny"),

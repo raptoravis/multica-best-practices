@@ -54,7 +54,8 @@ class TaskEnvironment(unittest.TestCase):
         custom = {"EXISTING_SECRET":"actual-secret", "GODEBUG":""}
         writes = []
         def api(*a, stdin=None):
-            if a[:2] == ("agent", "get"): return copy.deepcopy(state)
+            if a[:2] == ("agent", "get"):
+                return copy.deepcopy(state)
             if a[:3] == ("agent", "env", "get"):
                 values = custom if "--show-values" in a else {k:"****" for k in custom}
                 return dict(agent_id="agent", custom_env=dict(values))

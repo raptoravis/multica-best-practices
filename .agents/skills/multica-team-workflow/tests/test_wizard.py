@@ -402,8 +402,10 @@ class Discovery(unittest.TestCase):
             self.addCleanup(api.profile.reset, token)
             online = False
             def remote(*a):
-                if a == ("runtime", "list"): return [dict(row, status="online" if online else "offline")]
-                if a == ("daemon", "status"): return {"status":"stopped"}
+                if a == ("runtime", "list"):
+                    return [dict(row, status="online" if online else "offline")]
+                if a == ("daemon", "status"):
+                    return {"status": "stopped"}
                 raise AssertionError(a)
             def start(*a, **kw):
                 nonlocal online
@@ -834,10 +836,10 @@ class Installation(unittest.TestCase):
         def check(qa, dev):
             saved = api.load(manifest)
             self.assertEqual(saved["worker_concurrency"], {"qa":qa, "dev":dev, "review":"dev", "verify":"dev"})
-            for node in saved["agents"]:
-                limit = qa if node["role"] == "QAbot" else dev
-                agent = next(a for a in self.agents if a["id"] == node["agent_id"])
-                self.assertEqual(node["max_concurrent_tasks"], limit)
+            for saved_node in saved["agents"]:
+                limit = qa if saved_node["role"] == "QAbot" else dev
+                agent = next(a for a in self.agents if a["id"] == saved_node["agent_id"])
+                self.assertEqual(saved_node["max_concurrent_tasks"], limit)
                 self.assertEqual(agent["max_concurrent_tasks"], limit)
                 self.assertIn(f"MTW_NATIVE_CONCURRENCY {limit}", agent["instructions"].splitlines())
             return saved
@@ -865,10 +867,10 @@ class Installation(unittest.TestCase):
             saved = api.load(manifest)
             self.assertEqual([a["id"] for a in self.agents], ids)
             expected = dict(qa=3,dev=dev,review=review,verify=verify)
-            for node in saved["agents"]:
-                role = node["role"][:-3].lower()
-                a = next(a for a in self.agents if a["id"] == node["agent_id"])
-                self.assertEqual(node["max_concurrent_tasks"], expected[role])
+            for saved_node in saved["agents"]:
+                role = saved_node["role"][:-3].lower()
+                a = next(a for a in self.agents if a["id"] == saved_node["agent_id"])
+                self.assertEqual(saved_node["max_concurrent_tasks"], expected[role])
                 self.assertEqual(a["max_concurrent_tasks"], expected[role])
                 self.assertIn(f"MTW_NATIVE_CONCURRENCY {expected[role]}", a["instructions"].splitlines())
             return saved["worker_concurrency"]
@@ -1286,20 +1288,29 @@ class Installation(unittest.TestCase):
         common=["--repo-dir",str(self.repo),"--non-interactive","--mode","member","--apply"]
         run_wizard(common+["--workspace","ws","--project","p","--roles","qa=codex"])
         file=self.repo/".multica/set.json"
-        data=api.load(file);data["hostname"]="other-machine";w.write_json(file,data)
+        data = api.load(file)
+        data["hostname"] = "other-machine"
+        w.write_json(file, data)
         self.writes.clear()
-        with self.assertRaises(SystemExit): run_wizard(common+["--reuse"])
+        with self.assertRaises(SystemExit):
+            run_wizard(common + ["--reuse"])
         self.assertEqual(self.writes,[])
 
     def test_legacy_cached_bot_name_is_not_reformatted_implicitly(self):
         common=["--repo-dir",str(self.repo),"--non-interactive","--mode","member","--apply"]
         run_wizard(common+["--workspace","ws","--project","p","--roles","qa=codex"])
-        path=self.repo/".multica/local-node-alex.json";config=api.load(path);node_=config["agents"][0]
-        previous=node_["agent_name"];legacy="mtw:QA-Alex-legacy-name"
+        path = self.repo / ".multica/local-node-alex.json"
+        config = api.load(path)
+        node_ = config["agents"][0]
+        previous = node_["agent_name"]
+        legacy = "mtw:QA-Alex-legacy-name"
         text=Path(node_["instructions"]).read_text(encoding="utf-8").replace(f"节点 `{previous}`",f"节点 `{legacy}`").replace(f'"{previous}","qa"',f'"{legacy}","qa"')
         Path(node_["instructions"]).write_text(text,encoding="utf-8")
-        config["bindings"][legacy]=config["bindings"].pop(previous);node_["agent_name"]=legacy;w.write_json(path,config)
-        self.agents[0].update(name=legacy,instructions=text);self.writes.clear()
+        config["bindings"][legacy] = config["bindings"].pop(previous)
+        node_["agent_name"] = legacy
+        w.write_json(path, config)
+        self.agents[0].update(name=legacy, instructions=text)
+        self.writes.clear()
         run_wizard(common+["--reuse"])
         self.assertEqual(self.writes,[])
         self.assertEqual(api.load(path)["agents"][0]["agent_name"],legacy)

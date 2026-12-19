@@ -7,9 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import checks as checks_mod
 import native_verify as nv
@@ -357,7 +355,7 @@ class NativeVerifyTests(unittest.TestCase):
             "creator_type": creator_type,
             "creator_id": creator_id,
             "blocked_count": 0,
-            "labels": [{"name": l} for l in (labels or ("mtw:type:bug", QA_BUG_SOURCE_LABEL, stage))],
+            "labels": [{"name": label} for label in (labels or ("mtw:type:bug", QA_BUG_SOURCE_LABEL, stage))],
             "metadata": meta,
         }
         io.runs[ISSUE_ID] = [{"id": "run-prev", "agent_id": REV_ID, "status": "completed"}]
@@ -394,6 +392,7 @@ class NativeVerifyTests(unittest.TestCase):
             ci_passed=True,
             commit_tree=SHA_TREE,
             merged_tree=SHA_MERGED_TREE,
+            file_overlap=True,
         )
         self.assertEqual(diff_plan["action"], "new_commit")
         self.assertEqual(diff_plan["stage"], "mtw:verify:stage-2")
@@ -559,6 +558,27 @@ class NativeVerifyTests(unittest.TestCase):
             self.assertEqual(res["outcome"], "human")
             self.assertEqual(io.gh_state["merged_calls"], [])
             self.assertEqual(io.issues[ISSUE_ID]["metadata"]["mtw_result"], f"{ticket}:human")
+
+    def test_stage2_accepts_legacy_published_chain_only_after_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            io = FakeVerifyIO(tmp)
+            ticket = f"800.n8.verify.{VER_ID}"
+            claim, meta = self._seed_issue(io, stage="mtw:verify:stage-2", ticket=ticket)
+            for key in ("mtw_candidate", "mtw_review_input", "mtw_reviewed", "mtw_tested", "mtw_published"):
+                meta[key] = meta[key].rsplit(":", 1)[0]
+            claim["input"] = meta["mtw_published"]
+            meta["mtw_native_claim"] = json.dumps(claim)
+            self.assertIsNone(nv.parse_published(meta["mtw_published"]))
+            self.assertIsNone(nv.parse_published(meta["mtw_published"] + ":invalid", allow_legacy=True))
+            io.gh_state["pr_view"]["910"] = {
+                "number": 910, "state": "MERGED", "headRefOid": SHA_COMMIT,
+                "mergeCommit": {"oid": SHA_MERGED}, "baseRefName": BRANCH, "isCrossRepository": False,
+            }
+            io.git_state["fetch_head"] = SHA_MERGED
+            plan = self._make_verifier(io).stage2_plan()
+            self.assertEqual(plan["outcome"], "ready")
+            self.assertEqual(plan["targets"], [SHA_MERGED])
+            self.assertEqual(self._make_verifier(io).finalize(tested_shas=SHA_MERGED)["outcome"], "passed")
 
     def test_stage2_plan_and_finalize_skip_tip_when_only_mtw_metadata_changed(self):
         with tempfile.TemporaryDirectory() as tmp:

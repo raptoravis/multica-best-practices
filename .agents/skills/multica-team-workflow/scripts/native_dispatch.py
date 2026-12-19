@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -20,10 +21,9 @@ from zoneinfo import ZoneInfo
 import multica_api
 from feature_catalog import PART_KEY, RESERVED_AREA, part_path, unique_keys
 from feishu_notify import FeishuNotifier
-from native_autopilots import TERMINAL, dispatch_specs, execution_history, rule_specs
+from native_autopilots import DEV_INTERVAL_MINUTES, TERMINAL, execution_history, rule_specs
 from native_contract import (
     BOT_PAUSE_PREFIX,
-    BRANCH_CI_GRANT,
     BRANCH_CI_MARKER,
     CI_MARKER,
     CI_REPAIR_LABEL,
@@ -37,6 +37,7 @@ from native_contract import (
     PR_MERGE_STAGE,
     QA_BUG_SOURCE_LABEL,
     QA_OPTIMIZATION_LABEL,
+    TEST_BUG_SOURCE_LABEL,
     WORK_WINDOW_HOLD_VALUE,
     WORK_WINDOW_KEY,
     base_drift_action,
@@ -70,7 +71,7 @@ ISSUE_LIST_FIELDS = (
     "id,project_id,identifier,title,description,status,assignee_id,assignee_type,"
     "creator_id,creator_type,blocked_count,created_at,updated_at,labels,metadata"
 )
-STALE_LIMIT_SECONDS = {"dev": 1200, "qa": 3600, "ci": 2400}
+STALE_LIMIT_SECONDS = {"dev": 2 * DEV_INTERVAL_MINUTES * 60, "qa": 3600, "ci": 2400}
 RUN_TERMINAL = {"completed", "failed", "cancelled", "canceled", "timed_out"}
 ATTEMPT_RE = re.compile(r"^mtw:attempt:([0-9]+)$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
@@ -82,8 +83,44 @@ NON_CODE_CI_FAIL_RE = re.compile(
 QA_SESSION_MARKER_RE = re.compile(r"^MTW_QA_SESSION\s+(\S+)\s+(\S+)\s*$", re.M)
 CI_REPAIR_MARKER_RE = re.compile(r"^MTW_BRANCH_CI\s+(\S+)\s+([0-9a-f]{40})\s+(\S+)\s*$", re.M)
 FEATURE_ID_RE = re.compile(r"(?:功能\s*ID[：:]\s*`?|\[QA Session\]\s+\d{4}-\d{2}-\d{2}\s+)([a-z0-9][a-z0-9._-]{1,80})")
+REFACTOR_TARGET_RE = re.compile(
+    r"(?:重构目标\s*ID[：:]\s*`?|\[QA Session\]\s+\d{4}-\d{2}-\d{2}\s+refactor:)([a-z0-9][a-z0-9._-]{1,100})"
+)
 QA_BUDGET_LINE = "MTW_NATIVE_QA_BUDGET 3"
 QA_FINDINGS_LINE = "MTW_NATIVE_QA_FINDINGS 1"
+QA_REFACTOR_LINE = "MTW_NATIVE_QA_REFACTOR 1"
+QA_REFACTOR_EVERY = 4
+REFACTOR_IGNORED_DIRS = frozenset({
+    ".git", ".github", ".mtw", ".multica", ".vscode", ".idea", ".cursor", ".agents",
+    "node_modules", "dist", "build", "out", "coverage", "__pycache__", ".venv", "venv",
+    "vendor", "third_party", "docs", "assets", "public", "static",
+})
+REFACTOR_CONTAINER_DIRS = frozenset({
+    "src", "apps", "packages", "services", "libs", "modules", "server", "client",
+    "backend", "frontend", "web", "api", "core", "app", "internal", "pkg", "cmd",
+})
+REFACTOR_LENSES = (
+    (
+        "duplicate-systems",
+        "多套系统与重复实现收敛",
+        "排查同一职责存在多套并行实现、新旧方案并存未下线、重复封装或重复状态/请求/配置层，给出安全收敛为单一实现的重构方案",
+    ),
+    (
+        "legacy-dead-code",
+        "遗留代码与废弃兼容层清理",
+        "排查长期未被引用的旧模块、历史兼容分支、废弃开关残留、僵尸逻辑与复制粘贴代码，核实动态引用边界后减量清理",
+    ),
+    (
+        "architecture-bloat",
+        "模块边界与架构不合理重构",
+        "排查上帝文件、循环依赖、过度抽象层层透传、职责错位或紧耦合链路，合并或拆解为更简洁可维护的结构",
+    ),
+    (
+        "perf-memory-structure",
+        "结构性性能与内存占用优化",
+        "排查大对象常驻内存、无界缓存或未释放监听、重复深拷贝/序列化、冗余依赖包与低效数据结构导致的内存/CPU/体积开销",
+    ),
+)
 ISSUE_WORKTREE_LINE = "MTW_NATIVE_ISSUE_WORKTREE 1"
 ISSUE_WORKSPACE_PREFIX = "MTW_ISSUE_WORKSPACE "
 VERIFY_DELIVERY_ALLOW = "MTW_VERIFY_DELIVERY allow"
@@ -99,11 +136,25 @@ TYPE_LABELS = {
     QA_SESSION_LABEL,
     CONTROL_LABEL,
 }
-SOURCE_LABELS = {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL}
+SOURCE_LABELS = {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL}
 
 
 def valid_sha(value):
     return isinstance(value, str) and bool(SHA_RE.fullmatch(value)) and bool(value.strip("0"))
+
+
+def _is_refactor_qa_session(item):
+    title = item.get("title") or ""
+    desc = item.get("description") or ""
+    return "qa_mode=refactor" in desc or " refactor:" in title
+
+
+def _refactor_slug(value):
+    raw = (value or "").strip().strip("/")
+    if not raw or raw == ".":
+        return "repo-root"
+    slug = re.sub(r"[^a-z0-9._-]+", "-", raw.lower()).strip("-")
+    return (slug[:60] or "repo-root")
 
 
 def parse_iso(value):
@@ -130,7 +181,7 @@ def compact_json(obj):
 
 
 def issue_labels(item):
-    return {l["name"] for l in (item.get("labels") or []) if isinstance(l, dict) and isinstance(l.get("name"), str)}
+    return {label["name"] for label in (item.get("labels") or []) if isinstance(label, dict) and isinstance(label.get("name"), str)}
 
 
 def issue_meta(item):
@@ -242,6 +293,7 @@ class NativeDispatcher:
         self.excluded_labels = set(config.get("excluded_labels", ["ai-fix"]))
         self.qa_origin_ids = set(config.get("qa_origin_agent_ids", []))
         self.issue_origin_ids = set(config.get("issue_origin_agent_ids", []))
+        self.test_origin_ids = set(config.get("test_origin_agent_ids", []))
         self.ci_workers = dict(config.get("ci_workers", {}))
         self.pools = config.get("pools", {})
         self.writes = 0
@@ -270,6 +322,7 @@ class NativeDispatcher:
         }
         self._autopilots = {}
         self._scan_autopilot = None
+        self._test_autopilot = None
         self._agents_by_id = {}
         self._runtimes_by_id = {}
         self._pool_status = {}
@@ -341,7 +394,7 @@ class NativeDispatcher:
             return False
         if uid == self.dispatcher_id or uid in self._agents_by_id:
             return True
-        if uid in self.qa_origin_ids or uid in self.issue_origin_ids:
+        if uid in self.qa_origin_ids or uid in self.issue_origin_ids or uid in self.test_origin_ids:
             return True
         return any(entry.get("id") == uid for members in self.pools.values() for entry in members)
 
@@ -684,6 +737,26 @@ class NativeDispatcher:
             self._scan_autopilot = self.io.cli("autopilot", "get", rule["id"])["autopilot"]
         else:
             self._scan_autopilot = None
+        test_spec = specs["test"]
+        test_prefix = test_spec["prompt"].split(" ", 1)[0] + " "
+        test_matches = [
+            r for r in rules
+            if r.get("project_id") == self.project
+            and (r.get("description") or "").startswith(test_prefix)
+        ]
+        if len(test_matches) > 1:
+            raise ValueError(f"Expected unique test autopilot, found {len(test_matches)}")
+        if len(test_matches) == 1:
+            rule = test_matches[0]
+            if (
+                rule.get("workspace_id") != self.workspace
+                or rule.get("execution_mode") != "run_only"
+                or rule.get("description") != test_spec["prompt"]
+            ):
+                raise ValueError("Autopilot test identity mismatch")
+            self._test_autopilot = self.io.cli("autopilot", "get", rule["id"])["autopilot"]
+        else:
+            self._test_autopilot = None
         self._autopilots = found
         return found
 
@@ -691,6 +764,8 @@ class NativeDispatcher:
         items = list(found.items())
         if self._scan_autopilot:
             items.append(("scan", self._scan_autopilot))
+        if self._test_autopilot:
+            items.append(("test", self._test_autopilot))
         return items
 
     def _pause_managed_autopilots(self, found):
@@ -854,7 +929,7 @@ class NativeDispatcher:
                     if role in ("dev", "review", "verify", "deliver"):
                         if ISSUE_WORKTREE_LINE not in lines:
                             reasons.append("missing_issue_worktree")
-                        if [l for l in lines if l.startswith("MTW_NATIVE_PRECOMMIT ")] != [DELIVERY_MARKER]:
+                        if [line for line in lines if line.startswith("MTW_NATIVE_PRECOMMIT ")] != [DELIVERY_MARKER]:
                             reasons.append("missing_precommit_2")
                     if role in ("verify", "deliver"):
                         if lines.count(CI_MARKER) != 1 or lines.count(MERGE_SLOT_MARKER) != 1:
@@ -918,6 +993,7 @@ class NativeDispatcher:
                         opt_grant=opt_grant,
                         ci_grant=ci_grant,
                         has_qa_findings=(QA_FINDINGS_LINE in lines),
+                        has_qa_refactor=(QA_REFACTOR_LINE in lines),
                         has_branch_ci=(BRANCH_CI_MARKER in lines),
                     )
                 )
@@ -1081,6 +1157,16 @@ class NativeDispatcher:
         cur_labels = issue_labels(item)
         actual_add = [n for n in add_labels if n not in cur_labels]
         actual_remove = [n for n in remove_labels if n in cur_labels and n not in add_labels]
+        if self.mode == "dev" and not self.dry_run:
+            # Prepared marker, consumption and cleanup plus the conditional writes below.
+            required = (
+                3 + len(actual_add) + len(actual_remove) + len(extra_meta or {})
+                + sum(k in meta for k in clear_meta) + int(next_key is not None)
+                + int(next_status == "done") + int(item.get("status") != next_status)
+                + int(bool(unassign and item.get("assignee_id")))
+            )
+            if self.writes + required > self.write_limit:
+                raise WriteBudgetExhausted("Insufficient write budget for a complete handoff")
         handoff_doc = dict(
             ticket=ticket,
             owner=item.get("assignee_id"),
@@ -1110,23 +1196,51 @@ class NativeDispatcher:
             self._set_status(iid, next_status)
         if unassign and item.get("assignee_id"):
             self._assign(iid, unassign=True)
-        self._delete_meta(iid, "mtw_native_handoff")
+        fresh = self._delete_meta(iid, "mtw_native_handoff")
         self.report["handoffs"] += 1
         if next_status == "done":
             self.report["closed"] += 1
         self._note("handoff", issue=item.get("identifier", iid), next_status=next_status, add=list(add_labels), remove=list(remove_labels))
+
+        # Reuse the final read-back, never the pre-handoff list snapshot. A wait,
+        # retry, quota cooldown or closed issue must not start another run here.
+        if self.mode != "dev" or not fresh or not unassign or not next_key:
+            return None
+        current = issue_meta(fresh)
+        _, stage, evidence = next_key.split("|", 2)
+        if (
+            not ticket or fresh.get("assignee_id") or fresh.get("status") != next_status
+            or current.get("mtw_ticket") != ticket or current.get("mtw_consumed") != ticket
+            or current.get("mtw_next") != next_key or not self._is_dev_lane_issue(fresh)
+            or (issue_labels(fresh) & STAGE_LABELS) != ({stage} if stage else set())
+            or (stage and current.get(POLICY["stage_inputs"][stage]) != evidence)
+        ):
+            return None
+        return fresh
+
+    def _dev_dispatch_current(self, item, fresh):
+        """Reject a stale selection if the issue changed during this pass."""
+        return (
+            self._is_dev_lane_issue(fresh) and not fresh.get("assignee_id")
+            and fresh.get("status") == item.get("status")
+            and issue_labels(fresh) == issue_labels(item)
+            and issue_meta(fresh) == issue_meta(item)
+            and not issue_meta(fresh).get("mtw_native_handoff")
+        )
 
     def _claim_and_assign(self, item, role, worker, *, target_status, stage=None, stage_input="",
                           extra_claim=None):
         if self._maintenance == "handoff-only":
             return False
         guard = self._check_control_safe_for_write()
-        if guard:
+        if guard or self._maintenance == "handoff-only":
             return False
         if self._control_meta.get(BOT_PAUSE_PREFIX + worker["id"]) is not None:
             return False
         fresh = self._get_issue(item["id"])
         if fresh.get("assignee_id") or self._issue_runs(item["id"], active=True):
+            return False
+        if self.mode == "dev" and not self._dev_dispatch_current(item, fresh):
             return False
         if NEED_HUMAN_LABEL in issue_labels(fresh) or fresh.get("blocked_count"):
             return False
@@ -1159,6 +1273,9 @@ class NativeDispatcher:
             claim.update(extra_claim)
 
         if not self.dry_run:
+            # Reserve room for update, claim, ticket, optional status, assign and run ID.
+            if self.mode == "dev" and self.writes + 5 + int(fresh.get("status") != target_status) > self.write_limit:
+                raise WriteBudgetExhausted("Insufficient write budget for a complete claim")
             self._consume_write()
             self.io.cli("issue", "update", item["id"], "--pr-auto-complete", "off", "--no-start")
         self._set_meta(item["id"], "mtw_native_claim", compact_json(claim))
@@ -1357,8 +1474,74 @@ class NativeDispatcher:
             data = self._gh_commit(sha)
         except Exception:
             return None
-        tree_sha = ((data.get("tree") or {}).get("sha") if isinstance(data, dict) else None)
-        return tree_sha if valid_sha(tree_sha) else None
+        return self._commit_tree_id(data, sha)
+
+    @staticmethod
+    def _commit_tree_id(data, sha):
+        if not isinstance(data, dict) or data.get("sha") != sha or not isinstance(data.get("tree"), dict):
+            return None
+        tree_sha = data["tree"].get("sha")
+        return tree_sha if valid_sha(tree_sha) and len(tree_sha) == len(sha) else None
+
+    def _gh_tree_entries(self, sha):
+        """Read one complete directory. Include modes, symlinks and submodules."""
+        data = self.io.gh("api", f"repos/{self.repo}/git/trees/{sha}")
+        if (not isinstance(data, dict) or data.get("sha") != sha or data.get("truncated") is not False
+                or not isinstance(data.get("tree"), list)):
+            raise ValueError("Incomplete Git tree")
+        entries = {}
+        for row in data["tree"]:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid tree entry")
+            name, kind, mode, oid = (row.get(k) for k in ("path", "type", "mode", "sha"))
+            if (not isinstance(name, str) or not name or "/" in name or name in entries or "\ufffd" in name
+                    or kind not in ("tree", "blob", "commit") or not isinstance(mode, str) or not mode
+                    or not valid_sha(oid) or len(oid) != len(sha)):
+                raise ValueError("Invalid tree entry")
+            entries[name] = (kind, mode, oid)
+        return entries
+
+    def _gh_merge_file_overlap(self, base, commit, commit_tree, merged_tree, parents):
+        """Compare both sides against BASE, never against a later branch tip."""
+        if not isinstance(parents, list) or len(parents) not in (1, 2):
+            raise ValueError("Unknown merge parents")
+        ids = [p.get("sha") if isinstance(p, dict) else None for p in parents]
+        target = ids[0]  # first parent for a merge, sole parent for a squash
+        if (not valid_sha(target) or len(target) != len(base) or target == commit
+                or (len(ids) == 2 and ids[1] != commit)):
+            raise ValueError("Unverified merge parents")
+
+        # Only immutable GitHub reads run in parallel. Claims and writes stay serial.
+        with ThreadPoolExecutor(max_workers=4) as reads:
+            ancestors = [reads.submit(self._gh_is_ancestor, base, sha) for sha in (commit, target)]
+            base_tree, target_tree = reads.map(self._gh_commit_tree, (base, target))
+            if not all(check.result() for check in ancestors):
+                raise ValueError("Unverified merge ancestry")
+            if not base_tree or not target_tree:
+                raise ValueError("Missing merge input tree")
+            return self._compare_merge_trees(reads, base_tree, commit_tree, target_tree, merged_tree)
+
+    def _compare_merge_trees(self, reads, base_tree, commit_tree, target_tree, merged_tree):
+        # Equal tree IDs prove whole directories unchanged. Descend only when
+        # both sides changed that directory. A rename touches both paths.
+        cache = {None: {}}
+        pending = [(base_tree, commit_tree, target_tree, merged_tree)]
+        while pending:
+            trees = pending.pop()
+            missing = list(dict.fromkeys(sha for sha in trees if sha not in cache))
+            cache.update(zip(missing, reads.map(self._gh_tree_entries, missing)))
+            original, ours, theirs, merged = (cache[sha] for sha in trees)
+            for name in original.keys() | ours.keys() | theirs.keys() | merged.keys():
+                before, left, right, actual = (d.get(name) for d in (original, ours, theirs, merged))
+                if left == before or right == before:
+                    # A merge-only edit or dropped change also needs stage-2.
+                    if actual != (right if left == before else left):
+                        return True
+                elif all(e is None or e[0] == "tree" for e in (before, left, right, actual)):
+                    pending.append(tuple(e[2] if e else None for e in (before, left, right, actual)))
+                else:
+                    return True
+        return False
 
     def _gh_diff_is_metadata_only(self, base_sha, head_sha):
         """Return True when head_sha advances ahead of base_sha touching only .mtw/ files."""
@@ -1399,7 +1582,7 @@ class NativeDispatcher:
         meta = issue_meta(item)
         if meta.get("mtw_native_scope") != self.scope:
             return False
-        if work_item_source_valid(item, self.qa_origin_ids, self.issue_origin_ids, self.scope, self.project):
+        if work_item_source_valid(item, self.qa_origin_ids, self.issue_origin_ids, self.scope, self.project, self.test_origin_ids):
             return True
         if (labels_set & TYPE_LABELS) == {CI_REPAIR_LABEL} and not (labels_set & SOURCE_LABELS):
             if item.get("creator_type") == "agent" and item.get("creator_id") == self.dispatcher_id:
@@ -1592,7 +1775,7 @@ class NativeDispatcher:
 
         ev, err = self._validate_dev_evidence(item, role, result, ticket, stage, claim=claim)
         if err == "tip_moved_reverify":
-            self._complete_handoff(
+            return self._complete_handoff(
                 item,
                 ticket=ticket,
                 next_status="in_review",
@@ -1602,7 +1785,6 @@ class NativeDispatcher:
                 unassign=True,
                 extra_meta={"mtw_native_retries": "0"},
             )
-            return
         if err:
             if not self._has_inflight_merge_request(meta, ticket):
                 self._release_merge_slot_if_held(ticket)
@@ -1640,11 +1822,13 @@ class NativeDispatcher:
         if plan.get("add"):
             add_labels.append(plan["add"])
         if plan["attempts"] != attempts:
-            remove_labels.extend([l for l in labels_set if ATTEMPT_RE.fullmatch(l)])
+            remove_labels.extend([label for label in labels_set if ATTEMPT_RE.fullmatch(label)])
             add_labels.append(f"mtw:attempt:{plan['attempts']}")
 
         next_key = None
         if next_stage:
+            if result == "reverify":
+                ev = meta.get("mtw_published", "")
             next_key = f"{ticket}|{next_stage}|{ev}"
         elif next_status == "todo":
             next_key = f"{ticket}||{meta.get('mtw_published') or meta.get('mtw_candidate') or ''}"
@@ -1653,7 +1837,7 @@ class NativeDispatcher:
         if next_status == "done" or (next_status == "todo" and pr_state != "MERGED"):
             self._release_merge_slot_if_held(ticket)
 
-        self._complete_handoff(
+        return self._complete_handoff(
             item,
             ticket=ticket,
             next_status=next_status,
@@ -1666,7 +1850,7 @@ class NativeDispatcher:
         )
 
     def _poll_ci_or_merge_wait(self, item):
-        """Evaluate an unassigned mtw:verify:ci issue waiting on CI, merge, or merge slot."""
+        """Return a ready Dev/stage-2 snapshot only when CI advances the issue."""
         iid = item["id"]
         meta = issue_meta(item)
         labels_set = issue_labels(item)
@@ -1675,15 +1859,21 @@ class NativeDispatcher:
         parts = pub.split(":")
         if not pr_str.isdigit() or len(parts) < 4:
             self._escalate_human(item, "incomplete_ci_published_chain")
-            return True
+            return
         pr_num = int(pr_str)
         commit = parts[2]
         cand = meta.get("mtw_candidate", "").split(":")
         base = cand[1] if len(cand) >= 2 and valid_sha(cand[1]) else ""
-        cand_tree = cand[5] if len(cand) == 6 and valid_sha(cand[5]) else ""
+        # Older candidates have no TREE field. Never ignore a malformed one.
+        if (len(cand) not in (5, 6) or not parse_ticket(cand[0]) or not valid_sha(cand[2])
+                or any(value != "-" and not valid_sha(value) for value in cand[3:5])
+                or (len(cand) == 6 and not valid_sha(cand[5]))):
+            self._escalate_human(item, "invalid_candidate_evidence")
+            return
+        cand_tree = cand[5] if len(cand) == 6 else None
         if not valid_sha(base) or not valid_sha(commit):
             self._escalate_human(item, "invalid_base_or_commit_sha")
-            return True
+            return
 
         pr = self._gh_pr_view(pr_num)
         if (
@@ -1696,7 +1886,7 @@ class NativeDispatcher:
             if not self._has_inflight_merge_request(meta, meta.get("mtw_ticket", "")):
                 self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             self._escalate_human(item, "pr_identity_mismatch")
-            return True
+            return
         pr_state = pr.get("state")
         tip = self._gh_branch_tip()
         base_is_anc = self._gh_is_ancestor(base, tip)
@@ -1710,11 +1900,22 @@ class NativeDispatcher:
             ci_passed = ci_res in ("pass", "not_requested")
             commit_tree = None
             merged_tree = None
-            if merged_sha != commit and in_target and ci_passed:
+            file_overlap = None
+            if merged_sha != commit and in_target and ci_passed and pr.get("headRefOid") == commit:
                 ct = self._gh_commit_tree(commit)
-                mt = self._gh_commit_tree(merged_sha)
-                if ct and mt and (not cand_tree or ct == cand_tree):
+                if ct and cand_tree and ct != cand_tree:
+                    self._escalate_human(item, "published_commit_tree_mismatch")
+                    return
+                try:
+                    data = self._gh_commit(merged_sha)
+                    mt = self._commit_tree_id(data, merged_sha)
+                    if not ct or not mt:
+                        raise ValueError("Missing commit tree")
                     commit_tree, merged_tree = ct, mt
+                    if ct != mt:
+                        file_overlap = self._gh_merge_file_overlap(base, commit, ct, mt, data.get("parents"))
+                except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                    self._note("merge_evidence_unavailable", issue=iid, error=type(exc).__name__)
             plan = post_merge_plan(
                 pr_state="MERGED",
                 base=base,
@@ -1727,20 +1928,30 @@ class NativeDispatcher:
                 ci_passed=ci_passed,
                 commit_tree=commit_tree,
                 merged_tree=merged_tree,
+                file_overlap=file_overlap,
             )
+            if plan["action"] == "wait":
+                # The PR is confirmed merged. Do not hold up unrelated merges
+                # while retrying incomplete file evidence on the next pass.
+                self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
+                self._block(iid, "merge_file_evidence_pending")
+                self.report["waiting"] += 1
+                return
             if plan["action"] == "human":
                 # Keep slot held if post-merge verification failed so a human inspects before next merge.
                 self._escalate_human(item, "post_merge_verification_failed")
-                return True
+                return
             self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             self._set_meta(iid, "mtw_merged", f"{pr_num}:{merged_sha}")
             if plan["action"] == "fast_forward":
+                if plan.get("disjoint_files"):
+                    self._note("disjoint_files", issue=iid, commit=commit, merged=merged_sha)
                 ff_val = (
                     f"{meta.get('mtw_ticket', '')}:{pr_num}:{base}:{commit}:{merged_sha}"
-                    if plan.get("same_tree")
+                    if merged_sha != commit
                     else f"{meta.get('mtw_ticket', '')}:{pr_num}:{base}:{commit}"
                 )
-                self._complete_handoff(
+                return self._complete_handoff(
                     item,
                     ticket=meta.get("mtw_ticket", ""),
                     next_status="done",
@@ -1749,7 +1960,7 @@ class NativeDispatcher:
                     clear_meta=("mtw_native_wait",),
                 )
             else:
-                self._complete_handoff(
+                return self._complete_handoff(
                     item,
                     ticket=meta.get("mtw_ticket", ""),
                     next_status="in_review",
@@ -1759,13 +1970,12 @@ class NativeDispatcher:
                     unassign=True,
                     clear_meta=("mtw_native_wait",),
                 )
-            return True
 
         if pr_state != "OPEN" or pr.get("headRefOid") != commit:
             if not self._has_inflight_merge_request(meta, meta.get("mtw_ticket", "")):
                 self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             self._escalate_human(item, f"unexpected_pr_state:{pr_state}")
-            return True
+            return
 
         drift = base_drift_action(
             self.ci_policy["ci_mode"],
@@ -1777,15 +1987,15 @@ class NativeDispatcher:
         )
         if drift == "wait":
             self.report["waiting"] += 1
-            return True
+            return
         if drift == "human":
             if not self._has_inflight_merge_request(meta, meta.get("mtw_ticket", "")):
                 self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             self._escalate_human(item, "base_drift_human")
-            return True
+            return
         if drift == "outdated":
             self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
-            self._complete_handoff(
+            return self._complete_handoff(
                 item,
                 ticket=meta.get("mtw_ticket", ""),
                 next_status="todo",
@@ -1794,35 +2004,34 @@ class NativeDispatcher:
                 unassign=True,
                 clear_meta=("mtw_native_wait",),
             )
-            return True
 
         rows = self._gh_pr_checks(pr_num)
         ci_res = ci_decision(self.ci_policy, rows, current=True, protected=is_protected)
         if ci_res == "awaiting_ci" or ci_res == "retry":
             self.report["waiting"] += 1
-            return True
+            return
         if ci_res == "reject":
             self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             attempts = parse_attempt(labels_set) + 1
             if attempts >= POLICY["failure_budget"]:
                 self._escalate_human(item, "ci_reject_budget_exhausted")
             else:
-                self._complete_handoff(
+                return self._complete_handoff(
                     item,
                     ticket=meta.get("mtw_ticket", ""),
                     next_status="todo",
                     add_labels=[f"mtw:attempt:{attempts}"],
-                    remove_labels=["mtw:verify:ci", *[l for l in labels_set if ATTEMPT_RE.fullmatch(l)]],
+                    remove_labels=["mtw:verify:ci", *[label for label in labels_set if ATTEMPT_RE.fullmatch(label)]],
                     next_key=f"{meta.get('mtw_ticket', '')}||{pub}",
                     unassign=True,
                     clear_meta=("mtw_native_wait",),
                 )
-            return True
+            return
         if ci_res == "human":
             if not self._has_inflight_merge_request(meta, meta.get("mtw_ticket", "")):
                 self._release_merge_slot_if_held(meta.get("mtw_ticket", ""))
             self._escalate_human(item, "ci_check_policy_human")
-            return True
+            return
 
         # CI passed (or verify-only): check if auto-merge slot can be granted
         pr_url = f"https://github.com/{self.repo}/pull/{pr_num}"
@@ -1840,7 +2049,7 @@ class NativeDispatcher:
                 details=[f"CI 检查已满足（策略：`{self.ci_policy['ci_mode']}`），当前合并策略为 `manual`。"],
             )
             self.report["waiting"] += 1
-            return True
+            return
         ws_meta = parse_json_str(meta.get("mtw_issue_workspace"))
         daemon_id = None
         ws_root = ws_meta.get("root") if isinstance(ws_meta, dict) else None
@@ -1890,15 +2099,20 @@ class NativeDispatcher:
                     details=[f"CI 检查已通过，但当前无可自动合并的 Verify 节点（原因：`{mm_reason}`）。"],
                 )
             self.report["waiting"] += 1
-            return True
+            return
 
         if MERGE_SLOT_KEY in self._control_meta:
             self.report["waiting"] += 1
-            return True
+            return
 
-        if self._maintenance == "handoff-only":
+        if (
+            self._check_control_safe_for_write() or self._maintenance == "handoff-only"
+            or self._control_meta.get(BOT_PAUSE_PREFIX + verify_w["id"]) is not None
+            or not self._dev_dispatch_current(item, self._get_issue(iid))
+            or self._issue_runs(iid, active=True)
+        ):
             self.report["waiting"] += 1
-            return True
+            return
 
         # Reserve serial merge slot on CONTROL, then dispatch CI merge ticket
         now_ts = int(self.io.now().timestamp())
@@ -1914,7 +2128,10 @@ class NativeDispatcher:
         )
         if merge_slot_action(self._control_meta, slot_obj, ready=True) != "reserve":
             self.report["waiting"] += 1
-            return True
+            return
+        # Slot, prepared claim, ticket, assignment, run ID, plus optional wait removal.
+        if not self.dry_run and self.writes + 5 + int("mtw_native_wait" in meta) > self.write_limit:
+            raise WriteBudgetExhausted("Insufficient write budget for a merge claim")
         self._set_meta(self.control_id, MERGE_SLOT_KEY, compact_json(slot_obj))
         if "mtw_native_wait" in meta:
             self._delete_meta(iid, "mtw_native_wait")
@@ -1957,7 +2174,7 @@ class NativeDispatcher:
                 claim["state"] = "assigned"
                 self._set_meta(iid, "mtw_native_claim", compact_json(claim))
         self._note("dispatched_merge", issue=item.get("identifier", iid), pr=pr_num, verify=verify_w["name"])
-        return True
+        return
 
     def _run_dev_lane(self, open_issues):
         dev_items = sorted(
@@ -1973,7 +2190,9 @@ class NativeDispatcher:
             if item.get("assignee_id") and isinstance(claim, dict) and claim.get("ticket") != meta.get("mtw_consumed"):
                 state, run = self._recover_or_wait_claim(item, claim)
                 if state == "terminal" and run:
-                    self._process_dev_handoff(item, claim, run)
+                    ready = self._process_dev_handoff(item, claim, run)
+                    if ready:
+                        unassigned.append(ready)
                 continue
             if not item.get("assignee_id"):
                 unassigned.append(item)
@@ -1999,9 +2218,16 @@ class NativeDispatcher:
                 continue
 
             if stage == "mtw:verify:ci":
-                self.report["eligible"] += 1
-                self._poll_ci_or_merge_wait(item)
-                continue
+                ready = self._poll_ci_or_merge_wait(item)
+                if not ready:
+                    self.report["eligible"] += 1
+                    continue
+                # CI can only advance to stage-2 or return to Dev. Never poll twice.
+                item = ready
+                labels_set = issue_labels(item)
+                meta = issue_meta(item)
+                status = item["status"]
+                stage = next(iter(labels_set & STAGE_LABELS), None)
 
             if stage == PR_MERGE_STAGE or (PR_MERGE_LABEL in labels_set and status in ("todo", "in_review")):
                 self.report["eligible"] += 1
@@ -2300,6 +2526,170 @@ class NativeDispatcher:
             result.append((cat, p_path, part.get("features") or []))
         return result
 
+    def _gh_list_code_modules(self, sha):
+        modules = []
+        try:
+            tree = self.io.gh("api", f"repos/{self.repo}/git/trees/{sha}")
+            entries = tree.get("tree") if isinstance(tree, dict) else None
+            if isinstance(entries, list):
+                containers_checked = 0
+                for entry in sorted(
+                    (e for e in entries if isinstance(e, dict) and e.get("type") == "tree"),
+                    key=lambda e: e.get("path") or "",
+                ):
+                    name = (entry.get("path") or "").strip("/")
+                    if not name or name.startswith(".") or name.lower() in REFACTOR_IGNORED_DIRS:
+                        continue
+                    expanded = False
+                    if name.lower() in REFACTOR_CONTAINER_DIRS and containers_checked < 6 and entry.get("sha"):
+                        containers_checked += 1
+                        try:
+                            sub_tree = self.io.gh("api", f"repos/{self.repo}/git/trees/{entry['sha']}")
+                            sub_entries = sub_tree.get("tree") if isinstance(sub_tree, dict) else None
+                            if isinstance(sub_entries, list):
+                                subs = [
+                                    (se.get("path") or "").strip("/")
+                                    for se in sorted(
+                                        (e for e in sub_entries if isinstance(e, dict) and e.get("type") == "tree"),
+                                        key=lambda e: e.get("path") or "",
+                                    )
+                                    if (se.get("path") or "").strip("/")
+                                    and not (se.get("path") or "").startswith(".")
+                                    and (se.get("path") or "").strip("/").lower() not in REFACTOR_IGNORED_DIRS
+                                ]
+                                if subs:
+                                    modules.extend(f"{name}/{sub}" for sub in subs)
+                                    expanded = True
+                        except Exception:
+                            pass
+                    if not expanded:
+                        modules.append(name)
+        except Exception:
+            pass
+        if modules:
+            return list(dict.fromkeys(modules))
+        try:
+            groups = self._load_remote_features(sha)
+            area_modules = []
+            for cat, p_path, _ in groups:
+                if p_path and "/" in p_path.removeprefix(".mtw/features/"):
+                    area = p_path.removeprefix(".mtw/features/").split("/", 1)[0]
+                    if area not in area_modules:
+                        area_modules.append(area)
+                elif cat and cat not in area_modules:
+                    area_modules.append(cat)
+            if area_modules:
+                return area_modules
+        except Exception:
+            pass
+        return ["."]
+
+    def _should_dispatch_refactor(self, all_qa_sessions):
+        ordered = [
+            s for _, s in sorted(
+                enumerate(all_qa_sessions),
+                key=lambda pair: (pair[1].get("created_at") or "", pair[0]),
+                reverse=True,
+            )
+        ]
+        since_last = 0
+        for s in ordered:
+            if _is_refactor_qa_session(s):
+                break
+            since_last += 1
+        return since_last >= (QA_REFACTOR_EVERY - 1)
+
+    def _select_next_refactor_target(self, sha, all_qa_sessions):
+        modules = self._gh_list_code_modules(sha)
+        ordered_refactor = [
+            s for _, s in sorted(
+                enumerate(all_qa_sessions),
+                key=lambda pair: (pair[1].get("created_at") or "", pair[0]),
+                reverse=True,
+            )
+            if _is_refactor_qa_session(s)
+        ][:30]
+        recent_targets = set()
+        recent_modules = []
+        recent_lenses = []
+        for s in ordered_refactor:
+            text = (s.get("title") or "") + "\n" + (s.get("description") or "")
+            m = REFACTOR_TARGET_RE.search(text)
+            if m:
+                recent_targets.add(m.group(1))
+            for mod in modules:
+                if f"`{mod}`" in text or _refactor_slug(mod) in text:
+                    if mod not in recent_modules:
+                        recent_modules.append(mod)
+            for lid, _, _ in REFACTOR_LENSES:
+                if lid in text and lid not in recent_lenses:
+                    recent_lenses.append(lid)
+
+        ordered_lenses = sorted(
+            REFACTOR_LENSES,
+            key=lambda lens: (1 if lens[0] in recent_lenses else 0, recent_lenses.index(lens[0]) if lens[0] in recent_lenses else -1),
+        )
+        ordered_modules = sorted(
+            modules,
+            key=lambda mod: (1 if mod in recent_modules else 0, recent_modules.index(mod) if mod in recent_modules else -1),
+        )
+        chosen = None
+        for lens in ordered_lenses:
+            for mod in ordered_modules:
+                tid = f"{_refactor_slug(mod)}-{lens[0]}"
+                if tid not in recent_targets:
+                    chosen = (mod, lens, tid)
+                    break
+            if chosen:
+                break
+        if not chosen:
+            mod = ordered_modules[0]
+            lens = ordered_lenses[0]
+            chosen = (mod, lens, f"{_refactor_slug(mod)}-{lens[0]}")
+        mod, (lid, lname, lfocus), tid = chosen
+        siblings = [m for m in modules if m != mod][:8]
+        return dict(
+            mode="refactor",
+            target_id=tid,
+            module_path=mod,
+            lens_id=lid,
+            lens_name=lname,
+            lens_focus=lfocus,
+            sibling_modules=siblings,
+        )
+
+    def _build_refactor_session_description(self, nonce, sha, target):
+        mod = target["module_path"]
+        tid = target["target_id"]
+        lid = target["lens_id"]
+        lname = target["lens_name"]
+        lfocus = target["lens_focus"]
+        siblings = ", ".join(f"`{m}`" for m in target.get("sibling_modules") or []) or "（无其他同级目录）"
+        return (
+            f"MTW_QA_SESSION {self.scope} {nonce}\n\n"
+            f"## 重构审计目标（单模块单视角只读代码审计）\n"
+            f"- **重构目标 ID**：`{tid}`\n"
+            f"- **审计代码范围**：`{mod}`（必要时对照兄弟模块排查重复/并行系统：{siblings}）\n"
+            f"- **主审计视角**：`{lid}` — {lname}\n"
+            f"- **审计重点**：{lfocus}\n"
+            f"- **目标仓库与分支**：`{self.repository}` @ `{self.branch}`（派单时 HEAD：`{sha}`）\n\n"
+            f"## 通过条件\n"
+            f"1. 基于目标分支最新完整 SHA 只读核实 `{mod}` 及关联调用链，区分真实可落地的重构优化机会与误报。\n"
+            f"2. 对确认的高价值重构机会完成全项目查重并规范发布 `mtw:type:optimization` 工单，或确认本范围当前无高价值重构项。\n\n"
+            f"## 前置条件与只读约束\n"
+            f"- 本任务为纯只读代码重构审计，**无需等待或核对线上网页部署 `/api/deploy-info`**；但开始前、提单前和结束前仍须用 `git ls-remote --exit-code origin refs/heads/{self.branch}` 取得最新完整 SHA，所有代码证据均须来自该实测 SHA。\n"
+            f"- 严禁修改源码、配置、Git 引用或索引，仅用本地只读对象（`git ls-tree`、`git show`、`git grep <模式> <SHA>`）或只读 `gh api` 查证。\n\n"
+            f"## 探索模式与预算\n"
+            f"- `qa_mode=refactor`：重构机会只读审计最多 60 分钟、80 次工具调用、4 张截图读取；到达 55 分钟或 68 次调用即停止审计并收尾。\n\n"
+            f"## 重构发现标准与报告要求\n"
+            f"- 重点识别：遗留代码/死代码、多套系统并行未收敛、模块边界与架构不合理、可减少代码量且不影响功能甚至改善性能/降低内存占用的结构问题。\n"
+            f"- 每条提单须提供实测 SHA 下的精确文件路径、符号/调用点证据、功能等价边界（不破坏现有行为）、可独立交付的改造范围、预期收益（减量/收敛/性能或内存改善，不编造数据）与验证方式；拒绝纯代码风格偏好或无证据泛泛重构。\n"
+            f"- 报告明确记录实际审计 SHA、重构目标 ID（`{tid}`）、已核实目录/文件范围、新建重构优化单、命中重复单与未覆盖区域。\n\n"
+            f"## 提单查重与来源规范\n"
+            f"- 提任何新优化单（含重构优化与性能优化）或 Bug 前，必须分页查重本项目（`{self.project}`）所有未关闭 Issue：同问题仅引用原单不重复创建，有新证据时补充评论；查重不完整时禁止新建工单。\n"
+            f"- 新建重构优化单使用 `mtw:type:optimization`（与 `mtw:type:bug` 互斥），保留 QA 创建者与 `mtw_native_scope={self.scope}`，关闭 PR 自动结单（`--pr-auto-complete off`），并在最后添加 `{QA_BUG_SOURCE_LABEL}`；不给人工重复单补标。\n"
+        )
+
     def _select_next_qa_target(self, sha, all_qa_sessions):
         try:
             groups = self._load_remote_features(sha)
@@ -2307,7 +2697,8 @@ class NativeDispatcher:
             return None
         recent_ids = set()
         recent_cats = []
-        for s in sorted(all_qa_sessions, key=lambda x: x.get("created_at") or "", reverse=True)[:30]:
+        feature_sessions = [s for s in all_qa_sessions if not _is_refactor_qa_session(s)]
+        for s in sorted(feature_sessions, key=lambda x: x.get("created_at") or "", reverse=True)[:30]:
             text = (s.get("title") or "") + "\n" + (s.get("description") or "")
             m = FEATURE_ID_RE.search(text)
             if m:
@@ -2361,7 +2752,7 @@ class NativeDispatcher:
             f"- 从实际测试 SHA 只读 `.mtw/features/index.json`（仅确认索引不存在时才回退同 SHA 的 `.mtw/features/{self.scope}.json`，读取失败或校验不通过不回退）；v2 按 QA 协议读取同 SHA 分类分文件 `{p_path}`。\n"
             f"- 报告明确记录实际测试 SHA、功能 ID（`{fid}`）、适用用例 ID 与覆盖结果。\n\n"
             f"## 提单查重与来源规范\n"
-            f"- 提任何新 Bug 或优化单前，必须分页查重本项目（`{self.project}`）所有未关闭 Issue：同问题仅引用原单不重复创建，有新证据时补充评论；查重不完整时禁止新建工单。\n"
+            f"- 提任何新 Bug 或优化单（含性能优化与重构优化）前，必须分页查重本项目（`{self.project}`）所有未关闭 Issue：同问题仅引用原单不重复创建，有新证据时补充评论；查重不完整时禁止新建工单。\n"
             f"- 新建 Bug/优化单保留 QA 创建者与 `mtw_native_scope={self.scope}`，关闭 PR 自动结单（`--pr-auto-complete off`），并在最后添加 `{QA_BUG_SOURCE_LABEL}`；不给人工重复单补标。\n"
         )
 
@@ -2522,11 +2913,19 @@ class NativeDispatcher:
         # Phase 3: dispatch existing unassigned todo QA sessions
         for item in unassigned_todo:
             self.report["eligible"] += 1
-            qa_w = self._select_worker("qa")
+            is_refactor = _is_refactor_qa_session(item)
+            qa_w = (
+                self._select_worker("qa", predicate=lambda w: w["has_qa_refactor"])
+                if is_refactor
+                else self._select_worker("qa")
+            )
             if not qa_w:
-                self._check_role_pool_alert("qa", item=item)
+                if not is_refactor:
+                    self._check_role_pool_alert("qa", item=item)
                 self.report["waiting"] += 1
-                break
+                if not is_refactor:
+                    break
+                continue
             if not issue_meta(item).get("mtw_native_scope"):
                 self._set_meta(item["id"], "mtw_native_scope", self.scope)
             self._claim_and_assign(item, "qa", qa_w, target_status="in_progress")
@@ -2547,24 +2946,37 @@ class NativeDispatcher:
         all_issues = None
         tip = None
         while (self.write_limit - self.writes) >= 12:
-            qa_w = self._select_worker("qa")
-            if not qa_w:
+            any_qa = self._select_worker("qa")
+            if not any_qa:
                 self._check_role_pool_alert("qa")
                 break
             if tip is None:
                 tip = self._gh_branch_tip()
             if all_issues is None:
                 all_issues = [i for i in self._list_issues(include_closed=True) if QA_SESSION_LABEL in issue_labels(i)]
-            target = self._select_next_qa_target(tip, all_issues)
-            if not target:
-                self._block(self.control_id, "no_qa_feature_target")
-                break
-            fid = target["feature"]["id"].strip()
+            want_refactor = self._should_dispatch_refactor(all_issues)
+            refactor_w = (
+                self._select_worker("qa", predicate=lambda w: w["has_qa_refactor"])
+                if want_refactor
+                else None
+            )
             nonce = uuid.uuid4().hex
             now_ts = int(self.io.now().timestamp())
             today = self.io.now().astimezone(ZoneInfo(POLICY["quota_reset_timezone"])).strftime("%Y-%m-%d")
-            title = f"mtw:[QA Session] {today} {fid}"
-            desc = self._build_qa_session_description(nonce, tip, target)
+            if refactor_w:
+                qa_w = refactor_w
+                target = self._select_next_refactor_target(tip, all_issues)
+                title = f"mtw:[QA Session] {today} refactor:{target['target_id']}"
+                desc = self._build_refactor_session_description(nonce, tip, target)
+            else:
+                qa_w = any_qa
+                target = self._select_next_qa_target(tip, all_issues)
+                if not target:
+                    self._block(self.control_id, "no_qa_feature_target")
+                    break
+                fid = target["feature"]["id"].strip()
+                title = f"mtw:[QA Session] {today} {fid}"
+                desc = self._build_qa_session_description(nonce, tip, target)
             rec = dict(nonce=nonce, since=now_ts, state="prepared", issue_id=None, misses=0)
             self._set_meta(self.control_id, "mtw_native_qa_session", compact_json(rec))
             if self.dry_run:
@@ -2650,7 +3062,7 @@ class NativeDispatcher:
                 failures=rec.get("failures") or [],
             )
             self._set_meta(iid, "mtw_ci_origin", compact_json(origin_meta))
-        if not any(ATTEMPT_RE.fullmatch(l) for l in labels_set):
+        if not any(ATTEMPT_RE.fullmatch(label) for label in labels_set):
             self._add_label(iid, "mtw:attempt:0")
         if CI_REPAIR_LABEL not in labels_set:
             self._add_label(iid, CI_REPAIR_LABEL)

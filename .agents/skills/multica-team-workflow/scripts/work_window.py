@@ -104,6 +104,7 @@ def configure(
         raise ValueError("Select the original administrator's native installation cache")
     node = nodes[0]
     scan = next((n for n in nodes if n.get("role") == "Scanbot"), None)
+    test_node = next((n for n in nodes if n.get("role") == "Testbot"), None)
 
     def identity():
         agent = cli("agent", "get", node["agent_id"])
@@ -125,6 +126,16 @@ def configure(
                 or not matches_scope(state, current, "scan")
             ):
                 raise ValueError("Native Scanbot identity changed")
+        if test_node:
+            current = cli("agent", "get", test_node["agent_id"])
+            if (
+                current.get("id") != test_node["agent_id"]
+                or current.get("name") != test_node["agent_name"]
+                or current.get("owner_id") != user["id"]
+                or current.get("runtime_id") != state["bindings"][test_node["agent_name"]]
+                or not matches_scope(state, current, "test")
+            ):
+                raise ValueError("Native Testbot identity changed")
         item = cli("issue", "get", state["control_issue"])
         metadata = item.get("metadata") or {}
         if (
@@ -146,6 +157,8 @@ def configure(
         del plans["ci"]
     if not scan and not plans["scan"]["id"]:
         del plans["scan"]
+    if "test" in plans and not test_node and not plans["test"]["id"]:
+        del plans["test"]
     histories = {}
     for lane, plan in plans.items():
         if not plan["data"]:

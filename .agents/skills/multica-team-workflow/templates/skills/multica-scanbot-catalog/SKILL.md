@@ -27,8 +27,8 @@ CONTROL 是专用状态工单，`status=cancelled`（兼容历史 `blocked`）�
 
 首次扫描提交很多时，用 Git 按历史顺序分段统计提交和路径，汇总模块后针对功能变化和当前实现核实证据。每批输出保持简短，覆盖所有区间。仅用原生 Git 取证，不把全量补丁塞入上下文。GitHub 资源提供的本次任务目录可能不同于上文 Scanbot 专用目录，应先核对后者的登记及权限，只在已授权的专用目录操作。平台策略不允许时如实报告具体限制。
 
-- 初次按 `git log --reverse --topo-order --format=%H%x09%s --name-status HEAD_TARGET -- . ':(exclude).mtw/features/**'` 分批读取可达历史。若目标分支不存在 `.mtw/features` 目录、缺少 `__CATALOG__`，或 `__CATALOG__` 内容为空（空文件、`{}` 或同 scope 下 `parts`/`categories` 为空），均视为初次全量扫描并重新生成发布。已有有效清单时用 `git merge-base --is-ancestor OLD HEAD_TARGET` 核实旧 head。快进仅分析 `OLD..HEAD_TARGET` 并合并旧列表，始终排除 `.mtw/features/**`。合并提交核对与第一父提交的差异，避免重复计入。已核实历史改写时从头重建，读取错误不能当作改写。
-- 防止自触发循环。若 `git diff --quiet OLD HEAD_TARGET -- . ':(exclude).mtw/features/**'` 返回 0，已有清单有效且没有业务变化，保持原文件、head 和提交不变。返回 1 才重新分析，其他错误停止。仅分类内容发生实际变化时更新 head 为本轮 HEAD_TARGET，不记录每轮时间戳，不为扫描进度单独提交。
+- 初次按 `git log --reverse --topo-order --format=%H%x09%s --name-status HEAD_TARGET -- . ':(exclude).mtw/features/**' ':(exclude).mtw/tests/**'` 分批读取可达历史。若目标分支不存在 `.mtw/features` 目录、缺少 `__CATALOG__`，或 `__CATALOG__` 内容为空（空文件、`{}` 或同 scope 下 `parts`/`categories` 为空），均视为初次全量扫描并重新生成发布。已有有效清单时用 `git merge-base --is-ancestor OLD HEAD_TARGET` 核实旧 head。快进仅分析 `OLD..HEAD_TARGET` 并合并旧列表，始终排除 `.mtw/features/**` 与 `.mtw/tests/**`。合并提交核对与第一父提交的差异，避免重复计入。已核实历史改写时从头重建，读取错误不能当作改写。
+- 防止自触发循环。若 `git diff --quiet OLD HEAD_TARGET -- . ':(exclude).mtw/features/**' ':(exclude).mtw/tests/**'` 返回 0，已有清单有效且没有业务变化，保持原文件、head 和提交不变。返回 1 才重新分析，其他错误停止。仅分类内容发生实际变化时更新 head 为本轮 HEAD_TARGET，不记录每轮时间戳，不为扫描进度单独提交。
 - 对照 `git show --no-ext-diff --no-textconv`、变更路径、测试和目标 SHA 下的实际实现核实行为。按用户可感知的业务能力归类，如“账号与登录”“订单与支付”，不要按日期、作者或提交逐条罗列。把修复和边界变化归入原功能，合并同义项，改名保留稳定 ID，移除已删除或回退且不再存在的能力，保留未变化功能。忽略纯格式、构建噪声和生成目录。无充分证据不要编造功能。
 - 每项记录最近一次影响它的完整提交 SHA、最近变更和可在测试环境复现的具体操作、预期、边界或回归风险。优先排列近期变化和高风险项。输出 UTF-8 JSON，categories 为分类名到功能数组的映射，id 全局唯一，所有占位值换成真实结果。
 

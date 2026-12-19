@@ -33,7 +33,7 @@ def naming_options(args, old):
     for value in getattr(args,"node_postfix",None) or []:
         key,sep,suffix = value.partition("=")
         key = key.lower()
-        if not sep or not re.fullmatch(r"(?:qa|dev|review|verify|dispatch|issue|scan)\.[a-z0-9_-]+",key) or key in supplied:
+        if not sep or not re.fullmatch(r"(?:qa|dev|review|verify|dispatch|issue|scan|test)\.[a-z0-9_-]+",key) or key in supplied:
             raise ValueError("Use --node-postfix role.provider=SUFFIX once per node; an empty suffix is allowed")
         supplied[key] = suffix
     overrides.update(supplied)

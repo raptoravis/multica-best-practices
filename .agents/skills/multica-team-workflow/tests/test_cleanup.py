@@ -218,7 +218,8 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(self.mutations(), [])
 
     def test_global_resources_still_used_by_another_bot_set_are_preserved(self):
-        other=copy.deepcopy(self.remote[0]);other.update(id="another-set",name="QA-alice-office")
+        other = copy.deepcopy(self.remote[0])
+        other.update(id="another-set", name="QA-alice-office")
         other["instructions"]=setup.scope_marker(self.config,other["name"],"qa")
         self.remote.append(other)
         self.args.apply=True
@@ -231,7 +232,9 @@ class Cleanup(unittest.TestCase):
         home=self.home.parent/"test--second"
         args=argparse.Namespace(repo_dir=self.repo,state_dir=home,workspace="ws",project="p",member="alice",tech_lead="lead",
                                 branch=self.config["branch"],qa_engines="",dev_engines="codex",review_engines="",verify_engines="",postfix="-second")
-        config=setup.install(args);node_=config["agents"][0];node_["agent_id"]="second"
+        config = setup.install(args)
+        node_ = config["agents"][0]
+        node_["agent_id"] = "second"
         config.update(owner="owner",bindings={node_["agent_name"]:"runtime"})
         (home/"local-node-alice.json").write_text(json.dumps(config),encoding="utf-8")
         other=dict(id="second",name=node_["agent_name"],owner_id="owner",runtime_id="runtime",status="idle",permission_mode="private",
@@ -375,7 +378,6 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(target.read_text(), "preserve")
 
     def test_partial_cache_removal_restores_records_for_retry(self):
-        original = c.shutil.rmtree
         def locked(path):
             (path / "local-node-alice.json").unlink()
             (path / "resources.json").unlink()
@@ -419,6 +421,23 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(bound[0], "default")
         self.assertEqual(len(changes), 2)
         self.assertFalse(workflows)
+
+    def test_unpublished_testbot_detached_commit_preserves_worktree(self):
+        import hashlib
+        key = hashlib.sha256(f"{setup.common(self.repo)}|{self.config['workspace']}|{self.config['project']}".encode()).hexdigest()[:12]
+        local = "test-alice-pc-cd"
+        wt = self.repo.parent / f"wt-{key}-{local}"
+        branch = self.config["branch"]
+        setup.worktree(self.repo, wt, f"refs/remotes/origin/{branch}")
+        setup.git(wt, "config", "user.name", "Testbot fixture")
+        setup.git(wt, "config", "user.email", "testbot@example.com")
+        (wt / "specs").mkdir()
+        (wt / "specs" / "smoke.md").write_text("# smoke\n", encoding="utf-8")
+        setup.git(wt, "add", "specs/smoke.md")
+        setup.git(wt, "commit", "-m", "test(mtw): unpublished test asset")
+        node = dict(agent_name="mtw:Test-alice-pc-cd", local_name=local, role="Testbot", working_directory=str(wt))
+        with self.assertRaisesRegex(ValueError, "Unpublished Testbot commit"):
+            c.node_paths(self.config, [node])
 
 
 class ResourceLedger(unittest.TestCase):

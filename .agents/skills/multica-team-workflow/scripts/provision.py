@@ -186,7 +186,7 @@ def register(
         role = node.get("role", "").lower().removesuffix("bot")
         if not valid_concurrency(role, node.get("max_concurrent_tasks", 1)):
             raise ValueError("Invalid max_concurrent_tasks for " + node["agent_name"])
-        if node.get("role") in {"Issuebot", "Scanbot"} and (
+        if node.get("role") in {"Issuebot", "Scanbot", "Testbot"} and (
                 config.get("installation_mode") != "admin" or not owner or owner != config.get("owner")):
             raise ValueError(node["role"] + " requires the installation administrator")
         name = node["agent_name"]
@@ -213,7 +213,7 @@ def register(
             encoding="utf-8"
         )
         intake = node.get("role") == "Issuebot"
-        scanner = node.get("role") == "Scanbot"
+        scanner = node.get("role") in {"Scanbot", "Testbot"}
         members = [] if scanner else config.get("issue_members") if intake else allow_members
         if intake and config.get("issue_public_to_workspace") is True:
             if members is not None:
@@ -224,7 +224,7 @@ def register(
             allowed, perm_flags = permission_args(members, owner)
             desired_permissions = allowed if members is not None else None
         verify_text = instructions if node.get("role") in (
-            "Issuebot", "Scanbot", "Dispatchbot", "Devbot", "Verifybot", "QAbot", "Reviewbot"
+            "Issuebot", "Scanbot", "Testbot", "Dispatchbot", "Devbot", "Verifybot", "QAbot", "Reviewbot"
         ) else None
         model_flags = []
         for field, flag in (("model", "--model"), ("thinking_level", "--thinking-level")):

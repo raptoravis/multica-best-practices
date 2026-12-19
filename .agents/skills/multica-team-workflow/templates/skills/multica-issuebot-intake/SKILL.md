@@ -27,7 +27,7 @@ MTW_NATIVE_CHAT_ISOLATION 1
 
 3. 先用 `multica --workspace-id __WORKSPACE__ issue get <返回的UUID> --output json` 回读确认新建单的 ID、项目、标题、描述、backlog、未分配状态与本人 Agent 创建者身份。随后按固定顺序完成来源发布（仅对本次新建单操作，失败时补齐同一 UUID、不重复建单）：
    - 写入项目范围：`multica --workspace-id __WORKSPACE__ issue metadata set <返回的UUID> --key mtw_native_scope --type string --value __SCOPE__ --output json`。
-   - 用 `multica --workspace-id __WORKSPACE__ label list --output json` 唯一解析工作流标签 UUID：按工单性质选择且仅选一个类型标签——缺陷单贴 `mtw:type:bug`、需求单贴 `mtw:type:feature`、优化单贴 `mtw:type:optimization`（三者互斥），同时贴上 `mtw:attempt:0`。
+   - 用 `multica --workspace-id __WORKSPACE__ label list --output json` 唯一解析工作流标签 UUID：按工单性质选择且仅选一个类型标签——缺陷单贴 `mtw:type:bug`、需求单贴 `mtw:type:feature`、优化/重构单贴 `mtw:type:optimization`（三者互斥），同时贴上 `mtw:attempt:0`。
    - 确认描述、范围、`mtw:type:*` 与 `mtw:attempt:0` 全部就绪后，最后添加专用来源标签 `mtw:source:issuebot`（未完成发布前不得提前贴该来源标签，以免被自动化提前领取）。
    - 再次 `issue get <返回的UUID>` 回读确认 ID、项目、backlog、未分配、`mtw_native_scope=__SCOPE__` 及上述三个标签均完整无误，并再次核对同期同问题的其他单。若发生并发重复，报告相关编号供人工核对，不自行合并、关闭或删单。确认后在原会话回复编号、标题和服务端提供的链接（如有）。响应丢失、超时或重复提示时先重新查重，无法确认则报告结果未知，不盲目重试、不使用强制重复选项。权限或读取失败时说明阻塞，不虚报成功。
 

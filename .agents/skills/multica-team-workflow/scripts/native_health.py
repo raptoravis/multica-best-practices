@@ -10,7 +10,7 @@ from multica_api import check_scope, cli
 from feishu_notify import FeishuNotifier
 from native import native_agents, native_state
 from feature_catalog import catalog_summary
-from native_autopilots import TERMINAL, execution_history, plan_rules, validate_schedule
+from native_autopilots import DEV_INTERVAL_MINUTES, TERMINAL, execution_history, plan_rules, validate_schedule
 from native_contract import (
     MERGE_SLOT_KEY,
     WORK_WINDOW_KEY,
@@ -60,7 +60,7 @@ def health_summary(state, plans, histories, metadata, now=None):
         settled = terminal[-1] if terminal else None
         outstanding = sum(row["status"] not in TERMINAL for row in rows)
         pending += outstanding
-        if lane != "scan":
+        if lane not in ("scan", "test"):
             dispatch_pending += outstanding
         heartbeat = metadata.get("mtw_native_heartbeat" if lane == "dev" else f"mtw_native_{lane}_heartbeat")
         # CONTROL survives handover. Only runs of this exact rule can establish
@@ -83,10 +83,13 @@ def health_summary(state, plans, histories, metadata, now=None):
             blockers.append("provider_quota:" + lane)
         if error and not quota_failure(error):
             blockers.append("latest_run_failed:" + lane)
-        read_only = lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny"
+        read_only = (
+            (lane == "scan" and state.get("scan_git_authorization", {}).get("publish") == "deny")
+            or (lane == "test" and state.get("test_git_authorization", {}).get("publish") == "deny")
+        )
         if ap["status"] == "active" and not completed:
             blockers.append("awaiting_completed_run:" + lane)
-        stale_after = {"dev": 1800, "ci": 3600}.get(lane, 5400)
+        stale_after = {"dev": 3 * DEV_INTERVAL_MINUTES * 60, "ci": 3600}.get(lane, 5400)
         if ap["status"] == "active" and not read_only and (age is None or age > stale_after):
             blockers.append("missing_or_stale_heartbeat:" + lane)
         result["lanes"][lane] = dict(status=ap["status"], runs=len(rows), pending_or_running=outstanding,
@@ -248,6 +251,7 @@ def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, appl
     nodes = native_agents(state)
     node = nodes[0]
     scan = next((n for n in nodes if n.get("role") == "Scanbot"), None)
+    test_node = next((n for n in nodes if n.get("role") == "Testbot"), None)
 
     def identity():
         agent = cli("agent", "get", node["agent_id"])
@@ -261,6 +265,12 @@ def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, appl
                     or current.get("owner_id") != user["id"] or current.get("runtime_id") != state["bindings"][scan["agent_name"]]
                     or not matches_scope(state, current, "scan")):
                 raise ValueError("Native Scanbot identity changed")
+        if test_node:
+            current = cli("agent", "get", test_node["agent_id"])
+            if (current.get("id") != test_node["agent_id"] or current.get("name") != test_node["agent_name"]
+                    or current.get("owner_id") != user["id"] or current.get("runtime_id") != state["bindings"][test_node["agent_name"]]
+                    or not matches_scope(state, current, "test")):
+                raise ValueError("Native Testbot identity changed")
         item = cli("issue", "get", state["control_issue"])
         metadata = item.get("metadata") or {}
         if (not matches_control(item, state["control_issue"], state["project"], scope_digest(state))
@@ -276,6 +286,8 @@ def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, appl
         del plans["ci"]  # Older installations have no CI repair lane.
     if not scan and not plans["scan"]["id"]:
         del plans["scan"]  # Preserve read-only inspection and holds for older installations.
+    if "test" in plans and not test_node and not plans["test"]["id"]:
+        del plans["test"]  # Testbot is optional per installation.
     histories = {}
     for lane, plan in plans.items():
         if not plan["data"]:
@@ -306,6 +318,12 @@ def inspect(home, *, hold=False, protect=False, unhold=False, resume=False, appl
         if catalog["status"] != "valid" and lane["status"] == "active" and lane["publish"] != "deny":
             summary["blockers"].append("scan_catalog:" + catalog["status"])
             summary["status"] = "degraded"
+    if test_node and "test" in summary["lanes"]:
+        test_lane = summary["lanes"]["test"]
+        test_lane["publish"] = state.get("test_git_authorization", {}).get("publish")
+        test_lane["engine"] = test_node.get("engine")
+        if state.get("test_playwright_setup"):
+            test_lane["playwright_setup"] = state["test_playwright_setup"]
     summary.update(runtime_guard_installed=runtime_guard,
                    queue_protection="read_on_next_guarded_run" if runtime_guard else "requires_dispatch_instruction_upgrade")
     summary.update(pause_requested=should_pause, unhold_requested=unhold, resume_requested=resume, apply=apply)

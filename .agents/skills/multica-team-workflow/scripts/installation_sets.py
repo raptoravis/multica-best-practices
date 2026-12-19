@@ -75,7 +75,8 @@ def select_set(args, repo, choose, interactive=False):
             id_=seed
             counter=2
             while any(r["id"]==id_ for r in rows) or (base.parent/(base.name+"--"+id_)).exists():
-                id_=f"{seed}-{counter}";counter+=1
+                id_ = f"{seed}-{counter}"
+                counter += 1
         home=base if id_=="default" else base.parent/(base.name+"--"+id_)
         if home.exists() and populated(home):
             d=descriptor(home)
@@ -92,11 +93,14 @@ def select_set(args, repo, choose, interactive=False):
                 parent=Path(row["home"])
                 files=list(parent.glob("local-node-*.json"))
                 source=files[0] if files else (parent/"team.json" if (parent/"team.json").exists() else parent/"native.json")
-                if source.exists(): summaries.append(load(source))
+                if source.exists():
+                    summaries.append(load(source))
             if summaries and len({(d.get("workspace"),d.get("project"),d.get("repository")) for d in summaries})==1:
-                defaults=summaries[0];args.set_defaults=defaults
+                defaults = summaries[0]
+                args.set_defaults = defaults
                 for field in ("workspace","project","branch","profile","tech_lead"):
-                    if not getattr(args,field,None) and defaults.get(field): setattr(args,field,defaults[field])
+                    if not getattr(args, field, None) and defaults.get(field):
+                        setattr(args, field, defaults[field])
     elif explicit:
         id_=valid_set(explicit)
         match=next((r for r in rows if r["id"]==id_),None)
@@ -121,11 +125,14 @@ def select_set(args, repo, choose, interactive=False):
             return select_set(args,repo,choose,interactive)
         id_=selected["id"]
         home=Path(next(r["home"] for r in rows if r["id"]==id_))
-    args.set_id=id_;args.set_base=str(base);args.state_dir=str(home)
+    args.set_id = id_
+    args.set_base = str(base)
+    args.state_dir = str(home)
     stored=descriptor(home)
     if getattr(args,"apply",False) and stored.get("hostname") and stored["hostname"]!=host_name():
         raise ValueError("Cached set belongs to another computer; use --new-set with another --set ID")
-    if not args.new_set and populated(home): args.reuse=True
+    if not args.new_set and populated(home):
+        args.reuse = True
     print("配置套件",id_,"·",home)
     return home
 
@@ -149,7 +156,8 @@ def begin_set(home,args,config,owner):
         data=dict(set_id=args.set_id,base_dir=args.set_base,base_name=Path(args.set_base).name,hostname=host_name(),owner=owner,
                   workspace=config["workspace"],project=config["project"],repo_dir=str(config["repo_dir"]),provisioning=True)
         for field in ("branch","profile","tech_lead","member","machine","postfix","node_postfix","installation_mode"):
-            if field in config: data[field]=config[field]
+            if field in config:
+                data[field] = config[field]
         save(home/"set.json",data)
 
 

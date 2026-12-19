@@ -84,12 +84,16 @@ class RuntimeArguments(unittest.TestCase):
         rows = [dict(id="cd", provider="codex", owner_id="me"), dict(id="agy", provider="antigravity", owner_id="me")]
         apply_args = False
         def remote(*a):
-            if a[:2] == ("agent", "list"): return [copy.deepcopy(current)]
-            if a[:2] == ("runtime", "list"): return rows
-            if a[:2] == ("agent", "get"): return copy.deepcopy(current)
+            if a[:2] == ("agent", "list"):
+                return [copy.deepcopy(current)]
+            if a[:2] == ("runtime", "list"):
+                return rows
+            if a[:2] == ("agent", "get"):
+                return copy.deepcopy(current)
             if a[:2] == ("agent", "update"):
                 current["runtime_id"] = a[a.index("--runtime-id")+1]
-                if apply_args and "--custom-args" in a: current["custom_args"] = json.loads(a[a.index("--custom-args")+1])
+                if apply_args and "--custom-args" in a:
+                    current["custom_args"] = json.loads(a[a.index("--custom-args") + 1])
                 return copy.deepcopy(current)
             raise AssertionError(a)
         with patch.object(provision, "cli", side_effect=remote), patch.object(provision, "issues", return_value=[]):

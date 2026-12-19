@@ -18,7 +18,6 @@ from urllib.parse import quote
 import multica_api
 from checks import load_checks_spec, select_commands_for_paths
 from native_contract import (
-    BRANCH_CI_GRANT,
     CI_MARKER,
     CI_REPAIR_LABEL,
     DELIVERY_MARKER,
@@ -26,11 +25,12 @@ from native_contract import (
     ISSUE_BUG_SOURCE_LABEL,
     MERGE_SLOT_KEY,
     MERGE_SLOT_MARKER,
-    POLICY,
     PR_MERGE_LABEL,
     PR_MERGE_STAGE,
     QA_BUG_SOURCE_LABEL,
     QA_OPTIMIZATION_LABEL,
+    TEST_BUG_SOURCE_LABEL,
+    TESTBOT_FINDING_TYPES,
     base_drift_action,
     branch_ci_grant,
     ci_decision,
@@ -82,7 +82,7 @@ def repo_slug(repository):
 
 
 def issue_labels(item):
-    return {l["name"] for l in (item.get("labels") or []) if isinstance(l, dict) and isinstance(l.get("name"), str)}
+    return {label["name"] for label in (item.get("labels") or []) if isinstance(label, dict) and isinstance(label.get("name"), str)}
 
 
 def issue_meta(item):
@@ -102,15 +102,20 @@ def parse_ticket(ticket):
     return dict(since=int(ts), nonce=nonce, role=role, agent=agent_id, raw=ticket)
 
 
-def parse_candidate(raw):
+def parse_candidate(raw, *, allow_legacy=False):
     """Parse mtw_candidate: DEV_TICKET:BASE:HEAD:MERGE:REMOTE:TREE."""
     if not isinstance(raw, str):
         return None
     parts = raw.split(":")
+    # Only post-merge verification can use a candidate predating TREE.
+    if allow_legacy and len(parts) == 5:
+        parts.append(None)
     if len(parts) != 6:
         return None
     dev_ticket, base, head, merge, remote, tree = parts
-    if not parse_ticket(dev_ticket) or not valid_sha(base) or not valid_sha(head) or not valid_sha(tree):
+    if not parse_ticket(dev_ticket) or not valid_sha(base) or not valid_sha(head):
+        return None
+    if tree is not None and not valid_sha(tree):
         return None
     if merge != "-" and not valid_sha(merge):
         return None
@@ -127,8 +132,8 @@ def parse_candidate(raw):
     )
 
 
-def parse_tested(raw):
-    """Parse mtw_tested: V_TICKET:R_TICKET:C (C has 6 colon-separated fields)."""
+def parse_tested(raw, *, allow_legacy=False):
+    """Parse mtw_tested: V_TICKET:R_TICKET:C using the stage's candidate format."""
     if not isinstance(raw, str):
         return None
     parts = raw.split(":", 2)
@@ -137,13 +142,13 @@ def parse_tested(raw):
     v_ticket, r_ticket, cand_raw = parts
     if not parse_ticket(v_ticket) or not parse_ticket(r_ticket):
         return None
-    cand = parse_candidate(cand_raw)
+    cand = parse_candidate(cand_raw, allow_legacy=allow_legacy)
     if not cand:
         return None
     return dict(raw=raw, verify_ticket=v_ticket, review_ticket=r_ticket, review_chain=f"{r_ticket}:{cand_raw}", candidate=cand)
 
 
-def parse_published(raw):
+def parse_published(raw, *, allow_legacy=False):
     """Parse mtw_published: P:PR:COMMIT:V:R:C."""
     if not isinstance(raw, str):
         return None
@@ -153,7 +158,7 @@ def parse_published(raw):
     p_ticket, pr_str, commit, tested_raw = parts
     if not parse_ticket(p_ticket) or not pr_str.isdigit() or int(pr_str) < 1 or not valid_sha(commit):
         return None
-    tested = parse_tested(tested_raw)
+    tested = parse_tested(tested_raw, allow_legacy=allow_legacy)
     if not tested:
         return None
     return dict(
@@ -298,7 +303,7 @@ class NativeVerifier:
 
     def _parse_grants(self, agent):
         lines = (agent.get("instructions") or "").splitlines()
-        delivery_markers = [l for l in lines if l.startswith("MTW_VERIFY_DELIVERY ")]
+        delivery_markers = [line for line in lines if line.startswith("MTW_VERIFY_DELIVERY ")]
         delivery = delivery_markers == ["MTW_VERIFY_DELIVERY allow"]
         if len(delivery_markers) > 1 or (delivery_markers and delivery_markers[0] not in ("MTW_VERIFY_DELIVERY allow", "MTW_VERIFY_DELIVERY deny")):
             raise ValueError("Conflicting or invalid MTW_VERIFY_DELIVERY marker")
@@ -307,7 +312,7 @@ class NativeVerifier:
         ci_branch = branch_ci_grant(lines)
         has_merge_slot = lines.count(MERGE_SLOT_MARKER) == 1
         has_ci_marker = lines.count(CI_MARKER) == 1
-        has_precommit = [l for l in lines if l.startswith("MTW_NATIVE_PRECOMMIT ")] == [DELIVERY_MARKER]
+        has_precommit = [line for line in lines if line.startswith("MTW_NATIVE_PRECOMMIT ")] == [DELIVERY_MARKER]
         is_deliver = matches_scope(self.scope_cfg, agent, "deliver")
         is_verify = matches_scope(self.scope_cfg, agent, "verify")
         scope_ok = is_verify or is_deliver
@@ -357,16 +362,17 @@ class NativeVerifier:
             )
             return (wtype, None) if ok else (None, "invalid_pr_merge_request")
         if wtype == CI_REPAIR_LABEL:
-            if labels_set & {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL}:
+            if labels_set & {QA_BUG_SOURCE_LABEL, ISSUE_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL}:
                 return None, "ci_repair_has_source_label"
             if issue.get("creator_type") != "agent" or not parse_json_str(issue_meta(issue).get("mtw_ci_origin")):
                 return None, "invalid_ci_repair_origin"
             return wtype, None
 
-        # Business work items: QAbot or Issuebot strictly paired
+        # Business work items: QAbot, Issuebot, or Testbot strictly paired
         has_qa = QA_BUG_SOURCE_LABEL in labels_set
         has_ib = ISSUE_BUG_SOURCE_LABEL in labels_set
-        if has_qa == has_ib:
+        has_test = TEST_BUG_SOURCE_LABEL in labels_set
+        if sum((has_qa, has_ib, has_test)) != 1:
             return None, "missing_or_conflicting_source_label"
         if issue.get("creator_type") != "agent" or not issue.get("creator_id"):
             return None, "invalid_creator_type"
@@ -377,11 +383,16 @@ class NativeVerifier:
                 return None, "qabot_disallowed_type"
             if "MTW_NATIVE_WORKER 1" not in clines or not matches_scope(self.scope_cfg, creator, "qa"):
                 return None, "qabot_creator_scope_mismatch"
-        else:
+        elif has_ib:
             if wtype not in ISSUEBOT_TYPES:
                 return None, "issuebot_disallowed_type"
             if "MTW_NATIVE_ISSUEBOT 1" not in clines or not matches_scope(self.scope_cfg, creator, "issue"):
                 return None, "issuebot_creator_scope_mismatch"
+        else:
+            if wtype not in TESTBOT_FINDING_TYPES:
+                return None, "testbot_disallowed_type"
+            if "MTW_NATIVE_TESTBOT 1" not in clines or not matches_scope(self.scope_cfg, creator, "test"):
+                return None, "testbot_creator_scope_mismatch"
         return wtype, None
 
     def _load_context(self):
@@ -684,7 +695,7 @@ class NativeVerifier:
                     _, diff_out, _ = self.io.git(worktree, "diff", "--cached", "--name-only", ref_base, "--")
                 else:
                     _, diff_out, _ = self.io.git(worktree, "diff", "--name-only", f"{ref_base}..HEAD")
-                changed_paths = [l.strip() for l in diff_out.splitlines() if l.strip()]
+                changed_paths = [path.strip() for path in diff_out.splitlines() if path.strip()]
 
         commands = select_commands_for_paths(spec, changed_paths)
         if spec.get("diff_whitespace_check") and ctx["stage"] == "mtw:verify:stage-1":
@@ -1267,7 +1278,7 @@ class NativeVerifier:
             return dict(action="stage2-plan", outcome="human", reasons=ctx["reasons"] + [f"stage={ctx['stage']}"])
         meta = ctx["meta"]
         claim = ctx["claim"]
-        pub = parse_published(meta.get("mtw_published", ""))
+        pub = parse_published(meta.get("mtw_published", ""), allow_legacy=True)
         if not pub or pub["raw"] != claim.get("input"):
             return dict(action="stage2-plan", outcome="human", reasons=["published_chain_mismatch"])
         pr_num = pub["pr"]
@@ -1302,7 +1313,7 @@ class NativeVerifier:
             targets = [merged_oid]
         else:
             _, diff_files, _ = self.io.git(worktree, "diff", "--name-only", f"{merged_oid}..{tip_sha}")
-            changed = [l.strip() for l in diff_files.splitlines() if l.strip()]
+            changed = [path.strip() for path in diff_files.splitlines() if path.strip()]
             if is_metadata_only_paths(changed):
                 metadata_only_drift = True
                 targets = [merged_oid]
@@ -1357,7 +1368,7 @@ class NativeVerifier:
             return dict(action="finalize", outcome="tested", mtw_tested=tested_val)
 
         if stage == "mtw:verify:stage-2":
-            pub = parse_published(meta.get("mtw_published", ""))
+            pub = parse_published(meta.get("mtw_published", ""), allow_legacy=True)
             if not pub or pub["raw"] != claim.get("input"):
                 self._report_result(ticket, "human")
                 return dict(action="finalize", outcome="human", reasons=["published_chain_mismatch"])
@@ -1398,7 +1409,7 @@ class NativeVerifier:
 
             if live_tip != shas_list[-1]:
                 _, diff_files, _ = self.io.git(worktree, "diff", "--name-only", f"{shas_list[-1]}..{live_tip}")
-                changed = [l.strip() for l in diff_files.splitlines() if l.strip()]
+                changed = [path.strip() for path in diff_files.splitlines() if path.strip()]
                 if not is_metadata_only_paths(changed):
                     self._report_result(ticket, "reverify")
                     return dict(action="finalize", outcome="reverify", live_tip=live_tip, tested_shas=shas_list)

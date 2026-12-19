@@ -32,7 +32,8 @@ python "<SKILL_DIR>/scripts/local_tools.py"
 
 - **`ego-browser`**：检查 `ego-browser` 可执行文件及 `ego-browser skill` 是否正常输出指南。若缺失，按本机 `ego-browser` 技能的安装指引执行对应平台官方安装（Windows 使用 `powershell -NoProfile -ExecutionPolicy Bypass -File "<ego-browser技能目录>\scripts\install.ps1"` 并提前提醒用户确认 UAC 弹窗；macOS 使用 `sh "<ego-browser技能目录>/scripts/install.sh"`；无本地技能脚本时引导从 `https://lite.ego.app/` 安装），待用户完成首次 GUI onboarding 后复核；若 `ego-browser skill` 报 `Unknown command`，经用户确认后执行 `ego-browser upgrade`（不支持时重装）。
 - **`cua-driver`**：检查 `cua-driver --version` 与 `cua-driver doctor`。若缺失，告知用户后执行官方安装命令（Windows PowerShell：`irm https://cua.ai/driver/install.ps1 | iex`；macOS / Linux：`/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"`），安装完成后复核 `cua-driver --version` 与 `cua-driver doctor`（macOS 若缺辅助功能/录屏权限，引导用户执行 `cua-driver permissions grant`）。
-- 两项工具补装完成后重新运行 `python "<SKILL_DIR>/scripts/local_tools.py"` 确认均返回 `OK` 再继续执行向导；若刚安装完但当前终端尚未刷新 `PATH`，提示用户确认新终端与 Multica daemon 可读取更新后的 `PATH`。
+- **`playwright-test-agents`（启用管理员专用 `Testbot` 时必需）**：运行 `python "<SKILL_DIR>/scripts/local_tools.py" --playwright --repo-dir "<目标代码仓库>" --playwright-root "<Playwright子目录>" --test-engine "<引擎>"` 检查本机 Node.js/`npx` 与目标仓库（或 `--playwright-root`）的 `@playwright/test >= 1.56`。缺失或版本过低时在目标前端/测试目录执行 `npm install -D @playwright/test@latest && npx playwright install chromium`；`claude`/`codex` 引擎由向导优先使用预检仓库中已安装的 Playwright，在 `Testbot` 专用 worktree 内按需运行 `playwright init-agents --loop=<engine>`，保留已有定制代理定义。Claude 目标目录已有 `.mcp.json` 时跳过初始化，避免覆盖现有服务。`antigravity` 等无官方 `--loop` 的引擎采用 `npx playwright run-test-mcp-server` + 内嵌 Planner/Generator/Healer 规程。
+- 上述必需工具补装完成后重新运行 `python "<SKILL_DIR>/scripts/local_tools.py"`（启用 Testbot 时追加 `--playwright`）确认均返回 `OK` 再继续执行向导；若刚安装完但当前终端尚未刷新 `PATH`，提示用户确认新终端与 Multica daemon 可读取更新后的 `PATH`。
 
 ```text
 python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代码仓库>" --state-dir "<CACHE_DIR>"
@@ -47,10 +48,10 @@ python "<SKILL_DIR>/scripts/wizard.py" --non-interactive --repo-dir "<目标代�
 | 设置 | 后续运行规则 |
 | --- | --- |
 | 管理员／成员 | 项目已有管理员时后来者加入为 member；不提供仅调度模式 |
-| QA、Dev、Review、Verify、Dispatch、Issuebot、Scanbot | 沿用本套完整角色集合及各自 engine、Runtime、model、effort、名字、空或自定义 postfix 和 Agent ID |
-| 浏览器优先级 | 除不访问网页的 Issuebot 外，其他角色需要操作网页时优先使用 `ego-browser`，先运行 `ego-browser skill`。更新后回读各节点 instructions，实际使用情况以 Run 的工具记录为准。派单仍只用原生 CLI |
-| 四个原生自动化 | `mtw:派发QAbot自动化` 每 30 分钟，`mtw:派发Devbot自动化` 每 10 分钟，均由 Dispatch 挑选 worker。`mtw:CI失败修复自动化` 每 20 分钟检查目标分支最新 push。`mtw:Scanbot功能扫描自动化` 每 30 分钟直达 Scanbot。时区均为 Asia/Shanghai |
-| 业务来源门禁 | QAbot 最后贴 `mtw:source:qabot`（覆盖 `mtw:type:bug`、`mtw:type:optimization`），Issuebot 最后贴 `mtw:source:issuebot`（覆盖 `mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization`，建单入 Backlog 后由 Dev 派发自动化自动领取）；两类来源严格配对创建者身份与 scope，互斥且不接受手工贴标；独立 CI 修复单按下文核实 Dispatch 和 GitHub 来源 |
+| QA、Dev、Review、Verify、Dispatch、Issuebot、Scanbot、Testbot（可选） | 沿用本套完整角色集合及各自 engine、Runtime、model、effort、名字、空或自定义 postfix 和 Agent ID；Testbot 为管理员侧单并发全层级测试节点，可独立指定 `--test-engine` / `--test-model` / `--test-effort` 与 `--test-publish allow|deny` |
+| 浏览器优先级 | 除不访问网页的 Issuebot 与负责单测/集成测试/Playwright Test Agents 的 Testbot 外，其他角色需要操作网页时优先使用 `ego-browser`，先运行 `ego-browser skill`。更新后回读各节点 instructions，实际使用情况以 Run 的工具记录为准。派单仍只用原生 CLI |
+| 原生自动化（四条基础 + 可选 Testbot） | `mtw:派发QAbot自动化` 每 30 分钟，`mtw:派发Devbot自动化` 每 5 分钟，均由 Dispatch 挑选 worker。`mtw:CI失败修复自动化` 每 20 分钟检查目标分支最新 push。`mtw:Scanbot功能扫描自动化` 每 30 分钟直达 Scanbot。启用 Testbot 时增加 `mtw:Testbot测试自动化`（`13,43 * * * *`，每 30 分钟）直达 Testbot。时区均为 Asia/Shanghai |
+| 业务来源门禁 | QAbot 最后贴 `mtw:source:qabot`（覆盖 `mtw:type:bug`、`mtw:type:optimization`），Issuebot 最后贴 `mtw:source:issuebot`（覆盖 `mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization`，建单入 Backlog 后由 Dev 派发自动化自动领取），Testbot 最后贴 `mtw:source:testbot`（覆盖 `mtw:type:bug`，建单入 Todo 后自动进入 Dev → Review → Verify）；三类来源严格配对创建者身份与 scope，互斥且不接受手工贴标；独立 CI 修复单按下文核实 Dispatch 和 GitHub 来源 |
 | Codex custom_args | 除 Issuebot 外使用下文 best-practices 受管默认，已有非空自定义值保留 |
 | 任务网络兼容项 | 保存并复用 `managed_task_environment`，仅给目标 Codex 的缺失/空环境项补齐，保留非空自定义值 |
 | Verify 交付授权 | 安装成员分别决定提交、普通推送和 PR 合并，在本套 local-node 清单中保存 `verify_git_authorization`。只写入本人本套 Verify 的原生指令，禁止代其他成员授权 |
@@ -61,7 +62,7 @@ Codex 派发节点首次配置默认使用快速模型 `gpt-6.2-sol`、effort `m
 
 应用后逐项回读并重跑只读预览；只有需变更的设置才应出现 Update/Register。维护记录不能冒充当前 Run 验证；保存期望账户来源不代表 daemon 启动环境已永久改变。
 
-首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置 Issuebot、Scanbot、团队队列与四条自动化；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。不提供仅调度模式，旧的 `--mode dispatcher` 和 `--team-only` 参数在读取或修改安装前拒绝。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段，或保存的是已移除的 dispatcher 模式时，先选择支持的模式；迁移沿用原 Workspace、Project、Profile、分支和准确资源 ID，选择 admin 后须选择本机职责。--team 兼容 admin，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
+首次安装必须先选择模式：`--mode member` 为普通成员，仅安装本机节点；`--mode admin` 为管理员／调度机，保留本机节点并配置 Issuebot、Scanbot、团队队列与四条基础自动化，可另启用 Testbot 及其自动化；`--mode cleanup` 为卸载本安装创建的资源，包括缓存，默认先预览。不提供仅调度模式，旧的 `--mode dispatcher` 和 `--team-only` 参数在读取或修改安装前拒绝。未指定且缓存未保存模式时，向导退出 2 并提供选择，不得静默按普通成员完成。安装模式记录为 installation_mode，后续更新沿用；cleanup 是一次性操作，不覆盖已保存的安装模式。旧缓存没有该字段，或保存的是已移除的 dispatcher 模式时，先选择支持的模式；迁移沿用原 Workspace、Project、Profile、分支和准确资源 ID，选择 admin 后须选择本机职责。--team 兼容 admin，已有明确授权时直接匹配。模式表示工作流职责，不提升系统或 Workspace 权限；管理员模式需核对实际账号权限。
 
 选定 Workspace 和 Project 后先读取该项目的原生派单入口，包括暂停中的规则。项目已有管理员时，后加入的人按普通成员接入；即使选择 admin 或兼容的 --team，也说明原因并改为 member，只配置本机执行节点，把最终模式保存为 member，不修改现有 Dispatch、Issuebot、Scanbot、自动化、Workflow、标签或团队队列。节点仍按原规则授权，由原管理员同步队列。原管理员沿用具有准确资源 ID、账号和项目归属的缓存时允许更新；同账号在另一套缓存安装也不能按名称接管。多个派单入口、原记录身份变化、未完成迁移或无法读取规则时停止核实。应用前再次读取规则，发现新管理员时取消团队变更。客户端检查不提供服务端原子唯一约束，两人同时首次安装仍需避免并发初始化。
 
@@ -79,15 +80,16 @@ Codex 派发节点首次配置默认使用快速模型 `gpt-6.2-sol`、effort `m
 
 ## 安装时确认 Verify 的 Git 授权
 
-### QAbot 与 Issuebot 的业务工单来源门禁
+### QAbot、Issuebot 与 Testbot 的业务工单来源门禁
 
-业务开发链（Dev → Review → Verify 暂存审查、独立验收、交付、CI 和合并后复验）同时接受两类严格配对且互斥的 Agent 来源（与独立 `mtw:type:ci-repair` 互斥）：
-- **QAbot 来源（`mtw:source:qabot`）**：发布两类可见业务工单——缺陷与功能异常归 `mtw:type:bug`，有实测证据的性能提升项归 `mtw:type:optimization`（二者互斥）。均要求实测证据、同项目跨类型完整查重、真实 QA 创建者身份与 `mtw_native_scope`，最后贴 `mtw:source:qabot`，创建未分配 `Todo` + `mtw:attempt:0`。开放 Bug 和优化项合计达到 15 个时暂停新探索。
+业务开发链（Dev → Review → Verify 暂存审查、独立验收、交付、CI 和合并后复验）同时接受三类严格配对且互斥的 Agent 来源（与独立 `mtw:type:ci-repair` 互斥）：
+- **QAbot 来源（`mtw:source:qabot`）**：由 `mtw:派发QAbot自动化` 在常规功能探索（`qa_mode=standard`）中按 3:1 比例轮转穿插专用只读源码重构审计（`qa_mode=refactor`，按代码目录与「多套系统收敛 / 遗留与死代码清理 / 模块架构不合理 / 结构性性能与内存占用」四视角轮扫，无需等待线上部署同步；同时常规探索顺带发现满足证据门槛的重构机会也可提单）。发布两类互斥的可见业务工单——缺陷与功能异常归 `mtw:type:bug`，有实测或代码证据的优化项（涵盖**性能优化**与**重构优化**）归 `mtw:type:optimization`。均要求充分证据、同项目跨类型完整查重、真实 QA 创建者身份与 `mtw_native_scope`，最后贴 `mtw:source:qabot`，创建未分配 `Todo` + `mtw:attempt:0`。开放 Bug 和优化项合计达到 15 个时暂停新探索。
 - **Issuebot 来源（`mtw:source:issuebot`）**：通过 Multica 或飞书聊天整理并查重后，创建未分配 `Backlog` 工单，按性质唯一标记为缺陷单（`mtw:type:bug`）、需求单（`mtw:type:feature`）或优化单（`mtw:type:optimization`），写入 `mtw_native_scope` 与 `mtw:attempt:0`，最后贴 `mtw:source:issuebot`。Dev 派发自动化核实服务端 Issuebot 创建者身份、`MTW_NATIVE_ISSUEBOT 1`、`MTW_SCOPE`、scope 与配对标签后，直接从无阶段 `Backlog`（或 `Todo`）派发给 Devbot 处理；无合规来源的普通人工或外部 Backlog 单仍保持原样不被自动升级。
+- **Testbot 来源（`mtw:source:testbot`）**：管理员侧单并发专用自动化测试节点（`mtw:Test-<成员>[postfix]`，含 `MTW_NATIVE_TESTBOT 1`），围绕**单元测试 + 集成测试 + Playwright E2E（Planner / Generator / Healer）**全测试金字塔，在专用 worktree 中结合 `git diff`、`.mtw/features/` 差集与 `.mtw/tests/manifest.json` 覆盖账本维护白名单测试路径（`.mtw/tests/manifest.json`、各层单测/集成测试目录与同位测试文件 `**/tests/**` / `**/__tests__/**` / `**/*.test.*` / `**/test_*.py`、以及 Playwright E2E 的 `specs/**`、`tests/e2e/**`、`tests/seed.spec.*`、`playwright*.config.*`；可通过 `--playwright-root` 与 `--playwright-test-dir` 指定 Playwright 子目录）。当 `--test-publish allow` 获授时，仅将全部实测退出 `0` 的白名单测试资产提交并普通推送至目标分支（绝不提交生产业务源码、`.mtw/features/**`、`.github/`、`package.json`、`.env*`、`.claude/`、`.codex/`、`.mcp.json` 或报告目录）；当任一层测试定位到真实产品缺陷时，严格禁止通过删除断言或跳过用例掩盖失败，经全项目未关闭工单查重后创建未分配 `Todo` + `mtw:type:bug` + `mtw:attempt:0` + `mtw_native_scope`，最后贴 `mtw:source:testbot`，由 Dispatch 自动纳入 Dev → Review → Verify 流水线（沿用 Bug 的 `MTW_VERIFY_DELIVERY` / `MTW_VERIFY_MERGE` 授权）。
 
-`mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization` 与 `mtw:type:ci-repair` 均留在业务看板，不属于隐藏的内部调度记录。Bug 与需求单沿用 Verify 的 `MTW_VERIFY_DELIVERY` / `MTW_VERIFY_MERGE` 授权；性能优化项（无论 QAbot 或 Issuebot 来源）继续仅使用独立的 `MTW_VERIFY_OPTIMIZATION` 授权。
+`mtw:type:bug`、`mtw:type:feature`、`mtw:type:optimization` 与 `mtw:type:ci-repair` 均留在业务看板，不属于隐藏的内部调度记录。Bug 与需求单沿用 Verify 的 `MTW_VERIFY_DELIVERY` / `MTW_VERIFY_MERGE` 授权；优化项（含性能优化与重构优化，无论 QAbot 或 Issuebot 来源）继续仅使用独立的 `MTW_VERIFY_OPTIMIZATION` 授权。
 
-性能优化交付授权独立保存于本套 `verify_git_authorization.optimization`，scope 沿用该授权对象完整范围。用 `--verify-optimization-commit allow|deny`、`--verify-optimization-push allow|deny`、`--verify-optimization-merge allow|deny` 分别选择；未选择且没有同 scope 的保存值时为 deny，不继承 Bug、Dev 或 CI 修复授权。明确授权后同 scope 更新沿用，撤销同名参数传 deny。只写入本人本套 Verify 的唯一 `MTW_VERIFY_OPTIMIZATION` JSON 指令；重复、非法或缺失标记均不授予动作权限。Dispatch 按工单类型核对独立授权和同机节点，不能改贴 Bug 标签放行。优化项的自动合并仍需项目 auto、CI 策略、唯一合并名额及真实分支保护同时满足。
+优化项（性能优化与重构优化）交付授权独立保存于本套 `verify_git_authorization.optimization`，scope 沿用该授权对象完整范围。用 `--verify-optimization-commit allow|deny`、`--verify-optimization-push allow|deny`、`--verify-optimization-merge allow|deny` 分别选择；未选择且没有同 scope 的保存值时为 deny，不继承 Bug、Dev 或 CI 修复授权。明确授权后同 scope 更新沿用，撤销同名参数传 deny。只写入本人本套 Verify 的唯一 `MTW_VERIFY_OPTIMIZATION` JSON 指令；重复、非法或缺失标记均不授予动作权限。Dispatch 按工单类型核对独立授权和同机节点，不能改贴 Bug 标签放行。优化项的自动合并仍需项目 auto、CI 策略、唯一合并名额及真实分支保护同时满足。
 
 首次选择 Verify 时，把下面三项与角色、名字一起展示。管理员和普通成员都要选择，旧套件没有记录时也要补选。成员已明确授权的项目直接匹配，不重复询问。只安装 QA、Dev、Review 时跳过。旧版 dev_git_authorization 不授予 Verify 任何权限，首次升级要由成员重新选择。展示实际仓库、目标分支和套件，说明授权持续到撤销，适用于本套 Verify 处理的所有通过来源校验的 QA Bug 及对应回归。
 
@@ -112,7 +114,7 @@ B 至少要有一个预期检查名。通过 gh 只读查询同仓库、同目�
 
 安装管理员套件时展示目标仓库、分支和两项选择。新安装默认 `--merge-policy auto`，由获授权的 Verify 在 CI 票据内确认所选策略满足后合并精确版本。无获授权的同机 Verify 时等待人工合并。选择 `--merge-policy manual` 等待人工合并。交互向导回车接受显示的默认值，非交互预览和应用省略参数使用相同默认值。更新或管理员接管时沿用原策略，旧安装没有记录按 manual 处理。切换时显式传参，普通成员不能更改。应用前在预览中说明影响，应用后核对 team.json、native.json、embedded.merge_policy 和远端 Dispatch 指令。
 
-上述三项授权仅限本套 QA Bug 的同仓库 PR，独立于 Verify 的提交、推送授权。Dispatch 对 GitHub 只读，只能在正常开发入口为项目唯一持有合并名额的 Verify CI 票据填写 merge_agent。Verify 必须核对本人授权、服务器 CONTROL 的 mtw_native_merge_policy 与票据、批准版本、目标基准、CI 策略和实际生效的分支保护。不得绕过人工审批、在维护期间合并或对旧票据补授权。快进到已验收的原提交时核实证据后直接关单。产生新提交时须复验通过才能关单。
+上述三项授权仅限本套 QA Bug 的同仓库 PR，独立于 Verify 的提交、推送授权。Dispatch 对 GitHub 只读，只能在正常开发入口为项目唯一持有合并名额的 Verify CI 票据填写 merge_agent。Verify 必须核对本人授权、服务器 CONTROL 的 mtw_native_merge_policy 与票据、批准版本、目标基准、CI 策略和实际生效的分支保护。不得绕过人工审批、在维护期间合并或对旧票据补授权。快进、同树或核实两侧改动文件无重叠且合入内容完整时直接关单。合入树有变化且发现文件重叠或合入内容异常时须复验通过才能关单。
 
 ## 修改已有 bot 的 coding agent、model 和 effort
 
@@ -154,7 +156,7 @@ MODEL 是由技能从目标引擎实时目录发现并与成员选择匹配的�
 
 ## 安装和更新行为
 
-所有本技能拥有的管理资源展示名统一使用 `mtw:` 前缀：七类 Agent、共享视图、四条 Autopilot、工作流标签、专用 Workflow、CONTROL 和 QA Session 内部工单标题。模型、引擎、Runtime、ID、Git 分支、文件路径和 `mtw_*` 协议键不属于展示名，不作冒号迁移；借用的自定义 Workflow、其他人的资源、真实业务 Issue 标题保持原样。`resource_prefix.py` 按资源账本准确 ID 原地迁移管理资源，登记 pending 并回读后更新账本；新安装自动采用前缀。Agent 更新通过现有改名流程迁移，保留 local_name、目录、Runtime、权限与 Agent ID，改名前须暂停本套规则并等待节点及交接空闲。旧 `mtw-` 自动化名继续用于精确 ID 的历史兼容识别，不能按同名接管。
+所有本技能拥有的管理资源展示名统一使用 `mtw:` 前缀：所有受管 Agent、共享视图、受管 Autopilot、工作流标签、专用 Workflow、CONTROL 和 QA Session 内部工单标题。模型、引擎、Runtime、ID、Git 分支、文件路径和 `mtw_*` 协议键不属于展示名，不作冒号迁移；借用的自定义 Workflow、其他人的资源、真实业务 Issue 标题保持原样。`resource_prefix.py` 按资源账本准确 ID 原地迁移管理资源，登记 pending 并回读后更新账本；新安装自动采用前缀。Agent 更新通过现有改名流程迁移，保留 local_name、目录、Runtime、权限与 Agent ID，改名前须暂停本套规则并等待节点及交接空闲。旧 `mtw-` 自动化名继续用于精确 ID 的历史兼容识别，不能按同名接管。
 
 
 除 Issuebot 外，Codex 执行参数沿用 best-practices 分支 `scripts/multica-sync/agent_args.py` 的受管默认：`["-c","sandbox_mode=\"danger-full-access\"","-c","approval_policy=\"never\""]`。这会使本安装的 Codex 节点使用完整访问且不请求交互批准，首次配置时在预览中说明。只给新建或 custom_args 为 null/空数组的目标 Codex Agent 补齐，远端回读准确 ID、名字、Runtime、归属和完整数组，并写入本机清单；已有非空自定义参数原样保留，其他 provider 默认不注入 Codex 参数。显式切换 provider 时只清除这组受管 Codex 参数，非受管参数阻止切换。不要为此改动宿主日常 Codex 配置、关闭 Windows sandbox 设置、扫描或覆盖无关 Agent；模型与 effort 继续使用实时目录和原生字段。
@@ -272,8 +274,8 @@ python "<SKILL_DIR>/scripts/work_window.py" --state-dir "<CACHE_DIR>" --resume
   - `--pause-now`：立即将全部活跃受管自动化暂停并写入 `mtw_native_operator_hold=scheduled_pause`。
   - `--clear`：清除 CONTROL 与本机缓存中的定时暂停计划（不自动恢复已暂停的自动化，除非同时传 `--resume`）。
   - `--resume`：可单独使用，或与 `--run-for` / `--pause-at` / `--clear` 组合使用，解除非配额类 hold（含 `scheduled_pause`）并仅恢复由 hold / 上次定时暂停停掉的受管规则，保留原有手动暂停；若处于 `quota_blocked` 或存在未被较新 completed 覆盖的额度失败则拒绝恢复。
-- **严格边界——暂停只停新派单，不强杀在途 Run**：到达暂停时间（或执行 `--pause-now`）时，仅写入 `mtw_native_operator_hold=scheduled_pause` 并将所有活跃的受管 Autopilot（Dev、QA、CI 与 Scanbot）更新为 `paused`，阻止后续新触发与新派单；**绝不取消、强杀正在运行的 Run，不清空工单负责人、票据或合并名额**，在途任务自然完成后其结果会在后续恢复派单时无缝消费交接。
-- **触发精度与支持条件**：到期检查在原生 Dispatch 每次被 Autopilot 唤醒时执行（Dev 每 10 分钟、CI 每 20 分钟、QA 每 30 分钟），到点后最多滞后一个巡检间隔即自停，之后 4 条自动化保持 `paused` 不再消耗 token。配置 `--run-for` / `--pause-at` 要求已安装 Dispatch 具备 `MTW_NATIVE_WORK_WINDOW 1` 或 `MTW_NATIVE_PY_DISPATCH 1` 标记；旧版非脚本 Dispatch 须先升级指令。`native_health.py` 只读报告会同步展示 `work_window` 状态，且 `--unhold --resume --apply` 同样支持恢复由 `scheduled_pause` 暂停的规则。
+- **严格边界——暂停只停新派单，不强杀在途 Run**：到达暂停时间（或执行 `--pause-now`）时，仅写入 `mtw_native_operator_hold=scheduled_pause` 并将所有活跃的受管 Autopilot（Dev、QA、CI、Scanbot 以及已启用的 Testbot）更新为 `paused`，阻止后续新触发与新派单；**绝不取消、强杀正在运行的 Run，不清空工单负责人、票据或合并名额**，在途任务自然完成后其结果会在后续恢复派单时无缝消费交接。
+- **触发精度与支持条件**：到期检查在原生 Dispatch 每次被 Autopilot 唤醒时执行（Dev 每 5 分钟、CI 每 20 分钟、QA 每 30 分钟），到点后最多滞后一个巡检间隔即自停，之后受管自动化保持 `paused` 不再消耗 token。配置 `--run-for` / `--pause-at` 要求已安装 Dispatch 具备 `MTW_NATIVE_WORK_WINDOW 1` 或 `MTW_NATIVE_PY_DISPATCH 1` 标记；旧版非脚本 Dispatch 须先升级指令。`native_health.py` 只读报告会同步展示 `work_window` 状态，且 `--unhold --resume --apply` 同样支持恢复由 `scheduled_pause` 暂停的规则。
 
 ## 飞书人工干预提醒与 @ 相关人员
 
@@ -322,11 +324,11 @@ python "<SKILL_DIR>/scripts/native_health.py" --state-dir "<CACHE_DIR>" --unhold
 
 缓存为 `quota_blocked` 或任一入口仍有未被较新 completed 覆盖的额度失败时禁止直接恢复。后续普通失败、跳过或取消均不清除额度失败。确认额度恢复后先单独解除 hold，再走向导 `--reuse --resume-native`。不因测试通过、安装完成或额度说明自行解除。保持暂停时不手动 trigger 业务自动化。更新 instructions 只在相关节点空闲时进行。管理入口可记录实际暂停状态，不能写伪造的执行 heartbeat。
 
-健康报告以远端当前 AP 状态、完整 Run 历史、最新终态错误、各入口的 heartbeat 时间和未终态巡检数为依据；忽略缓存中的旧 active 来判断现状。paused 与 latest_run_failed/quota 是不同字段，暂停不抹掉失败证据。活跃 Dev 超过 30 分钟、CI 超过 60 分钟、QA 或 Scanbot 超过 90 分钟无有效心跳才报 missing/stale；暂停期间不要求新心跳，也不能为“显绿”写心跳。区分触发次数、巡检 completed、worker 实测、PR、Review/Verify 和真正 Bug 关闭。
+健康报告以远端当前 AP 状态、完整 Run 历史、最新终态错误、各入口的 heartbeat 时间和未终态巡检数为依据；忽略缓存中的旧 active 来判断现状。paused 与 latest_run_failed/quota 是不同字段，暂停不抹掉失败证据。活跃 Dev 超过 15 分钟、CI 超过 60 分钟、QA 或 Scanbot 超过 90 分钟无有效心跳才报 missing/stale；暂停期间不要求新心跳，也不能为“显绿”写心跳。区分触发次数、巡检 completed、worker 实测、PR、Review/Verify 和真正 Bug 关闭。
 
 恢复前检查清单：先确认指定 Runtime 的实际账户来源和可用性，不把另一 Orca 会话的账户当作该 Runtime；核对无积压巡检、无未消费的已完成交接、人工停止任务已有明确处置、mtw:need-human 的准确负责人回读正确；统一每 Issue 共享 worktree 与本地/远程分支规则，分别确认 Verify 提交、推送和合并授权、必要登录态和可信测试命令。Dev/Review/Verify 的真实链路尚未验证时明确记录，不能以 QA 探索完成宣称全队上线。未得到授权则保持阻塞，不通过添加配置标志替用户授权。
 
-调度频率默认 Dev 10 分钟（`*/10 * * * *`）、QA 30 分钟（`7,37 * * * *`）、CI 失败修复 20 分钟（`5,25,45 * * * *`），共用单并发 Dispatch。旧 Dev（1 分钟／5 分钟）和旧 CI（10 分钟）触发器按原 ID 迁移，保留启停状态、触发器 ID、时区与历史；未知人工间隔不覆盖。执行时长或排队继续增长时先停新触发并诊断，不增加协调并发来破坏 claim/handoff 串行性。旧巡检超过对应两倍间隔（Dev 20 分钟、CI 40 分钟、QA 60 分钟）或同入口已有更新的未终态巡检时，在核对保护门禁后立即只读退出，跳过成员池、工单队列与 `gh` 扫描以尽快排空积压；没有可接任务时不循环扫描或发评论。开发入口在 Dev/Review/Verify 池存在并发 > 1 节点时使用 `dev_parallel_max_writes_per_pass`（48）提升单轮吞吐；CI 入口在无待恢复 `mtw_native_ci_intake` 且目标分支最新 push 无可修复代码失败时走快速路径直接写心跳退出。QA 新探索须扣除已有会话占用，隔离测试目标和账号数据，并遵守 15 个未关闭 Bug 上限，开发被系统性前提阻塞时优先处理阻塞，不增加探索负载。
+调度频率默认 Dev 5 分钟（`*/5 * * * *`）、QA 30 分钟（`7,37 * * * *`）、CI 失败修复 20 分钟（`5,25,45 * * * *`），共用单并发 Dispatch。旧 Dev（1 分钟／10 分钟）和旧 CI（10 分钟）触发器按原 ID 迁移，保留启停状态、触发器 ID、时区与历史；未知人工间隔不覆盖。执行时长或排队继续增长时先停新触发并诊断，不增加协调并发来破坏 claim/handoff 串行性。旧巡检超过对应两倍间隔（Dev 10 分钟、CI 40 分钟、QA 60 分钟）或同入口已有更新的未终态巡检时，在核对保护门禁后立即只读退出，跳过成员池、工单队列与 `gh` 扫描以尽快排空积压；没有可接任务时不循环扫描或发评论。开发入口在 Dev/Review/Verify 池存在并发 > 1 节点时使用 `dev_parallel_max_writes_per_pass`（48）提升单轮吞吐；CI 入口在无待恢复 `mtw_native_ci_intake` 且目标分支最新 push 无可修复代码失败时走快速路径直接写心跳退出。QA 新探索须扣除已有会话占用，隔离测试目标和账号数据，并遵守 15 个未关闭 Bug 上限，开发被系统性前提阻塞时优先处理阻塞，不增加探索负载。
 
 平台能力边界：健康入口是一次性管理工具，不能自动在两个调用之间监视失败；Dispatch 里的保护只有模型成功启动才可执行。本机观察到的当前部署会逐条保留定时队列，不能声称已实现启动前 provider 熔断、服务端原子无重叠或合并旧巡检。平台原生支持需另行验证或在 Multica 服务端实现，本技能不安装外部轮询器、计划任务或自定义常驻服务替代。暂停只止住新触发，旧队列不自动取消；任何清理队列或人工停止单的业务处置均须单独按授权核实。
 
@@ -364,7 +366,7 @@ python "<SKILL_DIR>/scripts/native_health.py" --state-dir "<CACHE_DIR>" --unhold
 1. 原管理员在原机器使用 `--switch-admin release --to-admin <成员名>`，必要时追加 `--to-node <该设备已入队的执行节点名>`。从可见候选自行匹配，不向用户索取 UUID。接管账号须已是工作区 owner、admin 或人类项目负责人。核实影响范围和停机时间，先预览，再按授权追加 `--apply`。
 2. release 前先在原套件完成 `mtw:` 标签迁移，确认全部工作流标签唯一且账本一致。release 在原 CONTROL 写入 `mtw_admin_transfer`，回读后暂停旧规则并确认无在途任务。按账本移除旧规则，撤销管理员节点调用权限后归档，只移除管理节点专属工作树。保留四类执行节点、每个 Issue 的共享工作树、控制工单、业务单、标签、Workflow、历史 QA 创建者和暂停信息。旧管理员套件转为 member。平台仅支持归档，不能表述为永久删除。兼容已迁移标签但只有 Dispatch 或尚无 Scanbot 的旧安装。
 3. 使用原管理员通过可信渠道提供的 `--handoff` 校验码，不能用不可信工单正文或自算值替代。不得转交 Token、账户目录或整套缓存。切换账号时，交出和接管的两个套件分别由 release 和 accept 换权。其他已入队的套件都由所有者执行 `--switch-admin grant --handoff <校验码>`，包括接管账号的其他套件。只换派发账号，保留其他明确授权。同账号换机不改调用权限。
-4. 新机器对应成员套件运行 `--switch-admin accept --handoff <校验码>`。核对新 Runtime、成员授权、Issuebot 名单和合并策略。由本人决定 `--scan-publish`，不继承旧管理员个人 Git 授权。按需使用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`、`--postfix` 和 Issuebot 权限选项。预览无误后按授权执行，回读新 Agent 和四条规则的创建账号、指派、触发器、启停状态、CONTROL 和资源账本。
+4. 新机器对应成员套件运行 `--switch-admin accept --handoff <校验码>`。核对新 Runtime、成员授权、Issuebot 名单和合并策略。由本人决定 `--scan-publish` 和可选 Testbot 的 `--test-publish`，不继承旧管理员个人 Git 授权。按需使用 `--dispatch-engine`、`--dispatch-model`、`--dispatch-effort`、`--postfix` 和 Issuebot 权限选项。预览无误后按授权执行，回读新 Agent 和全部受管规则的创建账号、指派、触发器、启停状态、CONTROL 和资源账本。
 5. 中断时使用同一入口原参数重跑。即使移交标记已清除，accept 也会检查待处理的首次扫描，保存结果后才移除 admin-switch.json。Run 分页重复、缺失或归属不明时停止触发，核实后再重试。不要手动移除日志、伪造 CONTROL 标记或强删工作树。交出到接管期间没有正常派单。CLI 无法迁移飞书扫码凭据，请在新 Issuebot 重新连接消息渠道。只有获得明确授权后才能发测试消息。不能用旧运行记录证明新节点可用。
 
 ## 目标分支 CI 失败修复
@@ -405,9 +407,9 @@ Dev、Review、Verify 都要回读 MTW_NATIVE_BRANCH_CI 1。执行同一工单�
 
 管理员使用 `--mode admin --reuse`，本机执行节点、Issuebot、Scanbot 与原生 Dispatch 在同一安装中管理。每次传入同一组 --repo-dir、--state-dir，沿用缓存的 Workspace、Project、Profile、负责人和节点 ID。原生 Dispatch 需要本人当前机器在线 Runtime；默认沿用原绑定或 Codex，可用 --dispatch-engine 指定 provider/Runtime UUID，--dispatch-model、--dispatch-effort 调整模型。新建 Codex Dispatch 默认 `gpt-6.2-sol` / `medium`，从实时目录验证，预览展示具体值；已有设置保持原样，明确更改后保存到原套件。
 
-向导创建唯一 Dispatch Agent（并发 1）和三条指派给 Dispatch 的 run_only 原生 Autopilot：`mtw:派发QAbot自动化` 每 30 分钟选择可用 QA bot，派它 play、发现问题并提 Bug；`mtw:派发Devbot自动化` 每 10 分钟将 Bug 与 CI 修复单送入 Dev 暂存 → Review → Verify 验收 → Verify 交付 → Verify 核对 CI；`mtw:CI失败修复自动化` 每 20 分钟检查目标分支最新 push 失败。QA bot 只执行派到本人的探索单并提 Bug，不承担定时造单入口。三入口按职责隔离队列，共用 mtw:type:dispatch-control 原生状态工单、claim/handoff 协议和单并发 Agent。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，QA Session 的 prepared 创建记录、claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
+向导创建唯一 Dispatch Agent（并发 1）和三条指派给 Dispatch 的 run_only 原生 Autopilot：`mtw:派发QAbot自动化` 每 30 分钟选择可用 QA bot，派它 play、发现问题并提 Bug；`mtw:派发Devbot自动化` 每 5 分钟将 Bug 与 CI 修复单送入 Dev 暂存 → Review → Verify 验收 → Verify 交付 → Verify 核对 CI；`mtw:CI失败修复自动化` 每 20 分钟检查目标分支最新 push 失败。QA bot 只执行派到本人的探索单并提 Bug，不承担定时造单入口。三入口按职责隔离队列，共用 mtw:type:dispatch-control 原生状态工单、claim/handoff 协议和单并发 Agent。Agent instructions 嵌入仓库范围、四类队列、状态工单 UUID 和策略；运行时只调用 Multica 原生命令，核对 PR/远程 SHA 可用显式仓库的 gh。`native.json` 和 team.json 只保存安装关系，QA Session 的 prepared 创建记录、claim、Run 游标、待交接、重试、冷却和 heartbeat 全部存在 Multica metadata，不依赖本地调度 JSON、SQLite 锁或运行守护进程。
 
-四条自动化统一使用 `mtw:` 前缀。原管理员沿用原套件时，旧中文名称及旧 `QA intake`、`Native dispatch` 按缓存和资源账本中的准确 ID 原地改名，保留触发器与历史，不按同名接管或重复创建。先暂停受管规则，等 Scanbot、Dispatch 及旧 intake 的执行节点空闲，再更新 instructions、指派和提示词；远端新身份回读成功后更新账本，响应丢失时用原 ID 核对旧/新精确身份后续接。每条规则分别保留手动暂停，quota_blocked 时全部保持暂停；恢复仍需明确 --resume-native。
+所有受管自动化统一使用 `mtw:` 前缀。原管理员沿用原套件时，旧中文名称及旧 `QA intake`、`Native dispatch` 按缓存和资源账本中的准确 ID 原地改名，保留触发器与历史，不按同名接管或重复创建。先暂停受管规则，等 Scanbot、Dispatch 及旧 intake 的执行节点空闲，再更新 instructions、指派和提示词；远端新身份回读成功后更新账本，响应丢失时用原 ID 核对旧/新精确身份后续接。每条规则分别保留手动暂停，quota_blocked 时全部保持暂停；恢复仍需明确 --resume-native。
 
 QA 新建 Bug 最后发布专用来源标签 `mtw:source:qabot`，先补齐 mtw:type:bug、mtw:attempt:0、证据和 mtw_native_scope。普通 Bug 开发链只接同时带该标签、服务端 creator_type=agent、creator_id 属于本套已验证 QA 创建者、且项目/仓库/分支 scope 匹配的单；Dispatch 在 claim/assign/交接前检查，Dev/Review/Verify 开工与写结果前复核 QA 创建者的角色和 MTW_SCOPE。人工贴标签不能变成 QA 来源，重复的人工旧单不补来源标签；运行时不得为放行而补标签或 Bug scope。安装升级可仅给创建者和原 scope 均已核实的本套 QA 旧 Bug 补来源标签，不猜测或批量标人工单。历史 QA ID 只用于已创建 Bug 的来源审核，不恢复旧节点接单。
 
@@ -419,9 +421,9 @@ QA 新建 Bug 最后发布专用来源标签 `mtw:source:qabot`，先补齐 mtw:
 
 已有无自动 handler 的兼容 Workflow 原样复用；不覆盖业务分诊和提醒。四类执行节点都必须有 MTW_NATIVE_WORKER 1，缺角色或旧指令未迁移时不启用原生派单。新派单跳过 excluded_labels（默认 ai-fix），原票据交接仍需完成。原生状态工单保持 cancelled、未分配（兼容迁移历史 blocked 单），在默认工单列表和项目进度中隐藏，仅存安装与协调状态，不加入业务队列。
 
-Verify stage-1 通过后上报 tested，同一 Verify 凭独立交付票据和本轮审查、验收记录提交、推送、发布 PR。合并由获授权的 Verify 在 CI 阶段处理或由人工完成，Dispatch 只读核实。即使交接前已由人工合并，Verify 仍须核实发布版本和 CI 策略 才能上报 awaiting_merge。Dispatch 确认批准的 Head 未变、BASE 是已发布 COMMIT 的严格祖先、mergeCommit 在目标分支历史中。实际 MERGED=COMMIT 时记录 mtw_fast_forward 并关单，不再派 Verify。产生新 SHA 时才投递 stage-2 票据检查真实 MERGED 和最新 TIP。只有凭据和远端 SHA 一致才关单。未获用户明确授权不能提交、推送或合并。strict 缺少分支保护或必需检查时阻塞。configured 核对全部实际检查，不因 GitHub 没有设置必需检查而阻塞。
+Verify stage-1 通过后上报 tested，同一 Verify 凭独立交付票据和本轮审查、验收记录提交、推送、发布 PR。合并由获授权的 Verify 在 CI 阶段处理或由人工完成，Dispatch 只读核实。即使交接前已由人工合并，Verify 仍须核实发布版本和 CI 策略 才能上报 awaiting_merge。Dispatch 确认批准的 Head 未变、BASE 是已发布 COMMIT 的严格祖先、mergeCommit 在目标分支历史中。实际 MERGED=COMMIT、两者树相同，或相对 BASE 的本单与合并前目标分支改动文件无重叠且合入结果完整时，记录 mtw_fast_forward 并关单。以 MERGED 第一父提交确定合并前目标版本，按路径核对内容和权限，重命名检查新旧路径。树有变化且两侧修改同一文件，或合入时丢失改动、出现额外内容或权限变化时，投递 stage-2 票据检查真实 MERGED 和最新 TIP。文件证据不全保留 CI 阶段等待重查。只有凭据和远端 SHA 一致才关单。未获用户明确授权不能提交、推送或合并。strict 缺少分支保护或必需检查时阻塞。configured 核对全部实际检查，不因 GitHub 没有设置必需检查而阻塞。
 
-应用后回读七类 Agent 的 model/effort、MTW_SCOPE、原生命令和各自的并发上限；回读四个 Autopilot、时区、触发器与准确指派以及 Scanbot 的清单与独立心跳；若目标仓库 `.mtw/features` 不存在或无内容，先核对向导自动触发的 Scanbot 首次扫描 Run 与远端清单刷新结果；其余 QA/Dev/CI 派单自动化等待自然触发，检查实际 Run 的状态和状态工单的开发 mtw_native_heartbeat/mtw_native_health、QA mtw_native_qa_heartbeat/mtw_native_qa_health 和 CI mtw_native_ci_heartbeat/mtw_native_ci_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化（`.mtw/features` 缺失或为空时触发 Scanbot 初始扫描除外）。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的派单和扫描规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
+应用后回读所有受管 Agent 的 model/effort、MTW_SCOPE、原生命令和各自的并发上限；回读全部受管 Autopilot、时区、触发器与准确指派以及 Scanbot 的清单与独立心跳；若目标仓库 `.mtw/features` 不存在或无内容，先核对向导自动触发的 Scanbot 首次扫描 Run 与远端清单刷新结果；其余 QA/Dev/CI 派单自动化等待自然触发，检查实际 Run 的状态和状态工单的开发 mtw_native_heartbeat/mtw_native_health、QA mtw_native_qa_heartbeat/mtw_native_qa_health 和 CI mtw_native_ci_heartbeat/mtw_native_ci_health。不能只看配置已创建就宣布运行完成，也不要为测试任意手动 trigger 业务自动化（`.mtw/features` 缺失或为空时触发 Scanbot 初始扫描除外）。若实际 Run 被 provider usage limit/quota 拒绝，暂停本安装的派单和扫描规则，记录原始失败原因与 quota_blocked，但不能写运行 heartbeat；不换引擎、账号或制造更多重试。正常 --reuse 更新必须保留该暂停状态。用户确认额度恢复后才用 --resume-native 明确恢复本安装因配额暂停的规则，再等自然 Run 验证。旧本机服务在迁移时注销并禁用 bootstrap，legacy service.py/dispatcher.py 的执行入口拒绝启动，不再部署任何外部常驻调度。
 
 
 ## Cleanup 清理模式
@@ -444,4 +446,6 @@ python "<SKILL_DIR>/scripts/wizard.py" --mode cleanup --state-dir "<CACHE_DIR>" 
 
 ## 实现审查前置
 
-Devbot 修复、自测、暂存后上报 review，进入 mtw:review:pending。Reviewbot 对照基线审查完整暂存树，批准后进入 mtw:verify:stage-1。Verifybot 实测通过后才进 mtw:verify:deliver，由同一 Verifybot 核实相同文件树与父提交后提交并普通推送。任一驳回都交 Devbot 修改，再从 Review 开始。不能快进推送或远端变更时，由 Devbot 拉取合并，合并结果先暂存，重新审查和验收通过才可由 Verifybot 提交、推送。发布后进入 mtw:verify:ci。升级须先处理旧票据和旧 PR，统一回读 Dev、Review、Verify、Dispatch 的 MTW_NATIVE_PRECOMMIT 2，禁止混用旧凭据。审查驳回与开发失败、验收失败共享三次失败预算。Review 节点独立审查，但与 Dev/Verify 串行共享同一 Issue worktree，可用 --review-engines 或 --roles 配置；团队清单必须包含 review 池。缺少 Review 节点时任务等待，不绕过审查。部署迁移步骤见运行手册。
+开发巡检在同一轮完成交接和后续派单。回读确认旧票据已消费、负责人已释放且新阶段和证据一致后，按原有来源、并发、暂停、重试和写入预算检查派发下一阶段或返工。每单每轮最多新派一次。维护模式 `handoff-only` 只交接，等待 CI 或合并时仍须核实外部状态。
+
+Devbot 修复、自测、暂存后上报 review，进入 mtw:review:pending。Reviewbot 对照基线审查完整暂存树，只执行与改动及受影响调用方相关的专项测试，批准后进入 mtw:verify:stage-1。构建和全量回归由 Verifybot 独立执行。Verifybot 实测通过后才进 mtw:verify:deliver，由同一 Verifybot 核实相同文件树与父提交后提交并普通推送。任一驳回都交 Devbot 修改，再从 Review 开始。不能快进推送或远端变更时，由 Devbot 拉取合并，合并结果先暂存，重新审查和验收通过才可由 Verifybot 提交、推送。发布后进入 mtw:verify:ci。升级须先处理旧票据和旧 PR，统一回读 Dev、Review、Verify、Dispatch 的 MTW_NATIVE_PRECOMMIT 2，禁止混用旧凭据。审查驳回与开发失败、验收失败共享三次失败预算。Review 节点独立审查，但与 Dev/Verify 串行共享同一 Issue worktree，可用 --review-engines 或 --roles 配置；团队清单必须包含 review 池。缺少 Review 节点时任务等待，不绕过审查。部署迁移步骤见运行手册。

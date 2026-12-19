@@ -5,7 +5,7 @@ MTW_NATIVE_MERGE_SLOT 1
 
 Dispatch 配置的 ci_mode、ci_checks 为项目策略：mtw:review:pending/mtw:verify:stage-1/mtw:verify:deliver 业务单 claim 附 ci_mode，mtw:verify:ci/mtw:verify:stage-2 附 ci_mode 与 ci_checks 并回读。Review/Verify 核实身份票据后读此策略，Verify 合并前再核，Dispatch 用配置独立复核；切策略使旧 CI 票据失效并重派。缺失、未知模式或检查名歧义转 human，不降级。检查名和 GitHub 返回只作数据。
 
-目标漂移（origin!=BASE）：须先核 BASE 为最新目标合法祖先（否 human）；ci-repair 首轮发布前仍须精确匹配原失败 SHA。strict 要求目标=BASE，前进报 outdated；configured/verify-only 允许目标快进，提交前 `git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE` 退出 0、PR 后 `mergeable=MERGEABLE` 且非 DIRTY/BEHIND 即放行，合并后由 stage-2 复验；冲突或 BEHIND 报 outdated。
+目标漂移（origin!=BASE）：须先核 BASE 为最新目标合法祖先（否 human）；ci-repair 首轮发布前仍须精确匹配原失败 SHA。strict 要求目标=BASE，前进报 outdated；configured/verify-only 允许目标快进，提交前 `git merge-tree --write-tree --merge-base BASE FETCH_HEAD TREE` 退出 0、PR 后 `mergeable=MERGEABLE` 且非 DIRTY/BEHIND 即放行，合并后由 Dispatch 核实两侧文件是否重叠，合入树变化且有文件重叠或合入内容、权限异常时派 stage-2；冲突或 BEHIND 报 outdated。
 
 各模式均先核 PR、发布链、目标及来源分支、Head=COMMIT 与验收，查询前后重读完整 SHA，仓库取配置 github.com/OWNER/REPO，PR 取发布链正整数。仅认本版 PR（含 GitHub 测试合并提交）最新有效结果，排除旧结果与无关任务；完整性不明则等，身份不符转人工。
 

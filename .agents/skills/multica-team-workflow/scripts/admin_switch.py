@@ -12,10 +12,10 @@ from installation_sets import complete_set, descriptor, host_name, select_set
 from local_tools import ensure_local_tools
 from multica_api import check_scope, cli, load, profile
 from native import (bootstrap_scan_if_needed, check_admin, merge_policy, native_agents, native_state,
-                    print_scan_bootstrap, provision_native, saved_ci)
+                    print_scan_bootstrap, provision_native, saved_ci, testbot_enabled_for_install, testbot_options_requested)
 from native_autopilots import TERMINAL, execution_history, plan_rules, rule_specs
 from native_contract import (BRANCH_CI_MARKER, CI_MARKER, DELIVERY_MARKER, ISSUE_BUG_SOURCE_LABEL, LABEL_PREFIX, matches_control,
-                             QA_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, WORK_WINDOW_KEY,
+                             QA_BUG_SOURCE_LABEL, TEST_BUG_SOURCE_LABEL, WORKFLOW_LABELS, MERGE_SLOT_KEY, MERGE_SLOT_MARKER, WORK_WINDOW_KEY,
                              branch_ci_grant, canonical_text, parse_work_window, scope_digest, valid_concurrency,
                              verify_merge_grant, worker_concurrency_matches)
 from issue_workspace import MARKER as ISSUE_WORKSPACE_MARKER
@@ -182,7 +182,7 @@ def check_rule(plan, lane, detail, *, paused=False):
         raise ValueError("自动化名称不匹配 " + lane)
     expected = dict(id=plan["rules"][lane], title=title, project_id=plan["project"],
                     description=spec["prompt"], execution_mode="run_only", created_by_type="member",
-                    created_by_id=plan["from"], assignee_id=plan["admins"][2 if lane == "scan" else 0])
+                    created_by_id=plan["from"], assignee_id=plan["admins"][3 if lane == "test" else 2 if lane == "scan" else 0])
     if (any(rule.get(k) != v for k, v in expected.items()) or rule.get("assignee_type", "agent") != "agent"
             or rule.get("status") not in (("paused",) if paused else ("active", "paused"))
             or len(triggers) != 1 or not triggers[0].get("id") or triggers[0]["id"] != plan["triggers"][lane]
@@ -212,6 +212,8 @@ def prepare(home, config, args, choose, interactive):
         del rules["ci"]
     if len(admins) < 3 and not rules["scan"]["id"]:
         del rules["scan"]
+    if "test" in rules and len(admins) < 4 and not rules["test"]["id"]:
+        del rules["test"]
     if not all(r["data"] and r["record"] and len(r["data"]["triggers"]) == 1 for r in rules.values()):
         raise ValueError("需要有完整创建账本及单一定时触发器的原生自动化")
     workers = {a["id"]: a for a in cli("agent", "list")}
@@ -244,7 +246,7 @@ def prepare(home, config, args, choose, interactive):
     check_admin(state, target["owner_id"])
     activation = state.get("activation", {})
     quota_ids = set(activation.get("paused_qa_autopilot_ids", []))
-    quota_ids.update(activation.get(k) for k in ("paused_dispatch_autopilot_id", "paused_scan_autopilot_id", "paused_ci_autopilot_id"))
+    quota_ids.update(activation.get(k) for k in ("paused_dispatch_autopilot_id", "paused_scan_autopilot_id", "paused_test_autopilot_id", "paused_ci_autopilot_id"))
     if activation.get("status") == "quota_blocked" and "paused_dispatch_autopilot_id" not in activation:
         quota_ids.add(state.get("autopilot_id"))
     held_ids = state.get("pause_protection", {}).get("paused_here", [])
@@ -267,6 +269,10 @@ def prepare(home, config, args, choose, interactive):
                 excluded=state.get("excluded_labels", ["ai-fix"]), qa_history=state["embedded"]["qa_origin_agent_ids"],
                 issue_history=sorted(set(state["embedded"].get("issue_origin_agent_ids", []))
                                      | ({admins[1]["id"]} if len(admins) > 1 else set())),
+                test_history=sorted(set(state["embedded"].get("test_origin_agent_ids", []))
+                                    | ({admins[3]["id"]} if len(admins) > 3 else set())),
+                test_enabled=len(admins) > 3,
+                test_config=(state.get("test_git_authorization") or {}).get("scope") if len(admins) > 3 else None,
                 issue_workspace=issue_workspace, issue_concurrency=issue_concurrency,
                 issue_members=sorted(grants(admins[1]) - {target["owner_id"]}) if len(admins) > 1 and not issue_workspace else [],
                 active=[k for k, r in rules.items() if r["data"]["autopilot"]["status"] == "active"],
@@ -373,7 +379,8 @@ def release(home, config, path, args, choose, interactive, journal):
         journal = dict(action="release", plan=plan, source=state, to_admin=args.to_admin, to_node=args.to_node)
     check_admin(state, plan["to"])
     if (state.get("embedded", {}).get("qa_bug_source_label") not in (None, QA_BUG_SOURCE_LABEL)
-            or state.get("embedded", {}).get("issue_bug_source_label") not in (None, ISSUE_BUG_SOURCE_LABEL)):
+            or state.get("embedded", {}).get("issue_bug_source_label") not in (None, ISSUE_BUG_SOURCE_LABEL)
+            or state.get("embedded", {}).get("test_bug_source_label") not in (None, TEST_BUG_SOURCE_LABEL)):
         raise ValueError("请先在原管理员套件完成工作流标签迁移")
     check_shared(plan)
     check_idle(plan)
@@ -545,6 +552,12 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
                                  "managed_task_environment", "worktree_root") if k in config}
     data.update(plan["pools"], installation_mode="admin", tech_lead=plan["tech_lead"], excluded_labels=plan["excluded"])
     saved = native_state(home)
+    if plan.get("test_enabled"):
+        test_cfg = plan.get("test_config") or {}
+        if getattr(args, "playwright_root", None) is None and test_cfg.get("playwright_root") is not None:
+            args.playwright_root = test_cfg["playwright_root"]
+        if getattr(args, "playwright_test_dir", None) is None and test_cfg.get("playwright_test_dir") is not None:
+            args.playwright_test_dir = test_cfg["playwright_test_dir"]
     select_admin_options(args, data, owner, saved, interactive, transfer=plan)
     if args.issue_concurrency is None:
         args.issue_concurrency = saved.get("issue_concurrency", plan.get("issue_concurrency"))
@@ -589,7 +602,10 @@ def accept(home, config, path, args, plan, rows, members, choose, select_admin_o
         from issue_views import ensure_issue_views
         ensure_issue_views(home, dict(data, owner=owner), True)
     current = native_state(home)
-    for lane, rule in plan_rules(home, current, current, cli).items():
+    current_plans = plan_rules(home, current, current, cli)
+    if "test" in current_plans and not any(n.get("role") == "Testbot" for n in native_agents(current)) and not current_plans["test"]["id"]:
+        del current_plans["test"]
+    for lane, rule in current_plans.items():
         ap = rule["data"]["autopilot"]
         expected = "active" if lane in plan["active"] and not (plan["quota"] or current.get("operator_hold")) else "paused"
         if ap["status"] != expected or ap["created_by_id"] != owner:
@@ -638,8 +654,9 @@ def switch_admin(args, choose, local_runtimes, select_admin_options, interactive
         raise ValueError("--to-admin 和 --to-node 仅用于 release")
     if args.switch_admin != "accept" and (args.issue_private or args.allow_issue_member or args.issue_workspace
                                           or args.issue_concurrency is not None or args.scan_publish
+                                          or testbot_options_requested(args)
                                           or args.merge_policy or args.ci_mode or args.ci_checks):
-        raise ValueError("CI 模式、合并策略、Issuebot 和 Scanbot 的权限选项仅用于 accept")
+        raise ValueError("CI 模式、合并策略、Issuebot、Scanbot 和 Testbot 的权限选项仅用于 accept")
     args.reuse = True
     repo = Path(git(args.repo_dir, "rev-parse", "--show-toplevel")).resolve()
     home = select_set(args, repo, choose, interactive)
@@ -697,7 +714,16 @@ def _switch_admin_locked(args, home, repo, choose, local_runtimes, select_admin_
         if cached:
             raise ValueError("只允许成员套件更新调用权限")
         return regrant(config, path, plan, args.apply)
-    tools_report = ensure_local_tools()
+    if testbot_enabled_for_install(cached, args, plan):
+        test_cfg = plan.get("test_config") or {}
+        tools_report = ensure_local_tools(
+            include_playwright=True,
+            repo_dir=str(repo),
+            playwright_root=(args.playwright_root if getattr(args, "playwright_root", None) is not None else test_cfg.get("playwright_root", "")),
+            test_engine=getattr(args, "test_engine", None) or getattr(args, "dispatch_engine", None),
+        )
+    else:
+        tools_report = ensure_local_tools()
     for tool in (tools_report or {}).get("tools", []):
         if tool.get("note"):
             print("提示：", tool["note"])
